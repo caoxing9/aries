@@ -1051,27 +1051,6 @@ fn legacy_compactions(frame: &mut Value) {
     }
 }
 
-#[test]
-fn legacy_live_compaction_never_announces_an_unsuccessful_result_as_success() {
-    for (status, message) in [
-        ("loading", "Context compaction started"),
-        ("failed", "Context compaction failed"),
-        ("canceled", "Context compaction canceled"),
-        ("unconfirmed", "Context compaction unconfirmed"),
-    ] {
-        let mut frame = envelope(
-            "agent_stream",
-            json!({"event":{"type":"timeline",
-            "item":{"type":"compaction","status":status}}}),
-        );
-        legacy_compactions(&mut frame);
-        assert_eq!(
-            frame["message"]["payload"]["event"]["item"],
-            json!({"type":"notification","message":message})
-        );
-    }
-}
-
 enum Done {
     Reply(Value),
     Diff {
@@ -2791,6 +2770,27 @@ async fn run() -> Result<(), Error> {
 #[cfg(test)]
 mod main_tests {
     use super::*;
+
+    #[test]
+    fn legacy_live_compaction_never_announces_an_unsuccessful_result_as_success() {
+        for (status, message) in [
+            ("loading", "Context compaction started"),
+            ("failed", "Context compaction failed"),
+            ("canceled", "Context compaction canceled"),
+            ("unconfirmed", "Context compaction unconfirmed"),
+        ] {
+            let mut frame = envelope(
+                "agent_stream",
+                json!({"event":{"type":"timeline",
+                "item":{"type":"compaction","status":status}}}),
+            );
+            legacy_compactions(&mut frame);
+            assert_eq!(
+                frame["message"]["payload"]["event"]["item"],
+                json!({"type":"notification","message":message})
+            );
+        }
+    }
 
     #[test]
     fn plugin_use_exchange_wait_exceeds_server_timeout() {

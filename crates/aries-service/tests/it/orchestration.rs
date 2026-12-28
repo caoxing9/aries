@@ -1,6 +1,4 @@
-#![cfg(unix)]
-
-use futures_util::{SinkExt, StreamExt};
+use crate::harness::{Service, Socket, ask_with_timeout, connect_ws, install, read_timeout, send};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -10,29 +8,23 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use tokio::net::TcpStream;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+trait OrchestrationService {
+    fn start(&self);
+    async fn connect(&self) -> Socket;
+}
 
-struct Service(tempfile::TempDir);
-
-impl Service {
+impl OrchestrationService for Service {
     fn start(&self) {
-        let result = Command::new(env!("CARGO_BIN_EXE_aries-service"))
-            .args(["daemon", "start", "--home"])
-            .arg(self.0.path())
-            .env("ARIES_SERVICE_LISTEN", "127.0.0.1:0")
-            .env(
-                "PATH",
-                std::env::join_paths([
-                    self.0.path(),
+        let result = self
+            .daemon_cmd(
+                "start",
+                &[
                     Path::new("/opt/homebrew/bin"),
                     Path::new("/usr/local/bin"),
                     Path::new("/usr/bin"),
                     Path::new("/bin"),
-                ])
-                .unwrap(),
+                ],
             )
             .output()
             .unwrap();
@@ -44,19 +36,13 @@ impl Service {
     }
 
     async fn connect(&self) -> Socket {
-        let home = self.0.path();
-        let pid: Value =
-            serde_json::from_slice(&fs::read(home.join("aries.pid")).unwrap()).unwrap();
-        let url = format!("ws://{}/ws", pid["listen"].as_str().unwrap());
-        let (mut socket, _) = connect_async(url).await.unwrap();
-        let token = fs::read_to_string(home.join("local-credential")).unwrap();
-        socket
-            .send(Message::text(
-                json!({"type":"hello","protocolVersion":1,"auth":{"kind":"localCredential","token":token}})
-                    .to_string(),
-            ))
-            .await
-            .unwrap();
+        let mut socket = connect_ws(self.0.path()).await;
+        let token = self.local_credential();
+        send(
+            &mut socket,
+            json!({"type":"hello","protocolVersion":1,"auth":{"kind":"localCredential","token":token}}),
+        )
+        .await;
         let hello = read(&mut socket).await;
         assert_eq!(
             hello.pointer("/message/payload/status").unwrap(),
@@ -66,39 +52,12 @@ impl Service {
     }
 }
 
-impl Drop for Service {
-    fn drop(&mut self) {
-        let _ = Command::new(env!("CARGO_BIN_EXE_aries-service"))
-            .args(["daemon", "stop", "--home"])
-            .arg(self.0.path())
-            .output();
-    }
-}
-
 async fn read(socket: &mut Socket) -> Value {
-    let frame = tokio::time::timeout(Duration::from_secs(20), socket.next())
-        .await
-        .expect("timed out waiting for ws frame")
-        .expect("socket closed")
-        .expect("ws frame");
-    serde_json::from_str(frame.to_text().unwrap()).unwrap()
+    read_timeout(socket, Duration::from_secs(30)).await
 }
 
-async fn ask(socket: &mut Socket, mut request: Value) -> Value {
-    let id = uuid::Uuid::new_v4().to_string();
-    request["requestId"] = json!(id);
-    socket
-        .send(Message::text(
-            json!({"type":"session","message":request}).to_string(),
-        ))
-        .await
-        .unwrap();
-    loop {
-        let frame = read(socket).await;
-        if frame.pointer("/message/payload/requestId") == Some(&json!(id)) {
-            return frame["message"].clone();
-        }
-    }
+async fn ask(socket: &mut Socket, request: Value) -> Value {
+    ask_with_timeout(socket, request, Duration::from_secs(30)).await
 }
 
 async fn wait_turn_done(socket: &mut Socket, agent_id: &str) {
@@ -120,12 +79,6 @@ async fn wait_turn_done(socket: &mut Socket, agent_id: &str) {
             }
         }
     }
-}
-
-fn install(dir: &Path, name: &str, script: &str) {
-    let cli = dir.join(name);
-    fs::write(&cli, script).unwrap();
-    fs::set_permissions(cli, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 fn init_git_repo(dir: &Path) {
@@ -945,7 +898,8 @@ async fn defer_not_skip_waits_for_permission_and_stop_barrier_resumes_cleanly() 
     );
 
     // Approve the pending permission -> parent finishes turn 1 -> inbox flushes automatically on turn 2!
-    sock.send(Message::text(
+    send(
+        &mut sock,
         json!({
             "type": "session",
             "message": {
@@ -954,11 +908,9 @@ async fn defer_not_skip_waits_for_permission_and_stop_barrier_resumes_cleanly() 
                 "requestId": perm_id.unwrap(),
                 "response": {"behavior": "allow"}
             }
-        })
-        .to_string(),
-    ))
-    .await
-    .unwrap();
+        }),
+    )
+    .await;
     wait_turn_done(&mut sock, &parent_id).await; // turn 1 completes
     wait_turn_done(&mut sock, &parent_id).await; // turn 2 (deferred inbox delivery) completes!
 
@@ -1685,7 +1637,8 @@ done
             break req["id"].as_str().unwrap().to_owned();
         }
     };
-    sock.send(Message::text(
+    send(
+        &mut sock,
         json!({
             "type": "session",
             "message": {
@@ -1694,11 +1647,9 @@ done
                 "requestId": push_perm_id,
                 "response": {"behavior": "deny", "message": "no push"}
             }
-        })
-        .to_string(),
-    ))
-    .await
-    .unwrap();
+        }),
+    )
+    .await;
     wait_turn_done(&mut sock, &claude_wt_id).await;
     let claude_recorded = fs::read_to_string(&claude_log).unwrap();
     assert!(
@@ -2575,7 +2526,8 @@ done
     );
 
     // Approve the pending permission -> completes cleanly!
-    sock.send(Message::text(
+    send(
+        &mut sock,
         json!({
             "type": "session",
             "message": {
@@ -2584,11 +2536,9 @@ done
                 "requestId": perm_id,
                 "response": {"behavior": "allow"}
             }
-        })
-        .to_string(),
-    ))
-    .await
-    .unwrap();
+        }),
+    )
+    .await;
     wait_turn_done(&mut sock, &wait_id).await;
 }
 
@@ -8953,7 +8903,8 @@ done
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    sock.send(Message::text(
+    send(
+        &mut sock,
         json!({
             "type": "session",
             "message": {
@@ -8962,11 +8913,9 @@ done
                 "requestId": perm_id,
                 "response": {"behavior": "allow"}
             }
-        })
-        .to_string(),
-    ))
-    .await
-    .unwrap();
+        }),
+    )
+    .await;
 
     let deadline2 = tokio::time::Instant::now() + Duration::from_secs(12);
     loop {

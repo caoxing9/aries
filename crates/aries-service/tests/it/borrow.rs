@@ -1,21 +1,12 @@
-//! An agent here working on a folder of another computer: given the folder's
-//! tools, whose calls go to the client that serves it and come back.
-#![cfg(unix)]
-
-use futures_util::{SinkExt, StreamExt};
+use crate::harness::{Service, Socket, ask_with_timeout, connect_ws, install, read_timeout, send};
 use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
-    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, Command, Stdio},
     time::Duration,
 };
-use tokio::net::TcpStream;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
-
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// A `claude` that writes down what it was started with, and answers a turn.
 const CLAUDE: &str = r#"#!/bin/sh
@@ -39,44 +30,39 @@ while IFS= read -r line; do
 done
 "#;
 
-struct Service(tempfile::TempDir);
+trait BorrowService {
+    fn daemon(&self, action: &str);
+    async fn connect(&self) -> Socket;
+    async fn connect_as(&self, lent: Option<&str>) -> Socket;
+    fn mcp(&self, token: &str) -> Mcp;
+}
 
-impl Service {
+impl BorrowService for Service {
     fn daemon(&self, action: &str) {
         let home = self.0.path();
-        let done = Command::new(env!("CARGO_BIN_EXE_aries-service"))
-            .args(["daemon", action, "--home"])
-            .arg(home)
-            .env("ARIES_SERVICE_LISTEN", "127.0.0.1:0")
-            // Run by an agent of Aries, the tests have these of its own.
+        let done = self
+            .daemon_cmd(action, &[Path::new("/usr/bin"), Path::new("/bin")])
             .env_remove("ARIES_AGENT_TOKEN")
             .env_remove("ARIES_MEMORY_TOKEN")
             .env_remove("ARIES_TODO_TOKEN")
             .env("CLAUDE_CONFIG_DIR", home.join("claude-home"))
-            .env(
-                "PATH",
-                std::env::join_paths([home, Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
-            )
             .output()
             .unwrap();
         assert!(done.status.success(), "{done:?}");
     }
 
-    /// This computer's own app.
     async fn connect(&self) -> Socket {
         self.connect_as(None).await
     }
 
-    /// A computer paired only for the agents here, as the bridge names it.
     async fn connect_as(&self, lent: Option<&str>) -> Socket {
-        let home = self.0.path();
-        let pid: Value =
-            serde_json::from_slice(&fs::read(home.join("aries.pid")).unwrap()).unwrap();
-        let (mut socket, _) = connect_async(format!("ws://{}/ws", pid["listen"].as_str().unwrap()))
-            .await
-            .unwrap();
-        let token = fs::read_to_string(home.join("local-credential")).unwrap();
-        send(&mut socket, json!({"type":"hello","protocolVersion":1,"auth":{"kind":"localCredential","token":token},"lent":lent})).await;
+        let mut socket = connect_ws(self.0.path()).await;
+        let token = self.local_credential();
+        send(
+            &mut socket,
+            json!({"type":"hello","protocolVersion":1,"auth":{"kind":"localCredential","token":token},"lent":lent}),
+        )
+        .await;
         let info = read(&mut socket).await;
         assert_eq!(info["message"]["payload"]["lent"], lent.is_some(), "{info}");
         socket
@@ -99,15 +85,6 @@ impl Service {
             }
         });
         Mcp(child, said)
-    }
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        let _ = Command::new(env!("CARGO_BIN_EXE_aries-service"))
-            .args(["daemon", "stop", "--home"])
-            .arg(self.0.path())
-            .output();
     }
 }
 
@@ -134,17 +111,8 @@ impl Drop for Mcp {
     }
 }
 
-async fn send(socket: &mut Socket, data: Value) {
-    socket.send(Message::text(data.to_string())).await.unwrap();
-}
-
 async fn read(socket: &mut Socket) -> Value {
-    let frame = tokio::time::timeout(Duration::from_secs(30), socket.next())
-        .await
-        .expect("a frame in time")
-        .expect("the socket open")
-        .unwrap();
-    serde_json::from_str(frame.to_text().unwrap()).unwrap()
+    read_timeout(socket, Duration::from_secs(30)).await
 }
 
 async fn until(socket: &mut Socket, kind: &str) -> Value {
@@ -156,22 +124,15 @@ async fn until(socket: &mut Socket, kind: &str) -> Value {
     }
 }
 
-async fn ask(socket: &mut Socket, mut request: Value) -> Value {
-    request["requestId"] = json!("r");
-    send(socket, json!({"type":"session","message":request})).await;
-    loop {
-        let frame = read(socket).await;
-        if frame["message"]["payload"]["requestId"] == "r" {
-            return frame["message"].clone();
-        }
-    }
+async fn ask(socket: &mut Socket, request: Value) -> Value {
+    ask_with_timeout(socket, request, Duration::from_secs(30)).await
 }
 
 #[tokio::test]
 async fn an_agent_here_works_on_a_folder_served_from_elsewhere() {
     let service = Service(tempfile::tempdir().unwrap());
     let home = service.0.path();
-    fs::write(home.join("claude"), CLAUDE).unwrap();
+    install(home, "claude", CLAUDE);
     fs::create_dir(home.join("claude-home")).unwrap();
     fs::write(
         home.join("claude-home/settings.json"),
@@ -179,7 +140,6 @@ async fn an_agent_here_works_on_a_folder_served_from_elsewhere() {
             .to_string(),
     )
     .unwrap();
-    fs::set_permissions(home.join("claude"), fs::Permissions::from_mode(0o700)).unwrap();
     service.daemon("start");
     let mut owner = service.connect_as(Some("laptop")).await;
 
@@ -308,8 +268,7 @@ async fn made(socket: &mut Socket, name: &str) -> (Value, Value) {
 async fn a_computer_paired_for_the_agents_sees_and_does_nothing_else() {
     let service = Service(tempfile::tempdir().unwrap());
     let home = service.0.path();
-    fs::write(home.join("claude"), CLAUDE).unwrap();
-    fs::set_permissions(home.join("claude"), fs::Permissions::from_mode(0o700)).unwrap();
+    install(home, "claude", CLAUDE);
     service.daemon("start");
     let mut own = service.connect().await;
     let mut laptop = service.connect_as(Some("laptop")).await;

@@ -1,37 +1,29 @@
-#![cfg(unix)]
-
-use futures_util::{SinkExt, StreamExt};
+use crate::harness::{Service, Socket, ask_with_timeout, connect_ws, install, read_timeout, send};
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
-use tokio::net::TcpStream;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio_tungstenite::tungstenite::Message;
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+trait SessionService {
+    fn cli(&self, action: &str);
+    fn cli_with_env(&self, action: &str, environment: &[(&str, &str)]);
+    async fn connect(&self, authorized: bool) -> Socket;
+}
 
-struct Service(tempfile::TempDir);
-
-impl Service {
+impl SessionService for Service {
     fn cli(&self, action: &str) {
         self.cli_with_env(action, &[]);
     }
 
     fn cli_with_env(&self, action: &str, environment: &[(&str, &str)]) {
-        let result = Command::new(env!("CARGO_BIN_EXE_aries-service"))
-            .args(["daemon", action, "--home"])
-            .arg(self.0.path())
+        let result = self
+            .daemon_cmd(action, &[Path::new("/usr/bin"), Path::new("/bin")])
             .envs(environment.iter().copied())
-            .env("ARIES_SERVICE_LISTEN", "127.0.0.1:0")
-            .env(
-                "PATH",
-                std::env::join_paths([self.0.path(), Path::new("/usr/bin"), Path::new("/bin")])
-                    .unwrap(),
-            )
             .output()
             .unwrap();
         assert!(
@@ -42,17 +34,17 @@ impl Service {
     }
 
     async fn connect(&self, authorized: bool) -> Socket {
-        let home = self.0.path();
-        let pid: Value =
-            serde_json::from_slice(&fs::read(home.join("aries.pid")).unwrap()).unwrap();
-        let url = format!("ws://{}/ws", pid["listen"].as_str().unwrap());
-        let (mut socket, _) = connect_async(url).await.unwrap();
+        let mut socket = connect_ws(self.0.path()).await;
         let token = if authorized {
-            fs::read_to_string(home.join("local-credential")).unwrap()
+            self.local_credential()
         } else {
             "invalid".into()
         };
-        send(&mut socket,json!({"type":"hello","protocolVersion":1,"auth":{"kind":"localCredential","token":token}})).await;
+        send(
+            &mut socket,
+            json!({"type":"hello","protocolVersion":1,"auth":{"kind":"localCredential","token":token}}),
+        )
+        .await;
         let reply = read(&mut socket).await;
         if authorized {
             assert_eq!(
@@ -66,34 +58,14 @@ impl Service {
     }
 }
 
-impl Drop for Service {
-    fn drop(&mut self) {
-        let _ = Command::new(env!("CARGO_BIN_EXE_aries-service"))
-            .args(["daemon", "stop", "--home"])
-            .arg(self.0.path())
-            .output();
-    }
-}
-
-async fn send(socket: &mut Socket, data: Value) {
-    socket.send(Message::text(data.to_string())).await.unwrap();
-}
-
-/// How long a frame is waited for at most: a frame that comes returns at
-/// once, so this only bounds a hang. With the stand-in CLIs a frame takes
-/// well under a second, but CI's runners, with every test's service and
-/// `git` at once, have been seen to stall one for over 5 s; the real CLIs
-/// take as long as a model does.
 static PATIENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(30);
 
+fn patience() -> Duration {
+    Duration::from_secs(PATIENCE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 async fn read(socket: &mut Socket) -> Value {
-    let patience = Duration::from_secs(PATIENCE.load(std::sync::atomic::Ordering::Relaxed));
-    let frame = tokio::time::timeout(patience, socket.next())
-        .await
-        .unwrap_or_else(|_| panic!("no frame within {patience:?}"))
-        .expect("the socket closed")
-        .expect("a frame");
-    serde_json::from_str(frame.to_text().unwrap()).unwrap()
+    read_timeout(socket, patience()).await
 }
 
 /// Where the manifest of `folder` goes, `kind` an `integration` or a
@@ -113,22 +85,8 @@ fn without_time(item: &Value) -> Value {
     item
 }
 
-async fn ask(socket: &mut Socket, mut request: Value) -> Value {
-    let id = uuid::Uuid::new_v4().to_string();
-    request["requestId"] = json!(id);
-    send(socket, json!({"type":"session","message":request})).await;
-    loop {
-        let message = read(socket).await;
-        if message.pointer("/message/payload/requestId") == Some(&json!(id)) {
-            return message["message"].clone();
-        }
-    }
-}
-
-fn install(dir: &Path, name: &str, script: &str) {
-    let cli = dir.join(name);
-    fs::write(&cli, script).unwrap();
-    fs::set_permissions(cli, fs::Permissions::from_mode(0o700)).unwrap();
+async fn ask(socket: &mut Socket, request: Value) -> Value {
+    ask_with_timeout(socket, request, patience()).await
 }
 
 /// A `codex` that is its app server for one conversation: a thread

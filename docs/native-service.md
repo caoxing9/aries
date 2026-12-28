@@ -126,7 +126,7 @@ target/debug/aries-service daemon start
 会话集成测试使用说同一协议的模拟 CLI。另有两项测试驱动宿主机上真实的 Claude Code 和 Codex，会消耗账号额度，默认不运行：
 
 ```sh
-cargo test -p aries-service --test session live_ -- --ignored --test-threads 1
+cargo test -p aries-service --test it session::live_ -- --ignored --test-threads 1
 ```
 
 客户端发送消息时沿用 Paseo 的 `messageId`，宿主借鉴 T3 Code 的命令回执，返回消息 ID 和这条消息在时间线里的序号 `seq`。在同一会话中，即使连接断开或宿主重启，用同一 ID 重发也会得到原回执，模型只收到一次调用。客户端应在第一次发送前生成 ID，并在重试时复用它。

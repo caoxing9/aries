@@ -1,0 +1,921 @@
+use super::*;
+
+#[test]
+fn a_workspace_whose_conversation_waits_for_the_usage_limit_stands_waiting_not_failed() {
+    let failed = json!({"status": "error", "requiresAttention": true});
+    let waits =
+        json!({"status": "error", "requiresAttention": true, "continueAt": "2026-12-17T07:00:00Z"});
+    let unread = json!({"status": "idle", "requiresAttention": true});
+    assert_eq!(standing([&waits].into_iter()), "waiting");
+    assert_eq!(standing([&waits, &unread].into_iter()), "waiting");
+    assert_eq!(standing([&waits, &failed].into_iter()), "failed");
+    assert_eq!(standing([&failed].into_iter()), "failed");
+}
+
+#[test]
+fn sidebar_groups_are_kept_and_a_gone_groups_conversations_are_in_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+    for (id, group) in [("a", "g1"), ("b", "g2"), ("c", "")] {
+        host.state.agents.insert(
+            id.into(),
+            json!({"id": id, "provider": "claude", "cwd": "/", "labels": {"aries.group": group}}),
+        );
+    }
+    let mut events = host.events.subscribe();
+    let kept = host
+        .set_sidebar_groups(&json!([
+            {"id": "g1", "name": " Acme "},
+            {"id": "", "name": "no id"},
+            {"id": "g3", "name": ""}
+        ]))
+        .unwrap();
+    assert_eq!(kept, vec![json!({"id": "g1", "name": "Acme"})]);
+    assert_eq!(host.state.agents["a"]["labels"]["aries.group"], "g1");
+    assert_eq!(host.state.agents["b"]["labels"]["aries.group"], "");
+    assert_eq!(host.state.agents["c"]["labels"]["aries.group"], "");
+    let first = events.try_recv().unwrap().text.as_str().to_owned();
+    assert!(first.contains("sidebar_groups_update"), "{first}");
+    let saved = State::load(dir.path()).unwrap();
+    assert_eq!(saved.sidebar_groups, kept);
+}
+
+#[test]
+fn host_port_of_url_parses_schemes_proxies_and_ipv6() {
+    assert_eq!(
+        host_port_of_url("https://api.anthropic.com/v1").as_deref(),
+        Some("api.anthropic.com:443")
+    );
+    assert_eq!(
+        host_port_of_url("http://127.0.0.1:7890").as_deref(),
+        Some("127.0.0.1:7890")
+    );
+    assert_eq!(
+        host_port_of_url("http://user:pass@proxy.corp.local:8080/").as_deref(),
+        Some("proxy.corp.local:8080")
+    );
+    assert_eq!(
+        host_port_of_url("socks5://127.0.0.1:1080").as_deref(),
+        Some("127.0.0.1:1080")
+    );
+    assert_eq!(
+        host_port_of_url("http://[::1]:8443/api").as_deref(),
+        Some("[::1]:8443")
+    );
+    assert_eq!(
+        host_port_of_url("https://example.org").as_deref(),
+        Some("example.org:443")
+    );
+    assert_eq!(host_port_of_url(""), None);
+}
+
+#[tokio::test]
+async fn drop_session_aborts_inflight_task_and_ignores_stale_generation_events() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+            let agent_id = "agent-gen-test".to_owned();
+            host.state.agents.insert(
+                agent_id.clone(),
+                json!({
+                    "id": agent_id,
+                    "provider": "codex",
+                    "cwd": dir.path().display().to_string(),
+                    "status": "running",
+                    "pendingPermissions": [],
+                }),
+            );
+            let shared: Shared = Rc::new(RefCell::new(host));
+
+            // Simulate a provider task parked in slow startup before emitting any event.
+            struct DropFlag(Arc<AtomicBool>);
+            impl Drop for DropFlag {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+            let aborted = Arc::new(AtomicBool::new(false));
+            let flag = DropFlag(aborted.clone());
+            let task1 = tokio::task::spawn_local(async move {
+                let _guard = flag;
+                std::future::pending::<()>().await;
+            });
+            let (tx1, _rx1) = tokio::sync::mpsc::unbounded_channel();
+            shared.borrow_mut().sessions.insert(
+                agent_id.clone(),
+                LiveSession {
+                    experiments: Default::default(),
+                    commands: tx1,
+                    session_commands: None,
+                    task: task1,
+                    generation: 1,
+                },
+            );
+
+            // Dropping the session must immediately abort the in-flight startup task.
+            shared.borrow_mut().drop_session(&agent_id);
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                aborted.load(Ordering::SeqCst),
+                "drop_session must abort an in-flight provider startup task"
+            );
+            assert!(!shared.borrow().sessions.contains_key(&agent_id));
+
+            // Simulate timeout marking the worker `error`, then replay late events from gen 1.
+            shared.borrow_mut().state.agents.get_mut(&agent_id).unwrap()["status"] = json!("error");
+            handle_event(&shared, &agent_id, 1, Event::Busy);
+            handle_event(&shared, &agent_id, 1, Event::Idle(Outcome::Completed));
+            assert_eq!(
+                shared.borrow().state.agents[&agent_id]["status"],
+                "error",
+                "stale events after drop_session must not resurrect a timed-out agent"
+            );
+
+            // Even after a newer session (generation 2) is installed, gen 1 events stay ignored.
+            shared.borrow_mut().state.agents.get_mut(&agent_id).unwrap()["status"] = json!("idle");
+            let task2 = tokio::task::spawn_local(std::future::pending::<()>());
+            let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel();
+            shared.borrow_mut().sessions.insert(
+                agent_id.clone(),
+                LiveSession {
+                    experiments: Default::default(),
+                    commands: tx2,
+                    session_commands: None,
+                    task: task2,
+                    generation: 2,
+                },
+            );
+            handle_event(&shared, &agent_id, 1, Event::Busy);
+            assert_eq!(
+                shared.borrow().state.agents[&agent_id]["status"],
+                "idle",
+                "stale generation 1 event must be ignored once generation 2 is active"
+            );
+
+            // Matching generation 2 event is accepted normally.
+            handle_event(&shared, &agent_id, 2, Event::Busy);
+            assert_eq!(
+                shared.borrow().state.agents[&agent_id]["status"],
+                "running",
+                "active generation 2 event must be processed"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn predictions_wait_for_the_turn_that_finishes_the_workers_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+    host.state.agents.insert(
+        "parent".into(),
+        json!({"id":"parent","provider":"codex","status":"running","cwd":dir.path()}),
+    );
+    let experiments = Rc::new(crate::experiments::SessionExperiments::default());
+    experiments.settings.set(crate::experiments::Experiments {
+        suggestions: true,
+        ..Default::default()
+    });
+    host.sessions.insert(
+        "parent".into(),
+        LiveSession {
+            experiments: experiments.clone(),
+            commands: tokio::sync::mpsc::unbounded_channel().0,
+            session_commands: None,
+            task: tokio::spawn(std::future::pending()),
+            generation: 1,
+        },
+    );
+    host.state
+        .inbox
+        .insert("parent".into(), vec![json!({"workerId":"child"})]);
+    host.heard("parent", Event::Idle(Outcome::Completed));
+    assert!(!experiments.should_predict());
+
+    host.state.inbox.remove("parent");
+    host.heard("parent", Event::Busy);
+    host.heard("parent", Event::Idle(Outcome::Completed));
+    assert!(experiments.should_predict());
+    host.heard("parent", Event::Busy);
+    assert!(!experiments.should_predict());
+}
+
+#[test]
+fn compaction_rewind_persists_context_reset_and_preserves_accounting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+    host.state.agents.insert("agent".into(), json!({
+        "id":"agent","provider":"codex","cwd":dir.path(),"status":"idle",
+        "persistence":{"sessionId":"thread"},"promptSuggestion":"Continue the old conversation",
+        "lastUsage":{"contextWindowUsedTokens":172000,"contextWindowMaxTokens":200000,"totalCostUsd":1.25}
+    }));
+    host.append(
+        "agent",
+        json!({"type":"user_message","messageId":"first","text":"start"}),
+    )
+    .unwrap();
+    host.persist().unwrap();
+    host.rewinds
+        .insert("agent".into(), (json!("request"), "first".into(), true));
+    host.heard("agent", Event::Rewound(Ok(())));
+    let saved = State::load(dir.path()).unwrap();
+    assert_eq!(
+        saved.agents["agent"]["lastUsage"],
+        json!({"totalCostUsd":1.25})
+    );
+    assert!(saved.agents["agent"]["promptSuggestion"].is_null());
+    assert_eq!(saved.agents["agent"]["cuts"], 1);
+}
+
+#[test]
+fn touch_timeout_base_tracks_exact_monotonic_activity_and_respects_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+    let agent_id = "w-activity".to_owned();
+    host.state.agents.insert(
+        agent_id.clone(),
+        json!({
+            "id": agent_id,
+            "status": "running",
+            "timeoutBaseAt": now(),
+        }),
+    );
+    let initial = Instant::now() - Duration::from_millis(50);
+    host.active_turns.insert(
+        agent_id.clone(),
+        ActiveTurn {
+            message_id: "m1".into(),
+            provider_prompt: "run".into(),
+            images: Vec::new(),
+            progressed: false,
+            recovery_attempts: 0,
+            recovery_started: None,
+            recovery_gen: 1,
+            recovering: false,
+            wake: None,
+            last_activity: initial,
+            // Pretend RFC3339 formatting just happened so the 250ms throttle is active.
+            last_timeout_bump: Some(Instant::now()),
+        },
+    );
+
+    // Non-progress items (notifications / blank text) must NOT refresh `last_activity`.
+    host.heard(
+        &agent_id,
+        Event::Item(json!({"type": "notification", "message": "still waiting"})),
+    );
+    host.heard(
+        &agent_id,
+        Event::Item(json!({"type": "assistant_message", "text": "   "})),
+    );
+    assert_eq!(host.last_activity(&agent_id), Some(initial));
+
+    // Even inside the 250ms string-format throttle window, qualifying events MUST advance
+    // the exact monotonic `last_activity` timestamp without drift.
+    host.heard(&agent_id, Event::Activity);
+    let after_activity = host.last_activity(&agent_id).unwrap();
+    assert!(
+        after_activity > initial,
+        "Event::Activity must advance monotonic last_activity immediately"
+    );
+
+    // Nested subagent `todo` items (e.g. Claude TodoWrite) also count as live activity.
+    std::thread::sleep(Duration::from_millis(5));
+    host.heard(
+        &agent_id,
+        Event::Sub {
+            id: "sub-1".into(),
+            item: json!({"type": "todo", "items": []}),
+        },
+    );
+    let after_sub_todo = host.last_activity(&agent_id).unwrap();
+    assert!(
+        after_sub_todo > after_activity,
+        "Event::Sub todo must advance monotonic last_activity"
+    );
+
+    // A provider emitting `Event::Busy` after `send_turn` already marked the agent
+    // `running` (e.g. after a slow startup handshake) refreshes `last_activity` without
+    // emitting a duplicate `turn_started`.
+    std::thread::sleep(Duration::from_millis(5));
+    host.heard(&agent_id, Event::Busy);
+    let after_busy = host.last_activity(&agent_id).unwrap();
+    assert!(
+        after_busy > after_sub_todo,
+        "Event::Busy on an already-running turn must refresh last_activity"
+    );
+
+    // While offline recovery is underway, `touch_timeout_base` must NOT extend the timer.
+    host.active_turns.get_mut(&agent_id).unwrap().recovering = true;
+    std::thread::sleep(Duration::from_millis(5));
+    host.heard(&agent_id, Event::Activity);
+    assert_eq!(
+        host.last_activity(&agent_id),
+        Some(after_busy),
+        "recovering turn must not refresh inactivity deadline"
+    );
+}
+
+#[test]
+fn artifacts_reads_cold_timelines_without_caching_in_host_and_deduplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let work = home.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let img = work.join("preview.png");
+    std::fs::write(&img, b"\x89PNG\r\n\x1a\n").unwrap();
+
+    let mut state = State::default();
+    let now_str = now();
+    for (id, updated) in [
+        ("agent_cold_1", "2026-12-16T10:00:00Z"),
+        ("agent_cold_2", "2026-12-16T10:01:00Z"),
+    ] {
+        state.agents.insert(
+            id.into(),
+            json!({
+                "id": id,
+                "cwd": work.display().to_string(),
+                "createdAt": now_str,
+                "updatedAt": updated,
+                "archivedAt": Value::Null,
+            }),
+        );
+        let mut tl = Timeline::load(home.join("timelines").join(format!("{id}.jsonl"))).unwrap();
+        tl.push(&json!({
+            "type": "tool_call",
+            "detail": {"type": "write", "filePath": img.display().to_string()}
+        }));
+        tl.save().unwrap();
+    }
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    assert!(host.timelines.is_empty());
+
+    let found = host.artifacts_all();
+    assert_eq!(
+        found.len(),
+        1,
+        "duplicate paths across agents must be deduplicated"
+    );
+    assert!(
+        host.timelines.is_empty(),
+        "artifacts_all must not retain cold historical timelines in Host.timelines"
+    );
+    assert!(host.is_artifact("agent_cold_1", &img));
+    assert!(
+        host.timelines.is_empty(),
+        "is_artifact must not retain cold historical timelines in Host.timelines"
+    );
+}
+
+#[test]
+fn event_usage_reuses_cached_meta_and_update_agents_batches_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mut state = State::default();
+    state.agents.insert(
+        "parent_1".into(),
+        json!({
+            "id": "parent_1",
+            "provider": "claude",
+            "status": "running",
+            "cwd": home.display().to_string(),
+            "archivedAt": Value::Null,
+        }),
+    );
+    state.agents.insert(
+        "worker_1".into(),
+        json!({
+            "id": "worker_1",
+            "provider": "claude",
+            "status": "running",
+            "parentAgentId": "parent_1",
+            "lineage": {"parentAgentId": "parent_1", "visibility": "supervised", "notifyParent": true},
+            "cwd": home.display().to_string(),
+            "archivedAt": Value::Null,
+        }),
+    );
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    // `Host::new` resets stale `running` statuses from a previous process;
+    // mark both agents running as they are during a live turn.
+    host.state.agents.get_mut("parent_1").unwrap()["status"] = json!("running");
+    host.state.agents.get_mut("worker_1").unwrap()["status"] = json!("running");
+    let mut rx = host.events.subscribe();
+
+    host.update_agents(&["parent_1".into(), "worker_1".into()]);
+    let mut seen = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        let parsed: Value = serde_json::from_str(ev.text.as_str()).unwrap();
+        if parsed.pointer("/message/type").and_then(Value::as_str) == Some("agent_update") {
+            seen.push(
+                parsed
+                    .pointer("/message/payload/agent/id")
+                    .unwrap()
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+    }
+    assert_eq!(seen, vec!["parent_1", "worker_1"]);
+    assert!(host.usage_meta.contains_key("parent_1"));
+
+    host.heard("parent_1", Event::Usage(json!({"inputTokens": 120})));
+    let ev1: Value =
+        serde_json::from_str(rx.try_recv().expect("usage update published").text.as_str()).unwrap();
+    assert_eq!(
+        ev1.pointer("/message/payload/agent/lastUsage/inputTokens"),
+        Some(&json!(120))
+    );
+    assert_eq!(
+        ev1.pointer("/message/payload/agent/waitingOnWorkers"),
+        Some(&json!(1))
+    );
+    assert!(ev1.pointer("/message/payload/agent/orchStats").is_some());
+
+    // Duplicate usage tick emits nothing.
+    host.heard("parent_1", Event::Usage(json!({"inputTokens": 120})));
+    assert!(
+        rx.try_recv().is_err(),
+        "unchanged usage should not broadcast"
+    );
+}
+
+#[test]
+fn timelines_lru_evicts_idle_flushes_unsaved_and_pins_running_or_watched() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mut state = State::default();
+    let total = MAX_WARM_TIMELINES + 10;
+    for i in 0..total {
+        let id = format!("ag_{i:03}");
+        state.agents.insert(
+            id.clone(),
+            json!({
+                "id": id,
+                "provider": "claude",
+                "status": "idle",
+                "cwd": home.display().to_string(),
+                "archivedAt": Value::Null,
+            }),
+        );
+    }
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    host.state.agents.get_mut("ag_000").unwrap()["status"] = json!("running");
+    host.watch_agents(&["ag_001".to_owned()]);
+
+    for i in 0..total {
+        let id = format!("ag_{i:03}");
+        let tl = host.timeline(&id).unwrap();
+        tl.push(&json!({"type": "assistant_message", "text": format!("reply-{i}")}));
+    }
+
+    assert!(host.timelines.len() <= MAX_WARM_TIMELINES);
+    assert!(host.timelines.contains_key("ag_000"));
+    assert!(host.timelines.contains_key("ag_001"));
+    assert!(!host.timelines.contains_key("ag_002"));
+
+    let reloaded = host.timeline("ag_002").unwrap();
+    assert_eq!(reloaded.last_reply(), Some("reply-2"));
+
+    host.unwatch_agents(&["ag_001".to_owned()]);
+    assert!(!host.watched_agents.contains_key("ag_001"));
+}
+
+#[test]
+fn is_artifact_uses_cache_and_invalidates_on_timeline_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(home.join("timelines")).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    let img_a = work.join("a.png");
+    let img_b = work.join("b.png");
+    std::fs::write(&img_a, b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(&img_b, b"\x89PNG\r\n\x1a\n").unwrap();
+
+    let now_str = chrono::Utc::now().to_rfc3339();
+    let mut state = State::default();
+    state.agents.insert(
+        "ag_art".into(),
+        json!({
+            "id": "ag_art",
+            "cwd": work.display().to_string(),
+            "createdAt": now_str,
+            "updatedAt": now_str,
+            "archivedAt": Value::Null,
+        }),
+    );
+    let mut tl = Timeline::load(home.join("timelines/ag_art.jsonl")).unwrap();
+    tl.push(&json!({
+        "type": "tool_call",
+        "detail": {"type": "write", "filePath": img_a.display().to_string()}
+    }));
+    tl.save().unwrap();
+
+    let mut host = Host::new(home, state).unwrap();
+    assert!(host.is_artifact("ag_art", &img_a));
+    assert!(!host.is_artifact("ag_art", &img_b));
+    assert!(host.timelines.is_empty());
+    assert!(host.artifact_cache.contains_key("ag_art"));
+
+    host.append(
+        "ag_art",
+        json!({
+            "type": "tool_call",
+            "detail": {"type": "write", "filePath": img_b.display().to_string()}
+        }),
+    )
+    .unwrap();
+    assert!(host.is_artifact("ag_art", &img_b));
+}
+
+#[test]
+fn automation_run_output_is_truncated_to_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mut state = State::default();
+    state.agents.insert(
+        "sched_ag".into(),
+        json!({
+            "id": "sched_ag",
+            "provider": "claude",
+            "status": "idle",
+            "cwd": home.display().to_string(),
+            "labels": {"aries.schedule-id": "s1", "aries.run-id": "r1"},
+            "archivedAt": Value::Null,
+        }),
+    );
+    state.runs.insert(
+        "s1".into(),
+        vec![json!({"id": "r1", "agentId": "sched_ag", "status": "running"})],
+    );
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    host.state.agents.get_mut("sched_ag").unwrap()["status"] = json!("running");
+    host.state.runs.get_mut("s1").unwrap()[0]["status"] = json!("running");
+    let huge = "a".repeat(AUTOMATION_OUTPUT_LIMIT + 5000);
+    host.append(
+        "sched_ag",
+        json!({"type": "assistant_message", "text": huge}),
+    )
+    .unwrap();
+    host.finished("sched_ag", &Outcome::Completed);
+    let out = host.state.runs["s1"][0]["output"].as_str().unwrap();
+    assert!(out.ends_with('…'));
+    assert_eq!(out.chars().count(), AUTOMATION_OUTPUT_LIMIT + 1);
+}
+
+#[test]
+fn persist_monotonic_gen_prevents_stale_flush_rollback_and_timeline_resurrection() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mut state = State::default();
+    state.agents.insert(
+        "ag_gen".into(),
+        json!({
+            "id": "ag_gen",
+            "provider": "claude",
+            "status": "idle",
+            "cwd": home.display().to_string(),
+            "title": "v1",
+            "archivedAt": Value::Null,
+        }),
+    );
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    let stale_gen = host.persist_dirty_gen.get();
+    let stale_bytes = serde_json::to_vec(&host.state).unwrap();
+
+    host.state.agents.get_mut("ag_gen").unwrap()["title"] = json!("v2");
+    host.persist().unwrap();
+
+    let (_, state_outcome) = flush_disk_batch(
+        &host.home,
+        &host.io_lock,
+        Vec::new(),
+        Some(stale_bytes),
+        false,
+        stale_gen,
+    );
+    assert!(matches!(state_outcome, StateFlushOutcome::Synced(_)));
+    let on_disk = State::load(home).unwrap();
+    assert_eq!(on_disk.agents["ag_gen"]["title"], "v2");
+
+    let stale_batch = {
+        let tl = host.timeline("ag_gen").unwrap();
+        tl.push(&json!({"type": "user_message", "text": "m1", "messageId": "m1"}));
+        tl.push(&json!({"type": "tool_call", "callId": "c1", "status": "running"}));
+        tl.snapshot_unsaved_log().unwrap()
+    };
+    let stale_tl_gen = host.timeline_io_gen.get().wrapping_add(1);
+    host.timeline_io_gen.set(stale_tl_gen);
+
+    {
+        let tl = host.timelines.get_mut("ag_gen").unwrap();
+        tl.push(&json!({"type": "tool_call", "callId": "c1", "status": "completed"}));
+        save_timeline_with(&host.io_lock, &host.timeline_io_gen, tl).unwrap();
+    }
+
+    let (outcomes, _) = flush_disk_batch(
+        &host.home,
+        &host.io_lock,
+        vec![("ag_gen".into(), stale_tl_gen, stale_batch)],
+        None,
+        false,
+        0,
+    );
+    assert!(matches!(outcomes[0].2, TimelineFlushOutcome::Superseded));
+    let reloaded = Timeline::load(home.join("timelines/ag_gen.jsonl")).unwrap();
+    assert_eq!(reloaded.call("c1").unwrap()["status"], "completed");
+
+    let pre_cut_batch = {
+        let tl2 = host.timeline("ag_gen").unwrap();
+        tl2.push(&json!({"type": "user_message", "text": "m2", "messageId": "m2"}));
+        tl2.snapshot_unsaved_log().unwrap()
+    };
+    let pre_cut_gen = host.timeline_io_gen.get().wrapping_add(1);
+    host.timeline_io_gen.set(pre_cut_gen);
+    {
+        let tl2 = host.timelines.get_mut("ag_gen").unwrap();
+        assert!(cut_timeline_with(&host.io_lock, &host.timeline_io_gen, tl2, "m2").unwrap());
+    }
+    let (cut_outcomes, _) = flush_disk_batch(
+        &host.home,
+        &host.io_lock,
+        vec![("ag_gen".into(), pre_cut_gen, pre_cut_batch)],
+        None,
+        false,
+        0,
+    );
+    assert!(matches!(
+        cut_outcomes[0].2,
+        TimelineFlushOutcome::Superseded
+    ));
+    let after_cut = Timeline::load(home.join("timelines/ag_gen.jsonl")).unwrap();
+    assert!(after_cut.sent("m2").is_none());
+
+    let tl3 = host.timeline("ag_gen").unwrap();
+    tl3.push(&json!({"type": "user_message", "text": "m3", "messageId": "m3"}));
+    let pre_del_batch = tl3.snapshot_unsaved_log().unwrap();
+    let pre_del_gen = host.timeline_io_gen.get().wrapping_add(1);
+    host.timeline_io_gen.set(pre_del_gen);
+    host.forget(&["ag_gen".into()]).unwrap();
+    let (del_outcomes, _) = flush_disk_batch(
+        &host.home,
+        &host.io_lock,
+        vec![("ag_gen".into(), pre_del_gen, pre_del_batch)],
+        None,
+        false,
+        0,
+    );
+    assert!(matches!(
+        del_outcomes[0].2,
+        TimelineFlushOutcome::Superseded
+    ));
+    assert!(!home.join("timelines/ag_gen.jsonl").exists());
+}
+
+#[tokio::test]
+async fn shutdown_joins_flusher_and_flushes_coalesced_state_and_timelines() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path();
+            let mut state = State::default();
+            state.agents.insert(
+                "ag_sd".into(),
+                json!({
+                    "id": "ag_sd",
+                    "provider": "claude",
+                    "status": "idle",
+                    "cwd": home.display().to_string(),
+                    "title": "before",
+                    "archivedAt": Value::Null,
+                }),
+            );
+            let host = Rc::new(RefCell::new(Host::new(home.to_owned(), state).unwrap()));
+            start_background_flusher(&host);
+            {
+                let mut h = host.borrow_mut();
+                h.state.agents.get_mut("ag_sd").unwrap()["title"] = json!("after");
+                h.persist_coalesced().unwrap();
+                h.append(
+                    "ag_sd",
+                    json!({"type": "tool_call", "callId": "c1", "status": "running"}),
+                )
+                .unwrap();
+            }
+            flush_all_on_shutdown(&host).await;
+            assert!(host.borrow().io_flusher_task.is_none());
+            assert!(!host.borrow().io_background_active.get());
+            let on_disk = State::load(home).unwrap();
+            assert_eq!(on_disk.agents["ag_sd"]["title"], "after");
+            let tl = Timeline::load(home.join("timelines/ag_sd.jsonl")).unwrap();
+            assert_eq!(tl.call("c1").unwrap()["status"], "running");
+        })
+        .await;
+}
+
+#[test]
+fn timeline_cut_lru_eviction_preserves_seq_floor_and_failed_save_refuses_eviction() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mut state = State::default();
+    let total = MAX_WARM_TIMELINES + 6;
+    for i in 0..total {
+        let id = format!("ag_{i:03}");
+        state.agents.insert(
+            id.clone(),
+            json!({
+                "id": id,
+                "provider": "claude",
+                "status": "idle",
+                "cwd": home.display().to_string(),
+                "archivedAt": Value::Null,
+            }),
+        );
+    }
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    host.timeline("ag_000").unwrap();
+    {
+        let tl = host.timelines.get_mut("ag_000").unwrap();
+        tl.push(&json!({"type": "user_message", "text": "u1", "messageId": "u1"}));
+        tl.push(&json!({"type": "assistant_message", "text": "a1"}));
+        tl.push(&json!({"type": "user_message", "text": "u2", "messageId": "u2"}));
+        for n in 0..5 {
+            tl.push(
+                &json!({"type": "tool_call", "callId": format!("t{n}"), "status": "completed"}),
+            );
+        }
+        save_timeline_with(&host.io_lock, &host.timeline_io_gen, tl).unwrap();
+        assert_eq!(tl.seq(), 8);
+        assert!(cut_timeline_with(&host.io_lock, &host.timeline_io_gen, tl, "u2").unwrap());
+        assert_eq!(tl.seq(), 8);
+    }
+
+    let blocked_path = home.join("timelines/ag_001.jsonl");
+    {
+        let tl = host.timeline("ag_001").unwrap();
+        tl.push(&json!({"type": "assistant_message", "text": "unsaved"}));
+    }
+    std::fs::create_dir_all(&blocked_path).unwrap();
+
+    for i in 2..total {
+        let id = format!("ag_{i:03}");
+        let _ = host.timeline(&id).unwrap();
+    }
+    assert!(!host.timelines.contains_key("ag_000"));
+    assert!(host.timelines.contains_key("ag_001"));
+    assert!(host.timelines.get("ag_001").unwrap().has_unsaved());
+
+    let reloaded = host.timeline("ag_000").unwrap();
+    assert_eq!(reloaded.seq(), 8);
+    assert_eq!(
+        reloaded.push(&json!({"type": "user_message", "text": "u3", "messageId": "u3"})),
+        9
+    );
+}
+
+#[test]
+fn is_artifact_invalidates_after_rewind_deleted_file_and_symlink_repoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let work = dir.path().join("work");
+    std::fs::create_dir_all(home.join("timelines")).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    let img_a = work.join("a.png");
+    let img_b = work.join("b.png");
+    std::fs::write(&img_a, b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(&img_b, b"\x89PNG\r\n\x1a\n").unwrap();
+
+    let now_str = chrono::Utc::now().to_rfc3339();
+    let mut state = State::default();
+    state.agents.insert(
+        "ag_rw".into(),
+        json!({
+            "id": "ag_rw",
+            "cwd": work.display().to_string(),
+            "createdAt": now_str,
+            "updatedAt": now_str,
+            "archivedAt": Value::Null,
+        }),
+    );
+    let mut host = Host::new(home, state).unwrap();
+    host.append(
+        "ag_rw",
+        json!({"type": "user_message", "text": "turn1", "messageId": "m1"}),
+    )
+    .unwrap();
+    host.append(
+        "ag_rw",
+        json!({"type": "tool_call", "detail": {"type": "write", "filePath": img_a.display().to_string()}}),
+    )
+    .unwrap();
+    host.append(
+        "ag_rw",
+        json!({"type": "user_message", "text": "turn2", "messageId": "m2"}),
+    )
+    .unwrap();
+    host.append(
+        "ag_rw",
+        json!({"type": "tool_call", "detail": {"type": "write", "filePath": img_b.display().to_string()}}),
+    )
+    .unwrap();
+
+    assert!(host.is_artifact("ag_rw", &img_a));
+    assert!(host.is_artifact("ag_rw", &img_b));
+
+    host.rewinds
+        .insert("ag_rw".into(), (json!("req-1"), "m2".into(), true));
+    host.heard("ag_rw", Event::Rewound(Ok(())));
+    assert!(host.is_artifact("ag_rw", &img_a));
+    assert!(!host.is_artifact("ag_rw", &img_b));
+
+    std::fs::remove_file(&img_a).unwrap();
+    assert!(!host.is_artifact("ag_rw", &img_a));
+
+    #[cfg(unix)]
+    {
+        let target_1 = work.join("t1.png");
+        let target_2 = work.join("t2.png");
+        let link = work.join("link.png");
+        std::fs::write(&target_1, b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(&target_2, b"\x89PNG\r\n\x1a\n").unwrap();
+        std::os::unix::fs::symlink(&target_1, &link).unwrap();
+        host.append(
+            "ag_rw",
+            json!({"type": "tool_call", "detail": {"type": "write", "filePath": link.display().to_string()}}),
+        )
+        .unwrap();
+        assert!(host.is_artifact("ag_rw", &target_1));
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&target_2, &link).unwrap();
+        assert!(!host.is_artifact("ag_rw", &target_1));
+        assert!(host.is_artifact("ag_rw", &target_2));
+    }
+}
+
+#[test]
+fn append_stamps_at_on_tool_call_and_assistant_message_but_not_reasoning() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mut state = State::default();
+    state.agents.insert(
+        "ag_at".into(),
+        json!({
+            "id": "ag_at",
+            "provider": "claude",
+            "status": "idle",
+            "cwd": home.display().to_string(),
+            "archivedAt": Value::Null,
+        }),
+    );
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    host.append(
+        "ag_at",
+        json!({"type": "tool_call", "callId": "c1", "status": "running"}),
+    )
+    .unwrap();
+    host.append("ag_at", json!({"type": "reasoning", "text": "thinking"}))
+        .unwrap();
+    host.append(
+        "ag_at",
+        json!({"type": "assistant_message", "text": "answer"}),
+    )
+    .unwrap();
+    host.append(
+        "ag_at",
+        json!({
+            "type": "tool_call",
+            "callId": "c2",
+            "status": "completed",
+            "at": "2026-01-01T00:00:00Z",
+        }),
+    )
+    .unwrap();
+
+    let items: Vec<Value> = host.timeline("ag_at").unwrap().items().cloned().collect();
+    assert_eq!(items.len(), 4);
+
+    let tool_at = items[0]["at"].as_str().expect("tool_call must carry at");
+    assert!(chrono::DateTime::parse_from_rfc3339(tool_at).is_ok());
+
+    assert!(items[1].get("at").is_none());
+
+    let assistant_at = items[2]["at"]
+        .as_str()
+        .expect("assistant_message must carry at");
+    assert!(chrono::DateTime::parse_from_rfc3339(assistant_at).is_ok());
+
+    assert_eq!(items[3]["at"], "2026-01-01T00:00:00Z");
+}

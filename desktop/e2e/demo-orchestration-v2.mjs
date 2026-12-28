@@ -1033,7 +1033,7 @@ const liveSpecs = [
   {
     label: 'Rust 服务端编排单测',
     group: 'phase-api-core',
-    prompt: 'DEMO_LIVE_WORK:cargo test -p aries-service --test orchestration',
+    prompt: 'DEMO_LIVE_WORK:cargo test -p aries-service --test it orchestration::',
   },
   {
     label: 'Core 折叠与模型校验',
