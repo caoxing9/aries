@@ -24,7 +24,19 @@ import { CalmDot, DockProgressRing } from './DockProgressRing'
 import type { CommandDockModel } from './useCommandDockModel'
 
 const FANOUT_PREVIEW = 4
+const MAX_FIRST_SEEN = 200
 const subFirstSeen = new Map<string, number>()
+
+function recordSubFirstSeen(id: string, now: number): number {
+  const existing = subFirstSeen.get(id)
+  if (existing !== undefined) return existing
+  subFirstSeen.set(id, now)
+  if (subFirstSeen.size > MAX_FIRST_SEEN) {
+    const oldest = subFirstSeen.keys().next().value
+    if (oldest !== undefined) subFirstSeen.delete(oldest)
+  }
+  return now
+}
 
 function resolvePermissionActions(permission: Permission): { allowActionId?: string; denyActionId?: string } {
   const allow = permission.actions.find((a) => a.allow)
@@ -63,7 +75,10 @@ function LiveChildRow({
       : openSub?.parentId === parent.id && openSub.id === child.id
 
   const now = Date.now()
-  if (sub && running && !subFirstSeen.has(sub.id)) subFirstSeen.set(sub.id, now)
+  const subStartedAt = sub && running ? recordSubFirstSeen(sub.id, now) : undefined
+  useEffect(() => {
+    if (sub && !running) subFirstSeen.delete(sub.id)
+  }, [sub, running])
   const [, tick] = useState(0)
   useEffect(() => {
     if (!running || !sub) return
@@ -75,7 +90,7 @@ function LiveChildRow({
     worker ? worker.lastUserMessageAt || worker.createdAt : undefined,
   )
   const subElapsed =
-    running && sub ? runTime(Math.max(1, Math.floor((Date.now() - (subFirstSeen.get(sub.id) ?? now)) / 1000))) : ''
+    running && subStartedAt !== undefined ? runTime(Math.max(1, Math.floor((Date.now() - subStartedAt) / 1000))) : ''
   const elapsed = worker ? workerElapsed : subElapsed
 
   const activityCache = useRef<{ worker: Agent | undefined; items: unknown; result: string }>({
@@ -292,7 +307,7 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
           onClick={() => setCollapsed((v) => !v)}
           className={cn(
             'flex h-9 w-full items-center gap-2 border-b bg-secondary/40 px-3 text-left text-[12.5px] outline-none transition-colors duration-200 hover:bg-secondary/60',
-            collapsed ? 'border-transparent' : 'border-border/65',
+            collapsed && !inlineWorkerApproval ? 'border-transparent' : 'border-border/65',
           )}
         >
           {leading}
@@ -312,15 +327,18 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
           />
         </button>
 
+        {inlineWorkerApproval && (
+          <div className={cn('px-1.5 pt-1.5', collapsed && 'pb-1.5')}>
+            <InlineApprovalRow
+              parentId={agent.id}
+              worker={inlineWorkerApproval.worker}
+              permission={inlineWorkerApproval.permission}
+            />
+          </div>
+        )}
+
         <CollapsibleBody open={!collapsed}>
           <div className="space-y-0.5 p-1.5">
-            {inlineWorkerApproval && (
-              <InlineApprovalRow
-                parentId={agent.id}
-                worker={inlineWorkerApproval.worker}
-                permission={inlineWorkerApproval.permission}
-              />
-            )}
             {visibleRows.map((child) => (
               <LiveChildRow
                 key={childKey(child)}

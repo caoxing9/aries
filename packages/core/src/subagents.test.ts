@@ -471,14 +471,13 @@ describe('subagents unified child model', () => {
     expect(normalizeSubtaskNameFormat('custom {model}')).toBe(DEFAULT_SUBTASK_NAME_FORMAT)
   })
 
-  it('projects subagent dock modes across hidden, single, group, fanout, approval, actionable, and settled states', () => {
-    const nowMs = Date.parse('2026-12-28T06:00:00.000Z')
+  it('projects subagent dock modes across hidden, single, group, fanout, approval, and settled states', () => {
     const parent = mkAgent('p1', {
       provider: 'claude',
       lastUserMessageAt: '2026-12-28T05:55:00.000Z',
     })
 
-    expect(projectSubagentDock('p1', parent, [], [], { nowMs }).crownMode).toBe('hidden')
+    expect(projectSubagentDock('p1', parent, [], []).crownMode).toBe('hidden')
 
     const single = projectSubagentDock(
       'p1',
@@ -492,7 +491,6 @@ describe('subagents unified child model', () => {
         }),
       ],
       [],
-      { nowMs },
     )
     expect(single.crownMode).toBe('single')
     expect(single.runningCount).toBe(1)
@@ -515,7 +513,6 @@ describe('subagents unified child model', () => {
         }),
       ],
       [],
-      { nowMs },
     )
     expect(waitingDock.crownMode).toBe('group')
     expect(waitingDock.waitingOnWorkers).toBe(true)
@@ -544,13 +541,12 @@ describe('subagents unified child model', () => {
       updatedAt: '2026-12-28T04:05:00.000Z',
       lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised', label: 'Old scan' },
     })
-    const fanout = projectSubagentDock('p1', parent, [...fanoutWorkers, oldWorker], [], { nowMs })
+    const fanout = projectSubagentDock('p1', parent, [...fanoutWorkers, oldWorker], [])
     expect(fanout.crownMode).toBe('fanout')
     expect(fanout.totalActiveCount).toBe(6)
     expect(fanout.doneInActiveCount).toBe(2)
     expect(fanout.runningCount).toBe(4)
     expect(fanout.completedCount).toBe(1)
-    expect(fanout.completedGroups.map((g) => g.bucket)).toEqual(['earlier'])
 
     const finishedWorktree = projectSubagentDock(
       'p1',
@@ -582,7 +578,6 @@ describe('subagents unified child model', () => {
         }),
       ],
       [],
-      { nowMs },
     )
     expect(finishedWorktree.crownMode).toBe('settled')
     expect(finishedWorktree.totalActiveCount).toBe(0)
@@ -601,10 +596,8 @@ describe('subagents unified child model', () => {
         oldWorker,
       ],
       [],
-      { nowMs },
     )
     expect(settled.crownMode).toBe('settled')
     expect(settled.completedCount).toBe(2)
-    expect(settled.completedGroups.map((g) => g.bucket)).toEqual(['recent', 'earlier'])
   })
 })

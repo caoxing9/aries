@@ -627,6 +627,12 @@ function turn(
     }
   }
 
+  const emitCompletedNativeSubagents = () => {
+    if (!dockedSubagents || live || hasRunningNativeSubagent || nativeSubagents.length === 0) return
+    const subId = stableTurnKey('sub', items, start)
+    rows.push({ kind: 'subagents', id: subId, indices: nativeSubagents, open: readChoice(subId) ?? false })
+  }
+
   if (deliveries.length > 0) {
     const orchEnd = !live && finalReply !== undefined ? finalReply : end
     const summary = summarizeOrchRun(items, body, orchEnd)
@@ -685,6 +691,7 @@ function turn(
         problemCount: summary.problemCount,
         deliveries,
       })
+      emitCompletedNativeSubagents()
       attachBottomMeta()
       if (!settlingTurn) cards(items, body, end, rows)
       return
@@ -743,12 +750,6 @@ function turn(
     attachBottomMeta()
     if (!live && !settlingTurn) cards(items, body, end, rows)
     return
-  }
-
-  const emitCompletedNativeSubagents = () => {
-    if (!dockedSubagents || live || hasRunningNativeSubagent || nativeSubagents.length === 0) return
-    const subId = stableTurnKey('sub', items, start)
-    rows.push({ kind: 'subagents', id: subId, indices: nativeSubagents, open: readChoice(subId) ?? false })
   }
 
   if (display === 'quiet') {
@@ -904,7 +905,7 @@ function isCompletedOrchSettleTool(item: Item): boolean {
 }
 
 export const isDockedSubagentTool = (i: Item | undefined): boolean =>
-  i?.kind === 'tool' && (i.detailType === 'sub_agent' || isOrchestrationTool(i))
+  i?.kind === 'tool' && (i.detailType === 'sub_agent' || (i.status !== 'failed' && isOrchestrationTool(i)))
 
 const isSurfacedTool = (i: Item | undefined) => isSubAgentTool(i) || (i !== undefined && isOrchestrationTool(i))
 

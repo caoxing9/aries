@@ -1637,6 +1637,15 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
         sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
       )
     }
+    case 'subagents': {
+      const n = next.row as Extract<Row, { kind: 'subagents' }>
+      return (
+        prev.row.id === n.id &&
+        prev.row.open === n.open &&
+        prev.row.indices.length === n.indices.length &&
+        prev.row.indices.every((idx, k) => idx === n.indices[k] && prev.items[idx] === next.items[idx])
+      )
+    }
     case 'changes':
     case 'made':
     case 'artifacts': {
@@ -1748,6 +1757,8 @@ export const RowView = memo(function RowView({
         </Pressable>
       )
     }
+    case 'subagents':
+      return null
     case 'orch': {
       const summary = summarizeOrchRun(items, row.start, row.end)
       const providerIds = summary.workers.map((w) => w.provider).filter(Boolean)

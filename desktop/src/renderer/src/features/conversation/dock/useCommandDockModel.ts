@@ -26,6 +26,16 @@ export interface CommandDockModel {
   visible: boolean
 }
 
+function canInlineWorkerApproval(permission: Permission): boolean {
+  if (permission.kind === 'question' || permission.kind === 'url') return false
+  if (questionsOf(permission.input)) return false
+  if (permission.warning) return false
+  if (permission.actions.length > 2) return false
+  if (typeof permission.input?.plan === 'string' && permission.input.plan.trim()) return false
+  if (permission.detailType === 'edit' || permission.detailType === 'write') return false
+  return true
+}
+
 export function useCommandDockModel(agent: Agent, dockedWorkerId?: string): CommandDockModel {
   const workers = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agent.id)))
   const subs = useConversation((s) => s.subagents[agent.id] ?? NO_SUBS)
@@ -64,7 +74,7 @@ export function useCommandDockModel(agent: Agent, dockedWorkerId?: string): Comm
       if (dockedWorkerId && c.worker.id === dockedWorkerId) continue
       const p = c.worker.pending[0]
       if (!p) continue
-      if (questionsOf(p.input)) return null
+      if (!canInlineWorkerApproval(p)) return null
       return { worker: c.worker, permission: p }
     }
     return null

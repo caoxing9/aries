@@ -46,6 +46,15 @@ function sameRow(a: Row, b: Row): boolean {
         a.problemCount === nb.problemCount
       )
     }
+    case 'subagents': {
+      const nb = b as Extract<Row, { kind: 'subagents' }>
+      return (
+        a.id === nb.id &&
+        a.open === nb.open &&
+        a.indices.length === nb.indices.length &&
+        a.indices.every((idx, k) => idx === nb.indices[k])
+      )
+    }
     case 'changes':
     case 'made':
     case 'artifacts': {
@@ -82,6 +91,8 @@ function rowSliceUnchanged(row: Row, prevItems: readonly Item[], items: readonly
     case 'made':
     case 'artifacts':
       return sameSlice(prevItems, items, row.start, row.end)
+    case 'subagents':
+      return row.indices.every((idx) => prevItems[idx] === items[idx])
     case 'item':
       return !row.turnMeta || sameSlice(prevItems, items, row.turnMeta.start, row.turnMeta.end)
   }

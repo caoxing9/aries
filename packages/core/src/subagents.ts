@@ -658,15 +658,9 @@ export function selectInlineTrayChildren(summary: UnifiedChildrenSummary, showCo
 
 export type DockCrownMode = 'hidden' | 'settled' | 'single' | 'group' | 'fanout'
 
-export interface DockCompletedGroup {
-  bucket: 'recent' | 'earlier'
-  items: UnifiedChild[]
-}
-
 export interface SubagentDockModel {
   active: UnifiedChild[]
   completed: UnifiedChild[]
-  completedGroups: DockCompletedGroup[]
   waitingChild?: UnifiedChild
   runningCount: number
   waitingCount: number
@@ -678,7 +672,6 @@ export interface SubagentDockModel {
   hasSubagents: boolean
 }
 
-const DOCK_RECENT_WINDOW_MS = 15 * 60 * 1000
 const DOCK_FANOUT_THRESHOLD = 5
 
 function childUpdatedMs(child: UnifiedChild): number | undefined {
@@ -711,10 +704,9 @@ export function projectSubagentDock(
   parent: Agent | undefined,
   workers: readonly Agent[],
   subagents: readonly Subagent[],
-  opts?: { sortOrder?: SubtaskSortOrder; nowMs?: number },
+  opts?: { sortOrder?: SubtaskSortOrder },
 ): SubagentDockModel {
   const sortOrder = opts?.sortOrder ?? DEFAULT_SUBTASK_SORT_ORDER
-  const nowMs = opts?.nowMs ?? Date.now()
   const summary = summarizeUnifiedChildren(parentId, parent, workers, subagents, sortOrder)
   const waitingOnWorkers = !!parent && isWaitingOnWorkers(parent) && !isRunning(parent)
 
@@ -747,24 +739,6 @@ export function projectSubagentDock(
   }
 
   const orderedCompleted = [...completed].sort((a, b) => compareBySeq(a, b, 'desc'))
-  const recent: UnifiedChild[] = []
-  const earlier: UnifiedChild[] = []
-  let untimedRecent = 0
-  for (const c of orderedCompleted) {
-    const ms = childUpdatedMs(c)
-    if (ms !== undefined) {
-      if (nowMs - ms <= DOCK_RECENT_WINDOW_MS) recent.push(c)
-      else earlier.push(c)
-    } else if (untimedRecent < 3) {
-      recent.push(c)
-      untimedRecent++
-    } else {
-      earlier.push(c)
-    }
-  }
-  const completedGroups: DockCompletedGroup[] = []
-  if (recent.length) completedGroups.push({ bucket: 'recent', items: recent })
-  if (earlier.length) completedGroups.push({ bucket: 'earlier', items: earlier })
 
   let waitingChild: UnifiedChild | undefined
   let runningCount = 0
@@ -797,7 +771,6 @@ export function projectSubagentDock(
   return {
     active,
     completed: orderedCompleted,
-    completedGroups,
     waitingChild,
     runningCount,
     waitingCount,

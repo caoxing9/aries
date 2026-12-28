@@ -1599,5 +1599,46 @@ describe('fold', () => {
     expect(settledNative.map((r) => r.kind)).toEqual(['time', 'item', 'group', 'item', 'subagents'])
     const subRow = settledNative.find((r) => r.kind === 'subagents')
     expect(subRow?.kind === 'subagents' && subRow.indices).toEqual([2, 3])
+
+    const mixedTurn: Item[] = [
+      { kind: 'user', text: 'mixed run', messageId: 'u4', at: '2026-12-28T05:30:00Z' },
+      tool('s5', 'sub_agent', 'completed', 'Local Scan'),
+      {
+        kind: 'tool',
+        callId: 'o3',
+        name: 'aries_orch',
+        status: 'completed',
+        summary: 'delegate',
+        detailType: 'unknown',
+        detail: { action: 'delegate', to: 'codex' },
+      },
+      {
+        kind: 'user',
+        text: 'delivered',
+        source: 'orchestration',
+        orchestration: {
+          workers: [{ workerId: 'w2', label: 'Codex Review', provider: 'codex', status: 'completed' }],
+        },
+      },
+      { kind: 'assistant', text: 'Both native and delegated finished.', at: '2026-12-28T05:31:00Z' },
+    ]
+    const settledMixed = foldAs(mixedTurn, false, {}, 'quiet', { dockedSubagents: true })
+    expect(settledMixed.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'orch', 'subagents'])
+
+    const failedOrchTurn: Item[] = [
+      { kind: 'user', text: 'delegate bad', messageId: 'u5', at: '2026-12-28T05:40:00Z' },
+      {
+        kind: 'tool',
+        callId: 'o-fail',
+        name: 'aries_orch',
+        status: 'failed',
+        summary: 'delegate failed',
+        detailType: 'unknown',
+        detail: { action: 'delegate', to: 'codex' },
+      },
+      { kind: 'assistant', text: 'Delegation failed.', at: '2026-12-28T05:41:00Z' },
+    ]
+    const failedRows = foldAs(failedOrchTurn, false, {}, 'quiet', { dockedSubagents: true })
+    expect(failedRows.some((r) => r.kind === 'item' && r.index === 1)).toBe(true)
   })
 })

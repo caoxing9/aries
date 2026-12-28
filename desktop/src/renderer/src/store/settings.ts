@@ -116,7 +116,6 @@ const QUIET_KEY = 'aries.quiet-as-claude'
 const SYNTHWAVE_KEY = 'aries.synthwave-default'
 const HORNS_KEY = 'aries.horns-default'
 const USAGE_ON_KEY = 'aries.usage-summary-default-on'
-const DOCK_BAR_DEFAULT_KEY = 'aries.dock-bar-default'
 
 export const defaultSettings: Settings = {
   sendBehavior: 'queue',
@@ -228,13 +227,6 @@ function load(): Settings {
         localStorage.setItem(KEY, JSON.stringify(saved))
       }
       localStorage.setItem(USAGE_ON_KEY, '1')
-    }
-    if (localStorage.getItem(DOCK_BAR_DEFAULT_KEY) !== '1') {
-      if (saved.orchestrationDisplay === 'sidebar-tree') {
-        delete saved.orchestrationDisplay
-        localStorage.setItem(KEY, JSON.stringify(saved))
-      }
-      localStorage.setItem(DOCK_BAR_DEFAULT_KEY, '1')
     }
     const island = saved.notchIsland as NotchIsland | boolean | undefined
     if (typeof island === 'boolean') saved.notchIsland = island ? 'auto' : 'off'

@@ -1027,9 +1027,9 @@ try {
     await page.getByRole('button', { name: 'Toggle explorer' }).first().click()
 
     await open('Ship search v2')
-    await page.getByTestId('orchestration-run-row').first().locator('button').first().click()
-    await page
-      .getByTestId('orchestration-delivery')
+    const orchRow = page.getByTestId('orchestration-run-row').first()
+    await orchRow.locator('button').first().click()
+    await orchRow
       .getByRole('button', { name: /Build the search index/ })
       .first()
       .click()

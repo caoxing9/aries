@@ -1113,9 +1113,9 @@ if (captureMode) {
     await shot('demo-01-s1-collapsed-and-summary')
 
     await page.getByTestId('session-inspector-trigger').click()
-    await page.getByTestId('orchestration-run-row').first().locator('button').first().click()
-    await page.getByTestId('orchestration-delivery').first().waitFor({ timeout: 10_000 })
-    await page
+    const runRow = page.getByTestId('orchestration-run-row').first()
+    await runRow.locator('button').first().click()
+    await runRow
       .getByRole('button', { name: /Stage 2 Review \(B3 WorkingMark/ })
       .first()
       .click()

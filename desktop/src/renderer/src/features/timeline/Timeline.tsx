@@ -412,6 +412,7 @@ function SettledOrchestrationBatchRow({
   items: Item[]
   row: Extract<Row, { kind: 'orch' }>
 }) {
+  const showCompleted = useSettings((s) => s.showCompletedSubtasks)
   const summary = useMemo(() => summarizeOrchRun(items, row.start, row.end), [items, row.start, row.end])
   const parentProvider = useApp((s) => s.agents[agentId]?.provider)
   const children = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agentId)))
@@ -421,6 +422,7 @@ function SettledOrchestrationBatchRow({
   const providers = useApp((s) => s.providers)
   const subs = useConversation((s) => s.subagents[agentId])
   const seqMap = useMemo(() => indexUnifiedChildren(children, subs ?? []), [children, subs])
+  if (!showCompleted) return null
 
   const entries: SettledBatchEntry[] = summary.workers.map((w, idx) => {
     const liveAgent = resolveDeliveredWorker(w, children, directAgents[idx])
@@ -489,42 +491,74 @@ function NativeSubagentBatchRow({
   items: Item[]
   row: Extract<Row, { kind: 'subagents' }>
 }) {
+  const showCompleted = useSettings((s) => s.showCompletedSubtasks)
   const parentProvider = useApp((s) => s.agents[agentId]?.provider)
   const children = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agentId)))
   const subs = useConversation((s) => s.subagents[agentId])
   const providers = useApp((s) => s.providers)
   const seqMap = useMemo(() => indexUnifiedChildren(children, subs ?? []), [children, subs])
+  if (!showCompleted) return null
   const provName = providers.find((p) => p.id === parentProvider)?.label ?? parentProvider ?? ''
+  const allSubs = subs ?? []
+  const seenSubIds = new Set<string>()
 
   const entries: SettledBatchEntry[] = []
   for (const idx of row.indices) {
     const it = items[idx]
     if (!it || it.kind !== 'tool') continue
     const rawSubId = typeof it.detail.subagentId === 'string' ? it.detail.subagentId : undefined
-    const matched = (subs ?? []).find(
+    const prefix = it.callId ? `${it.callId}:` : ''
+    let matches = allSubs.filter(
       (s) =>
-        (rawSubId && s.id === rawSubId) || (it.callId && s.id === it.callId) || (it.summary && s.title === it.summary),
+        (rawSubId && s.id === rawSubId) || (it.callId && (s.id === it.callId || (prefix && s.id.startsWith(prefix)))),
     )
+    if (!matches.length && it.summary) {
+      const byTitle = allSubs.find((s) => !seenSubIds.has(s.id) && s.title === it.summary)
+      if (byTitle) matches = [byTitle]
+    }
+    if (matches.length > 0) {
+      for (const matched of matches) {
+        if (seenSubIds.has(matched.id)) continue
+        seenSubIds.add(matched.id)
+        const status: SettledBatchEntry['status'] =
+          matched.status === 'failed' ? 'failed' : matched.status === 'canceled' ? 'canceled' : 'completed'
+        const rawTitle = matched.title || it.summary || it.name || t('Sub-agent')
+        const seq = seqMap.get(`native:${matched.id}`)
+        const nameCtx = {
+          ...(seq !== undefined ? { seq } : {}),
+          roleKey: 'Native' as const,
+          rawTitle,
+          providerLabel: provName,
+          modelLabel: matched.model,
+        }
+        entries.push({
+          key: matched.id,
+          status,
+          title: rawTitle,
+          titleNode: <ChildDisplayTitle ctx={nameCtx} />,
+          originNode: <ChildOriginMark origin={nativeOrigin(matched)} provider={parentProvider} size={13} />,
+          avatarNode: <ChildOriginMark origin={nativeOrigin(matched)} provider={parentProvider} size={11.5} />,
+          detail: matched.subtitle || undefined,
+          onOpen: () => openSubagentView(agentId, matched.id),
+        })
+      }
+      continue
+    }
     const status: SettledBatchEntry['status'] =
       it.status === 'failed' ? 'failed' : it.status === 'canceled' ? 'canceled' : 'completed'
-    const rawTitle = matched?.title || it.summary || it.name || t('Sub-agent')
-    const seq = matched ? seqMap.get(`native:${matched.id}`) : undefined
+    const rawTitle = it.summary || it.name || t('Sub-agent')
     const nameCtx = {
-      ...(seq !== undefined ? { seq } : {}),
       roleKey: 'Native' as const,
       rawTitle,
       providerLabel: provName,
-      modelLabel: matched?.model,
     }
     entries.push({
       key: it.callId || `sub-${idx}`,
       status,
       title: rawTitle,
       titleNode: <ChildDisplayTitle ctx={nameCtx} />,
-      originNode: <ChildOriginMark origin={nativeOrigin(matched ?? {})} provider={parentProvider} size={13} />,
-      avatarNode: <ChildOriginMark origin={nativeOrigin(matched ?? {})} provider={parentProvider} size={11.5} />,
-      detail: matched?.subtitle || undefined,
-      onOpen: matched ? () => openSubagentView(agentId, matched.id) : undefined,
+      originNode: <ChildOriginMark origin={nativeOrigin({})} provider={parentProvider} size={13} />,
+      avatarNode: <ChildOriginMark origin={nativeOrigin({})} provider={parentProvider} size={11.5} />,
     })
   }
 
