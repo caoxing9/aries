@@ -16,7 +16,7 @@ import {
   isOrchestrationToolErrorOutput,
   isPeerOrchestrationOutput,
   orchestrationToolAction,
-  shellOrchestrationActions,
+  orchestrationToolActions,
 } from './orchTool'
 import {
   type ChildNameFormatContext,
@@ -56,7 +56,7 @@ export function isChildActive(child: UnifiedChild): boolean {
 }
 
 const ARIES_ORCH_MCP_NAME_RE = /^(?:mcp tool\s+)?(?:[\w.:/-]+(?:__|[./:]))?aries[_-]orch$/i
-const LEGACY_AGY_ORCH_MCP_NAME_RE = /^mcp tool\s+aries[_-]orch$/i
+const LEGACY_AGY_ORCH_MCP_NAME_RE = /^mcp tool\s+(?:[\w.:/-]+(?:__|[./:]))?aries[_-]orch$/i
 const ORCH_QUIET_ACTIONS = new Set([
   'targets',
   'route',
@@ -76,6 +76,7 @@ const ORCH_QUIET_ACTIONS = new Set([
 ])
 const ORCH_ACTIVE_SHELL_ACTIONS = new Set(['delegate', 'spawn', 'wait'])
 const ORCH_EVIDENCE_ACTIONS = new Set(['delegate', 'spawn', 'wait', 'send', 'read', 'apply'])
+const ORCH_SETTLE_ACTIONS = new Set(['apply', 'cleanup'])
 
 function isAriesOrchMcpTool(item: Tool): boolean {
   const name = item.name.trim()
@@ -86,19 +87,16 @@ function isAriesOrchMcpTool(item: Tool): boolean {
   return ARIES_ORCH_MCP_NAME_RE.test(name)
 }
 
-function shellCommandOf(item: Tool): string {
-  return typeof item.detail.command === 'string' && item.detail.command ? item.detail.command : item.summary
-}
-
 export function isOrchToolCall(item: Item): boolean {
   if (item.kind !== 'tool') return false
   if (isAriesOrchMcpTool(item)) {
-    const action = orchestrationToolAction(item.detail)
+    const actions = orchestrationToolActions(item)
+    const action = actions[0] ?? orchestrationToolAction(item.detail)
     if (action === 'send' && isPeerOrchestrationOutput(item.detail)) return false
     return action === undefined || !ORCH_QUIET_ACTIONS.has(action)
   }
   if (item.detailType === 'shell' || item.detail.type === 'shell') {
-    return shellOrchestrationActions(shellCommandOf(item)).some((a) => ORCH_ACTIVE_SHELL_ACTIONS.has(a))
+    return orchestrationToolActions(item).some((a) => ORCH_ACTIVE_SHELL_ACTIONS.has(a))
   }
   return false
 }
@@ -106,12 +104,21 @@ export function isOrchToolCall(item: Item): boolean {
 export function isOrchEvidenceTool(item: Item): boolean {
   if (item.kind !== 'tool') return false
   if (isAriesOrchMcpTool(item)) {
-    const action = orchestrationToolAction(item.detail)
+    const actions = orchestrationToolActions(item)
+    const action = actions[0] ?? orchestrationToolAction(item.detail)
     if (action === 'send' && isPeerOrchestrationOutput(item.detail)) return false
     return action !== undefined && ORCH_EVIDENCE_ACTIONS.has(action)
   }
   if (item.detailType === 'shell' || item.detail.type === 'shell') {
-    return shellOrchestrationActions(shellCommandOf(item)).some((a) => ORCH_EVIDENCE_ACTIONS.has(a))
+    return orchestrationToolActions(item).some((a) => ORCH_EVIDENCE_ACTIONS.has(a))
+  }
+  return false
+}
+
+export function isCompletedOrchSettleTool(item: Item): boolean {
+  if (item.kind !== 'tool' || item.status !== 'completed') return false
+  if (isAriesOrchMcpTool(item) || item.detailType === 'shell' || item.detail.type === 'shell') {
+    return orchestrationToolActions(item).some((a) => ORCH_SETTLE_ACTIONS.has(a))
   }
   return false
 }
@@ -597,15 +604,6 @@ export function resolveNativeToolMatchesDetailed(
   return { matched: [], alreadyClaimed: false }
 }
 
-export function resolveNativeToolMatches(
-  obs: NativeToolObservation,
-  allSubs: readonly Subagent[],
-  subById: ReadonlyMap<string, Subagent>,
-  claimedSubIds: Set<string>,
-): Subagent[] {
-  return resolveNativeToolMatchesDetailed(obs, allSubs, subById, claimedSubIds).matched
-}
-
 export interface TurnSubagentResolution {
   childKeys: Set<string>
   workerIds: Set<string>
@@ -643,8 +641,8 @@ export function resolveTurnChildKeys(
 
   const claimed = new Set<string>()
   for (const obs of evidence.nativeObservations) {
-    const matches = resolveNativeToolMatches(obs, subagents, subById, claimed)
-    for (const m of matches) {
+    const { matched } = resolveNativeToolMatchesDetailed(obs, subagents, subById, claimed)
+    for (const m of matched) {
       claimed.add(m.id)
       nativeIds.add(m.id)
       childKeys.add(`native:${m.id}`)
@@ -1115,6 +1113,28 @@ export function projectSettledTurnSubagents(params: {
   const claimedSubs = new Set<string>()
   const claimedFallbackExplicitIds = new Set<string>()
   const parentProvName = provLabelOf(parentProvider)
+  const pushNativeFallback = (key: string, obs: NativeToolObservation) => {
+    const roleKey: ChildRoleKey = obs.isSwarm ? 'Swarm' : 'Native'
+    const rawTitle = obs.summary || obs.name || fallbackLabel
+    out.push({
+      key,
+      kind: 'native',
+      status: normalizeTerminalStatus(obs.status),
+      title: rawTitle,
+      nameCtx: { roleKey, rawTitle, providerLabel: parentProvName },
+      origin: nativeOrigin({ swarm: obs.isSwarm }),
+      provider: parentProvider,
+      clickable: false,
+      firstSeenOrder: obs.index,
+    })
+  }
+  const pushMissingExplicitFallbacks = (obs: NativeToolObservation) => {
+    for (const subId of obs.explicitSubIds) {
+      if (subById.has(subId) || claimedSubs.has(subId) || claimedFallbackExplicitIds.has(subId)) continue
+      claimedFallbackExplicitIds.add(subId)
+      pushNativeFallback(`native-fallback:${subId}`, obs)
+    }
+  }
 
   for (const obs of evidence.nativeObservations) {
     const resolved = resolveNativeToolMatchesDetailed(obs, subagents, subById, claimedSubs)
@@ -1127,7 +1147,6 @@ export function projectSettledTurnSubagents(params: {
         if (activeChildKeys?.has(nKey) || liveDockChildKeys?.has(nKey) || nOut === 'running' || nOut === 'waiting') {
           continue
         }
-        const status = normalizeTerminalStatus(matched.status)
         const roleKey: ChildRoleKey = matched.swarm ? 'Swarm' : 'Native'
         const rawTitle = matched.title || obs.summary || obs.name || fallbackLabel
         const seq = seqMap.get(nKey)
@@ -1138,7 +1157,7 @@ export function projectSettledTurnSubagents(params: {
           kind: 'native',
           childId: matched.id,
           ...(seq !== undefined ? { seq } : {}),
-          status,
+          status: normalizeTerminalStatus(matched.status),
           title: rawTitle,
           nameCtx: {
             ...(seq !== undefined ? { seq } : {}),
@@ -1154,30 +1173,7 @@ export function projectSettledTurnSubagents(params: {
           firstSeenOrder: obs.index,
         })
       }
-      if (obs.explicitSubIds.length > 0) {
-        const fallbackStatus = normalizeTerminalStatus(obs.status)
-        const fallbackRoleKey: ChildRoleKey = obs.isSwarm ? 'Swarm' : 'Native'
-        const fallbackRawTitle = obs.summary || obs.name || fallbackLabel
-        for (const subId of obs.explicitSubIds) {
-          if (subById.has(subId) || claimedSubs.has(subId) || claimedFallbackExplicitIds.has(subId)) continue
-          claimedFallbackExplicitIds.add(subId)
-          out.push({
-            key: `native-fallback:${subId}`,
-            kind: 'native',
-            status: fallbackStatus,
-            title: fallbackRawTitle,
-            nameCtx: {
-              roleKey: fallbackRoleKey,
-              rawTitle: fallbackRawTitle,
-              providerLabel: parentProvName,
-            },
-            origin: nativeOrigin({ swarm: obs.isSwarm }),
-            provider: parentProvider,
-            clickable: false,
-            firstSeenOrder: obs.index,
-          })
-        }
-      }
+      if (obs.explicitSubIds.length > 0) pushMissingExplicitFallbacks(obs)
       continue
     }
 
@@ -1185,46 +1181,11 @@ export function projectSettledTurnSubagents(params: {
       continue
     }
 
-    const status = normalizeTerminalStatus(obs.status)
-    const roleKey: ChildRoleKey = obs.isSwarm ? 'Swarm' : 'Native'
-    const rawTitle = obs.summary || obs.name || fallbackLabel
     if (obs.explicitSubIds.length > 0) {
-      for (const subId of obs.explicitSubIds) {
-        if (subById.has(subId) || claimedSubs.has(subId) || claimedFallbackExplicitIds.has(subId)) continue
-        claimedFallbackExplicitIds.add(subId)
-        out.push({
-          key: `native-fallback:${subId}`,
-          kind: 'native',
-          status,
-          title: rawTitle,
-          nameCtx: {
-            roleKey,
-            rawTitle,
-            providerLabel: parentProvName,
-          },
-          origin: nativeOrigin({ swarm: obs.isSwarm }),
-          provider: parentProvider,
-          clickable: false,
-          firstSeenOrder: obs.index,
-        })
-      }
+      pushMissingExplicitFallbacks(obs)
       continue
     }
-    out.push({
-      key: `native-fallback:${obs.stableKey}`,
-      kind: 'native',
-      status,
-      title: rawTitle,
-      nameCtx: {
-        roleKey,
-        rawTitle,
-        providerLabel: parentProvName,
-      },
-      origin: nativeOrigin({ swarm: obs.isSwarm }),
-      provider: parentProvider,
-      clickable: false,
-      firstSeenOrder: obs.index,
-    })
+    pushNativeFallback(`native-fallback:${obs.stableKey}`, obs)
   }
 
   const dir = sortOrder === 'desc' ? -1 : 1

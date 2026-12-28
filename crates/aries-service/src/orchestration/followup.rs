@@ -924,6 +924,9 @@ mod tests {
                 "output": out
             }
         });
-        assert!(crate::orchestration::brief::extract_brief_orch_workers(&item).is_empty());
+        let enriched = crate::orchestration::brief::enrich_item(&item);
+        assert_eq!(enriched["detail"]["orchActions"], json!(["send"]));
+        assert_eq!(enriched["detail"]["peer"], json!(true));
+        assert!(enriched["detail"].get("orchWorkers").is_none());
     }
 }

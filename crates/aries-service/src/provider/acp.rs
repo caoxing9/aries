@@ -457,11 +457,12 @@ pub(super) fn row(id: &str, call: &Value) -> Value {
         .collect();
     let mcp = is_mcp_call(call);
     let (name, mut detail) = if mcp {
-        (
-            "tool",
-            json!({"type":"unknown","input":mcp_input(input),
-                "output":if output.is_empty() { call["rawOutput"].clone() } else { json!(output) }}),
-        )
+        let mut d = json!({"type":"unknown","input":mcp_input(input),
+            "output":if output.is_empty() { call["rawOutput"].clone() } else { json!(output) }});
+        if call["rawOutput"]["isError"] == true {
+            d["outputIsError"] = json!(true);
+        }
+        ("tool", d)
     } else {
         match call["kind"].as_str() {
             Some("execute") => {
@@ -2312,5 +2313,21 @@ mod tests {
         );
         assert_eq!(string_wrapped["name"], "aries_orch/aries_orch");
         assert_eq!(string_wrapped["detail"]["input"]["action"], "targets");
+
+        let err_with_content = row(
+            "m6",
+            &json!({
+                "title": "MCP Tool aries_orch",
+                "kind": "execute",
+                "status": "completed",
+                "_meta": {"is_mcp_tool_call": true},
+                "rawInput": {"action": "wait", "workerId": "w1"},
+                "content": [{"type": "content", "content": {"type": "text", "text": "rate limited"}}],
+                "rawOutput": {"isError": true}
+            }),
+        );
+        assert_eq!(err_with_content["detail"]["outputIsError"], true);
+        assert_eq!(err_with_content["detail"]["orchActions"], json!(["wait"]));
+        assert!(err_with_content["detail"].get("orchWorkers").is_none());
     }
 }

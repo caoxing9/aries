@@ -5459,7 +5459,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let item = host
                 .timeline(agent)?
                 .call(call)
-                .cloned()
+                .map(crate::orchestration::brief::enrich_item)
                 .ok_or("That call is not in this conversation")?;
             json!({"agentId":agent,"item":item})
         }

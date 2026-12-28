@@ -1728,7 +1728,7 @@ pub(crate) fn tool(
     mut detail: Value,
     error: Option<&str>,
 ) -> Value {
-    crate::orchestration::brief::attach_orch_metadata_before_clip(name, status, &mut detail);
+    crate::orchestration::brief::enrich_tool_detail(name, status, &mut detail);
     let detail = diff::normalize_tool_detail(detail);
     json!({"type":"tool_call","callId":call,"name":name,"status":status,"detail":detail,"error":error})
 }

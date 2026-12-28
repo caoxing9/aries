@@ -1,6 +1,11 @@
-use crate::provider::{diff, policy};
-use serde_json::{Value, json};
+use crate::provider::policy;
+use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
+
+const VALUE_FLAGS: &str = "--to --route --context --attach --role --isolation --group --label --effort --timeout --mode --prompt-file --parent --path --tail --offset --home --title --kind --summary --file --fallback --require --exclude";
+const ORCH_KEYS: &str = "workerId agent completed waitingOnHuman stillRunning workers summary providers boardId isError peer";
+const ACTIONS: &str = "delegate wait send read apply status targets route diff artifacts cleanup cancel board board_list board_read board_publish board_update board_delete";
+const CLI_STATUSES: &str = "idle running initializing error failed interrupted canceled completed";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WorkerBucket {
@@ -10,144 +15,9 @@ enum WorkerBucket {
     Single,
 }
 
-#[derive(Default)]
-struct CliCommandScope {
-    restrict_to_actions: bool,
-    has_delegate: bool,
-    has_wait: bool,
-    wait_unrestricted: bool,
-    wait_ids: HashSet<String>,
-    has_send: bool,
-    send_unrestricted: bool,
-    send_ids: HashSet<String>,
-    has_read: bool,
-    read_unrestricted: bool,
-    read_ids: HashSet<String>,
-    has_apply: bool,
-    apply_unrestricted: bool,
-    apply_ids: HashSet<String>,
-}
-
-impl CliCommandScope {
-    fn unrestricted() -> Self {
-        Self {
-            restrict_to_actions: false,
-            has_delegate: true,
-            has_wait: true,
-            wait_unrestricted: true,
-            has_send: true,
-            send_unrestricted: true,
-            has_read: true,
-            read_unrestricted: true,
-            has_apply: true,
-            apply_unrestricted: true,
-            ..Self::default()
-        }
-    }
-
-    fn from_single_action(action: &str) -> Self {
-        let mut scope = Self {
-            restrict_to_actions: true,
-            ..Self::default()
-        };
-        match action {
-            "delegate" => scope.has_delegate = true,
-            "wait" => {
-                scope.has_wait = true;
-                scope.wait_unrestricted = true;
-            }
-            "send" => {
-                scope.has_send = true;
-                scope.send_unrestricted = true;
-            }
-            "read" => {
-                scope.has_read = true;
-                scope.read_unrestricted = true;
-            }
-            "apply" => {
-                scope.has_apply = true;
-                scope.apply_unrestricted = true;
-            }
-            _ => {}
-        }
-        scope
-    }
-
-    fn is_empty(&self) -> bool {
-        !self.has_delegate && !self.has_wait && !self.has_send && !self.has_read && !self.has_apply
-    }
-
-    fn allows_delegate(&self) -> bool {
-        !self.restrict_to_actions || self.has_delegate
-    }
-
-    fn allows_wait_id(&self, id: &str) -> bool {
-        if !self.restrict_to_actions {
-            return true;
-        }
-        self.has_wait
-            && (self.wait_unrestricted || self.wait_ids.is_empty() || self.wait_ids.contains(id))
-    }
-
-    fn allows_send_id(&self, id: &str) -> bool {
-        if !self.restrict_to_actions {
-            return true;
-        }
-        self.has_send
-            && (self.send_unrestricted || self.send_ids.is_empty() || self.send_ids.contains(id))
-    }
-
-    fn allows_read_id(&self, id: &str) -> bool {
-        if !self.restrict_to_actions {
-            return true;
-        }
-        self.has_read
-            && (self.read_unrestricted || self.read_ids.is_empty() || self.read_ids.contains(id))
-    }
-
-    fn allows_apply_id(&self, id: &str) -> bool {
-        if !self.restrict_to_actions {
-            return true;
-        }
-        self.has_apply
-            && (self.apply_unrestricted || self.apply_ids.is_empty() || self.apply_ids.contains(id))
-    }
-
-    fn single_action_hint(&self) -> Option<&'static str> {
-        let count = usize::from(self.has_delegate)
-            + usize::from(self.has_wait)
-            + usize::from(self.has_send)
-            + usize::from(self.has_read)
-            + usize::from(self.has_apply);
-        if count != 1 {
-            return None;
-        }
-        if self.has_delegate {
-            Some("delegate")
-        } else if self.has_wait {
-            Some("wait")
-        } else if self.has_send {
-            Some("send")
-        } else if self.has_read {
-            Some("read")
-        } else {
-            Some("apply")
-        }
-    }
-
-    fn allows_single_json_worker(&self, action: Option<&str>, id: &str) -> bool {
-        if !self.restrict_to_actions {
-            return true;
-        }
-        match action {
-            Some("delegate") => self.allows_delegate(),
-            Some("wait") => self.allows_wait_id(id),
-            Some("send") => self.allows_send_id(id),
-            Some("read") => self.allows_read_id(id),
-            Some("apply") => self.allows_apply_id(id),
-            _ => false,
-        }
-    }
+enum TargetScope {
+    Unrestricted,
+    Only(HashSet<String>),
 }
 
 enum StreamPiece {
@@ -155,900 +25,227 @@ enum StreamPiece {
     TextLine(String),
 }
 
-struct CliSegmentAction {
-    action: &'static str,
-    worker_ids: Vec<String>,
-    unrestricted: bool,
+#[derive(Default)]
+struct OrchCallScope {
+    is_mcp: bool,
+    restrict_to_actions: bool,
+    actions: Vec<&'static str>,
+    targets: HashMap<&'static str, TargetScope>,
+    fallback_ids: Vec<(&'static str, String)>,
+    delegate_meta: HashMap<&'static str, String>,
+    display_extra: HashMap<&'static str, String>,
+    meta_ids: Vec<String>,
+    meta_multi: bool,
 }
 
-pub(crate) fn is_error_output(output: &Value) -> bool {
-    if output["isError"] == Value::Bool(true) {
-        return true;
+impl OrchCallScope {
+    fn push_action(&mut self, action: &'static str) {
+        if !self.actions.contains(&action) {
+            self.actions.push(action);
+        }
     }
-    extract_orch_json_output_raw(output).is_some_and(|obj| obj["isError"] == Value::Bool(true))
+
+    fn note_meta_id(&mut self, id: &str) {
+        if !self.meta_ids.iter().any(|x| x == id) {
+            self.meta_ids.push(id.into());
+            if self.meta_ids.len() > 1 {
+                self.meta_multi = true;
+            }
+        }
+    }
+
+    fn add_target(&mut self, action: &'static str, ids: Vec<String>, unrestricted: bool) {
+        self.push_action(action);
+        if unrestricted {
+            self.targets.insert(action, TargetScope::Unrestricted);
+        } else if let Some(TargetScope::Only(set)) = self.targets.get_mut(action) {
+            set.extend(ids);
+        } else if !self.targets.contains_key(action) {
+            self.targets
+                .insert(action, TargetScope::Only(ids.into_iter().collect()));
+        }
+    }
+
+    fn set_meta(&mut self, key: &'static str, value: Option<&str>) {
+        if let Some(v) = value.map(str::trim).filter(|s| !s.is_empty()) {
+            self.delegate_meta.entry(key).or_insert_with(|| v.into());
+        }
+    }
+
+    fn set_extra(&mut self, key: &'static str, value: Option<&str>) {
+        if let Some(v) = value.map(str::trim).filter(|s| !s.is_empty()) {
+            self.display_extra.entry(key).or_insert_with(|| v.into());
+        }
+    }
+
+    fn shell_display_meta(&self) -> Option<Value> {
+        if self.is_mcp {
+            return None;
+        }
+        let mut out = Map::new();
+        if self.actions.len() == 1 {
+            for k in ["provider", "label", "role"] {
+                if let Some(v) = self.delegate_meta.get(k) {
+                    out.insert(k.into(), json!(v));
+                }
+            }
+        }
+        for (&k, v) in &self.display_extra {
+            out.insert(k.into(), json!(v));
+        }
+        if !self.meta_multi && self.meta_ids.len() == 1 {
+            out.insert("workerId".into(), json!(self.meta_ids[0]));
+        }
+        (!out.is_empty()).then_some(Value::Object(out))
+    }
+
+    fn single_evidence(&self) -> Option<&'static str> {
+        let mut iter = self.actions.iter().copied().filter(|a| is_evidence(a));
+        let first = iter.next()?;
+        iter.next().is_none().then_some(first)
+    }
+
+    fn allows(&self, action: &str, id: Option<&str>) -> bool {
+        if !self.restrict_to_actions {
+            return true;
+        }
+        match self.targets.get(action) {
+            Some(TargetScope::Unrestricted) => true,
+            Some(TargetScope::Only(set)) => id.is_none_or(|w| set.is_empty() || set.contains(w)),
+            None => false,
+        }
+    }
+
+    fn allows_any_evidence(&self, id: &str) -> Option<&'static str> {
+        if !self.restrict_to_actions {
+            return self.single_evidence();
+        }
+        self.actions
+            .iter()
+            .copied()
+            .find(|a| is_evidence(a) && self.allows(a, Some(id)))
+    }
 }
 
-fn is_error_output_for(name: &str, detail: &Value, output: &Value) -> bool {
-    if output.is_object() && output["isError"] == Value::Bool(true) {
-        return true;
-    }
-    if is_aries_orch_mcp_tool_shape(name, detail) {
-        return is_error_output(output);
-    }
-    false
-}
-
-pub(crate) fn is_tool_error_output(item: &Value) -> bool {
-    let name = item["name"].as_str().unwrap_or_default();
-    is_error_output_for(name, &item["detail"], &item["detail"]["output"])
-}
-
-pub(crate) fn is_peer_output(output: &Value) -> bool {
-    if output["peer"] == Value::Bool(true) {
-        return true;
-    }
-    extract_orch_json_output_raw(output).is_some_and(|obj| obj["peer"] == Value::Bool(true))
-}
-
-fn is_single_peer_json_stream(output: &Value) -> bool {
-    let text = extract_orch_text_output(output);
-    if text.trim().is_empty() {
-        return false;
-    }
-    let mut non_empty = split_stream_pieces(&text).into_iter().filter(|p| match p {
-        StreamPiece::Json(_) => true,
-        StreamPiece::TextLine(line) => !line.trim().is_empty(),
-    });
-    match (non_empty.next(), non_empty.next()) {
-        (Some(StreamPiece::Json(obj)), None) => obj["peer"] == Value::Bool(true),
-        _ => false,
+pub(crate) fn enrich_tool_detail(name: &str, status: &str, detail: &mut Value) {
+    if detail.is_object() {
+        let raw = detail.get("output").cloned().unwrap_or(Value::Null);
+        enrich_tool_detail_with_raw(name, status, detail, &raw);
     }
 }
 
-fn is_peer_output_for(name: &str, detail: &Value, output: &Value) -> bool {
-    let Some(scope) = orchestration_tool_scope(name, detail) else {
-        return false;
-    };
-    if is_aries_orch_mcp_tool_shape(name, detail) {
-        return is_peer_output(output);
-    }
-    if scope.single_action_hint() != Some("send") {
-        return false;
-    }
-    is_single_peer_json_stream(output)
-}
-
-pub(crate) fn is_tool_peer_output(item: &Value) -> bool {
-    let name = item["name"].as_str().unwrap_or_default();
-    is_peer_output_for(name, &item["detail"], &item["detail"]["output"])
-}
-
-pub(crate) fn extract_brief_orch_workers(item: &Value) -> Vec<Value> {
-    if item["status"] == "failed"
-        || item["detail"]["outputIsError"] == Value::Bool(true)
-        || item["detail"]["peer"] == Value::Bool(true)
-        || is_tool_error_output(item)
-        || is_tool_peer_output(item)
-    {
-        return Vec::new();
-    }
-    let name = item["name"].as_str().unwrap_or_default();
-    extract_orch_workers_for(name, &item["detail"], &item["detail"]["output"])
-}
-
-pub(crate) fn attach_orch_metadata_from_raw(
+pub(crate) fn re_enrich_tool_detail_with_raw(
     name: &str,
     status: &str,
     detail: &mut Value,
     raw_output: &Value,
 ) {
-    if !detail.is_object() {
+    if let Some(obj) = detail.as_object_mut() {
+        for k in [
+            "orchActions",
+            "orchWorkers",
+            "orchMeta",
+            "outputIsError",
+            "peer",
+        ] {
+            obj.remove(k);
+        }
+    }
+    enrich_tool_detail_with_raw(name, status, detail, raw_output);
+}
+
+pub(crate) fn enrich_tool_detail_with_raw(
+    name: &str,
+    status: &str,
+    detail: &mut Value,
+    raw_output: &Value,
+) {
+    if !needs_enrich(name, detail, raw_output) {
         return;
     }
-    if is_error_output_for(name, detail, raw_output) {
+    let has_payload = detail.get("orchWorkers").is_some()
+        || detail.get("outputIsError").is_some()
+        || detail.get("peer").is_some();
+    let is_mcp = is_orch_mcp_shape(name, detail);
+    let is_err = !has_payload
+        && ((raw_output.is_object() && raw_output["isError"] == true)
+            || (is_mcp && extract_first_json(raw_output).is_some_and(|o| o["isError"] == true)));
+    if is_err {
         detail["outputIsError"] = json!(true);
+    }
+    let Some(scope) = build_orch_scope(detail, raw_output, is_mcp) else {
+        return;
+    };
+    if !scope.actions.is_empty() {
+        detail["orchActions"] = json!(scope.actions);
+    }
+    if is_err {
         return;
     }
-    if is_peer_output_for(name, detail, raw_output) {
+    if !has_payload && is_peer_output_for(&scope, raw_output) {
         detail["peer"] = json!(true);
         return;
     }
-    if status == "failed"
-        || detail["outputIsError"] == Value::Bool(true)
-        || detail["peer"] == Value::Bool(true)
-        || detail.get("orchWorkers").is_some()
+    if detail["peer"] != true
+        && let Some(meta) = scope.shell_display_meta()
+    {
+        detail["orchMeta"] = meta;
+    }
+    if has_payload
+        || status == "failed"
+        || (scope.restrict_to_actions && !scope.actions.iter().any(|a| is_evidence(a)))
     {
         return;
     }
-    let workers = extract_orch_workers_for(name, detail, raw_output);
+    let workers = extract_workers(&scope, status, raw_output);
     if !workers.is_empty() {
         detail["orchWorkers"] = Value::Array(workers);
     }
 }
 
-pub(crate) fn attach_orch_metadata_before_clip(name: &str, status: &str, detail: &mut Value) {
-    if !matches!(detail["type"].as_str(), Some("shell" | "unknown")) {
-        return;
+pub(crate) fn enrich_item(item: &Value) -> Value {
+    let detail = &item["detail"];
+    let name = item["name"].as_str().unwrap_or_default();
+    if item["type"] != "tool_call" || !needs_enrich(name, detail, &detail["output"]) {
+        return item.clone();
     }
-    let Some(raw_output) = detail.get("output").filter(|v| !v.is_null()).cloned() else {
-        return;
-    };
-    if !diff::exceeds_budget(&raw_output, diff::KEPT) {
-        return;
-    }
-    attach_orch_metadata_from_raw(name, status, detail, &raw_output);
-}
-
-fn clip_chars(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
-    }
+    let mut out = item.clone();
+    enrich_tool_detail(
+        name,
+        item["status"].as_str().unwrap_or_default(),
+        &mut out["detail"],
+    );
     out
 }
 
-fn non_empty_str(value: &Value) -> Option<&str> {
-    value.as_str().map(str::trim).filter(|s| !s.is_empty())
-}
-
-fn is_aries_orch_mcp_name(name: &str) -> bool {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    let normalized = lower
-        .strip_prefix("mcp tool ")
-        .map(str::trim_start)
-        .unwrap_or(lower.as_str());
-    if normalized.is_empty() || normalized.bytes().any(|b| b.is_ascii_whitespace()) {
-        return false;
-    }
-    normalized == "aries_orch"
-        || normalized == "aries-orch"
-        || normalized.ends_with("__aries_orch")
-        || normalized.ends_with("__aries-orch")
-        || normalized.ends_with(".aries_orch")
-        || normalized.ends_with(".aries-orch")
-        || normalized.ends_with("/aries_orch")
-        || normalized.ends_with("/aries-orch")
-        || normalized.ends_with(":aries_orch")
-        || normalized.ends_with(":aries-orch")
-        || (normalized.starts_with("mcp__")
-            && (normalized.contains("aries_orch") || normalized.contains("aries-orch")))
-}
-
-fn as_json_object(value: &Value) -> Option<Value> {
-    match value {
-        Value::Object(_) => Some(value.clone()),
-        Value::String(text) => parse_json_object(text),
-        _ => None,
-    }
-}
-
-fn unwrap_mcp_input_object(obj: Value) -> Value {
-    let is_wrapper = (obj.get("ServerName").is_some() || obj.get("server_name").is_some())
-        && (obj.get("ToolName").is_some() || obj.get("tool_name").is_some());
-    if !is_wrapper {
-        return obj;
-    }
-    obj.get("Arguments")
-        .or_else(|| obj.get("arguments"))
-        .and_then(as_json_object)
-        .unwrap_or(obj)
-}
-
-fn orch_input_action(detail: &Value) -> Option<String> {
-    let input = detail
-        .get("input")
-        .and_then(as_json_object)
-        .or_else(|| detail.get("arguments").and_then(as_json_object))
-        .map(unwrap_mcp_input_object)?;
-    non_empty_str(&input["action"]).map(str::to_ascii_lowercase)
-}
-
-fn canonical_evidence_action(action: &str) -> Option<&'static str> {
-    match action {
-        "delegate" | "spawn" => Some("delegate"),
-        "wait" => Some("wait"),
-        "send" => Some("send"),
-        "read" => Some("read"),
-        "apply" => Some("apply"),
-        _ => None,
-    }
-}
-
-fn is_aries_orch_mcp_tool_shape(name: &str, detail: &Value) -> bool {
-    let trimmed = name.trim();
-    if !is_aries_orch_mcp_name(trimmed) {
-        return false;
-    }
+fn is_orch_candidate(name: &str, detail: &Value) -> bool {
     match detail["type"].as_str().unwrap_or_default() {
-        "shell" => trimmed.to_ascii_lowercase().starts_with("mcp tool "),
-        "" | "unknown" | "mcp" => true,
+        "shell" => {
+            detail["command"]
+                .as_str()
+                .is_some_and(|c| c.contains("aries"))
+                || is_legacy_mcp_shell_name(name)
+        }
+        "" | "unknown" | "mcp" => is_orch_mcp_name(name),
         _ => false,
     }
 }
 
-fn is_aries_binary_token(token: &str) -> bool {
-    let base = token.rsplit('/').next().unwrap_or(token);
-    matches!(base, "aries" | "aries-service")
-}
-
-fn is_aries_cli_value_flag(flag: &str) -> bool {
-    matches!(
-        flag,
-        "--to"
-            | "--route"
-            | "--context"
-            | "--attach"
-            | "--role"
-            | "--isolation"
-            | "--group"
-            | "--label"
-            | "--effort"
-            | "--timeout"
-            | "--mode"
-            | "--prompt-file"
-            | "--parent"
-            | "--path"
-            | "--tail"
-            | "--offset"
-            | "--home"
-            | "--title"
-            | "--kind"
-            | "--summary"
-            | "--file"
-            | "--fallback"
-            | "--require"
-            | "--exclude"
-    )
-}
-
-fn parse_aries_shell_segment(argv: &[String]) -> Option<CliSegmentAction> {
-    let first = argv.first()?;
-    if !is_aries_binary_token(first) {
-        return None;
-    }
-    let mut idx = 1;
-    let mut words: Vec<&str> = Vec::new();
-    let mut saw_info_flag = false;
-    let mut has_all_or_group = false;
-    let mut after_double_dash = false;
-    while idx < argv.len() {
-        let tok = argv[idx].as_str();
-        if !after_double_dash {
-            if tok == "--" {
-                after_double_dash = true;
-                idx += 1;
-                continue;
-            }
-            if matches!(tok, "--help" | "-h" | "--list") {
-                saw_info_flag = true;
-                idx += 1;
-                continue;
-            }
-            if tok == "--all" {
-                has_all_or_group = true;
-                idx += 1;
-                continue;
-            }
-            if tok == "--group" {
-                has_all_or_group = true;
-                idx += 2;
-                continue;
-            }
-            if tok.starts_with("--group=") {
-                has_all_or_group = true;
-                idx += 1;
-                continue;
-            }
-            if tok.starts_with("--") {
-                if !tok.contains('=') && is_aries_cli_value_flag(tok) {
-                    idx += 2;
-                } else {
-                    idx += 1;
-                }
-                continue;
-            }
-            if tok.starts_with('-') && tok.len() > 1 {
-                idx += 1;
-                continue;
-            }
-        }
-        words.push(tok);
-        idx += 1;
-    }
-    if saw_info_flag {
-        return None;
-    }
-    match words.as_slice() {
-        ["delegate", ..] => Some(CliSegmentAction {
-            action: "delegate",
-            worker_ids: Vec::new(),
-            unrestricted: false,
-        }),
-        ["worker", "wait", rest @ ..] => {
-            let mut worker_ids = Vec::new();
-            let mut unrestricted = has_all_or_group || rest.is_empty();
-            for &tok in rest {
-                if is_cli_worker_id(tok) {
-                    worker_ids.push(tok.to_owned());
-                } else {
-                    unrestricted = true;
-                }
-            }
-            Some(CliSegmentAction {
-                action: "wait",
-                worker_ids,
-                unrestricted,
-            })
-        }
-        ["worker", action @ ("send" | "read" | "apply"), rest @ ..] => {
-            let (worker_ids, unrestricted) = match rest.first().copied() {
-                Some(tok) if is_cli_worker_id(tok) => (vec![tok.to_owned()], false),
-                _ => (Vec::new(), true),
-            };
-            let action = match *action {
-                "send" => "send",
-                "read" => "read",
-                _ => "apply",
-            };
-            Some(CliSegmentAction {
-                action,
-                worker_ids,
-                unrestricted,
-            })
-        }
-        _ => None,
-    }
-}
-
-fn orch_shell_scope(cmd: &str) -> Option<CliCommandScope> {
-    let stmts = policy::parse_shell_statements(cmd)?;
-    let mut scope = CliCommandScope {
-        restrict_to_actions: true,
-        ..CliCommandScope::default()
-    };
-    for stmt in &stmts {
-        for seg in &stmt.pipeline {
-            let Some(parsed) = parse_aries_shell_segment(&seg.argv) else {
-                continue;
-            };
-            match parsed.action {
-                "delegate" => scope.has_delegate = true,
-                "wait" => {
-                    scope.has_wait = true;
-                    if parsed.unrestricted {
-                        scope.wait_unrestricted = true;
-                    } else {
-                        scope.wait_ids.extend(parsed.worker_ids);
-                    }
-                }
-                "send" => {
-                    scope.has_send = true;
-                    if parsed.unrestricted {
-                        scope.send_unrestricted = true;
-                    } else {
-                        scope.send_ids.extend(parsed.worker_ids);
-                    }
-                }
-                "read" => {
-                    scope.has_read = true;
-                    if parsed.unrestricted {
-                        scope.read_unrestricted = true;
-                    } else {
-                        scope.read_ids.extend(parsed.worker_ids);
-                    }
-                }
-                "apply" => {
-                    scope.has_apply = true;
-                    if parsed.unrestricted {
-                        scope.apply_unrestricted = true;
-                    } else {
-                        scope.apply_ids.extend(parsed.worker_ids);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    (!scope.is_empty()).then_some(scope)
-}
-
-fn orchestration_tool_scope(name: &str, detail: &Value) -> Option<CliCommandScope> {
-    if is_aries_orch_mcp_tool_shape(name, detail) {
-        return match orch_input_action(detail) {
-            Some(action) => {
-                canonical_evidence_action(&action).map(CliCommandScope::from_single_action)
-            }
-            None => Some(CliCommandScope::unrestricted()),
-        };
-    }
-    if detail["type"] == "shell"
-        && let Some(cmd) = detail["command"].as_str()
-    {
-        return orch_shell_scope(cmd);
-    }
-    None
-}
-
-fn parse_json_object(raw: &str) -> Option<Value> {
-    let trimmed = raw.trim();
-    if !trimmed.starts_with('{') {
-        return None;
-    }
-    serde_json::from_str::<Value>(trimmed)
-        .ok()
-        .filter(Value::is_object)
-}
-
-fn parse_json_object_before_inbox(raw: &str) -> Option<Value> {
-    if let Some(direct) = parse_json_object(raw) {
-        return Some(direct);
-    }
-    if let Some(at) = raw.find("\n\n[Aries Inbox")
-        && let Some(before) = parse_json_object(&raw[..at])
-    {
-        return Some(before);
-    }
-    if let Some(end) = raw.rfind("\n}\n")
-        && let Some(before) = parse_json_object(&raw[..end + 2])
-    {
-        return Some(before);
-    }
-    None
-}
-
-fn extract_orch_json_output_raw(output: &Value) -> Option<Value> {
-    match output {
-        Value::String(text) => parse_json_object_before_inbox(text),
-        Value::Array(parts) => {
-            for part in parts {
-                if part.is_object()
-                    && (part["type"].is_null() || part["type"] == "text")
-                    && let Some(text) = part["text"].as_str()
-                    && let Some(parsed) = parse_json_object_before_inbox(text)
-                {
-                    return Some(parsed);
-                }
-            }
-            None
-        }
-        Value::Object(obj) => {
-            if let Some(content) = obj.get("content")
-                && content.is_array()
-            {
-                return extract_orch_json_output_raw(content);
-            }
-            let has_orch_keys = obj.contains_key("workerId")
-                || obj.contains_key("agent")
-                || obj.contains_key("completed")
-                || obj.contains_key("waitingOnHuman")
-                || obj.contains_key("stillRunning")
-                || obj.contains_key("workers")
-                || obj.contains_key("summary")
-                || obj.contains_key("providers")
-                || obj.contains_key("boardId")
-                || obj.contains_key("isError")
-                || obj.contains_key("peer");
-            if !has_orch_keys && let Some(text) = obj.get("text").and_then(Value::as_str) {
-                return parse_json_object_before_inbox(text);
-            }
-            Some(output.clone())
-        }
-        _ => None,
-    }
-}
-
-fn extract_orch_text_output(output: &Value) -> String {
-    match output {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => parts
-            .iter()
-            .filter_map(|part| {
-                if part.is_object() && (part["type"].is_null() || part["type"] == "text") {
-                    part["text"].as_str()
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Value::Object(obj) => {
-            if let Some(content) = obj.get("content")
-                && content.is_array()
-            {
-                return extract_orch_text_output(content);
-            }
-            obj.get("text")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
-        }
-        _ => String::new(),
-    }
-}
-
-fn compact_diff_stat(value: &Value) -> Option<Value> {
-    let obj = value.as_object()?;
-    let additions = obj.get("additions").and_then(Value::as_u64).unwrap_or(0);
-    let deletions = obj.get("deletions").and_then(Value::as_u64).unwrap_or(0);
-    let files: Vec<Value> = obj
-        .get("files")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(non_empty_str)
-        .map(|s| json!(s))
-        .collect();
-    if additions == 0 && deletions == 0 && files.is_empty() {
-        return None;
-    }
-    Some(json!({
-        "additions": additions,
-        "deletions": deletions,
-        "files": files,
-    }))
-}
-
-fn is_terminal_phase(phase: &str) -> bool {
-    matches!(phase, "completed" | "failed" | "interrupted" | "canceled")
-}
-
-fn is_non_terminal_phase(phase: &str) -> bool {
-    matches!(
-        phase,
-        "waiting_human" | "waiting" | "running" | "queued" | "starting" | "recovering" | "settling"
-    )
-}
-
-fn is_terminal_error_or_cancel_status(status: &str) -> bool {
-    matches!(
-        status,
-        "error" | "failed" | "interrupted" | "canceled" | "removed"
-    )
-}
-
-fn is_terminal_status(status: &str) -> bool {
-    status == "completed" || is_terminal_error_or_cancel_status(status)
-}
-
-fn normalize_bucket_state(
-    bucket: WorkerBucket,
-    raw_phase: Option<&str>,
-    raw_status: Option<&str>,
-) -> (Option<String>, Option<String>, bool) {
-    let phase_lower = raw_phase.map(str::to_ascii_lowercase);
-    let status_lower = raw_status.map(str::to_ascii_lowercase);
-    match bucket {
-        WorkerBucket::Completed => {
-            let phase = match phase_lower.as_deref() {
-                Some("completed" | "failed" | "interrupted" | "canceled") => phase_lower,
-                Some("error") => Some("failed".to_owned()),
-                _ => match status_lower.as_deref() {
-                    Some("error" | "failed") => Some("failed".to_owned()),
-                    Some("interrupted") => Some("interrupted".to_owned()),
-                    Some("canceled" | "removed") => Some("canceled".to_owned()),
-                    _ => Some("completed".to_owned()),
-                },
-            };
-            (phase, raw_status.map(str::to_owned), true)
-        }
-        WorkerBucket::WaitingOnHuman => (
-            Some("waiting_human".to_owned()),
-            Some("waiting".to_owned()),
-            false,
-        ),
-        WorkerBucket::StillRunning => {
-            let phase = match phase_lower.as_deref() {
-                None | Some("idle") => Some("running".to_owned()),
-                Some(p) if is_terminal_phase(p) => Some("running".to_owned()),
-                _ => raw_phase.map(str::to_owned),
-            };
-            let status = match status_lower.as_deref() {
-                None | Some("idle") => Some("running".to_owned()),
-                Some(s) if is_terminal_status(s) => Some("running".to_owned()),
-                _ => raw_status.map(str::to_owned),
-            };
-            (phase, status, false)
-        }
-        WorkerBucket::Single => {
-            let has_outcome = phase_lower.as_deref().is_some_and(is_terminal_phase)
-                || (!phase_lower.as_deref().is_some_and(is_non_terminal_phase)
-                    && status_lower.as_deref().is_some_and(is_terminal_status));
-            (
-                raw_phase.map(str::to_owned),
-                raw_status.map(str::to_owned),
-                has_outcome,
-            )
-        }
-    }
-}
-
-fn is_direct_orch_json_object(output: &Value) -> bool {
-    let Some(obj) = output.as_object() else {
+fn needs_enrich(name: &str, detail: &Value, raw_output: &Value) -> bool {
+    let Some(obj) = detail.as_object() else {
         return false;
     };
-    if obj.get("content").is_some_and(Value::is_array) {
+    if obj.contains_key("orchActions") {
         return false;
     }
-    let has_orch_keys = obj.contains_key("workerId")
-        || obj.contains_key("agent")
-        || obj.contains_key("completed")
-        || obj.contains_key("waitingOnHuman")
-        || obj.contains_key("stillRunning")
-        || obj.contains_key("workers")
-        || obj.contains_key("summary")
-        || obj.contains_key("providers")
-        || obj.contains_key("boardId")
-        || obj.contains_key("isError")
-        || obj.contains_key("peer");
-    has_orch_keys || !obj.get("text").is_some_and(Value::is_string)
+    if is_orch_candidate(name, detail) {
+        return true;
+    }
+    !obj.contains_key("outputIsError") && raw_output.is_object() && raw_output["isError"] == true
 }
 
-fn find_balanced_json_object_end(bytes: &[u8], start: usize) -> Option<usize> {
-    if bytes.get(start) != Some(&b'{') {
-        return None;
-    }
-    let mut depth: usize = 0;
-    let mut in_string = false;
-    let mut escaped = false;
-    let mut k = start;
-    while k < bytes.len() {
-        let b = bytes[k];
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_string = false;
-            }
-        } else {
-            match b {
-                b'"' => in_string = true,
-                b'{' => depth += 1,
-                b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(k);
-                    }
-                }
-                _ => {}
-            }
-        }
-        k += 1;
-    }
-    None
-}
-
-fn split_stream_pieces(raw: &str) -> Vec<StreamPiece> {
-    let body = match raw.find("\n\n[Aries Inbox") {
-        Some(at) => &raw[..at],
-        None => raw,
-    };
-    let bytes = body.as_bytes();
-    let mut pieces = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let mut j = i;
-        while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
-            j += 1;
-        }
-        if j < bytes.len()
-            && bytes[j] == b'{'
-            && let Some(end) = find_balanced_json_object_end(bytes, j)
-        {
-            let mut after = end + 1;
-            while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
-                after += 1;
-            }
-            let clean_boundary =
-                after == bytes.len() || matches!(bytes[after], b'\n' | b'\r' | b'{');
-            if clean_boundary
-                && let Ok(parsed) = serde_json::from_str::<Value>(&body[j..=end])
-                && parsed.is_object()
-            {
-                pieces.push(StreamPiece::Json(parsed));
-                i = after;
-                if i < bytes.len() && bytes[i] == b'\r' {
-                    i += 1;
-                }
-                if i < bytes.len() && bytes[i] == b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-        }
-        let line_end = body[i..].find('\n').map_or(bytes.len(), |at| i + at);
-        let line = body[i..line_end].trim_end_matches('\r');
-        pieces.push(StreamPiece::TextLine(line.to_owned()));
-        i = if line_end < bytes.len() {
-            line_end + 1
-        } else {
-            bytes.len()
-        };
-    }
-    pieces
-}
-
-fn infer_single_worker_json_action(obj: &Value) -> Option<&'static str> {
-    if obj["applied"] == Value::Bool(true) {
-        return Some("apply");
-    }
-    if obj["messages"].is_array() {
-        return Some("read");
-    }
-    if obj["isolation"].is_string() || obj["agent"].is_object() {
-        return Some("delegate");
-    }
-    if obj["delivery"].is_string() {
-        return Some("send");
-    }
-    None
-}
-
-fn compact_worker_from_json(
-    entry: &Value,
-    bucket: WorkerBucket,
-    source_action: Option<&str>,
-) -> Option<Value> {
-    if !entry.is_object() {
-        return None;
-    }
-    let agent = entry.get("agent").filter(|v| v.is_object());
-    let lineage = agent
-        .and_then(|a| a.get("lineage"))
-        .filter(|v| v.is_object())
-        .or_else(|| entry.get("lineage").filter(|v| v.is_object()));
-    let worker_id = non_empty_str(&entry["workerId"])
-        .or_else(|| agent.and_then(|a| non_empty_str(&a["id"])))?;
-
-    let label = non_empty_str(&entry["label"])
-        .or_else(|| lineage.and_then(|l| non_empty_str(&l["label"])))
-        .or_else(|| non_empty_str(&entry["title"]))
-        .or_else(|| agent.and_then(|a| non_empty_str(&a["title"])));
-    let provider = non_empty_str(&entry["provider"])
-        .or_else(|| agent.and_then(|a| non_empty_str(&a["provider"])));
-    let model =
-        non_empty_str(&entry["model"]).or_else(|| agent.and_then(|a| non_empty_str(&a["model"])));
-    let role =
-        non_empty_str(&entry["role"]).or_else(|| lineage.and_then(|l| non_empty_str(&l["role"])));
-    let raw_status =
-        non_empty_str(&entry["status"]).or_else(|| agent.and_then(|a| non_empty_str(&a["status"])));
-    let raw_phase = non_empty_str(&entry["phase"])
-        .or_else(|| non_empty_str(&entry["execution"]["phase"]))
-        .or_else(|| agent.and_then(|a| non_empty_str(&a["execution"]["phase"])));
-    let (phase, status, has_outcome) = normalize_bucket_state(bucket, raw_phase, raw_status);
-    let group = non_empty_str(&entry["group"])
-        .or_else(|| non_empty_str(&entry["wakeGroupId"]))
-        .or_else(|| lineage.and_then(|l| non_empty_str(&l["wakeGroupId"])));
-    let isolation = non_empty_str(&entry["isolation"])
-        .or_else(|| lineage.and_then(|l| non_empty_str(&l["isolation"])));
-    let diff_stat = compact_diff_stat(&entry["diffStat"])
-        .or_else(|| lineage.and_then(|l| compact_diff_stat(&l["diffStat"])));
-    let error = non_empty_str(&entry["error"])
-        .or_else(|| non_empty_str(&entry["lastFailure"]["detail"]))
-        .or_else(|| non_empty_str(&entry["lastFailure"]["reason"]))
-        .map(|s| clip_chars(s, 512));
-
-    let mut out = serde_json::Map::new();
-    out.insert("workerId".into(), json!(worker_id));
-    if let Some(v) = label {
-        out.insert("label".into(), json!(v));
-    }
-    if let Some(v) = provider {
-        out.insert("provider".into(), json!(v));
-    }
-    if let Some(v) = model {
-        out.insert("model".into(), json!(v));
-    }
-    if let Some(v) = role {
-        out.insert("role".into(), json!(v));
-    }
-    if let Some(v) = status {
-        out.insert("status".into(), json!(v));
-    }
-    if let Some(v) = phase {
-        out.insert("phase".into(), json!(v));
-    }
-    if let Some(v) = group {
-        out.insert("group".into(), json!(v));
-    }
-    if let Some(v) = isolation {
-        out.insert("isolation".into(), json!(v));
-    }
-    if let Some(v) = diff_stat {
-        out.insert("diffStat".into(), v);
-    }
-    if let Some(v) = error {
-        out.insert("error".into(), json!(v));
-    }
-    if let Some(action) = source_action.or_else(|| non_empty_str(&entry["sourceAction"])) {
-        out.insert("sourceAction".into(), json!(action));
-    }
-    out.insert("hasOutcome".into(), json!(has_outcome));
-    Some(Value::Object(out))
-}
-
-fn is_excluded_single_worker_json(obj: &Value) -> bool {
-    obj["isError"] == Value::Bool(true)
-        || obj["peer"] == Value::Bool(true)
-        || obj["workers"].is_array()
-        || obj["summary"].is_array()
-        || obj["providers"].is_array()
-        || (obj["candidates"].is_array() && obj["provider"].is_string())
-        || obj["boardId"].is_string()
-        || obj["cleaned"] == Value::Bool(true)
-        || obj["canceled"] == Value::Bool(true)
-        || (obj["baseSha"].is_string() && obj["files"].is_array())
-        || (obj["runDir"].is_string() && obj["artifacts"].is_array())
-}
-
-fn extract_orch_workers_from_json(obj: &Value, scope: &CliCommandScope) -> Vec<Value> {
-    if obj["isError"] == Value::Bool(true) || obj["peer"] == Value::Bool(true) {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    let mut push_unique = |worker: Value| {
-        if let Some(id) = worker["workerId"].as_str()
-            && seen.insert(id.to_owned())
-        {
-            out.push(worker);
-        }
-    };
-    let is_wait = obj["completed"].is_array()
-        || obj["waitingOnHuman"].is_array()
-        || obj["stillRunning"].is_array();
-    if is_wait {
-        if scope.restrict_to_actions && !scope.has_wait {
-            return out;
-        }
-        for entry in obj["completed"].as_array().into_iter().flatten() {
-            if let Some(w) = compact_worker_from_json(entry, WorkerBucket::Completed, Some("wait"))
-                && w["workerId"]
-                    .as_str()
-                    .is_some_and(|id| scope.allows_wait_id(id))
-            {
-                push_unique(w);
-            }
-        }
-        for entry in obj["waitingOnHuman"].as_array().into_iter().flatten() {
-            if let Some(w) =
-                compact_worker_from_json(entry, WorkerBucket::WaitingOnHuman, Some("wait"))
-                && w["workerId"]
-                    .as_str()
-                    .is_some_and(|id| scope.allows_wait_id(id))
-            {
-                push_unique(w);
-            }
-        }
-        for entry in obj["stillRunning"].as_array().into_iter().flatten() {
-            if let Some(w) =
-                compact_worker_from_json(entry, WorkerBucket::StillRunning, Some("wait"))
-                && w["workerId"]
-                    .as_str()
-                    .is_some_and(|id| scope.allows_wait_id(id))
-            {
-                push_unique(w);
-            }
-        }
-        return out;
-    }
-    if is_excluded_single_worker_json(obj) {
-        return out;
-    }
-    let action = infer_single_worker_json_action(obj).or_else(|| scope.single_action_hint());
-    if let Some(w) = compact_worker_from_json(obj, WorkerBucket::Single, action)
-        && w["workerId"]
-            .as_str()
-            .is_some_and(|id| scope.allows_single_json_worker(action, id))
-    {
-        push_unique(w);
-    }
-    out
+fn non_empty(v: &Value) -> Option<&str> {
+    v.as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
 fn is_cli_worker_id(id: &str) -> bool {
@@ -1058,252 +255,868 @@ fn is_cli_worker_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-fn parse_cli_delegated_line(line: &str) -> Option<Value> {
-    let rest = line.strip_prefix("Delegated worker ")?;
-    let (worker_id, tail) = rest.split_once(" (")?;
-    let worker_id = worker_id.trim();
-    if !is_cli_worker_id(worker_id) {
+fn is_evidence(a: &str) -> bool {
+    matches!(a, "delegate" | "wait" | "send" | "read" | "apply")
+}
+
+fn canonical_action(raw: &str, op: Option<&str>) -> Option<&'static str> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower == "board"
+        && let Some(sub) = op.map(|s| format!("board_{}", s.trim().to_ascii_lowercase()))
+        && let Some(found) = ACTIONS.split(' ').find(|a| *a == sub)
+    {
+        return Some(found);
+    }
+    let mapped = match lower.as_str() {
+        "spawn" => "delegate",
+        "list" => "status",
+        other => other,
+    };
+    ACTIONS.split(' ').find(|a| *a == mapped)
+}
+
+fn is_orch_mcp_name(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    let norm = lower
+        .strip_prefix("mcp tool ")
+        .map_or(lower.as_str(), str::trim_start);
+    if norm.is_empty() || norm.bytes().any(|b| b.is_ascii_whitespace()) {
+        return false;
+    }
+    norm.strip_suffix("aries_orch")
+        .or_else(|| norm.strip_suffix("aries-orch"))
+        .is_some_and(|p| p.is_empty() || p.ends_with("__") || p.ends_with(['.', '/', ':']))
+}
+
+fn is_legacy_mcp_shell_name(name: &str) -> bool {
+    let t = name.trim();
+    t.as_bytes()
+        .get(..9)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"mcp tool "))
+        && is_orch_mcp_name(t)
+}
+
+fn is_orch_mcp_shape(name: &str, detail: &Value) -> bool {
+    is_orch_mcp_name(name)
+        && match detail["type"].as_str().unwrap_or_default() {
+            "shell" => is_legacy_mcp_shell_name(name),
+            "" | "unknown" | "mcp" => true,
+            _ => false,
+        }
+}
+
+fn as_json_object(v: &Value) -> Option<Value> {
+    match v {
+        Value::Object(_) => Some(v.clone()),
+        Value::String(s) => {
+            let t = s.trim();
+            t.starts_with('{')
+                .then(|| serde_json::from_str::<Value>(t).ok())
+                .flatten()
+                .filter(Value::is_object)
+        }
+        _ => None,
+    }
+}
+
+fn extract_mcp_input(detail: &Value) -> Option<Value> {
+    let obj = as_json_object(&detail["input"]).or_else(|| as_json_object(&detail["arguments"]))?;
+    let wrapped = (obj.get("ServerName").is_some() || obj.get("server_name").is_some())
+        && (obj.get("ToolName").is_some() || obj.get("tool_name").is_some());
+    Some(if wrapped {
+        obj.get("Arguments")
+            .or_else(|| obj.get("arguments"))
+            .and_then(as_json_object)
+            .unwrap_or(obj)
+    } else {
+        obj
+    })
+}
+
+fn infer_json_action(obj: &Value) -> Option<&'static str> {
+    if obj["applied"] == true {
+        Some("apply")
+    } else if obj["cleaned"] == true {
+        Some("cleanup")
+    } else if obj["canceled"] == true {
+        Some("cancel")
+    } else if obj["providers"].is_array() {
+        Some("targets")
+    } else if obj["completed"].is_array()
+        || obj["waitingOnHuman"].is_array()
+        || obj["stillRunning"].is_array()
+    {
+        Some("wait")
+    } else if obj["workers"].is_array() || obj["summary"].is_array() {
+        Some("status")
+    } else if obj["candidates"].is_array() && obj["provider"].is_string() {
+        Some("route")
+    } else if obj["boardId"].is_string() {
+        Some(if obj["items"].is_array() {
+            "board_list"
+        } else if obj["deletedIds"].is_array() || obj["deletedCount"].is_number() {
+            "board_delete"
+        } else if obj["item"].is_object() && obj["content"].is_string() {
+            "board_read"
+        } else if obj["item"].is_object() {
+            "board_publish"
+        } else {
+            "board"
+        })
+    } else if obj["workerId"].is_string() || obj["agent"].is_object() {
+        if obj["messages"].is_array() {
+            Some("read")
+        } else if obj["patch"].is_string()
+            || (obj["baseSha"].is_string() && obj["files"].is_array())
+        {
+            Some("diff")
+        } else if obj["runDir"].is_string() && obj["artifacts"].is_array() {
+            Some("artifacts")
+        } else if obj["isolation"].is_string() || obj["agent"].is_object() {
+            Some("delegate")
+        } else if obj["delivery"].is_string() {
+            Some("send")
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+fn build_mcp_scope(detail: &Value, raw_output: &Value) -> OrchCallScope {
+    let mut scope = OrchCallScope {
+        is_mcp: true,
+        ..OrchCallScope::default()
+    };
+    let input = extract_mcp_input(detail);
+    let partial = ["input", "arguments"].into_iter().find_map(|k| {
+        let val = detail[k]
+            .as_str()?
+            .split_once("\"action\"")?
+            .1
+            .trim_start()
+            .strip_prefix(':')?
+            .trim_start()
+            .strip_prefix('"')?
+            .split('"')
+            .next()?;
+        canonical_action(val, None)
+    });
+    let action = input
+        .as_ref()
+        .and_then(|o| canonical_action(non_empty(&o["action"])?, non_empty(&o["op"])))
+        .or(partial)
+        .or_else(|| {
+            extract_first_json(raw_output)
+                .as_ref()
+                .and_then(infer_json_action)
+        });
+    if let Some(act) = action {
+        scope.restrict_to_actions = true;
+        if is_evidence(act) {
+            scope.add_target(act, Vec::new(), true);
+        } else {
+            scope.push_action(act);
+        }
+    }
+    if let Some(obj) = input {
+        scope.set_meta(
+            "provider",
+            non_empty(&obj["to"]).and_then(|t| t.split(':').next()),
+        );
+        scope.set_meta("label", non_empty(&obj["label"]));
+        scope.set_meta("role", non_empty(&obj["role"]));
+        scope.set_meta(
+            "group",
+            non_empty(&obj["group"]).or_else(|| non_empty(&obj["wakeGroupId"])),
+        );
+        if let Some(act) = action.filter(|a| is_evidence(a)) {
+            let extra = obj["workerIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(non_empty);
+            for id in non_empty(&obj["workerId"])
+                .into_iter()
+                .chain(extra)
+                .filter(|id| is_cli_worker_id(id))
+            {
+                scope.fallback_ids.push((act, id.into()));
+            }
+        }
+    }
+    scope
+}
+
+fn parse_shell_segment(argv: &[String], scope: &mut OrchCallScope) {
+    let Some(bin) = argv
+        .first()
+        .map(|s| s.rsplit('/').next().unwrap_or(s.as_str()))
+    else {
+        return;
+    };
+    if !matches!(bin, "aries" | "aries-service") {
+        return;
+    }
+    let mut words: Vec<&str> = Vec::new();
+    let (mut help, mut list, mut all_or_group, mut after_dd, mut i) =
+        (false, false, false, false, 1);
+    while i < argv.len() {
+        let tok = argv[i].as_str();
+        if after_dd {
+            words.push(tok);
+        } else {
+            match tok {
+                "--" => after_dd = true,
+                "--help" | "-h" => help = true,
+                "--list" => list = true,
+                "--all" => all_or_group = true,
+                _ if tok.starts_with("--") => {
+                    let (flag, val) = match tok.split_once('=') {
+                        Some((f, v)) => (f, Some(v)),
+                        None if VALUE_FLAGS.split(' ').any(|f| f == tok) => {
+                            i += 1;
+                            (tok, argv.get(i).map(String::as_str))
+                        }
+                        None => (tok, None),
+                    };
+                    match flag {
+                        "--group" => {
+                            all_or_group = true;
+                            scope.set_meta("group", val);
+                        }
+                        "--to" => scope.set_meta("provider", val.and_then(|v| v.split(':').next())),
+                        "--label" => scope.set_meta("label", val),
+                        "--role" => scope.set_meta("role", val),
+                        "--title" => scope.set_extra("title", val),
+                        _ => {}
+                    }
+                }
+                _ if tok.starts_with('-') && tok.len() > 1 => {}
+                _ => words.push(tok),
+            }
+        }
+        i += 1;
+    }
+    if help {
+        if matches!(
+            words.first().copied(),
+            Some("delegate" | "worker" | "board")
+        ) {
+            scope.push_action("help");
+        }
+        return;
+    }
+    match words.as_slice() {
+        ["delegate", ..] if list => scope.push_action("targets"),
+        ["delegate", ..] => scope.add_target("delegate", Vec::new(), true),
+        ["worker", "wait", rest @ ..] => {
+            let (mut ids, mut unres) = (Vec::new(), all_or_group || rest.is_empty());
+            if unres {
+                scope.meta_multi = true;
+            }
+            for &t in rest {
+                if is_cli_worker_id(t) {
+                    ids.push(t.into());
+                    scope.fallback_ids.push(("wait", t.into()));
+                    scope.note_meta_id(t);
+                } else {
+                    unres = true;
+                    scope.meta_multi = true;
+                }
+            }
+            scope.add_target("wait", ids, unres);
+        }
+        ["worker", sub @ ("send" | "read" | "apply"), rest @ ..] => {
+            let act = canonical_action(sub, None).unwrap();
+            match rest.first().copied().filter(|id| is_cli_worker_id(id)) {
+                Some(id) => {
+                    scope.fallback_ids.push((act, id.into()));
+                    scope.note_meta_id(id);
+                    scope.add_target(act, vec![id.into()], false);
+                }
+                None => scope.add_target(act, Vec::new(), true),
+            }
+        }
+        ["worker", sub, rest @ ..] => {
+            if let Some(a) = canonical_action(sub, None) {
+                scope.push_action(a);
+                if matches!(a, "diff" | "cancel" | "artifacts")
+                    && let Some(id) = rest.first().copied().filter(|id| is_cli_worker_id(id))
+                {
+                    scope.note_meta_id(id);
+                }
+            }
+        }
+        ["board", sub, ..] => {
+            if let Some(a) = canonical_action("board", Some(sub)) {
+                scope.push_action(a);
+                scope.set_extra("op", Some(sub));
+            }
+        }
+        ["board"] => scope.push_action("board"),
+        _ => {}
+    }
+}
+
+fn build_orch_scope(detail: &Value, raw_output: &Value, is_mcp: bool) -> Option<OrchCallScope> {
+    if is_mcp {
+        return Some(build_mcp_scope(detail, raw_output));
+    }
+    let stmts = (detail["type"] == "shell")
+        .then(|| detail["command"].as_str())
+        .flatten()
+        .and_then(policy::parse_shell_statements)?;
+    let mut scope = OrchCallScope {
+        restrict_to_actions: true,
+        ..OrchCallScope::default()
+    };
+    for seg in stmts.iter().flat_map(|s| &s.pipeline) {
+        parse_shell_segment(&seg.argv, &mut scope);
+    }
+    (!scope.actions.is_empty()).then_some(scope)
+}
+
+fn is_direct_json_obj(output: &Value) -> bool {
+    output.as_object().is_some_and(|o| {
+        !o.get("content").is_some_and(Value::is_array)
+            && (ORCH_KEYS.split(' ').any(|k| o.contains_key(k))
+                || !o.get("text").is_some_and(Value::is_string))
+    })
+}
+
+fn extract_text_output(output: &Value) -> String {
+    match output {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| {
+                (p.is_object() && (p["type"].is_null() || p["type"] == "text"))
+                    .then(|| p["text"].as_str())
+                    .flatten()
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Object(obj) => obj
+            .get("content")
+            .filter(|c| c.is_array())
+            .map(extract_text_output)
+            .unwrap_or_else(|| obj.get("text").and_then(Value::as_str).unwrap_or("").into()),
+        _ => String::new(),
+    }
+}
+
+fn extract_first_json(output: &Value) -> Option<Value> {
+    if is_direct_json_obj(output) {
+        return Some(output.clone());
+    }
+    split_stream_pieces(&extract_text_output(output))
+        .0
+        .into_iter()
+        .find_map(|p| match p {
+            StreamPiece::Json(v) => Some(v),
+            StreamPiece::TextLine(_) => None,
+        })
+}
+
+fn is_peer_output_for(scope: &OrchCallScope, output: &Value) -> bool {
+    if scope.is_mcp {
+        return output["peer"] == true
+            || extract_first_json(output).is_some_and(|o| o["peer"] == true);
+    }
+    if scope.actions != ["send"] {
+        return false;
+    }
+    let mut pieces = split_stream_pieces(&extract_text_output(output))
+        .0
+        .into_iter()
+        .filter(|p| match p {
+            StreamPiece::Json(_) => true,
+            StreamPiece::TextLine(l) => !l.trim().is_empty(),
+        });
+    matches!((pieces.next(), pieces.next()), (Some(StreamPiece::Json(o)), None) if o["peer"] == true)
+}
+
+fn find_balanced_json_end(bytes: &[u8], start: usize, limit: usize) -> Option<usize> {
+    let (mut depth, mut in_str, mut esc, mut k) = (0usize, false, false, start);
+    while k < limit {
+        match (in_str, esc, bytes[k]) {
+            (true, true, _) => esc = false,
+            (true, false, b'\\') => esc = true,
+            (true, false, b'"') => in_str = false,
+            (false, _, b'"') => in_str = true,
+            (false, _, b'{') => depth += 1,
+            (false, _, b'}') => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(k);
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+fn looks_like_json_object_start(bytes: &[u8], brace_at: usize) -> bool {
+    bytes
+        .get(brace_at + 1..)
+        .and_then(|rest| rest.iter().find(|b| !b.is_ascii_whitespace()))
+        .is_some_and(|&b| b == b'"')
+}
+
+fn split_stream_pieces(raw: &str) -> (Vec<StreamPiece>, bool) {
+    let body = raw.find("\n\n[Aries Inbox").map_or(raw, |i| &raw[..i]);
+    let bytes = body.as_bytes();
+    let (mut pieces, mut i, mut unclosed) = (Vec::new(), 0, false);
+    let mut unclosed_json_indent: Option<usize> = None;
+    let mut fail_scan_budget = bytes.len().saturating_mul(2).max(65_536);
+    while i < bytes.len() {
+        let line_end = body[i..].find('\n').map_or(bytes.len(), |at| i + at);
+        let j = i + bytes[i..line_end]
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        let indent = j - i;
+        if bytes.get(j) == Some(&b'{') && unclosed_json_indent.is_none_or(|min| indent <= min) {
+            let scan_limit = if fail_scan_budget > 0 {
+                bytes.len()
+            } else {
+                line_end
+            };
+            if let Some(end) = find_balanced_json_end(bytes, j, scan_limit) {
+                let after = end
+                    + 1
+                    + bytes[end + 1..]
+                        .iter()
+                        .take_while(|b| matches!(b, b' ' | b'\t'))
+                        .count();
+                if (after == bytes.len() || matches!(bytes[after], b'\n' | b'\r' | b'{'))
+                    && let Ok(val) = serde_json::from_str::<Value>(&body[j..=end])
+                    && val.is_object()
+                {
+                    pieces.push(StreamPiece::Json(val));
+                    i = after + usize::from(bytes.get(after) == Some(&b'\r'));
+                    i += usize::from(bytes.get(i) == Some(&b'\n'));
+                    continue;
+                }
+                if end > line_end {
+                    fail_scan_budget = fail_scan_budget.saturating_sub(end + 1 - j);
+                }
+            } else {
+                unclosed = true;
+                if looks_like_json_object_start(bytes, j) {
+                    unclosed_json_indent =
+                        Some(unclosed_json_indent.map_or(indent, |prev| prev.min(indent)));
+                }
+                if scan_limit > line_end {
+                    fail_scan_budget = fail_scan_budget.saturating_sub(scan_limit - j);
+                }
+            }
+        }
+        pieces.push(StreamPiece::TextLine(
+            body[i..line_end].trim_end_matches('\r').into(),
+        ));
+        i = (line_end + 1).min(bytes.len());
+    }
+    (pieces, unclosed)
+}
+
+fn strip_pending_inbox_array(raw: &str) -> String {
+    let mut text = raw.to_owned();
+    let mut from = 0usize;
+    while let Some(rel) = text[from..].find("\"pendingInbox\"") {
+        let at = from + rel;
+        let bytes = text.as_bytes();
+        let mut p = at + "\"pendingInbox\"".len();
+        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        if bytes.get(p) != Some(&b':') {
+            from = p;
+            continue;
+        }
+        p += 1;
+        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        if bytes.get(p) != Some(&b'[') {
+            from = p;
+            continue;
+        }
+        let (mut depth, mut in_str, mut esc, mut end) = (0usize, false, false, bytes.len());
+        while p < bytes.len() {
+            match (in_str, esc, bytes[p]) {
+                (true, true, _) => esc = false,
+                (true, false, b'\\') => esc = true,
+                (true, false, b'"') => in_str = false,
+                (false, _, b'"') => in_str = true,
+                (false, _, b'[') => depth += 1,
+                (false, _, b']') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = p + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            p += 1;
+        }
+        text.replace_range(at..end, "");
+        from = at;
+    }
+    text
+}
+
+fn extract_truncated_json_workers(raw: &str, scope: &OrchCallScope) -> Vec<Value> {
+    let body = raw.find("\n\n[Aries Inbox").map_or(raw, |i| &raw[..i]);
+    let cleaned = strip_pending_inbox_array(body);
+    let bytes = cleaned.as_bytes();
+    let (mut out, mut by_id, mut from) = (Vec::new(), HashMap::new(), 0usize);
+    while let Some(rel) = cleaned[from..].find("\"workerId\"") {
+        let mut p = from + rel + "\"workerId\"".len();
+        from = p;
+        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        if bytes.get(p) != Some(&b':') {
+            continue;
+        }
+        p += 1;
+        while p < bytes.len() && bytes[p].is_ascii_whitespace() {
+            p += 1;
+        }
+        if bytes.get(p) != Some(&b'"') {
+            continue;
+        }
+        p += 1;
+        let id_start = p;
+        while p < bytes.len() && bytes[p] != b'"' {
+            p += 1;
+        }
+        if bytes.get(p) != Some(&b'"') {
+            continue;
+        }
+        let wid = &cleaned[id_start..p];
+        from = p + 1;
+        if is_cli_worker_id(wid)
+            && let Some(act) = scope.allows_any_evidence(wid)
+        {
+            push_or_merge(
+                &mut out,
+                &mut by_id,
+                json!({"workerId": wid, "sourceAction": act, "hasOutcome": false}),
+            );
+        }
+    }
+    out
+}
+
+fn compact_diff_stat(v: &Value) -> Option<Value> {
+    let obj = v.as_object()?;
+    let add = obj.get("additions").and_then(Value::as_u64).unwrap_or(0);
+    let del = obj.get("deletions").and_then(Value::as_u64).unwrap_or(0);
+    let files: Vec<Value> = obj
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(non_empty)
+        .map(|s| json!(s))
+        .collect();
+    (add > 0 || del > 0 || !files.is_empty())
+        .then(|| json!({"additions": add, "deletions": del, "files": files}))
+}
+
+fn is_terminal_phase(p: &str) -> bool {
+    matches!(p, "completed" | "failed" | "interrupted" | "canceled")
+}
+
+fn is_terminal_status(s: &str) -> bool {
+    matches!(
+        s,
+        "completed" | "error" | "failed" | "interrupted" | "canceled" | "removed"
+    )
+}
+
+fn normalize_bucket_state(
+    bucket: WorkerBucket,
+    raw_phase: Option<&str>,
+    raw_status: Option<&str>,
+) -> (Option<String>, Option<String>, bool) {
+    let pl = raw_phase.map(str::to_ascii_lowercase);
+    let sl = raw_status.map(str::to_ascii_lowercase);
+    match bucket {
+        WorkerBucket::Completed => {
+            let phase = match pl.as_deref() {
+                Some(p) if is_terminal_phase(p) => pl,
+                Some("error") => Some("failed".into()),
+                _ => Some(
+                    match sl.as_deref() {
+                        Some("error" | "failed") => "failed",
+                        Some("interrupted") => "interrupted",
+                        Some("canceled" | "removed") => "canceled",
+                        _ => "completed",
+                    }
+                    .into(),
+                ),
+            };
+            (phase, raw_status.map(str::to_owned), true)
+        }
+        WorkerBucket::WaitingOnHuman => {
+            (Some("waiting_human".into()), Some("waiting".into()), false)
+        }
+        WorkerBucket::StillRunning => {
+            let p = match pl.as_deref() {
+                None | Some("idle") => Some("running".into()),
+                Some(p) if is_terminal_phase(p) => Some("running".into()),
+                _ => raw_phase.map(str::to_owned),
+            };
+            let s = match sl.as_deref() {
+                None | Some("idle") => Some("running".into()),
+                Some(s) if is_terminal_status(s) => Some("running".into()),
+                _ => raw_status.map(str::to_owned),
+            };
+            (p, s, false)
+        }
+        WorkerBucket::Single => {
+            let non_term = pl.as_deref().is_some_and(|p| {
+                matches!(
+                    p,
+                    "waiting_human"
+                        | "waiting"
+                        | "running"
+                        | "queued"
+                        | "starting"
+                        | "recovering"
+                        | "settling"
+                )
+            });
+            let done = pl.as_deref().is_some_and(is_terminal_phase)
+                || (!non_term && sl.as_deref().is_some_and(is_terminal_status));
+            (
+                raw_phase.map(str::to_owned),
+                raw_status.map(str::to_owned),
+                done,
+            )
+        }
+    }
+}
+
+fn compact_worker_from_json(
+    e: &Value,
+    bucket: WorkerBucket,
+    source_action: Option<&str>,
+) -> Option<Value> {
+    if !e.is_object() {
         return None;
     }
-    let inside = tail
-        .strip_suffix(')')
-        .unwrap_or_else(|| tail.split(')').next().unwrap_or(tail));
-    let mut parts = inside.split(',');
-    let prov_model = parts.next().unwrap_or_default();
-    let (provider, model) = prov_model.split_once('/')?;
-    let provider = provider.trim();
-    let model = model.trim();
-    let isolation = parts
-        .map(str::trim)
-        .find_map(|p| p.strip_prefix("isolation="))
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let mut out = serde_json::Map::new();
-    out.insert("workerId".into(), json!(worker_id));
-    if !provider.is_empty() {
-        out.insert("provider".into(), json!(provider));
+    let a = e.get("agent").filter(|v| v.is_object());
+    let l = a
+        .and_then(|v| v.get("lineage"))
+        .filter(|v| v.is_object())
+        .or_else(|| e.get("lineage").filter(|v| v.is_object()));
+    let str_at = |k: &str| {
+        non_empty(&e[k])
+            .or_else(|| a.and_then(|v| non_empty(&v[k])))
+            .or_else(|| l.and_then(|v| non_empty(&v[k])))
+    };
+    let wid = non_empty(&e["workerId"]).or_else(|| a.and_then(|v| non_empty(&v["id"])))?;
+    let raw_phase = non_empty(&e["phase"])
+        .or_else(|| non_empty(&e["execution"]["phase"]))
+        .or_else(|| a.and_then(|v| non_empty(&v["execution"]["phase"])));
+    let (phase, status, has_outcome) = normalize_bucket_state(bucket, raw_phase, str_at("status"));
+    let err = non_empty(&e["error"])
+        .or_else(|| non_empty(&e["lastFailure"]["detail"]))
+        .or_else(|| non_empty(&e["lastFailure"]["reason"]))
+        .map(|s| super::truncate_chars(s, 512));
+    let mut out = Map::new();
+    out.insert("workerId".into(), json!(wid));
+    for (k, v) in [
+        ("label", str_at("label").or_else(|| str_at("title"))),
+        ("provider", str_at("provider")),
+        ("model", str_at("model")),
+        ("role", str_at("role")),
+        ("status", status.as_deref()),
+        ("phase", phase.as_deref()),
+        ("group", str_at("group").or_else(|| str_at("wakeGroupId"))),
+        ("isolation", str_at("isolation")),
+        ("error", err.as_deref()),
+        (
+            "sourceAction",
+            source_action.or_else(|| non_empty(&e["sourceAction"])),
+        ),
+    ] {
+        if let Some(s) = v {
+            out.insert(k.into(), json!(s));
+        }
     }
-    if !model.is_empty() && model != "default" {
-        out.insert("model".into(), json!(model));
+    if let Some(ds) = compact_diff_stat(&e["diffStat"])
+        .or_else(|| l.and_then(|v| compact_diff_stat(&v["diffStat"])))
+    {
+        out.insert("diffStat".into(), ds);
     }
-    if let Some(iso) = isolation {
-        out.insert("isolation".into(), json!(iso));
-    }
-    out.insert("sourceAction".into(), json!("delegate"));
-    out.insert("hasOutcome".into(), json!(false));
+    out.insert("hasOutcome".into(), json!(has_outcome));
     Some(Value::Object(out))
 }
 
-fn parse_cli_wait_completed_line(line: &str) -> Option<Value> {
-    let rest = line.strip_prefix('[')?;
-    let (phase, after) = rest.split_once(']')?;
-    let normalized_phase = match phase.trim().to_ascii_lowercase().as_str() {
+fn extract_workers_from_json(obj: &Value, scope: &OrchCallScope) -> Vec<Value> {
+    if obj["isError"] == true || obj["peer"] == true {
+        return Vec::new();
+    }
+    let (mut out, mut by_id) = (Vec::new(), HashMap::new());
+    if obj["completed"].is_array()
+        || obj["waitingOnHuman"].is_array()
+        || obj["stillRunning"].is_array()
+    {
+        for (key, bucket) in [
+            ("completed", WorkerBucket::Completed),
+            ("waitingOnHuman", WorkerBucket::WaitingOnHuman),
+            ("stillRunning", WorkerBucket::StillRunning),
+        ] {
+            for entry in obj[key].as_array().into_iter().flatten() {
+                if let Some(w) = compact_worker_from_json(entry, bucket, Some("wait"))
+                    && scope.allows("wait", w["workerId"].as_str())
+                {
+                    push_or_merge(&mut out, &mut by_id, w);
+                }
+            }
+        }
+        return out;
+    }
+    let inferred = infer_json_action(obj);
+    if inferred.is_some_and(|a| !is_evidence(a)) {
+        return out;
+    }
+    let action = inferred.or_else(|| scope.single_evidence());
+    if let Some(w) = compact_worker_from_json(obj, WorkerBucket::Single, action)
+        && (!scope.restrict_to_actions
+            || action.is_some_and(|a| scope.allows(a, w["workerId"].as_str())))
+    {
+        push_or_merge(&mut out, &mut by_id, w);
+    }
+    out
+}
+
+fn insert_prov_model(out: &mut Value, pm: &str) -> Option<()> {
+    let (p, m) = pm.split_once('/')?;
+    if !p.trim().is_empty() {
+        out["provider"] = json!(p.trim());
+    }
+    if !m.trim().is_empty() && m.trim() != "default" {
+        out["model"] = json!(m.trim());
+    }
+    Some(())
+}
+
+fn parse_active_wait(
+    rest: &str,
+    status: &str,
+    phase: &str,
+    scope: &OrchCallScope,
+) -> Option<Value> {
+    let before = rest
+        .split_once(") needs approval:")
+        .map(|(b, _)| b)
+        .or_else(|| rest.trim_end().strip_suffix(')'))?;
+    let (label, wid) = before.rsplit_once(" (")?;
+    let (label, wid) = (label.trim(), wid.trim());
+    (!label.is_empty() && is_cli_worker_id(wid) && scope.allows("wait", Some(wid))).then(|| {
+        json!({"workerId": wid, "label": label, "status": status, "phase": phase, "sourceAction": "wait", "hasOutcome": false})
+    })
+}
+
+fn parse_cli_line(line: &str, scope: &OrchCallScope) -> Option<Value> {
+    if let Some(rest) = line.strip_prefix("Delegated worker ")
+        && scope.allows("delegate", None)
+    {
+        let (wid, tail) = rest.split_once(" (")?;
+        let wid = wid.trim();
+        let mut parts = tail.split(')').next().unwrap_or(tail).split(',');
+        let mut out = json!({"workerId": wid, "sourceAction": "delegate", "hasOutcome": false});
+        if !is_cli_worker_id(wid) || insert_prov_model(&mut out, parts.next()?).is_none() {
+            return None;
+        }
+        if let Some(iso) = parts
+            .map(str::trim)
+            .find_map(|p| p.strip_prefix("isolation="))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            out["isolation"] = json!(iso);
+        }
+        return Some(out);
+    }
+    if let Some(rest) = line.strip_prefix("Sent to worker ") {
+        let wid = rest.split_once(" (")?.0.trim();
+        return (is_cli_worker_id(wid) && scope.allows("send", Some(wid)))
+            .then(|| json!({"workerId": wid, "sourceAction": "send", "hasOutcome": false}));
+    }
+    if let Some(rest) = line.strip_prefix("Applied worker ") {
+        let wid = rest.trim().split_whitespace().next()?;
+        return (is_cli_worker_id(wid) && scope.allows("apply", Some(wid)))
+            .then(|| json!({"workerId": wid, "sourceAction": "apply", "hasOutcome": false}));
+    }
+    if let Some(rest) = line.strip_prefix("Worker ") {
+        let (wid, tail) = rest.split_once(" (")?;
+        let wid = wid.trim();
+        let (pm, st) = tail.split_once(") [")?;
+        let status = st.strip_suffix(']')?.trim();
+        let sl = status.to_ascii_lowercase();
+        if !CLI_STATUSES.split(' ').any(|s| s == sl)
+            || !is_cli_worker_id(wid)
+            || !scope.allows("read", Some(wid))
+        {
+            return None;
+        }
+        let mut out = json!({"workerId": wid, "status": status, "sourceAction": "read", "hasOutcome": is_terminal_status(&sl)});
+        insert_prov_model(&mut out, pm)?;
+        return Some(out);
+    }
+    if let Some(rest) = line.strip_prefix("[waiting_human] ") {
+        return parse_active_wait(rest, "waiting", "waiting_human", scope);
+    }
+    if let Some(rest) = line.strip_prefix("[running] ") {
+        return parse_active_wait(rest, "running", "running", scope);
+    }
+    let (phase, after) = line.strip_prefix('[')?.split_once(']')?;
+    let norm_phase = match phase.trim().to_ascii_lowercase().as_str() {
         "completed" | "idle" => "completed",
         "failed" | "error" => "failed",
         "interrupted" => "interrupted",
         "canceled" => "canceled",
         _ => return None,
     };
-    let after = after.strip_prefix(' ')?.trim();
-    let (left, id_part) = after.rsplit_once(" · ")?;
-    let worker_id = id_part.trim();
-    if !is_cli_worker_id(worker_id) {
-        return None;
-    }
-    let without_close = left.trim().strip_suffix(')')?;
-    let (label, provider) = without_close.rsplit_once(" (")?;
-    let label = label.trim();
-    let provider = provider.trim();
+    let (left, wid) = after.strip_prefix(' ')?.trim().rsplit_once(" · ")?;
+    let wid = wid.trim();
+    let (label, provider) = left.trim().strip_suffix(')')?.rsplit_once(" (")?;
+    let (label, provider) = (label.trim(), provider.trim());
     if label.is_empty()
-        || provider.contains('(')
-        || provider.contains(')')
+        || !is_cli_worker_id(wid)
+        || !scope.allows("wait", Some(wid))
+        || provider.contains(['(', ')'])
         || provider.bytes().any(|b| b.is_ascii_whitespace())
     {
         return None;
     }
-    let mut out = serde_json::Map::new();
-    out.insert("workerId".into(), json!(worker_id));
-    out.insert("label".into(), json!(label));
+    let mut out = json!({"workerId": wid, "label": label, "phase": norm_phase, "sourceAction": "wait", "hasOutcome": true});
     if !provider.is_empty() {
-        out.insert("provider".into(), json!(provider));
+        out["provider"] = json!(provider);
     }
-    out.insert("phase".into(), json!(normalized_phase));
-    out.insert("sourceAction".into(), json!("wait"));
-    out.insert("hasOutcome".into(), json!(true));
-    Some(Value::Object(out))
+    Some(out)
 }
 
-fn parse_cli_wait_active_line(line: &str) -> Option<Value> {
-    if let Some(rest) = line.strip_prefix("[waiting_human] ") {
-        let before = match rest.split_once(") needs approval:") {
-            Some((b, _)) => b,
-            None => rest.trim_end().strip_suffix(')')?,
-        };
-        let (label, worker_id) = before.rsplit_once(" (")?;
-        let label = label.trim();
-        let worker_id = worker_id.trim();
-        if label.is_empty() || !is_cli_worker_id(worker_id) {
-            return None;
-        }
-        return Some(json!({
-            "workerId": worker_id,
-            "label": label,
-            "status": "waiting",
-            "phase": "waiting_human",
-            "sourceAction": "wait",
-            "hasOutcome": false,
-        }));
-    }
-    if let Some(rest) = line.strip_prefix("[running] ") {
-        let before = rest.trim_end().strip_suffix(')')?;
-        let (label, worker_id) = before.rsplit_once(" (")?;
-        let label = label.trim();
-        let worker_id = worker_id.trim();
-        if label.is_empty() || !is_cli_worker_id(worker_id) {
-            return None;
-        }
-        return Some(json!({
-            "workerId": worker_id,
-            "label": label,
-            "status": "running",
-            "phase": "running",
-            "sourceAction": "wait",
-            "hasOutcome": false,
-        }));
-    }
-    None
-}
-
-fn parse_cli_sent_line(line: &str) -> Option<Value> {
-    let rest = line.strip_prefix("Sent to worker ")?;
-    let (worker_id, _) = rest.split_once(" (")?;
-    let worker_id = worker_id.trim();
-    is_cli_worker_id(worker_id)
-        .then(|| json!({ "workerId": worker_id, "sourceAction": "send", "hasOutcome": false }))
-}
-
-fn parse_cli_applied_line(line: &str) -> Option<Value> {
-    let rest = line.strip_prefix("Applied worker ")?.trim();
-    let worker_id = rest.split_whitespace().next()?;
-    is_cli_worker_id(worker_id)
-        .then(|| json!({ "workerId": worker_id, "sourceAction": "apply", "hasOutcome": false }))
-}
-
-fn is_known_cli_agent_status(status: &str) -> bool {
-    matches!(
-        status,
-        "idle"
-            | "running"
-            | "initializing"
-            | "error"
-            | "failed"
-            | "interrupted"
-            | "canceled"
-            | "completed"
-    )
-}
-
-fn parse_cli_read_line(line: &str) -> Option<Value> {
-    let rest = line.strip_prefix("Worker ")?;
-    let (worker_id, tail) = rest.split_once(" (")?;
-    let worker_id = worker_id.trim();
-    if !is_cli_worker_id(worker_id) {
-        return None;
-    }
-    let (prov_model, status_part) = tail.split_once(") [")?;
-    let status = status_part.strip_suffix(']')?.trim();
-    let status_lower = status.to_ascii_lowercase();
-    if !is_known_cli_agent_status(&status_lower) {
-        return None;
-    }
-    let (provider, model) = prov_model.split_once('/')?;
-    let provider = provider.trim();
-    let model = model.trim();
-    let has_outcome = is_terminal_status(&status_lower);
-    let mut out = serde_json::Map::new();
-    out.insert("workerId".into(), json!(worker_id));
-    if !provider.is_empty() {
-        out.insert("provider".into(), json!(provider));
-    }
-    if !model.is_empty() && model != "default" {
-        out.insert("model".into(), json!(model));
-    }
-    out.insert("status".into(), json!(status));
-    out.insert("sourceAction".into(), json!("read"));
-    out.insert("hasOutcome".into(), json!(has_outcome));
-    Some(Value::Object(out))
-}
-
-fn parse_scoped_cli_line(line: &str, scope: &CliCommandScope) -> Option<Value> {
-    if scope.allows_delegate()
-        && let Some(worker) = parse_cli_delegated_line(line)
-    {
-        return Some(worker);
-    }
-    if let Some(worker) =
-        parse_cli_wait_completed_line(line).or_else(|| parse_cli_wait_active_line(line))
-        && worker["workerId"]
-            .as_str()
-            .is_some_and(|id| scope.allows_wait_id(id))
-    {
-        return Some(worker);
-    }
-    if let Some(worker) = parse_cli_sent_line(line)
-        && worker["workerId"]
-            .as_str()
-            .is_some_and(|id| scope.allows_send_id(id))
-    {
-        return Some(worker);
-    }
-    if let Some(worker) = parse_cli_applied_line(line)
-        && worker["workerId"]
-            .as_str()
-            .is_some_and(|id| scope.allows_apply_id(id))
-    {
-        return Some(worker);
-    }
-    if let Some(worker) = parse_cli_read_line(line)
-        && worker["workerId"]
-            .as_str()
-            .is_some_and(|id| scope.allows_read_id(id))
-    {
-        return Some(worker);
-    }
-    None
-}
-
-fn merge_cli_worker(
-    prev: &mut serde_json::Map<String, Value>,
-    next: &serde_json::Map<String, Value>,
-) {
-    for key in [
-        "label",
-        "provider",
-        "model",
-        "role",
-        "group",
-        "isolation",
-        "diffStat",
-        "error",
-    ] {
-        if let Some(val) = next.get(key) {
-            prev.insert(key.into(), val.clone());
+fn merge_worker(prev: &mut Map<String, Value>, next: &Map<String, Value>) {
+    for k in "label provider model role group isolation diffStat".split(' ') {
+        if let Some(v) = next.get(k) {
+            prev.insert(k.into(), v.clone());
         }
     }
-    let next_has_outcome = next.get("hasOutcome") == Some(&Value::Bool(true));
-    if next_has_outcome {
-        match next.get("status") {
-            Some(val) => {
-                prev.insert("status".into(), val.clone());
-            }
-            None => {
-                prev.remove("status");
-            }
-        }
-        if let Some(val) = next.get("phase") {
-            prev.insert("phase".into(), val.clone());
-        }
-        prev.insert("hasOutcome".into(), json!(true));
+    let next_outcome = next.get("hasOutcome") == Some(&Value::Bool(true));
+    if next_outcome || prev.get("sourceAction").and_then(Value::as_str) == Some("send") {
         match next.get("sourceAction").and_then(Value::as_str) {
             Some("send") => {}
             Some(other) => {
@@ -1313,35 +1126,49 @@ fn merge_cli_worker(
                 prev.remove("sourceAction");
             }
         }
-    } else {
-        if prev.get("sourceAction").and_then(Value::as_str) == Some("send") {
-            match next.get("sourceAction").and_then(Value::as_str) {
-                Some("send") => {}
-                Some(other) => {
-                    prev.insert("sourceAction".into(), json!(other));
-                }
-                None => {
-                    prev.remove("sourceAction");
-                }
+    }
+    if next_outcome {
+        let next_is_err = matches!(
+            next.get("phase").and_then(Value::as_str),
+            Some("failed" | "error" | "interrupted")
+        ) || matches!(
+            next.get("status").and_then(Value::as_str),
+            Some("failed" | "error" | "interrupted")
+        );
+        for k in ["status", "phase"] {
+            if let Some(v) = next.get(k) {
+                prev.insert(k.into(), v.clone());
+            } else {
+                prev.remove(k);
             }
         }
-        for key in ["status", "phase"] {
-            if !prev.contains_key(key)
-                && let Some(val) = next.get(key)
+        if let Some(v) = next.get("error") {
+            prev.insert("error".into(), v.clone());
+        } else if !next_is_err {
+            prev.remove("error");
+        }
+        prev.insert("hasOutcome".into(), json!(true));
+    } else {
+        if let Some(v) = next.get("error") {
+            prev.insert("error".into(), v.clone());
+        }
+        for k in ["status", "phase"] {
+            if !prev.contains_key(k)
+                && let Some(v) = next.get(k)
             {
-                prev.insert(key.into(), val.clone());
+                prev.insert(k.into(), v.clone());
             }
         }
     }
 }
 
-fn push_or_merge_worker(out: &mut Vec<Value>, by_id: &mut HashMap<String, usize>, worker: Value) {
+fn push_or_merge(out: &mut Vec<Value>, by_id: &mut HashMap<String, usize>, worker: Value) {
     let Some(id) = worker["workerId"].as_str().map(str::to_owned) else {
         return;
     };
     if let Some(&idx) = by_id.get(&id) {
         if let (Some(prev), Some(next)) = (out[idx].as_object_mut(), worker.as_object()) {
-            merge_cli_worker(prev, next);
+            merge_worker(prev, next);
         }
     } else {
         by_id.insert(id, out.len());
@@ -1349,887 +1176,564 @@ fn push_or_merge_worker(out: &mut Vec<Value>, by_id: &mut HashMap<String, usize>
     }
 }
 
-fn extract_orch_workers_from_stream(raw: &str, scope: &CliCommandScope) -> Vec<Value> {
-    let mut out: Vec<Value> = Vec::new();
-    let mut by_id: HashMap<String, usize> = HashMap::new();
-    for piece in split_stream_pieces(raw) {
-        match piece {
-            StreamPiece::Json(obj) => {
-                for worker in extract_orch_workers_from_json(&obj, scope) {
-                    push_or_merge_worker(&mut out, &mut by_id, worker);
+fn apply_meta(worker: &mut Value, meta: &HashMap<&'static str, String>) {
+    if let Some(obj) = worker.as_object_mut() {
+        for (&k, v) in meta {
+            obj.entry(k).or_insert_with(|| json!(v));
+        }
+    }
+}
+
+fn note_json_markers(obj: &Value, peer_ids: &mut HashSet<String>, saw_wait_buckets: &mut bool) {
+    if obj["peer"] == true
+        && let Some(id) = non_empty(&obj["workerId"]).or_else(|| non_empty(&obj["agent"]["id"]))
+    {
+        peer_ids.insert(id.into());
+    }
+    if obj["completed"].is_array()
+        || obj["waitingOnHuman"].is_array()
+        || obj["stillRunning"].is_array()
+    {
+        *saw_wait_buckets = true;
+    }
+}
+
+fn extract_workers(scope: &OrchCallScope, status: &str, raw_output: &Value) -> Vec<Value> {
+    let mut peer_ids = HashSet::new();
+    let mut saw_wait_buckets = false;
+    let mut out = if is_direct_json_obj(raw_output) {
+        note_json_markers(raw_output, &mut peer_ids, &mut saw_wait_buckets);
+        extract_workers_from_json(raw_output, scope)
+    } else {
+        let text = extract_text_output(raw_output);
+        let (pieces, saw_unclosed) = split_stream_pieces(&text);
+        let (mut acc, mut by_id) = (Vec::new(), HashMap::new());
+        for piece in pieces {
+            match piece {
+                StreamPiece::Json(obj) => {
+                    note_json_markers(&obj, &mut peer_ids, &mut saw_wait_buckets);
+                    for w in extract_workers_from_json(&obj, scope) {
+                        push_or_merge(&mut acc, &mut by_id, w);
+                    }
+                }
+                StreamPiece::TextLine(line) => {
+                    if let Some(w) = parse_cli_line(&line, scope) {
+                        push_or_merge(&mut acc, &mut by_id, w);
+                    }
                 }
             }
-            StreamPiece::TextLine(line) => {
-                if let Some(worker) = parse_scoped_cli_line(&line, scope) {
-                    push_or_merge_worker(&mut out, &mut by_id, worker);
-                }
+        }
+        if acc.is_empty() && saw_unclosed {
+            acc = extract_truncated_json_workers(&text, scope);
+        }
+        acc
+    };
+    if out.len() == 1 && out[0]["sourceAction"] == "delegate" {
+        apply_meta(&mut out[0], &scope.delegate_meta);
+    }
+    let allow_fallback =
+        !saw_wait_buckets && !matches!(status, "canceled" | "cancelled" | "interrupted");
+    if allow_fallback && out.is_empty() && !scope.fallback_ids.is_empty() {
+        let mut by_id = HashMap::new();
+        for (action, wid) in &scope.fallback_ids {
+            if peer_ids.contains(wid) {
+                continue;
             }
+            let mut w = json!({"workerId": wid, "sourceAction": action, "hasOutcome": false});
+            if scope.actions.len() == 1 {
+                apply_meta(&mut w, &scope.delegate_meta);
+            }
+            push_or_merge(&mut out, &mut by_id, w);
         }
     }
     out
 }
 
-fn extract_orch_workers_for(name: &str, detail: &Value, output: &Value) -> Vec<Value> {
-    let Some(scope) = orchestration_tool_scope(name, detail) else {
-        return Vec::new();
-    };
-    if is_error_output_for(name, detail, output) || is_peer_output_for(name, detail, output) {
-        return Vec::new();
-    }
-    if is_direct_orch_json_object(output) {
-        return extract_orch_workers_from_json(output, &scope);
-    }
-    let text = extract_orch_text_output(output);
-    if text.is_empty() {
-        return Vec::new();
-    }
-    extract_orch_workers_from_stream(&text, &scope)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider::diff;
 
-    #[test]
-    fn brief_extracts_compact_orch_workers_from_long_wait_json() {
-        let huge_reply = "detailed findings ".repeat(200);
-        let wait_payload = json!({
-            "completed": [
-                {
-                    "workerId": "w-done",
-                    "label": "Parser review",
-                    "provider": "codex",
-                    "model": "gpt-5.4",
-                    "role": "reviewer",
-                    "status": "idle",
-                    "phase": "completed",
-                    "isolation": "worktree",
-                    "lastReply": huge_reply,
-                    "diffStat": {"additions": 18, "deletions": 4, "files": ["src/timeline.rs"]}
-                },
-                {
-                    "workerId": "w-fail",
-                    "label": "Build check",
-                    "provider": "claude",
-                    "model": "claude-sonnet-4-6",
-                    "status": "error",
-                    "phase": "failed",
-                    "isolation": "shared-readonly",
-                    "lastReply": "partial log",
-                    "lastFailure": {"reason": "tool_failed", "detail": "cargo test failed"}
-                },
-                {
-                    "workerId": "w-int",
-                    "label": "Long audit",
-                    "provider": "codex",
-                    "status": "idle",
-                    "phase": "interrupted",
-                    "lastFailure": {"reason": "timeout", "detail": "worker timed out"}
-                }
-            ],
-            "waitingOnHuman": [
-                {
-                    "workerId": "w-wait",
-                    "label": "Deploy verification",
-                    "provider": "claude",
-                    "status": "running",
-                    "tools": ["shell"],
-                    "count": 1
-                }
-            ],
-            "stillRunning": [
-                {
-                    "workerId": "w-run",
-                    "label": "Docs update",
-                    "provider": "antigravity",
-                    "model": "gemini-2.5-pro",
-                    "status": "running",
-                    "phase": "running",
-                    "activity": {"toolCallCount": 5}
-                }
-            ],
-            "timedOut": true,
-            "pendingInbox": [
-                {
-                    "workerId": "w-inbox-ignored",
-                    "label": "Unrelated inbox worker",
-                    "provider": "codex",
-                    "phase": "completed"
-                }
-            ]
-        });
-        let text = format!(
-            "{}\n\n[Aries Inbox · 1 completed result(s) waiting for you]\n- w-inbox-ignored: done",
-            serde_json::to_string_pretty(&wait_payload).unwrap()
-        );
+    fn mcp(name: &str, status: &str, input: Value, output: Value) -> Value {
+        json!({"type":"tool_call","callId":"c1","name":name,"status":status,"detail":{"type":"unknown","input":input,"output":output}})
+    }
 
-        let item = json!({
-            "type": "tool_call",
-            "callId": "call-wait-1",
-            "name": "aries_orch.aries_orch",
-            "status": "completed",
-            "detail": {
-                "type": "unknown",
-                "input": {"action": "wait"},
-                "output": {
-                    "content": [{"type": "text", "text": text}]
-                }
-            }
-        });
-        let workers = extract_brief_orch_workers(&item);
-        assert_eq!(workers.len(), 5);
-        assert_eq!(
-            workers[0],
-            json!({
-                "workerId": "w-done",
-                "label": "Parser review",
-                "provider": "codex",
-                "model": "gpt-5.4",
-                "role": "reviewer",
-                "status": "idle",
-                "phase": "completed",
-                "isolation": "worktree",
-                "diffStat": {"additions": 18, "deletions": 4, "files": ["src/timeline.rs"]},
-                "sourceAction": "wait",
-                "hasOutcome": true
-            })
-        );
-        assert!(workers[0].get("lastReply").is_none());
-        assert_eq!(workers[1]["workerId"], "w-fail");
-        assert_eq!(workers[1]["phase"], "failed");
-        assert_eq!(workers[1]["status"], "error");
-        assert_eq!(workers[1]["error"], "cargo test failed");
-        assert_eq!(workers[1]["hasOutcome"], json!(true));
-        assert_eq!(workers[2]["workerId"], "w-int");
-        assert_eq!(workers[2]["phase"], "interrupted");
-        assert_eq!(workers[2]["error"], "worker timed out");
-        assert_eq!(workers[2]["hasOutcome"], json!(true));
-        assert_eq!(workers[3]["workerId"], "w-wait");
-        assert_eq!(workers[3]["phase"], "waiting_human");
-        assert_eq!(workers[3]["status"], "waiting");
-        assert_eq!(workers[3]["hasOutcome"], json!(false));
-        assert!(workers[3].get("tools").is_none());
-        assert_eq!(workers[4]["workerId"], "w-run");
-        assert_eq!(workers[4]["phase"], "running");
-        assert_eq!(workers[4]["status"], "running");
-        assert_eq!(workers[4]["hasOutcome"], json!(false));
-        assert!(workers[4].get("activity").is_none());
-        assert!(workers.iter().all(|w| w["workerId"] != "w-inbox-ignored"));
+    fn sh(status: &str, cmd: &str, output: Value) -> Value {
+        json!({"type":"tool_call","callId":"c1","name":"shell","status":status,"detail":{"type":"shell","command":cmd,"output":output}})
     }
 
     #[test]
-    fn brief_normalizes_ambiguous_wait_bucket_phases_and_statuses() {
-        let item = json!({
-            "type": "tool_call",
-            "callId": "call-wait-norm",
-            "name": "aries_orch.aries_orch",
-            "status": "completed",
-            "detail": {
-                "type": "unknown",
-                "input": {"action": "wait"},
-                "output": {
-                    "completed": [
-                        {"workerId": "w-comp-idle", "status": "idle", "phase": "idle"}
-                    ],
-                    "waitingOnHuman": [
-                        {"workerId": "w-wait-err", "status": "error", "phase": "failed"}
-                    ],
-                    "stillRunning": [
-                        {"workerId": "w-run-idle", "status": "idle"}
-                    ]
-                }
-            }
-        });
+    fn enriches_all_sizes_fallbacks_non_evidence_errors_and_peer() {
+        let running = enrich_item(&mcp(
+            "aries_orch",
+            "running",
+            json!({"action":"wait","workerIds":["w1","$bad"]}),
+            Value::Null,
+        ));
+        assert_eq!(running["detail"]["orchActions"], json!(["wait"]));
         assert_eq!(
-            Value::Array(extract_brief_orch_workers(&item)),
-            json!([
-                {
-                    "workerId": "w-comp-idle",
-                    "status": "idle",
-                    "phase": "completed",
-                    "sourceAction": "wait",
-                    "hasOutcome": true
-                },
-                {
-                    "workerId": "w-wait-err",
-                    "status": "waiting",
-                    "phase": "waiting_human",
-                    "sourceAction": "wait",
-                    "hasOutcome": false
-                },
-                {
-                    "workerId": "w-run-idle",
-                    "status": "running",
-                    "phase": "running",
-                    "sourceAction": "wait",
-                    "hasOutcome": false
-                }
-            ])
+            running["detail"]["orchWorkers"],
+            json!([{"workerId":"w1","sourceAction":"wait","hasOutcome":false}])
         );
-    }
 
-    #[test]
-    fn brief_extracts_compact_orch_worker_from_long_read_json_and_skips_status_and_peer() {
-        let huge_reply = "analysis line\n".repeat(300);
-        let read_payload = json!({
-            "workerId": "w-read-1",
-            "provider": "claude",
-            "model": "claude-opus-4-6",
-            "status": "idle",
-            "phase": "completed",
-            "title": "Fallback title",
-            "lineage": {
-                "label": "Security review",
-                "role": "reviewer",
-                "wakeGroupId": "grp-sec",
-                "isolation": "worktree",
-                "diffStat": {"additions": 5, "deletions": 2, "files": ["src/auth.rs"]}
-            },
-            "lastReply": huge_reply,
-            "messages": [{"role": "assistant", "text": huge_reply}],
-            "patch": huge_reply,
-            "pendingInbox": [{"workerId": "w-other"}]
-        });
-        let read_text = serde_json::to_string_pretty(&read_payload).unwrap();
-
-        let read_item = json!({
-            "type": "tool_call",
-            "callId": "call-read-1",
-            "name": "mcp__aries_orch__aries_orch",
-            "status": "completed",
-            "detail": {
-                "type": "unknown",
-                "input": {"action": "read", "workerId": "w-read-1"},
-                "output": read_text
-            }
-        });
-        let extracted = extract_brief_orch_workers(&read_item);
+        let short_del = enrich_item(&mcp(
+            "MCP Tool aries_orch",
+            "completed",
+            json!({"action":"spawn","to":"codex:gpt-5.4","label":"Fix","role":"reviewer","group":"g1"}),
+            json!({"workerId":"w-s","isolation":"worktree"}),
+        ));
+        assert_eq!(short_del["detail"]["orchActions"], json!(["delegate"]));
         assert_eq!(
-            Value::Array(extracted.clone()),
-            json!([{
-                "workerId": "w-read-1",
-                "label": "Security review",
-                "provider": "claude",
-                "model": "claude-opus-4-6",
-                "role": "reviewer",
-                "status": "idle",
-                "phase": "completed",
-                "group": "grp-sec",
-                "isolation": "worktree",
-                "diffStat": {"additions": 5, "deletions": 2, "files": ["src/auth.rs"]},
-                "sourceAction": "read",
-                "hasOutcome": true
-            }])
-        );
-        let worker = &extracted[0];
-        assert!(worker.get("lastReply").is_none());
-        assert!(worker.get("messages").is_none());
-        assert!(worker.get("patch").is_none());
-        assert!(worker.get("pendingInbox").is_none());
-
-        let status_payload = json!({
-            "workers": [
-                {"workerId": "w-status", "label": "S", "detail": "x".repeat(3000)}
-            ]
-        });
-        let status_item = json!({
-            "type": "tool_call",
-            "callId": "call-status-1",
-            "name": "MCP Tool aries_orch",
-            "status": "completed",
-            "detail": {
-                "type": "unknown",
-                "output": serde_json::to_string(&status_payload).unwrap()
-            }
-        });
-        assert!(extract_brief_orch_workers(&status_item).is_empty());
-
-        let peer_item = json!({
-            "type": "tool_call",
-            "callId": "call-peer-1",
-            "name": "aries_orch.aries_orch",
-            "status": "completed",
-            "detail": {
-                "type": "unknown",
-                "input": {"action": "send", "workerId": "conv-peer"},
-                "output": {"workerId": "conv-peer", "peer": true, "delivery": "dispatched"}
-            }
-        });
-        assert!(extract_brief_orch_workers(&peer_item).is_empty());
-    }
-
-    #[test]
-    fn brief_extracts_compact_orch_workers_from_long_cli_wait_and_delegate_text() {
-        let padding = "verbose worker output line\n".repeat(120);
-        let cli_wait_output = format!(
-            "[completed] Fix parser (codex) · w-cli-1\n{padding}\n[failed] Check lint (claude) · w-cli-2\n[idle] Settled task (codex) · w-cli-idle\n[note] Not a phase (codex) · w-fake\nlint failed\n[waiting_human] Approve deploy (w-cli-3) needs approval: shell\n[running] Update docs (w-cli-4)\n\n[Aries Inbox · 1 completed result(s) waiting for you]\n[completed] Ignored inbox (codex) · w-inbox\n"
+            short_del["detail"]["orchWorkers"],
+            json!([{"workerId":"w-s","label":"Fix","provider":"codex","role":"reviewer","group":"g1","isolation":"worktree","sourceAction":"delegate","hasOutcome":false}])
         );
 
-        let wait_item = json!({
-            "type": "tool_call",
-            "callId": "call-cli-wait",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "ARIES_AGENT_TOKEN=tok /opt/aries/bin/aries worker wait --group wave-1",
-                "output": cli_wait_output
-            }
-        });
-        assert_eq!(
-            Value::Array(extract_brief_orch_workers(&wait_item)),
-            json!([
-                {"workerId": "w-cli-1", "label": "Fix parser", "provider": "codex", "phase": "completed", "sourceAction": "wait", "hasOutcome": true},
-                {"workerId": "w-cli-2", "label": "Check lint", "provider": "claude", "phase": "failed", "sourceAction": "wait", "hasOutcome": true},
-                {"workerId": "w-cli-idle", "label": "Settled task", "provider": "codex", "phase": "completed", "sourceAction": "wait", "hasOutcome": true},
-                {"workerId": "w-cli-3", "label": "Approve deploy", "status": "waiting", "phase": "waiting_human", "sourceAction": "wait", "hasOutcome": false},
-                {"workerId": "w-cli-4", "label": "Update docs", "status": "running", "phase": "running", "sourceAction": "wait", "hasOutcome": false}
-            ])
-        );
+        for (item, want_actions) in [
+            (
+                mcp(
+                    "aries_orch/aries_orch",
+                    "completed",
+                    json!({}),
+                    json!({"workers":[{"workerId":"w"}]}),
+                ),
+                json!(["status"]),
+            ),
+            (
+                mcp(
+                    "mcp__aries_orch__aries_orch",
+                    "completed",
+                    json!({"action":"board","op":"list"}),
+                    json!({"boardId":"b1","items":[]}),
+                ),
+                json!(["board_list"]),
+            ),
+            (
+                mcp(
+                    "aries_orch.aries_orch",
+                    "failed",
+                    json!({"action":"wait","workerId":"w1"}),
+                    json!({"completed":[{"workerId":"w1","phase":"completed"}]}),
+                ),
+                json!(["wait"]),
+            ),
+        ] {
+            let got = enrich_item(&item);
+            assert_eq!(got["detail"]["orchActions"], want_actions);
+            assert!(got["detail"].get("orchWorkers").is_none());
+        }
 
-        let cli_delegate_output = format!(
-            "Delegated worker w-del-1 (codex / gpt-5.4, isolation=worktree, remainingDepth=1)\nNext: wait\n{padding}"
-        );
-        let delegate_item = json!({
-            "type": "tool_call",
-            "callId": "call-cli-del",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries delegate --to codex \"fix bug\"",
-                "output": cli_delegate_output
-            }
-        });
-        assert_eq!(
-            Value::Array(extract_brief_orch_workers(&delegate_item)),
-            json!([{
-                "workerId": "w-del-1",
-                "provider": "codex",
-                "model": "gpt-5.4",
-                "isolation": "worktree",
-                "sourceAction": "delegate",
-                "hasOutcome": false
-            }])
-        );
-
-        let non_orch_shell = json!({
-            "type": "tool_call",
-            "callId": "call-rg",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "rg \"aries worker wait\" crates/",
-                "output": cli_delegate_output
-            }
-        });
-        assert!(extract_brief_orch_workers(&non_orch_shell).is_empty());
-
-        let cli_send_item = json!({
-            "type": "tool_call",
-            "callId": "call-cli-send",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries-service worker send w-send-1 \"follow up\"",
-                "output": format!("Sent to worker w-send-1 (dispatched)\nNext: wait\n{padding}")
-            }
-        });
-        assert_eq!(
-            Value::Array(extract_brief_orch_workers(&cli_send_item)),
-            json!([{"workerId": "w-send-1", "sourceAction": "send", "hasOutcome": false}])
-        );
-
-        let cli_apply_item = json!({
-            "type": "tool_call",
-            "callId": "call-cli-apply",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker apply w-apply-1",
-                "output": format!("Applied worker w-apply-1\n{padding}")
-            }
-        });
-        assert_eq!(
-            Value::Array(extract_brief_orch_workers(&cli_apply_item)),
-            json!([{"workerId": "w-apply-1", "sourceAction": "apply", "hasOutcome": false}])
-        );
-
-        let cli_read_item = json!({
-            "type": "tool_call",
-            "callId": "call-cli-read",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker read w-read-cli --full",
-                "output": format!(
-                    "Worker w-read-cli (codex / gpt-5.4) [error]\n\n[assistant] summary\n[failed] Fake (codex) · w-fake-2\n{padding}"
-                )
-            }
-        });
-        assert_eq!(
-            Value::Array(extract_brief_orch_workers(&cli_read_item)),
-            json!([{
-                "workerId": "w-read-cli",
-                "provider": "codex",
-                "model": "gpt-5.4",
-                "status": "error",
-                "sourceAction": "read",
-                "hasOutcome": true
-            }])
-        );
-
-        let cli_read_idle_item = json!({
-            "type": "tool_call",
-            "callId": "call-cli-read-idle",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker read w-read-idle",
-                "output": "Worker w-read-idle (claude / default) [idle]\n[failed] Fake (codex) · w-fake-3\n"
-            }
-        });
-        assert_eq!(
-            Value::Array(extract_brief_orch_workers(&cli_read_idle_item)),
-            json!([{
-                "workerId": "w-read-idle",
-                "provider": "claude",
-                "status": "idle",
-                "sourceAction": "read",
-                "hasOutcome": false
-            }])
-        );
-
-        let nested_agent_output = serde_json::to_string(&json!({
-            "agent": {
-                "id": "w-nested",
-                "provider": "codex",
-                "model": "gpt-5.4",
-                "status": "running",
-                "title": "Nested title",
-                "lineage": {
-                    "label": "Nested label",
-                    "role": "implementer",
-                    "wakeGroupId": "grp-1",
-                    "isolation": "worktree"
-                }
-            },
-            "next": padding
-        }))
-        .unwrap();
-        let nested_item = json!({
-            "type": "tool_call",
-            "callId": "call-mcp-slash",
-            "name": "aries_orch/aries_orch",
-            "status": "completed",
-            "detail": {
-                "type": "unknown",
-                "output": nested_agent_output
-            }
-        });
-        assert_eq!(
-            Value::Array(extract_brief_orch_workers(&nested_item)),
-            json!([{
-                "workerId": "w-nested",
-                "label": "Nested label",
-                "provider": "codex",
-                "model": "gpt-5.4",
-                "role": "implementer",
-                "status": "running",
-                "group": "grp-1",
-                "isolation": "worktree",
-                "sourceAction": "delegate",
-                "hasOutcome": false
-            }])
-        );
-    }
-
-    #[test]
-    fn brief_shell_parser_handles_wrappers_pipes_continuations_flags_and_redirects() {
-        let wait_out = "[completed] Done (codex) · w1\n";
-        let del_out = "Delegated worker w2 (claude / claude-opus-4-6, isolation=worktree)\n";
-        let run = |cmd: &str, out: &str| {
-            extract_brief_orch_workers(&json!({
-                "type": "tool_call",
-                "callId": "c1",
-                "name": "shell",
-                "status": "completed",
-                "detail": {"type": "shell", "command": cmd, "output": out}
-            }))
-        };
-
-        assert_eq!(
-            run(r#"/bin/zsh -lc "aries worker wait w1""#, wait_out)[0]["workerId"],
-            "w1"
-        );
-        assert_eq!(
-            run(
-                "cat <<'EOF' | aries delegate --to codex\nreview parser\nEOF",
-                del_out
-            )[0]["workerId"],
-            "w2"
-        );
-        assert_eq!(
-            run("aries worker \\\n wait w1", wait_out)[0]["workerId"],
-            "w1"
-        );
-        assert!(run("aries delegate --list", del_out).is_empty());
-        assert_eq!(
-            run("aries worker status && aries worker wait w1", wait_out)[0]["workerId"],
-            "w1"
-        );
-        assert_eq!(
-            run(
-                r#"aries delegate --exclude codex --to claude "hi""#,
-                del_out
-            )[0]["workerId"],
-            "w2"
-        );
-        assert_eq!(
-            run("aries worker wait w1 1> /dev/null", wait_out)[0]["workerId"],
-            "w1"
-        );
-    }
-
-    #[test]
-    fn brief_omits_orch_workers_for_failed_calls_and_is_error_outputs() {
-        let valid_wait = json!({
-            "completed": [{"workerId": "w1", "phase": "completed"}]
-        });
-        assert!(
-            extract_brief_orch_workers(&json!({
-                "type": "tool_call",
-                "callId": "c-fail",
-                "name": "aries_orch.aries_orch",
-                "status": "failed",
-                "detail": {"type": "unknown", "input": {"action": "wait"}, "output": valid_wait}
-            }))
-            .is_empty()
-        );
-
-        let mcp_err = json!({
-            "isError": true,
-            "content": [{"type": "text", "text": "Applied worker w1"}]
-        });
-        assert!(is_error_output(&mcp_err));
-        assert!(
-            extract_brief_orch_workers(&json!({
-                "type": "tool_call",
-                "callId": "c-err",
-                "name": "aries_orch.aries_orch",
-                "status": "completed",
-                "detail": {"type": "unknown", "input": {"action": "apply"}, "output": mcp_err}
-            }))
-            .is_empty()
-        );
-
-        let wrapped_err = json!({
-            "content": [{"type": "text", "text": serde_json::to_string(&json!({"isError": true, "message": "denied"})).unwrap()}]
-        });
-        assert!(is_error_output(&wrapped_err));
-
-        let clipped_err = crate::provider::tool(
-            "c-err-60k",
+        let err = enrich_item(&mcp(
             "aries_orch.aries_orch",
             "completed",
-            json!({
-                "type": "unknown",
-                "input": {"action": "wait"},
-                "output": {
-                    "isError": true,
-                    "content": [{"type": "text", "text": "x".repeat(diff::KEPT + 5000)}]
-                }
-            }),
-            None,
+            json!({"action":"apply"}),
+            json!({"isError":true,"content":[{"type":"text","text":"Applied worker w1"}]}),
+        ));
+        assert_eq!(
+            (
+                err["detail"]["orchActions"].clone(),
+                err["detail"]["outputIsError"].clone()
+            ),
+            (json!(["apply"]), json!(true))
         );
-        assert_eq!(clipped_err["detail"]["outputIsError"], json!(true));
-        assert!(clipped_err["detail"].get("orchWorkers").is_none());
+        assert!(err["detail"].get("orchWorkers").is_none());
 
-        let clipped_peer = crate::provider::tool(
-            "c-peer-60k",
+        let peer = enrich_item(&mcp(
             "aries_orch.aries_orch",
             "completed",
-            json!({
-                "type": "unknown",
-                "input": {"action": "send", "workerId": "peer-1"},
-                "output": {
-                    "content": [{
-                        "type": "text",
-                        "text": serde_json::to_string(&json!({
-                            "workerId": "peer-1",
-                            "peer": true,
-                            "pendingInbox": [{"summary": "p".repeat(diff::KEPT + 5000)}]
-                        })).unwrap()
-                    }]
-                }
-            }),
-            None,
+            json!({"action":"send","workerId":"p1"}),
+            json!({"workerId":"p1","peer":true,"delivery":"dispatched"}),
+        ));
+        assert_eq!(
+            (
+                peer["detail"]["orchActions"].clone(),
+                peer["detail"]["peer"].clone()
+            ),
+            (json!(["send"]), json!(true))
         );
-        assert_eq!(clipped_peer["detail"]["peer"], json!(true));
-        assert!(clipped_peer["detail"].get("orchWorkers").is_none());
+        assert!(peer["detail"].get("orchWorkers").is_none());
+
+        let cat = sh(
+            "completed",
+            "cat fixture.json",
+            json!(json!({"isError":true,"peer":true}).to_string()),
+        );
+        assert_eq!(enrich_item(&cat), cat);
     }
 
     #[test]
-    fn brief_cli_scoping_handles_chained_reads_mixed_send_wait_and_quoted_fakes() {
-        let chained_reads = extract_brief_orch_workers(&json!({
-            "type": "tool_call",
-            "callId": "c-chained-read",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker read w1 && aries worker read w2",
-                "output": "Worker w1 (codex / gpt-5.4) [idle]\n[assistant] review:\n[failed] Fake (codex) · w3\nWorker w9 (codex / gpt-5.4) [error]\nWorker w1 (codex / gpt-5.4) [bogus]\nWorker w2 (claude / claude-opus-4-6) [error]\n[assistant] done\n"
-            }
-        }));
-        assert_eq!(
-            Value::Array(chained_reads),
-            json!([
-                {"workerId": "w1", "provider": "codex", "model": "gpt-5.4", "status": "idle", "sourceAction": "read", "hasOutcome": false},
-                {"workerId": "w2", "provider": "claude", "model": "claude-opus-4-6", "status": "error", "sourceAction": "read", "hasOutcome": true}
-            ])
-        );
-
-        let targeted_wait = extract_brief_orch_workers(&json!({
-            "type": "tool_call",
-            "callId": "c-targeted-wait",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker wait w1",
-                "output": "[completed] Real task (codex) · w1\nQuoted example in reply:\n[failed] Fake (codex) · w2\n[completed] Bad provider (codex extra) · w1\n[waiting_human] Fake wait (w3) needs approval: shell\n"
-            }
-        }));
-        assert_eq!(
-            Value::Array(targeted_wait),
-            json!([
-                {"workerId": "w1", "label": "Real task", "provider": "codex", "phase": "completed", "sourceAction": "wait", "hasOutcome": true}
-            ])
-        );
-
-        let mixed_send_wait = extract_brief_orch_workers(&json!({
-            "type": "tool_call",
-            "callId": "c-mixed-send-wait",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker send peer-1 \"hi\" && aries worker wait w2",
-                "output": "Sent to worker peer-1 (dispatched)\nNext: wait\n[completed] Fix tests (codex) · w2\nAll green\n"
-            }
-        }));
-        assert_eq!(
-            Value::Array(mixed_send_wait),
-            json!([
-                {"workerId": "peer-1", "sourceAction": "send", "hasOutcome": false},
-                {"workerId": "w2", "label": "Fix tests", "provider": "codex", "phase": "completed", "sourceAction": "wait", "hasOutcome": true}
-            ])
-        );
-
-        let same_worker_send_then_wait = extract_brief_orch_workers(&json!({
-            "type": "tool_call",
-            "callId": "c-send-wait-same",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker send w1 \"Continue\" && aries worker wait w1",
-                "output": "Sent to worker w1 (dispatched)\n[failed] Build (codex) · w1\ncompile error\n"
-            }
-        }));
-        assert_eq!(
-            Value::Array(same_worker_send_then_wait),
-            json!([
-                {"workerId": "w1", "label": "Build", "provider": "codex", "phase": "failed", "sourceAction": "wait", "hasOutcome": true}
-            ])
-        );
-
-        let dynamic_wait_target = extract_brief_orch_workers(&json!({
-            "type": "tool_call",
-            "callId": "c-dynamic-wait",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker wait \"$wid\"",
-                "output": "[completed] Build (codex) · w-actual\nok\n"
-            }
-        }));
-        assert_eq!(
-            Value::Array(dynamic_wait_target),
-            json!([
-                {"workerId": "w-actual", "label": "Build", "provider": "codex", "phase": "completed", "sourceAction": "wait", "hasOutcome": true}
-            ])
-        );
-
-        let dynamic_read_target = extract_brief_orch_workers(&json!({
-            "type": "tool_call",
-            "callId": "c-dynamic-read",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker read \"${WID}\"",
-                "output": "Worker w-actual (claude / claude-opus-4-6) [idle]\n"
-            }
-        }));
-        assert_eq!(
-            Value::Array(dynamic_read_target),
-            json!([
-                {"workerId": "w-actual", "provider": "claude", "model": "claude-opus-4-6", "status": "idle", "sourceAction": "read", "hasOutcome": false}
-            ])
-        );
-    }
-
-    #[test]
-    fn brief_extracts_mixed_text_and_json_and_consecutive_json_outputs() {
-        let mixed_output = format!(
-            "Sent to worker w1 (dispatched)\nNext: wait\n{}\n",
+    fn normalizes_wait_buckets_read_json_and_ignores_inbox() {
+        let wait_text = format!(
+            "{}\n\n[Aries Inbox · 1 completed result(s) waiting for you]\n- w-inbox",
             serde_json::to_string_pretty(&json!({
                 "completed": [
-                    {
-                        "workerId": "w1",
-                        "label": "Build",
-                        "provider": "codex",
-                        "phase": "failed",
-                        "lastFailure": {"detail": "exit 1"}
-                    },
-                    {
-                        "workerId": "w2",
-                        "label": "Test",
-                        "provider": "claude",
-                        "phase": "completed"
-                    }
+                    {"workerId":"w-ok","label":"Review","provider":"codex","model":"gpt-5.4","role":"reviewer","status":"idle","phase":"idle","isolation":"worktree","lastReply":"x".repeat(3000),"diffStat":{"additions":9,"deletions":2,"files":["a.rs"]}},
+                    {"workerId":"w-fail","provider":"claude","status":"error","phase":"failed","lastFailure":{"detail":"cargo test failed"}},
+                    {"workerId":"w-int","provider":"codex","status":"idle","phase":"interrupted","lastFailure":{"reason":"timeout"}}
                 ],
-                "waitingOnHuman": [],
-                "stillRunning": []
-            }))
-            .unwrap()
+                "waitingOnHuman": [{"workerId":"w-wait","label":"Deploy","status":"error","phase":"failed","tools":["shell"]}],
+                "stillRunning": [{"workerId":"w-run","label":"Docs","status":"idle","activity":{"toolCallCount":3}}],
+                "pendingInbox": [{"workerId":"w-inbox"}]
+            })).unwrap()
         );
-        let mixed = extract_brief_orch_workers(&json!({
-            "type": "tool_call",
-            "callId": "c-mixed-json",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries worker send w1 \"Continue\" && aries worker wait w1 w2 --json",
-                "output": mixed_output
-            }
-        }));
+        let waited = enrich_item(&mcp(
+            "aries_orch.aries_orch",
+            "completed",
+            json!({"action":"wait"}),
+            json!({"content":[{"type":"text","text":wait_text}]}),
+        ));
         assert_eq!(
-            Value::Array(mixed),
+            waited["detail"]["orchWorkers"],
             json!([
-                {
-                    "workerId": "w1",
-                    "label": "Build",
-                    "provider": "codex",
-                    "phase": "failed",
-                    "error": "exit 1",
-                    "sourceAction": "wait",
-                    "hasOutcome": true
-                },
-                {
-                    "workerId": "w2",
-                    "label": "Test",
-                    "provider": "claude",
-                    "phase": "completed",
-                    "sourceAction": "wait",
-                    "hasOutcome": true
-                }
+                {"workerId":"w-ok","label":"Review","provider":"codex","model":"gpt-5.4","role":"reviewer","status":"idle","phase":"completed","isolation":"worktree","diffStat":{"additions":9,"deletions":2,"files":["a.rs"]},"sourceAction":"wait","hasOutcome":true},
+                {"workerId":"w-fail","provider":"claude","status":"error","phase":"failed","error":"cargo test failed","sourceAction":"wait","hasOutcome":true},
+                {"workerId":"w-int","provider":"codex","status":"idle","phase":"interrupted","error":"timeout","sourceAction":"wait","hasOutcome":true},
+                {"workerId":"w-wait","label":"Deploy","status":"waiting","phase":"waiting_human","sourceAction":"wait","hasOutcome":false},
+                {"workerId":"w-run","label":"Docs","status":"running","phase":"running","sourceAction":"wait","hasOutcome":false}
             ])
         );
 
-        let multi_json_output = format!(
-            "{}\n{}\n",
-            serde_json::to_string_pretty(&json!({
-                "workerId": "w-del-a",
-                "isolation": "worktree",
-                "agent": {
-                    "id": "w-del-a",
-                    "provider": "codex",
-                    "model": "gpt-5.4",
-                    "status": "running",
-                    "lineage": {"label": "Track A"}
-                }
-            }))
-            .unwrap(),
-            serde_json::to_string_pretty(&json!({
-                "workerId": "w-del-b",
-                "isolation": "worktree",
-                "agent": {
-                    "id": "w-del-b",
-                    "provider": "claude",
-                    "model": "claude-opus-4-6",
-                    "status": "running",
-                    "lineage": {"label": "Track B"}
-                }
-            }))
-            .unwrap()
-        );
-        let multi_del = extract_brief_orch_workers(&json!({
-            "type": "tool_call",
-            "callId": "c-multi-del",
-            "name": "shell",
-            "status": "completed",
-            "detail": {
-                "type": "shell",
-                "command": "aries delegate --to codex --json \"A\" && aries delegate --to claude --json \"B\"",
-                "output": multi_json_output
-            }
-        }));
+        let read = enrich_item(&mcp(
+            "mcp__aries_orch__aries_orch",
+            "completed",
+            json!({"action":"read","workerId":"w-r"}),
+            json!({"workerId":"w-r","provider":"claude","model":"claude-opus-4-6","status":"idle","phase":"completed","lineage":{"label":"Sec","role":"reviewer","wakeGroupId":"g1","isolation":"worktree"},"lastReply":"big","messages":[],"patch":"big"}),
+        ));
         assert_eq!(
-            Value::Array(multi_del),
+            read["detail"]["orchWorkers"],
+            json!([{"workerId":"w-r","label":"Sec","provider":"claude","model":"claude-opus-4-6","role":"reviewer","status":"idle","phase":"completed","group":"g1","isolation":"worktree","sourceAction":"read","hasOutcome":true}])
+        );
+    }
+
+    #[test]
+    fn parses_shell_wrappers_flags_chained_mixed_streams_and_60kb_preclip() {
+        let w_out = "[completed] Done (codex) · w1\n";
+        let d_out = "Delegated worker w2 (claude / claude-opus-4-6, isolation=worktree)\n";
+        for (cmd, out, acts, wid) in [
+            (
+                r#"/bin/zsh -lc "aries worker wait w1""#,
+                w_out,
+                json!(["wait"]),
+                Some("w1"),
+            ),
+            (
+                "cat <<'EOF' | aries delegate --to codex --label L\nhi\nEOF",
+                d_out,
+                json!(["delegate"]),
+                Some("w2"),
+            ),
+            (
+                "aries worker \\\n wait w1",
+                w_out,
+                json!(["wait"]),
+                Some("w1"),
+            ),
+            ("aries delegate --list", d_out, json!(["targets"]), None),
+            ("aries delegate --help", d_out, json!(["help"]), None),
+            (
+                "aries worker status && aries worker wait w1",
+                w_out,
+                json!(["status", "wait"]),
+                Some("w1"),
+            ),
+            (
+                r#"aries delegate --exclude codex --to claude "hi""#,
+                d_out,
+                json!(["delegate"]),
+                Some("w2"),
+            ),
+            (
+                "aries worker wait w1 1> /dev/null",
+                w_out,
+                json!(["wait"]),
+                Some("w1"),
+            ),
+            (
+                "aries worker wait \"$wid\"",
+                w_out,
+                json!(["wait"]),
+                Some("w1"),
+            ),
+        ] {
+            let got = enrich_item(&sh("completed", cmd, json!(out)));
+            assert_eq!(got["detail"]["orchActions"], acts, "{cmd}");
+            assert_eq!(
+                got["detail"]["orchWorkers"][0]["workerId"].as_str(),
+                wid,
+                "{cmd}"
+            );
+        }
+
+        let dyn_run = enrich_item(&sh("running", "aries worker wait \"$wid\"", Value::Null));
+        assert_eq!(dyn_run["detail"]["orchActions"], json!(["wait"]));
+        assert!(dyn_run["detail"].get("orchWorkers").is_none());
+
+        let chained_reads = enrich_item(&sh(
+            "completed",
+            "aries worker read w1 && aries worker read w2",
+            json!(
+                "Worker w1 (codex / gpt-5.4) [idle]\n[failed] Fake (codex) · w3\nWorker w9 (codex / gpt-5.4) [error]\nWorker w1 (codex / gpt-5.4) [bogus]\nWorker w2 (claude / default) [error]\n"
+            ),
+        ));
+        assert_eq!(
+            chained_reads["detail"]["orchWorkers"],
             json!([
-                {
-                    "workerId": "w-del-a",
-                    "label": "Track A",
-                    "provider": "codex",
-                    "model": "gpt-5.4",
-                    "status": "running",
-                    "isolation": "worktree",
-                    "sourceAction": "delegate",
-                    "hasOutcome": false
-                },
-                {
-                    "workerId": "w-del-b",
-                    "label": "Track B",
-                    "provider": "claude",
-                    "model": "claude-opus-4-6",
-                    "status": "running",
-                    "isolation": "worktree",
-                    "sourceAction": "delegate",
-                    "hasOutcome": false
-                }
+                {"workerId":"w1","provider":"codex","model":"gpt-5.4","status":"idle","sourceAction":"read","hasOutcome":false},
+                {"workerId":"w2","provider":"claude","status":"error","sourceAction":"read","hasOutcome":true}
             ])
         );
 
-        let send_and_read = extract_brief_orch_workers(&json!({
+        let mixed = enrich_item(&sh(
+            "completed",
+            "aries worker send w1 \"Go\" && aries worker wait w1 w2 --json",
+            json!(format!(
+                "Sent to worker w1 (dispatched)\nNext: wait\n{}\n",
+                json!({"completed":[{"workerId":"w1","label":"Build","provider":"codex","phase":"failed","lastFailure":{"detail":"exit 1"}},{"workerId":"w2","label":"Test","provider":"claude","phase":"completed"}],"waitingOnHuman":[],"stillRunning":[]})
+            )),
+        ));
+        assert_eq!(mixed["detail"]["orchActions"], json!(["send", "wait"]));
+        assert_eq!(
+            mixed["detail"]["orchWorkers"],
+            json!([
+                {"workerId":"w1","label":"Build","provider":"codex","phase":"failed","error":"exit 1","sourceAction":"wait","hasOutcome":true},
+                {"workerId":"w2","label":"Test","provider":"claude","phase":"completed","sourceAction":"wait","hasOutcome":true}
+            ])
+        );
+
+        let status_wait = enrich_item(&sh(
+            "completed",
+            "aries worker status --json && aries worker wait w1",
+            json!(
+                "{\"workers\":[{\"workerId\":\"w-other\"}]}\n[idle] Settled (codex) · w1\n[completed] Bad (codex extra) · w1\n[failed] Fake (codex) · w2\n"
+            ),
+        ));
+        assert_eq!(
+            status_wait["detail"]["orchWorkers"],
+            json!([{"workerId":"w1","label":"Settled","provider":"codex","phase":"completed","sourceAction":"wait","hasOutcome":true}])
+        );
+
+        let multi_del = enrich_item(&sh(
+            "completed",
+            "aries delegate --to codex --json \"A\" && aries delegate --to claude --json \"B\"",
+            json!(format!(
+                "{}\n{}\n",
+                json!({"workerId":"w-a","isolation":"worktree"}),
+                json!({"workerId":"w-b","isolation":"worktree"})
+            )),
+        ));
+        assert_eq!(
+            multi_del["detail"]["orchWorkers"],
+            json!([{"workerId":"w-a","isolation":"worktree","sourceAction":"delegate","hasOutcome":false},{"workerId":"w-b","isolation":"worktree","sourceAction":"delegate","hasOutcome":false}])
+        );
+
+        let read_send_wait = enrich_item(&sh(
+            "completed",
+            "aries worker read w1 --json && aries worker send w1 \"hi\" && aries worker wait w1",
+            json!(format!(
+                "{}\nSent to worker w1 (dispatched)\n[completed] Build (codex) · w1\n",
+                json!({"workerId":"w1","provider":"codex","model":"gpt-5.4","status":"error","phase":"failed","lastFailure":{"detail":"old boom"},"messages":[]})
+            )),
+        ));
+        assert_eq!(
+            read_send_wait["detail"]["orchActions"],
+            json!(["read", "send", "wait"])
+        );
+        assert_eq!(
+            read_send_wait["detail"]["orchWorkers"],
+            json!([{"workerId":"w1","label":"Build","provider":"codex","model":"gpt-5.4","phase":"completed","sourceAction":"wait","hasOutcome":true}])
+        );
+
+        let chained_running = enrich_item(&sh(
+            "running",
+            "aries delegate --to codex --label NewTask \"hi\" && aries worker wait w-prev",
+            Value::Null,
+        ));
+        assert_eq!(
+            chained_running["detail"]["orchWorkers"],
+            json!([{"workerId":"w-prev","sourceAction":"wait","hasOutcome":false}])
+        );
+
+        let peer_wait_60k = crate::provider::tool(
+            "c-60k-pw",
+            "shell",
+            "completed",
+            json!({"type":"shell","command":"aries worker send peer-1 --json \"hi\" && aries worker wait w1","output":format!("{}\n[completed] Build (codex) · w1\n{}\n", json!({"workerId":"peer-1","peer":true,"delivery":"dispatched"}), "x".repeat(diff::KEPT + 5000))}),
+            None,
+        );
+        assert_eq!(
+            peer_wait_60k["detail"]["orchActions"],
+            json!(["send", "wait"])
+        );
+        assert!(peer_wait_60k["detail"].get("peer").is_none());
+        assert_eq!(
+            peer_wait_60k["detail"]["orchWorkers"],
+            json!([{"workerId":"w1","label":"Build","provider":"codex","phase":"completed","sourceAction":"wait","hasOutcome":true}])
+        );
+
+        let single_peer_60k = crate::provider::tool(
+            "c-60k-peer",
+            "shell",
+            "completed",
+            json!({"type":"shell","command":"aries worker send peer-1 --json \"hi\"","output":format!("{}\n", json!({"workerId":"peer-1","peer":true,"pendingInbox":[{"s":"p".repeat(diff::KEPT + 5000)}]}))}),
+            None,
+        );
+        assert_eq!(
+            (
+                single_peer_60k["detail"]["orchActions"].clone(),
+                single_peer_60k["detail"]["peer"].clone()
+            ),
+            (json!(["send"]), json!(true))
+        );
+        assert!(single_peer_60k["detail"].get("orchWorkers").is_none());
+    }
+
+    #[test]
+    fn handles_utf8_names_backfill_truncated_json_error_merge_and_meta() {
+        let utf8_shell = json!({
             "type": "tool_call",
-            "callId": "c-send-read",
+            "callId": "c-zh",
+            "name": "echo 中文",
+            "status": "completed",
+            "detail": {"type": "shell", "command": "echo 中文", "output": "中文"}
+        });
+        assert_eq!(enrich_item(&utf8_shell), utf8_shell);
+
+        let legacy_pre_actions = json!({
+            "type": "tool_call",
+            "callId": "c-5783",
             "name": "shell",
             "status": "completed",
             "detail": {
                 "type": "shell",
-                "command": "aries worker send w1 \"hi\" && aries worker read w2",
-                "output": format!(
-                    "Sent to worker w1 (dispatched)\nNext: wait\nWorker w2 (claude / claude-opus-4-6) [idle]\n\n[assistant] {}\n",
-                    "long reply ".repeat(300)
-                )
+                "command": "/bin/zsh -lc 'aries worker wait w1'",
+                "output": "clipped...",
+                "orchWorkers": [{"workerId": "w1", "phase": "completed", "hasOutcome": true}]
             }
-        }));
+        });
+        let backfilled = enrich_item(&legacy_pre_actions);
+        assert_eq!(backfilled["detail"]["orchActions"], json!(["wait"]));
         assert_eq!(
-            Value::Array(send_and_read),
+            backfilled["detail"]["orchWorkers"],
+            json!([{"workerId": "w1", "phase": "completed", "hasOutcome": true}])
+        );
+
+        let truncated_legacy = enrich_item(&mcp(
+            "aries_orch",
+            "completed",
+            json!({"action": "wait"}),
+            json!(
+                "{\"completed\":[{\"workerId\":\"w-old\",\"phase\":\"failed\",\"lastReply\":\"x\",\"pendingInbox\":[{\"workerId\":\"w-inbox\"}]"
+            ),
+        ));
+        assert_eq!(
+            truncated_legacy["detail"]["orchWorkers"],
+            json!([{"workerId": "w-old", "sourceAction": "wait", "hasOutcome": false}])
+        );
+
+        let keep_err = enrich_item(&sh(
+            "completed",
+            "aries worker read w1 --json && aries worker wait w1",
+            json!(format!(
+                "{}\n[failed] Build (codex) · w1\n",
+                json!({"workerId":"w1","provider":"codex","status":"error","phase":"failed","lastFailure":{"detail":"cargo test failed"},"messages":[]})
+            )),
+        ));
+        assert_eq!(
+            keep_err["detail"]["orchWorkers"],
+            json!([{"workerId":"w1","label":"Build","provider":"codex","phase":"failed","error":"cargo test failed","sourceAction":"wait","hasOutcome":true}])
+        );
+
+        let diff_meta = enrich_item(&sh(
+            "completed",
+            "/bin/zsh -lc 'aries worker diff --home /tmp w-55'",
+            json!(""),
+        ));
+        assert_eq!(diff_meta["detail"]["orchActions"], json!(["diff"]));
+        assert_eq!(diff_meta["detail"]["orchMeta"], json!({"workerId": "w-55"}));
+
+        let board_meta = enrich_item(&sh(
+            "completed",
+            "aries board publish --title \"Design\"",
+            json!(""),
+        ));
+        assert_eq!(
+            board_meta["detail"]["orchMeta"],
+            json!({"op": "publish", "title": "Design"})
+        );
+
+        let unclosed_many = format!(
+            "{}{{\"workerId\":\"w-tail\",\"phase\":\"completed\"}}",
+            "{\n".repeat(4000)
+        );
+        let linear = enrich_item(&mcp(
+            "aries_orch",
+            "completed",
+            json!({"action": "read"}),
+            json!(unclosed_many),
+        ));
+        assert_eq!(
+            linear["detail"]["orchWorkers"][0]["workerId"],
+            json!("w-tail")
+        );
+
+        let balanced_invalid = format!("{}{}", "{\n".repeat(4000), "}\n".repeat(4000));
+        let linear_invalid = enrich_item(&mcp(
+            "aries_orch",
+            "completed",
+            json!({"action": "read"}),
+            json!(balanced_invalid),
+        ));
+        assert!(linear_invalid["detail"].get("orchWorkers").is_none());
+
+        for prefix in ["", "  "] {
+            let multiline_truncated = enrich_item(&mcp(
+                "aries_orch",
+                "completed",
+                json!({"action": "wait"}),
+                json!(format!(
+                    "{prefix}{{\n{prefix}  \"completed\": [\n{prefix}    {{\"workerId\":\"w1\",\"phase\":\"failed\",\"isolation\":\"worktree\"}}\n{prefix}  ],\n{prefix}  \"pendingInbox\": [\n{prefix}    {{\"workerId\":\"w-inbox\",\"status\":\"error\"}}\n{prefix}  ],\n{prefix}  \"stillRunning\": [\n{prefix}    {{\"workerId\":\"w2\",\"label\":\"…"
+                )),
+            ));
+            assert_eq!(
+                multiline_truncated["detail"]["orchWorkers"],
+                json!([
+                    {"workerId": "w1", "sourceAction": "wait", "hasOutcome": false},
+                    {"workerId": "w2", "sourceAction": "wait", "hasOutcome": false}
+                ])
+            );
+        }
+
+        let unclosed_reply_then_w2 = enrich_item(&sh(
+            "completed",
+            "aries worker wait w1 w2",
+            json!(
+                "[completed] Build (codex) · w1\n{\"example\":\"unfinished\n[failed] Test (claude) · w2\n"
+            ),
+        ));
+        assert_eq!(
+            unclosed_reply_then_w2["detail"]["orchWorkers"],
             json!([
-                {"workerId": "w1", "sourceAction": "send", "hasOutcome": false},
-                {"workerId": "w2", "provider": "claude", "model": "claude-opus-4-6", "status": "idle", "sourceAction": "read", "hasOutcome": false}
+                {"workerId": "w1", "label": "Build", "provider": "codex", "phase": "completed", "sourceAction": "wait", "hasOutcome": true},
+                {"workerId": "w2", "label": "Test", "provider": "claude", "phase": "failed", "sourceAction": "wait", "hasOutcome": true}
             ])
         );
+
+        let canceled_wait = enrich_item(&sh("canceled", "aries worker wait w1", Value::Null));
+        assert_eq!(canceled_wait["detail"]["orchActions"], json!(["wait"]));
+        assert!(canceled_wait["detail"].get("orchWorkers").is_none());
+
+        let peer_empty_wait = enrich_item(&sh(
+            "completed",
+            "aries worker send peer-1 --json \"hi\" && aries worker wait --json",
+            json!(format!(
+                "{}\n{}\n",
+                json!({"workerId":"peer-1","peer":true,"delivery":"dispatched"}),
+                json!({"completed":[],"waitingOnHuman":[],"stillRunning":[],"timedOut":true})
+            )),
+        ));
+        assert_eq!(
+            peer_empty_wait["detail"]["orchActions"],
+            json!(["send", "wait"])
+        );
+        assert!(peer_empty_wait["detail"].get("orchWorkers").is_none());
     }
 }

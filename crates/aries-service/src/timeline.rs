@@ -69,13 +69,13 @@ const OUTPUT_ENDS: usize = 400;
 /// `detail.outputCut` the bytes there were. The whole call is asked for when
 /// it is opened ([`Timeline::call`]), so one with no id is left as it is.
 fn brief(item: &Value) -> Value {
-    let whole = || item.clone();
+    let mut item = crate::orchestration::brief::enrich_item(item);
     if item["type"] != "tool_call" || item["callId"].as_str().is_none_or(str::is_empty) {
-        return whole();
+        return item;
     }
     let said;
     let output = match &item["detail"]["output"] {
-        Value::Null => return whole(),
+        Value::Null => return item,
         Value::String(text) => text.as_str(),
         other => {
             said = other.to_string();
@@ -83,34 +83,13 @@ fn brief(item: &Value) -> Value {
         }
     };
     if output.len() <= OUTPUT {
-        return whole();
+        return item;
     }
-    let output_is_error = crate::orchestration::brief::is_tool_error_output(item);
-    let output_is_peer = !output_is_error && crate::orchestration::brief::is_tool_peer_output(item);
-    let orch_workers = if output_is_error
-        || output_is_peer
-        || item["detail"]["peer"] == Value::Bool(true)
-        || item["detail"].get("orchWorkers").is_some()
-    {
-        Vec::new()
-    } else {
-        crate::orchestration::brief::extract_brief_orch_workers(item)
-    };
     let place = |at: Option<(usize, char)>, none| at.map_or(none, |(at, _)| at);
     let head = place(output.char_indices().nth(OUTPUT_ENDS), output.len());
     let tail = place(output.char_indices().nth_back(OUTPUT_ENDS - 1), 0).max(head);
     let cut = format!("{}\n…\n{}", &output[..head], &output[tail..]);
     let bytes = output.len();
-    let mut item = whole();
-    if output_is_error {
-        item["detail"]["outputIsError"] = json!(true);
-    }
-    if output_is_peer {
-        item["detail"]["peer"] = json!(true);
-    }
-    if !orch_workers.is_empty() {
-        item["detail"]["orchWorkers"] = Value::Array(orch_workers);
-    }
     item["detail"]["output"] = json!(cut);
     item["detail"]["outputCut"] = json!(bytes);
     item
@@ -798,6 +777,15 @@ impl Timeline {
             .map(|row| {
                 let mut item = row.item.clone();
                 item["status"] = json!(status);
+                if item["type"] == "tool_call" {
+                    let name = item["name"].as_str().unwrap_or_default().to_owned();
+                    crate::orchestration::brief::re_enrich_tool_detail_with_raw(
+                        &name,
+                        status,
+                        &mut item["detail"],
+                        &Value::Null,
+                    );
+                }
                 item
             })
             .collect()
@@ -886,7 +874,7 @@ impl Timeline {
                 let item = if short {
                     brief(&row.item)
                 } else {
-                    row.item.clone()
+                    crate::orchestration::brief::enrich_item(&row.item)
                 };
                 json!({"item":item,"seqStart":row.start,"seqEnd":row.end})
             })
@@ -1542,5 +1530,65 @@ mod tests {
         let single_peer_briefed = brief(&single_peer_shell);
         assert_eq!(single_peer_briefed["detail"]["peer"], json!(true));
         assert!(single_peer_briefed["detail"].get("orchWorkers").is_none());
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = timeline(&dir);
+        log.push(&json!({
+            "type": "tool_call",
+            "callId": "legacy-short",
+            "name": "aries_orch",
+            "status": "completed",
+            "detail": {
+                "type": "unknown",
+                "input": {"action": "delegate", "to": "codex"},
+                "output": "{\"workerId\":\"w-leg-1\",\"isolation\":\"worktree\"}"
+            }
+        }));
+        log.push(&json!({
+            "type": "tool_call",
+            "callId": "legacy-long",
+            "name": "shell",
+            "status": "completed",
+            "detail": {
+                "type": "shell",
+                "command": "aries worker wait w-leg-2",
+                "output": format!("[completed] Task (codex) · w-leg-2\n{}\n", "d".repeat(2500))
+            }
+        }));
+        for req in [json!({"brief": true}), json!({"brief": false})] {
+            let page = log.page("e", &req);
+            let e0 = &page["entries"][0]["item"]["detail"];
+            let e1 = &page["entries"][1]["item"]["detail"];
+            assert_eq!(e0["orchActions"], json!(["delegate"]));
+            assert_eq!(e0["orchWorkers"][0]["workerId"], json!("w-leg-1"));
+            assert_eq!(e1["orchActions"], json!(["wait"]));
+            assert_eq!(e1["orchWorkers"][0]["workerId"], json!("w-leg-2"));
+            if req["brief"] == true {
+                assert!(e1["outputCut"].as_u64().unwrap() > OUTPUT as u64);
+            } else {
+                assert!(e1.get("outputCut").is_none());
+            }
+        }
+
+        let running_wait = crate::provider::tool(
+            "c-cancel-wait",
+            "shell",
+            "running",
+            json!({"type": "shell", "command": "aries worker wait w-cancel"}),
+            None,
+        );
+        assert_eq!(
+            running_wait["detail"]["orchWorkers"][0]["workerId"],
+            json!("w-cancel")
+        );
+        log.push(&running_wait);
+        let canceled = log.unfinished("canceled");
+        let canceled_wait = canceled
+            .iter()
+            .find(|i| i["callId"] == "c-cancel-wait")
+            .unwrap();
+        assert_eq!(canceled_wait["status"], "canceled");
+        assert_eq!(canceled_wait["detail"]["orchActions"], json!(["wait"]));
+        assert!(canceled_wait["detail"].get("orchWorkers").is_none());
     }
 }

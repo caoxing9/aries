@@ -363,15 +363,14 @@ pub(crate) fn answered_named(
     match detail["type"].as_str() {
         Some("shell") => {
             let raw = raw_shell_output(text, result);
-            if raw.len() > diff::KEPT {
-                crate::orchestration::brief::attach_orch_metadata_from_raw(
-                    name,
-                    status,
-                    &mut detail,
-                    &Value::String(raw.clone()),
-                );
-            }
-            detail["output"] = json!(clip(&raw));
+            let clipped = clip(&raw);
+            crate::orchestration::brief::enrich_tool_detail_with_raw(
+                name,
+                status,
+                &mut detail,
+                &Value::String(raw),
+            );
+            detail["output"] = json!(clipped);
             if failed
                 && let Some(code) = text
                     .strip_prefix("Exit code ")
@@ -422,14 +421,12 @@ pub(crate) fn answered_named(
         }
         Some("fetch") => detail["result"] = json!(clip(result["result"].as_str().unwrap_or(text))),
         Some("unknown") => {
-            if text.len() > diff::KEPT {
-                crate::orchestration::brief::attach_orch_metadata_from_raw(
-                    name,
-                    status,
-                    &mut detail,
-                    &Value::String(text.to_owned()),
-                );
-            }
+            crate::orchestration::brief::enrich_tool_detail_with_raw(
+                name,
+                status,
+                &mut detail,
+                &Value::String(text.to_owned()),
+            );
             detail["output"] = json!(clip(text));
         }
         _ => {}

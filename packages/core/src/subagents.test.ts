@@ -26,10 +26,8 @@ import {
   nativeSubagentSubtitle,
   normalizeChildTitle,
   normalizeSubtaskNameFormat,
-  projectSubagentDock,
   resolvePanelSelectedChild,
   selectCollabHeaderChildren,
-  selectInlineTrayChildren,
   selectSidebarTreeChildren,
   summarizeUnifiedChildren,
   unifiedSiblingsForPanel,
@@ -303,14 +301,6 @@ describe('subagents unified child model', () => {
     const failedSub = mkSub('s-fail', { title: 'Failed check', status: 'failed' })
 
     const settledOnly = summarizeUnifiedChildren('p1', parent, [doneWorker], [])
-    expect(selectInlineTrayChildren(settledOnly, true)).toEqual({
-      children: settledOnly.all,
-      visible: true,
-    })
-    expect(selectInlineTrayChildren(settledOnly, false)).toEqual({
-      children: [],
-      visible: false,
-    })
     expect(selectCollabHeaderChildren(settledOnly, true).children.map(childKey)).toEqual(['worker:w-done'])
     expect(selectCollabHeaderChildren(settledOnly, false)).toEqual({
       children: [],
@@ -320,8 +310,6 @@ describe('subagents unified child model', () => {
     })
 
     const oneLive = summarizeUnifiedChildren('p1', parent, [runWorker], [])
-    expect(selectInlineTrayChildren(oneLive, true).visible).toBe(false)
-    expect(selectInlineTrayChildren(oneLive, false).visible).toBe(false)
     expect(selectCollabHeaderChildren(oneLive, false).children.map(childKey)).toEqual(['worker:w-run'])
 
     const mixed = summarizeUnifiedChildren('p1', parent, [runWorker], [failedSub])
@@ -469,135 +457,5 @@ describe('subagents unified child model', () => {
     expect(isSubtaskNameFormat('{title}')).toBe(true)
     expect(isSubtaskNameFormat('custom {model}')).toBe(false)
     expect(normalizeSubtaskNameFormat('custom {model}')).toBe(DEFAULT_SUBTASK_NAME_FORMAT)
-  })
-
-  it('projects subagent dock modes across hidden, single, group, fanout, approval, and settled states', () => {
-    const parent = mkAgent('p1', {
-      provider: 'claude',
-      lastUserMessageAt: '2026-12-28T05:55:00.000Z',
-    })
-
-    expect(projectSubagentDock('p1', parent, [], []).crownMode).toBe('hidden')
-
-    const single = projectSubagentDock(
-      'p1',
-      parent,
-      [
-        mkAgent('w1', {
-          provider: 'codex',
-          status: 'running',
-          updatedAt: '2026-12-28T05:59:30.000Z',
-          lineage: { parentAgentId: 'p1', role: 'reviewer', visibility: 'supervised', label: 'Codex Review' },
-        }),
-      ],
-      [],
-    )
-    expect(single.crownMode).toBe('single')
-    expect(single.runningCount).toBe(1)
-
-    const waitingParent = mkAgent('p1', { provider: 'claude', status: 'idle', waitingOnWorkers: 2 })
-    const waitingDock = projectSubagentDock(
-      'p1',
-      waitingParent,
-      [
-        mkAgent('w-wait', {
-          provider: 'codex',
-          status: 'running',
-          pending: [permissionOf({ id: 'perm-1', title: 'Run shell', kind: 'shell' })!],
-          lineage: { parentAgentId: 'p1', role: 'reviewer', visibility: 'supervised', label: 'Codex Audit' },
-        }),
-        mkAgent('w-run', {
-          provider: 'gemini',
-          status: 'running',
-          lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised', label: 'Tests' },
-        }),
-      ],
-      [],
-    )
-    expect(waitingDock.crownMode).toBe('group')
-    expect(waitingDock.waitingOnWorkers).toBe(true)
-    expect(waitingDock.waitingCount).toBe(1)
-    expect(waitingDock.waitingChild?.id).toBe('w-wait')
-
-    const fanoutWorkers = [1, 2, 3, 4, 5, 6].map((n) =>
-      mkAgent(`f${n}`, {
-        provider: 'codex',
-        status: n <= 2 ? 'idle' : 'running',
-        createdAt: `2026-12-28T05:56:0${n}.000Z`,
-        updatedAt: `2026-12-28T05:58:0${n}.000Z`,
-        lineage: {
-          parentAgentId: 'p1',
-          role: 'worker',
-          visibility: 'supervised',
-          wakeGroupId: 'scan-wave',
-          label: `Scan ${n}`,
-        },
-      }),
-    )
-    const oldWorker = mkAgent('old-1', {
-      provider: 'claude',
-      status: 'idle',
-      createdAt: '2026-12-28T04:00:00.000Z',
-      updatedAt: '2026-12-28T04:05:00.000Z',
-      lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised', label: 'Old scan' },
-    })
-    const fanout = projectSubagentDock('p1', parent, [...fanoutWorkers, oldWorker], [])
-    expect(fanout.crownMode).toBe('fanout')
-    expect(fanout.totalActiveCount).toBe(6)
-    expect(fanout.doneInActiveCount).toBe(2)
-    expect(fanout.runningCount).toBe(4)
-    expect(fanout.completedCount).toBe(1)
-
-    const finishedWorktree = projectSubagentDock(
-      'p1',
-      parent,
-      [
-        mkAgent('wt1', {
-          provider: 'claude',
-          status: 'idle',
-          lineage: {
-            parentAgentId: 'p1',
-            role: 'worker',
-            visibility: 'supervised',
-            isolation: 'worktree',
-            managedBy: 'user',
-            diffStat: { additions: 42, deletions: 11, files: ['a.ts'] },
-          },
-        }),
-        mkAgent('wt2', {
-          provider: 'codex',
-          status: 'idle',
-          lineage: {
-            parentAgentId: 'p1',
-            role: 'worker',
-            visibility: 'supervised',
-            isolation: 'worktree',
-            managedBy: 'user',
-            diffStat: { additions: 29, deletions: 8, files: ['b.ts'] },
-          },
-        }),
-      ],
-      [],
-    )
-    expect(finishedWorktree.crownMode).toBe('settled')
-    expect(finishedWorktree.totalActiveCount).toBe(0)
-    expect(finishedWorktree.completedCount).toBe(2)
-
-    const settled = projectSubagentDock(
-      'p1',
-      parent,
-      [
-        mkAgent('recent-done', {
-          provider: 'codex',
-          status: 'idle',
-          updatedAt: '2026-12-28T05:56:00.000Z',
-          lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised', label: 'Recent' },
-        }),
-        oldWorker,
-      ],
-      [],
-    )
-    expect(settled.crownMode).toBe('settled')
-    expect(settled.completedCount).toBe(2)
   })
 })

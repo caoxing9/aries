@@ -1,6 +1,5 @@
 import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
-import { orchestrationToolAction, shellOrchestrationActions } from './orchTool'
 import { tookLabel } from './text'
 import {
   type Item,
@@ -11,6 +10,7 @@ import {
 } from './timeline'
 import {
   collectTurnSubagentEvidence,
+  isCompletedOrchSettleTool,
   isDockedSubagentToolItem,
   isOrchToolCall,
   isOrchToolFailed,
@@ -869,37 +869,8 @@ const work = (i: Item | undefined) => i?.kind === 'tool' || i?.kind === 'reasoni
 const isSubAgentTool = (i: Item | undefined) =>
   i?.kind === 'tool' && (i.detailType === 'sub_agent' || i.detailType === 'workflow')
 
-const ORCH_SETTLE_ACTIONS = new Set(['apply', 'cleanup'])
-const ARIES_ORCH_MCP_NAME_RE = /^(?:mcp tool\s+)?(?:[\w.:/-]+(?:__|[./:]))?aries[_-]orch$/i
-const LEGACY_AGY_ORCH_MCP_NAME_RE = /^mcp tool\s+aries[_-]orch$/i
-
-function isAriesOrchMcpTool(item: Tool): boolean {
-  const name = item.name.trim()
-  if (item.detailType === 'shell' || item.detail.type === 'shell') {
-    return LEGACY_AGY_ORCH_MCP_NAME_RE.test(name)
-  }
-  if (item.detailType !== 'unknown' && item.detailType !== '' && item.detailType !== 'mcp') return false
-  return ARIES_ORCH_MCP_NAME_RE.test(name)
-}
-
-function shellCommandOf(item: Tool): string {
-  return typeof item.detail.command === 'string' && item.detail.command ? item.detail.command : item.summary
-}
-
 export function isOrchestrationTool(item: Item): boolean {
   return isOrchToolCall(item)
-}
-
-function isCompletedOrchSettleTool(item: Item): boolean {
-  if (item.kind !== 'tool' || item.status !== 'completed') return false
-  if (isAriesOrchMcpTool(item)) {
-    const action = orchestrationToolAction(item.detail)
-    return action !== undefined && ORCH_SETTLE_ACTIONS.has(action)
-  }
-  if (item.detailType === 'shell' || item.detail.type === 'shell') {
-    return shellOrchestrationActions(shellCommandOf(item)).some((action) => ORCH_SETTLE_ACTIONS.has(action))
-  }
-  return false
 }
 
 export const isDockedSubagentTool = (i: Item | undefined): boolean => isDockedSubagentToolItem(i)

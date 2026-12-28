@@ -693,7 +693,7 @@ describe('fold', () => {
   it('folds multi-wave orchestration callbacks and interim narrations into one human turn', () => {
     const items: Item[] = [
       { kind: 'user', messageId: 'm-human', text: 'Run stage 1 and stage 2 in parallel, review, and merge.' },
-      tool('d1', 'shell', 'completed', 'aries delegate'),
+      tool('d1', 'shell', 'completed', 'aries delegate', { orchActions: ['delegate'] }),
       { kind: 'assistant', text: 'Dispatched 4 workers across stage 1 and stage 2.' },
       {
         kind: 'user',
@@ -1213,23 +1213,52 @@ describe('fold', () => {
 
     expect(
       isOrchestrationTool(
-        tool('s1', 'shell', 'running', 'aries delegate --to codex "hi"', { command: 'aries delegate --to codex "hi"' }),
+        tool('s1', 'shell', 'running', 'aries delegate --to codex "hi"', {
+          command: 'aries delegate --to codex "hi"',
+          orchActions: ['delegate'],
+        }),
       ),
     ).toBe(true)
     expect(
       isOrchestrationTool(
-        tool('s2', 'shell', 'completed', '', { command: 'cd /repo && aries-service delegate --to codex' }),
+        tool('s2', 'shell', 'completed', '', {
+          command: 'cd /repo && aries-service delegate --to codex',
+          orchActions: ['delegate'],
+        }),
       ),
     ).toBe(true)
     expect(
       isOrchestrationTool(
-        tool('s3', 'shell', 'running', '', { command: 'ARIES_AGENT_TOKEN=t /usr/local/bin/aries worker wait w1' }),
+        tool('s3', 'shell', 'running', '', {
+          command: 'ARIES_AGENT_TOKEN=t /usr/local/bin/aries worker wait w1',
+          orchActions: ['wait'],
+        }),
       ),
     ).toBe(true)
-    expect(isOrchestrationTool(tool('s4', 'shell', 'completed', '', { command: 'aries worker status' }))).toBe(false)
+    expect(
+      isOrchestrationTool(
+        tool('s4', 'shell', 'completed', '', { command: 'aries worker status', orchActions: ['status'] }),
+      ),
+    ).toBe(false)
     expect(isOrchestrationTool(tool('s5', 'shell', 'completed', '', { command: 'echo "aries delegate"' }))).toBe(false)
     expect(
       isOrchestrationTool(tool('s6', 'shell', 'completed', '', { command: 'rg "aries worker wait" crates/' })),
+    ).toBe(false)
+    expect(
+      isOrchestrationTool(
+        tool('s7', 'shell', 'completed', '', {
+          command: 'cat fixture.json',
+          output: '{"workerId":"w-example","isolation":"worktree"}',
+        }),
+      ),
+    ).toBe(false)
+    expect(
+      isOrchestrationTool(
+        tool('s8', 'shell', 'completed', '', {
+          command: "cat <<'EOF'\naries worker wait w1\nEOF",
+          output: 'aries worker wait w1',
+        }),
+      ),
     ).toBe(false)
     expect(isOrchestrationTool(asked('aries delegate'))).toBe(false)
 

@@ -3,7 +3,6 @@ import {
   type Agent,
   groupWorkersByPhase,
   isRunning,
-  isWaitingOnWorkers,
   isWorkerActionableForApply,
   type WorkerOutcome,
   workerOutcome,
@@ -645,18 +644,6 @@ export function selectSidebarTreeChildren(
   }
 }
 
-export interface InlineTraySelection {
-  children: UnifiedChild[]
-  visible: boolean
-}
-
-export function selectInlineTrayChildren(summary: UnifiedChildrenSummary, showCompleted: boolean): InlineTraySelection {
-  const children = showCompleted ? summary.all : summary.liveOrActionable
-  const visible =
-    children.length > 0 && (children.length > 1 || children.some((c) => !isChildRunning(c) && !isChildWaiting(c)))
-  return { children, visible }
-}
-
 export type DockCrownMode = 'hidden' | 'settled' | 'single' | 'group' | 'fanout'
 
 export interface SubagentDockModel {
@@ -671,117 +658,6 @@ export interface SubagentDockModel {
   waitingOnWorkers: boolean
   crownMode: DockCrownMode
   hasSubagents: boolean
-}
-
-const DOCK_FANOUT_THRESHOLD = 5
-
-function childUpdatedMs(child: UnifiedChild): number | undefined {
-  if (child.kind !== 'worker') return undefined
-  const raw = child.worker.updatedAt || child.worker.createdAt
-  if (!raw) return undefined
-  const ms = Date.parse(raw)
-  return Number.isFinite(ms) ? ms : undefined
-}
-
-function belongsToCurrentActiveWave(
-  child: UnifiedChild,
-  activeWakeGroups: Set<string>,
-  turnFloorMs: number | undefined,
-): boolean {
-  if (child.kind === 'worker') {
-    const gid = child.worker.lineage?.wakeGroupId?.trim()
-    if (gid && activeWakeGroups.has(gid)) return true
-    if (turnFloorMs !== undefined) {
-      const ms = childUpdatedMs(child)
-      if (ms !== undefined && ms >= turnFloorMs) return true
-    }
-    return false
-  }
-  return false
-}
-
-export function projectSubagentDock(
-  parentId: string,
-  parent: Agent | undefined,
-  workers: readonly Agent[],
-  subagents: readonly Subagent[],
-  opts?: { sortOrder?: SubtaskSortOrder },
-): SubagentDockModel {
-  const sortOrder = opts?.sortOrder ?? DEFAULT_SUBTASK_SORT_ORDER
-  const summary = summarizeUnifiedChildren(parentId, parent, workers, subagents, sortOrder)
-  const waitingOnWorkers = !!parent && isWaitingOnWorkers(parent) && !isRunning(parent)
-
-  const liveSet = new Set<string>()
-  const activeWakeGroups = new Set<string>()
-  let hasRunningOrWaiting = false
-  for (const c of summary.all) {
-    if (isChildRunning(c) || isChildWaiting(c)) {
-      liveSet.add(childKey(c))
-      hasRunningOrWaiting = true
-      if (c.kind === 'worker') {
-        const gid = c.worker.lineage?.wakeGroupId?.trim()
-        if (gid) activeWakeGroups.add(gid)
-      }
-    }
-  }
-
-  const rawTurnFloor = parent?.lastUserMessageAt ? Date.parse(parent.lastUserMessageAt) : NaN
-  const turnFloorMs = Number.isFinite(rawTurnFloor) ? rawTurnFloor : undefined
-
-  const active: UnifiedChild[] = []
-  const completed: UnifiedChild[] = []
-  for (const c of summary.all) {
-    const key = childKey(c)
-    if (liveSet.has(key) || (hasRunningOrWaiting && belongsToCurrentActiveWave(c, activeWakeGroups, turnFloorMs))) {
-      active.push(c)
-    } else {
-      completed.push(c)
-    }
-  }
-
-  const orderedCompleted = [...completed].sort((a, b) => compareBySeq(a, b, 'desc'))
-
-  let waitingChild: UnifiedChild | undefined
-  let runningCount = 0
-  let waitingCount = 0
-  let doneInActiveCount = 0
-
-  for (const c of active) {
-    if (isChildWaiting(c)) {
-      waitingCount++
-      if (!waitingChild) waitingChild = c
-    } else if (isChildRunning(c)) {
-      runningCount++
-    } else {
-      doneInActiveCount++
-    }
-  }
-
-  const totalActiveCount = active.length
-  const completedCount = completed.length
-  const hasSubagents = totalActiveCount > 0 || completedCount > 0 || waitingOnWorkers
-
-  let crownMode: DockCrownMode = 'hidden'
-  if (hasSubagents) {
-    if (totalActiveCount >= DOCK_FANOUT_THRESHOLD) crownMode = 'fanout'
-    else if (totalActiveCount === 1 && !waitingOnWorkers) crownMode = 'single'
-    else if (totalActiveCount > 0 || waitingOnWorkers) crownMode = 'group'
-    else crownMode = 'settled'
-  }
-
-  return {
-    active,
-    completed: orderedCompleted,
-    waitingChild,
-    runningCount,
-    waitingCount,
-    doneInActiveCount,
-    totalActiveCount,
-    completedCount,
-    waitingOnWorkers,
-    crownMode,
-    hasSubagents,
-  }
 }
 
 export interface CollabHeaderSelection {

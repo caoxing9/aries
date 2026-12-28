@@ -1594,6 +1594,21 @@ fn antigravity_with_truncation(record: &str, truncated: bool) -> Vec<Value> {
                         row["error"] = json!(clip_output(message));
                     }
                 }
+                let final_status = row["status"].as_str().unwrap_or("completed").to_owned();
+                let row_name = row["name"].as_str().unwrap_or_default().to_owned();
+                if matches!(row["detail"]["type"].as_str(), Some("shell" | "unknown")) {
+                    let raw = if cleaned.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(cleaned)
+                    };
+                    crate::orchestration::brief::re_enrich_tool_detail_with_raw(
+                        &row_name,
+                        &final_status,
+                        &mut row["detail"],
+                        &raw,
+                    );
+                }
                 if !cleaned.is_empty() {
                     let out = clip_output(cleaned);
                     match row["detail"]["type"].as_str() {
@@ -2632,6 +2647,33 @@ mod tests {
         assert_eq!(items[3]["error"], "exit 1");
         assert_eq!(items[4]["type"], "assistant_message");
         assert_eq!(items[4]["text"], "Report sent to parent agent.");
+
+        let long_wait_out = format!(
+            "[failed] Build (codex) · w1\n{}\n[completed] Test (claude) · w2\n",
+            "x".repeat(25_000)
+        );
+        let orch_record = [
+            json!({"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[
+                {"name":"run_command","args":{"CommandLine":"aries worker wait --all"}},
+                {"name":"run_command","args":{"CommandLine":"aries worker wait w-err"}}
+            ]}),
+            json!({"step_index":1,"type":"GENERIC","status":"DONE","content":long_wait_out}),
+            json!({"step_index":2,"type":"GENERIC","status":"ERROR","error":"timeout"}),
+        ]
+        .map(|entry| entry.to_string())
+        .join("\n");
+        let orch_items = antigravity(&orch_record);
+        assert_eq!(orch_items[0]["detail"]["orchActions"], json!(["wait"]));
+        assert_eq!(
+            orch_items[0]["detail"]["orchWorkers"],
+            json!([
+                {"workerId":"w1","label":"Build","provider":"codex","phase":"failed","sourceAction":"wait","hasOutcome":true},
+                {"workerId":"w2","label":"Test","provider":"claude","phase":"completed","sourceAction":"wait","hasOutcome":true}
+            ])
+        );
+        assert_eq!(orch_items[1]["status"], "failed");
+        assert_eq!(orch_items[1]["detail"]["orchActions"], json!(["wait"]));
+        assert!(orch_items[1]["detail"].get("orchWorkers").is_none());
     }
 
     #[test]

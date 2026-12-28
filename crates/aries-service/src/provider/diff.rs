@@ -497,7 +497,7 @@ pub(crate) fn edit_from_delete(path: Value, content_or_diff: &str) -> Value {
     }
 }
 
-pub(crate) fn exceeds_budget(value: &Value, budget: usize) -> bool {
+fn exceeds_budget(value: &Value, budget: usize) -> bool {
     fn measure(value: &Value, remaining: &mut usize) -> bool {
         let cost = match value {
             Value::Null => 4,
