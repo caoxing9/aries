@@ -164,18 +164,11 @@ export interface AriesBridge {
     onNotch(listener: (notch: boolean) => void): () => void
     onAsk(listener: (ask: IslandAsk) => void): () => void
   }
-  usage: UsageBridge
   runInTerminal(command: string): Promise<void>
   files: {
     stat(paths: string[]): Promise<{ exists: boolean; dir: boolean; size: number }[]>
     open(path: string): Promise<string>
   }
-}
-
-export interface UsageBridge {
-  local(): Promise<Record<string, unknown>>
-  spaceLimits(): Promise<{ caps: Record<string, number>; spends: Record<string, { spent: number; cap: number }> }>
-  setSpaceCap(home: string, cap: number | null): Promise<void>
 }
 
 export interface SkydiveStatus {

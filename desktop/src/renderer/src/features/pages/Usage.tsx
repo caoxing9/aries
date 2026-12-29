@@ -2,15 +2,10 @@ import { AlertCircle, ArrowDown, Download, Info, RotateCw, Ticket } from 'lucide
 import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
-import { createResetSpender } from '@aries/core/usage'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { t, tf, useZh } from '@/i18n'
-import { cn } from '@/lib/utils'
-import { client, notify, onConnected, useApp } from '@/store/app'
 import {
   cacheHitRate,
   compact,
+  createResetSpender,
   currentWindow,
   dayLabel,
   dollars,
@@ -26,10 +21,15 @@ import {
   type Stats,
   timeLabel,
   type Tokens,
-  type Totals,
   tokensTotal,
+  type Totals,
   windowLength,
-} from '../../../../shared/usage'
+} from '@aries/core/usage'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { t, tf, useZh } from '@/i18n'
+import { cn } from '@/lib/utils'
+import { client, notify, onConnected, useApp } from '@/store/app'
 import { ProviderMark } from '../ProviderMark'
 import { onAnotherComputer, useHosts } from '../hosts/store'
 import {
@@ -159,10 +159,11 @@ async function loadCredits(): Promise<void> {
 }
 
 async function readLogs(): Promise<void> {
-  if (useUsage.getState().reading) return
+  if (useUsage.getState().reading || useApp.getState().conn.status !== 'open') return
   useUsage.setState({ reading: true })
   try {
-    const report = reportFromJson(await window.aries.usage.local())
+    const res = await client.request('usage.local.request', {}, 60_000)
+    const report = reportFromJson(res.report)
     useUsage.setState(report ? { report } : {})
   } catch {
   } finally {

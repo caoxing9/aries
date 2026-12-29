@@ -163,11 +163,6 @@ const bridge: AriesBridge = {
     skydiveModels: (provider) => ipcRenderer.invoke('computer:skydiveModels', provider),
     onChanged: (listener) => on<ComputerPermissions>('computer:permissionsChanged', listener),
   },
-  usage: {
-    local: () => ipcRenderer.invoke('usage:local'),
-    spaceLimits: () => ipcRenderer.invoke('usage:spaceLimits'),
-    setSpaceCap: (home, cap) => ipcRenderer.invoke('usage:setSpaceCap', home, cap),
-  },
   runInTerminal: (command) => ipcRenderer.invoke('shell:runInTerminal', command),
   composer: {
     dictate: (stop) => ipcRenderer.invoke('composer:dictate', stop === true),

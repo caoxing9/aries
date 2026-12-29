@@ -26,7 +26,6 @@ import { registerSettings } from './settings'
 import { registerFileScheme, registerTimeline } from './timeline'
 import { setUpUpdates, updateState } from './updates'
 import { registerUpgrade } from './upgrade'
-import { setUpUsage } from './usage'
 import {
   createConversationWindow,
   createMainWindow,
@@ -119,7 +118,6 @@ function start(): void {
   registerComposer()
   setUpClaude()
   setUpComputer()
-  setUpUsage()
   setUpAppIcon()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))
   ipcMain.on('app:appearance', (_event, value: Appearance) => {

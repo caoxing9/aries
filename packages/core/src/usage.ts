@@ -693,6 +693,19 @@ export function dayLabel(day: number): string {
   return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
+export const localOffset = (at: number): number => -new Date(at * 1000).getTimezoneOffset() * 60
+
+export const localDay = (at: number, offset: (at: number) => number = localOffset): number =>
+  Math.floor((at + offset(at)) / 86_400)
+
+export function timeLabel(at: number, offset: (at: number) => number = localOffset): string {
+  const local = at + offset(at)
+  const secs = ((local % 86_400) + 86_400) % 86_400
+  const hm = `${String(Math.floor(secs / 3600)).padStart(2, '0')}:${String(Math.floor((secs % 3600) / 60)).padStart(2, '0')}`
+  const day = Math.floor(local / 86_400)
+  return day === localDay(nowSecs(), offset) ? hm : `${dayLabel(day)} ${hm}`
+}
+
 export function compact(v: number): string {
   if (v < 1_000) return String(Math.round(v))
   if (v < 1_000_000) return `${(v / 1e3).toFixed(1)}K`

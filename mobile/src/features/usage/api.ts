@@ -5,13 +5,24 @@ import { creditsOf, type ProviderUsage, type Report, type ResetCredits, reportFr
 
 export class UsageUnavailable extends Error {}
 
+function isUnsupportedRpc(error: unknown): boolean {
+  return error instanceof Error && /\b(unsupported|unknown)\b/i.test(error.message)
+}
+
 export async function hostUsage(): Promise<Report | null> {
   const s = session()
-  const host = currentHost()
-  if (!s || !host || !parsePairingLink(host.url))
-    throw new UsageUnavailable('Session statistics come from Aries on the computer')
-  const reply = await s.client.ask({ type: 'aries_usage_request' }, 'aries_usage', () => true, 60_000)
-  return reportFromJson(reply.report)
+  if (!s) throw new UsageUnavailable('Session statistics come from Aries on the computer')
+  try {
+    const reply = await s.client.request('usage.local.request', {}, 60_000)
+    return reportFromJson(reply.report)
+  } catch (error) {
+    if (!isUnsupportedRpc(error)) throw error
+    const host = currentHost()
+    if (!host || !parsePairingLink(host.url))
+      throw new UsageUnavailable('Session statistics come from Aries on the computer')
+    const reply = await s.client.ask({ type: 'aries_usage_request' }, 'aries_usage', () => true, 60_000)
+    return reportFromJson(reply.report)
+  }
 }
 
 function client() {
