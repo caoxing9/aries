@@ -23,6 +23,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+pub(crate) mod endpoint;
 pub(crate) mod watch;
 pub(crate) use watch::Revision;
 

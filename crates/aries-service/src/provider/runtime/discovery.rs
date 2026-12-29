@@ -68,13 +68,12 @@ fn platform_system_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn on_host_in(
-    provider: &str,
+fn host_search_dirs(
     path_env: &OsStr,
     home: Option<&Path>,
+    extra_home_dirs: &[&str],
     system_dirs: &[PathBuf],
-    system_apps: Option<&Path>,
-) -> Option<PathBuf> {
+) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = env::split_paths(path_env)
         .filter(|dir| dir.is_absolute())
         .collect();
@@ -92,8 +91,8 @@ fn on_host_in(
         ] {
             dirs.push(home.join(dir));
         }
-        if provider == "grok" {
-            dirs.push(home.join(".grok/bin"));
+        for dir in extra_home_dirs {
+            dirs.push(home.join(dir));
         }
     }
     dirs.extend(system_dirs.iter().cloned());
@@ -110,6 +109,35 @@ fn on_host_in(
             &["installation/bin", "bin"],
         );
     }
+    dirs
+}
+
+pub(crate) fn search_dirs(
+    path_env: &OsStr,
+    home: Option<&Path>,
+    system_dirs: &[PathBuf],
+) -> Vec<PathBuf> {
+    host_search_dirs(path_env, home, &[], system_dirs)
+}
+
+pub(crate) fn npm_search_dirs(path_env: &OsStr, home: Option<&Path>) -> Vec<PathBuf> {
+    let system_dirs = platform_system_dirs();
+    search_dirs(path_env, home, &system_dirs)
+}
+
+fn on_host_in(
+    provider: &str,
+    path_env: &OsStr,
+    home: Option<&Path>,
+    system_dirs: &[PathBuf],
+    system_apps: Option<&Path>,
+) -> Option<PathBuf> {
+    let extra = if provider == "grok" {
+        &[".grok/bin"][..]
+    } else {
+        &[][..]
+    };
+    let dirs = host_search_dirs(path_env, home, extra, system_dirs);
     if let Some(found) = dirs
         .iter()
         .find_map(|dir| crate::platform::in_dir(dir, provider))

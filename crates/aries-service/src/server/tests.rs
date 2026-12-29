@@ -1038,3 +1038,320 @@ async fn github_run_request_dispatches_for_local_and_bridged_and_denies_lent() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn provider_ops_rpcs_dispatch_for_local_and_deny_bridged_and_lent() {
+    use super::serve_connection;
+    use crate::{
+        host::{Host, Shared},
+        state::State,
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::Value;
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        time::timeout,
+    };
+    use tokio_tungstenite::connect_async;
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+            let shared: Shared = Rc::new(RefCell::new(host));
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let token = Rc::new("secret-cred".to_owned());
+
+            let accept_shared = shared.clone();
+            let accept_token = token.clone();
+            let server_task = tokio::task::spawn_local(async move {
+                for _ in 0..3 {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let s = accept_shared.clone();
+                    let t = accept_token.clone();
+                    tokio::task::spawn_local(async move {
+                        let _ = serve_connection(stream, s, t).await;
+                    });
+                }
+            });
+
+            let mock_http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mock_addr = mock_http.local_addr().unwrap();
+            let http_task = tokio::spawn(async move {
+                if let Ok((mut socket, _)) = mock_http.accept().await {
+                    let mut buf = vec![0u8; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    let body = json!({ "data": [{ "id": "m-local-1" }] }).to_string();
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = socket.write_all(reply.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                }
+            });
+
+            let url = format!("ws://{addr}");
+            let (mut local_ws, _) = connect_async(&url).await.unwrap();
+            local_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = local_ws.next().await.unwrap().unwrap();
+
+            let (mut bridged_ws, _) = connect_async(&url).await.unwrap();
+            bridged_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                        "bridged": true,
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = bridged_ws.next().await.unwrap().unwrap();
+
+            let (mut lent_ws, _) = connect_async(&url).await.unwrap();
+            lent_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                        "lent": "laptop",
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = lent_ws.next().await.unwrap().unwrap();
+
+            let endpoint_url = format!("http://{mock_addr}");
+            let rpcs = [
+                (
+                    "p1",
+                    "provider.cli.inspect.request",
+                    json!({ "path": "relative/path" }),
+                ),
+                (
+                    "p2",
+                    "provider.cli.update.request",
+                    json!({ "path": "relative/path" }),
+                ),
+                (
+                    "p3",
+                    "provider.endpoint_models.request",
+                    json!({ "base": "codex", "endpoint": endpoint_url, "key": "" }),
+                ),
+                ("p4", "provider.claude.background.list.request", json!({})),
+                (
+                    "p5",
+                    "provider.claude.background.stop.request",
+                    json!({ "session": "bad" }),
+                ),
+            ];
+
+            for (req_id, kind, extra) in &rpcs {
+                let mut msg = extra.clone();
+                msg["type"] = json!(kind);
+                msg["requestId"] = json!(format!("b-{req_id}"));
+                bridged_ws
+                    .send(Message::text(
+                        json!({ "type": "session", "message": msg }).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                let resp: Value = serde_json::from_str(
+                    timeout(Duration::from_secs(2), bridged_ws.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                        .to_text()
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(resp["message"]["type"], "rpc_error", "bridged {kind}");
+                assert_eq!(
+                    resp["message"]["payload"]["error"],
+                    "This RPC is not available over bridged connections"
+                );
+
+                let mut lent_msg = extra.clone();
+                lent_msg["type"] = json!(kind);
+                lent_msg["requestId"] = json!(format!("l-{req_id}"));
+                lent_ws
+                    .send(Message::text(
+                        json!({ "type": "session", "message": lent_msg }).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                let lent_resp: Value = serde_json::from_str(
+                    timeout(Duration::from_secs(2), lent_ws.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                        .to_text()
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(lent_resp["message"]["type"], "rpc_error", "lent {kind}");
+                assert_eq!(
+                    lent_resp["message"]["payload"]["error"],
+                    "This computer is paired only for using the agents here"
+                );
+            }
+
+            let send_local = |req_id: &str, kind: &str, mut extra: Value| {
+                extra["type"] = json!(kind);
+                extra["requestId"] = json!(req_id);
+                json!({ "type": "session", "message": extra }).to_string()
+            };
+
+            local_ws
+                .send(Message::text(send_local(
+                    "loc-1",
+                    "provider.cli.inspect.request",
+                    json!({ "path": "relative/path" }),
+                )))
+                .await
+                .unwrap();
+            let r1: Value = serde_json::from_str(
+                timeout(Duration::from_secs(5), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(r1["message"]["type"], "provider.cli.inspect.response");
+            assert_eq!(
+                r1["message"]["payload"],
+                json!({ "requestId": "loc-1", "install": null, "command": null, "latest": null })
+            );
+
+            local_ws
+                .send(Message::text(send_local(
+                    "loc-2",
+                    "provider.cli.update.request",
+                    json!({ "path": "relative/path" }),
+                )))
+                .await
+                .unwrap();
+            let r2: Value = serde_json::from_str(
+                timeout(Duration::from_secs(5), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(r2["message"]["type"], "provider.cli.update.response");
+            assert_eq!(
+                r2["message"]["payload"],
+                json!({ "requestId": "loc-2", "ok": false, "error": "no such program" })
+            );
+
+            local_ws
+                .send(Message::text(send_local(
+                    "loc-3",
+                    "provider.endpoint_models.request",
+                    json!({ "base": "codex", "endpoint": format!("http://{mock_addr}"), "key": "" }),
+                )))
+                .await
+                .unwrap();
+            let r3: Value = serde_json::from_str(
+                timeout(Duration::from_secs(5), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(r3["message"]["type"], "provider.endpoint_models.response");
+            assert_eq!(
+                r3["message"]["payload"],
+                json!({ "requestId": "loc-3", "ok": true, "ids": ["m-local-1"] })
+            );
+
+            local_ws
+                .send(Message::text(send_local(
+                    "loc-4",
+                    "provider.claude.background.list.request",
+                    json!({}),
+                )))
+                .await
+                .unwrap();
+            let r4: Value = serde_json::from_str(
+                timeout(Duration::from_secs(20), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                r4["message"]["type"],
+                "provider.claude.background.list.response"
+            );
+            assert_eq!(r4["message"]["payload"]["requestId"], "loc-4");
+            assert!(r4["message"]["payload"]["sessions"].is_array());
+
+            local_ws
+                .send(Message::text(send_local(
+                    "loc-5",
+                    "provider.claude.background.stop.request",
+                    json!({ "session": "bad" }),
+                )))
+                .await
+                .unwrap();
+            let r5: Value = serde_json::from_str(
+                timeout(Duration::from_secs(5), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                r5["message"]["type"],
+                "provider.claude.background.stop.response"
+            );
+            assert_eq!(
+                r5["message"]["payload"],
+                json!({ "requestId": "loc-5", "ok": false, "error": "Not a session" })
+            );
+
+            let _ = http_task.await;
+            let _ = local_ws.close(None).await;
+            let _ = bridged_ws.close(None).await;
+            let _ = lent_ws.close(None).await;
+            server_task.await.unwrap();
+        })
+        .await;
+}

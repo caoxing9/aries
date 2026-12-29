@@ -2760,6 +2760,11 @@ async fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
         json!({"type": "usage.space_limits.request", "requestId": "u2"}),
         json!({"type": "usage.space_cap.set.request", "requestId": "u3", "home": "/tmp/x", "cap": 10}),
         json!({"type": "github.run.request", "requestId": "g1", "op": "view", "repo": "a/b", "number": 1}),
+        json!({"type": "provider.cli.inspect.request", "requestId": "c1", "path": "/usr/local/bin/agy"}),
+        json!({"type": "provider.cli.update.request", "requestId": "c2", "path": "/usr/local/bin/agy"}),
+        json!({"type": "provider.endpoint_models.request", "requestId": "c3", "base": "codex", "endpoint": "https://example.com", "key": ""}),
+        json!({"type": "provider.claude.background.list.request", "requestId": "c4"}),
+        json!({"type": "provider.claude.background.stop.request", "requestId": "c5", "session": "12345678"}),
     ] {
         assert!(crate::lens::admit(&shared, &lent, &request).is_err());
         assert!(crate::lens::admit(&shared, &local, &request).is_ok());

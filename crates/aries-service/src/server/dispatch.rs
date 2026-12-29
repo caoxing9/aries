@@ -149,6 +149,11 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                 | "agent.history.stamps.request"
                 | "usage.space_limits.request"
                 | "usage.space_cap.set.request"
+                | "provider.cli.inspect.request"
+                | "provider.cli.update.request"
+                | "provider.endpoint_models.request"
+                | "provider.claude.background.list.request"
+                | "provider.claude.background.stop.request"
         )
     {
         return RequestOutcome::Reply(rpc_error(
@@ -336,6 +341,83 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                 account::handle(&req, &home).await.map(|p| {
                     response_envelope(&kind.replace("request", "response"), &req["requestId"], p)
                 })
+            })
+        }
+        "provider.cli.inspect.request" => {
+            let (path, id) = (
+                request["path"].as_str().unwrap_or_default().to_owned(),
+                req_id.clone(),
+            );
+            ctx.spawn_reply(req_id, async move {
+                let payload = crate::provider::update::inspect(&path).await;
+                Ok(response_envelope(
+                    "provider.cli.inspect.response",
+                    &id,
+                    payload,
+                ))
+            })
+        }
+        "provider.cli.update.request" => {
+            let (path, id) = (
+                request["path"].as_str().unwrap_or_default().to_owned(),
+                req_id.clone(),
+            );
+            ctx.spawn_reply(req_id, async move {
+                let payload = crate::provider::update::update_agent(&path).await;
+                Ok(response_envelope(
+                    "provider.cli.update.response",
+                    &id,
+                    payload,
+                ))
+            })
+        }
+        "provider.endpoint_models.request" => {
+            let (req, id) = (request.clone(), req_id.clone());
+            ctx.spawn_reply(req_id, async move {
+                let payload = match (
+                    req["base"].as_str(),
+                    req["endpoint"].as_str(),
+                    req["key"].as_str(),
+                ) {
+                    (Some(base), Some(endpoint), Some(key)) => {
+                        crate::models::endpoint::fetch(base, endpoint, key).await
+                    }
+                    _ => json!({ "ok": false, "error": "bad request" }),
+                };
+                Ok(response_envelope(
+                    "provider.endpoint_models.response",
+                    &id,
+                    payload,
+                ))
+            })
+        }
+        "provider.claude.background.list.request" => {
+            let id = req_id.clone();
+            ctx.spawn_reply(req_id, async move {
+                let sessions = crate::provider::claude_background_sessions().await;
+                Ok(response_envelope(
+                    "provider.claude.background.list.response",
+                    &id,
+                    json!({ "sessions": sessions }),
+                ))
+            })
+        }
+        "provider.claude.background.stop.request" => {
+            let (session, id) = (
+                request["session"].as_str().unwrap_or_default().to_owned(),
+                req_id.clone(),
+            );
+            ctx.spawn_reply(req_id, async move {
+                let payload = match crate::provider::stop_claude_background_session(&session).await
+                {
+                    Ok(()) => json!({ "ok": true }),
+                    Err(error) => json!({ "ok": false, "error": error }),
+                };
+                Ok(response_envelope(
+                    "provider.claude.background.stop.response",
+                    &id,
+                    payload,
+                ))
             })
         }
         "usage.local.request" => {

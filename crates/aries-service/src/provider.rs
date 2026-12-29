@@ -14,6 +14,7 @@ pub(crate) mod install;
 pub(crate) mod ops;
 mod registry;
 mod runtime;
+pub(crate) mod update;
 
 pub use crate::policy::{AccessPolicy, OrchestrationPolicy};
 pub use contract::*;
@@ -21,6 +22,11 @@ pub use registry::*;
 pub use runtime::failure::*;
 #[cfg(test)]
 pub use runtime::replay::earlier;
+
+pub(crate) use claude::{
+    background_sessions as claude_background_sessions,
+    stop_background_session as stop_claude_background_session,
+};
 
 pub(crate) use runtime::{
     discovery::*,

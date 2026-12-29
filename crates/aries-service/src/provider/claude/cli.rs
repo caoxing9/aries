@@ -1,8 +1,234 @@
 use super::super::{AccessPolicy, Process, Start, join_instructions, line, resolved_extra_dirs};
 use serde_json::{Value, json};
-use std::{io, time::Duration};
+use std::{
+    env, io,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, LazyLock, Mutex},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+    sync::broadcast,
+    time::timeout,
+};
 
 pub(super) const MODELS_WAIT: Duration = Duration::from_secs(10);
+const BACKGROUND_TIMEOUT: Duration = Duration::from_secs(15);
+const BACKGROUND_MAX_OUTPUT: usize = 4 * 1024 * 1024;
+
+static BACKGROUND_LIST: LazyLock<Arc<InFlightList>> =
+    LazyLock::new(|| Arc::new(InFlightList::new()));
+
+pub(super) struct InFlightList {
+    slot: Mutex<Option<broadcast::Sender<Vec<String>>>>,
+}
+
+impl InFlightList {
+    pub(super) fn new() -> Self {
+        Self {
+            slot: Mutex::new(None),
+        }
+    }
+}
+
+struct ClearInFlight {
+    list: Arc<InFlightList>,
+    armed: bool,
+}
+
+impl Drop for ClearInFlight {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut guard = self
+                .list
+                .slot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = None;
+        }
+    }
+}
+
+fn e2e_mode() -> bool {
+    env::var_os("ARIES_E2E").is_some_and(|v| !v.is_empty())
+}
+
+pub(super) fn is_valid_session_id(session: &str) -> bool {
+    (8..=64).contains(&session.len())
+        && session
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+pub(super) fn parse_background_sessions(stdout: &str) -> Vec<String> {
+    serde_json::from_str::<Value>(stdout)
+        .ok()
+        .and_then(|value| value.as_array().cloned())
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.get("kind").and_then(Value::as_str) == Some("background"))
+        .filter_map(|entry| {
+            entry
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect()
+}
+
+async fn read_capped<R: AsyncRead + Unpin>(mut reader: R, limit: usize) -> io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut limited = (&mut reader).take(limit as u64 + 1);
+    limited.read_to_end(&mut out).await?;
+    if out.len() > limit {
+        return Err(io::Error::other("Command output exceeded 4 MiB"));
+    }
+    Ok(out)
+}
+
+async fn run_claude(program: &Path, args: &[&str]) -> Result<(bool, String, String), String> {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let stdout = child.stdout.take().ok_or("No command stdout")?;
+    let stderr = child.stderr.take().ok_or("No command stderr")?;
+    let outcome = timeout(BACKGROUND_TIMEOUT, async {
+        let (out_bytes, err_bytes) = tokio::try_join!(
+            read_capped(stdout, BACKGROUND_MAX_OUTPUT),
+            read_capped(stderr, BACKGROUND_MAX_OUTPUT),
+        )
+        .map_err(|error| error.to_string())?;
+        let status = child.wait().await.map_err(|error| error.to_string())?;
+        Ok((
+            status.success(),
+            String::from_utf8_lossy(&out_bytes).into_owned(),
+            String::from_utf8_lossy(&err_bytes).into_owned(),
+        ))
+    })
+    .await;
+    match outcome {
+        Ok(res) => res,
+        Err(_) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            Err("Command timed out".to_owned())
+        }
+    }
+}
+
+pub(super) async fn background_sessions_with<F>(
+    in_flight: Arc<InFlightList>,
+    find_program: F,
+) -> Vec<String>
+where
+    F: FnOnce() -> Option<PathBuf> + Send + 'static,
+{
+    let mut rx = {
+        let mut guard = in_flight
+            .slot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(existing) = guard.as_ref() {
+            existing.subscribe()
+        } else {
+            let (tx, rx) = broadcast::channel(1);
+            *guard = Some(tx.clone());
+            let list = Arc::clone(&in_flight);
+            tokio::spawn(async move {
+                let mut clear_guard = ClearInFlight {
+                    list: Arc::clone(&list),
+                    armed: true,
+                };
+                let program = tokio::task::spawn_blocking(find_program)
+                    .await
+                    .ok()
+                    .flatten();
+                let sessions = match program {
+                    Some(bin) => match run_claude(&bin, &["agents", "--json"]).await {
+                        Ok((true, stdout, _)) => parse_background_sessions(&stdout),
+                        _ => Vec::new(),
+                    },
+                    None => Vec::new(),
+                };
+                let mut guard = list
+                    .slot
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *guard = None;
+                clear_guard.armed = false;
+                let _ = tx.send(sessions);
+            });
+            rx
+        }
+    };
+    rx.recv().await.unwrap_or_default()
+}
+
+pub(crate) async fn background_sessions() -> Vec<String> {
+    if e2e_mode() {
+        return Vec::new();
+    }
+    background_sessions_with(Arc::clone(&BACKGROUND_LIST), || {
+        crate::provider::on_host("claude")
+    })
+    .await
+}
+
+pub(super) async fn stop_background_session_with(
+    program: Option<PathBuf>,
+    session: &str,
+    e2e: bool,
+) -> Result<(), String> {
+    if !is_valid_session_id(session) {
+        return Err("Not a session".to_owned());
+    }
+    if e2e {
+        return Err("Not in tests".to_owned());
+    }
+    let Some(program) = program else {
+        return Err("Claude Code was not found".to_owned());
+    };
+    let prefix = &session[..8];
+    match run_claude(&program, &["stop", prefix]).await {
+        Ok((true, _, _)) => Ok(()),
+        Ok((false, _, stderr)) => {
+            let said = stderr
+                .lines()
+                .rev()
+                .map(str::trim)
+                .find(|line| !line.is_empty());
+            Err(said.unwrap_or("claude stop failed").to_owned())
+        }
+        Err(_) => Err("claude stop failed".to_owned()),
+    }
+}
+
+pub(crate) async fn stop_background_session(session: &str) -> Result<(), String> {
+    if !is_valid_session_id(session) {
+        return Err("Not a session".to_owned());
+    }
+    if e2e_mode() {
+        return Err("Not in tests".to_owned());
+    }
+    let program = tokio::task::spawn_blocking(|| crate::provider::on_host("claude"))
+        .await
+        .ok()
+        .flatten();
+    stop_background_session_with(program, session, false).await
+}
 
 const READ_ONLY_DISALLOWED_TOOLS: &[&str] = &[
     "Edit",

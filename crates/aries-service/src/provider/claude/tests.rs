@@ -626,3 +626,96 @@ fn cli_args_preserve_append_system_prompt_on_fresh_and_resumed_sessions() {
     let resumed_blank = build_cli_args(&resumed);
     assert!(!resumed_blank.contains(&"--append-system-prompt".to_owned()));
 }
+
+#[test]
+fn background_session_json_filtering_and_id_validation() {
+    let raw = json!([
+        { "kind": "background", "sessionId": "abcdef12-3456-7890" },
+        { "kind": "foreground", "sessionId": "fg-session-1234" },
+        { "kind": "background", "sessionId": 42 },
+        { "kind": "background" },
+        { "kind": "background", "sessionId": "12345678-aaaa-bbbb" },
+    ])
+    .to_string();
+    assert_eq!(
+        parse_background_sessions(&raw),
+        vec!["abcdef12-3456-7890", "12345678-aaaa-bbbb"]
+    );
+    assert!(parse_background_sessions("not json").is_empty());
+    assert!(parse_background_sessions("{}").is_empty());
+
+    assert!(is_valid_session_id("12345678"));
+    assert!(is_valid_session_id("AbCd-0123-efgh-4567"));
+    assert!(is_valid_session_id(&"a".repeat(64)));
+    assert!(!is_valid_session_id("1234567"));
+    assert!(!is_valid_session_id(&"a".repeat(65)));
+    assert!(!is_valid_session_id("bad_session"));
+    assert!(!is_valid_session_id("bad/session"));
+    assert!(!is_valid_session_id("bad session"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn background_sessions_deduplicate_inflight_and_stop_passes_short_prefix() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let calls_log = dir.path().join("calls.log");
+    let stop_log = dir.path().join("stop.log");
+    let fake_claude = dir.path().join("claude");
+    std::fs::write(
+        &fake_claude,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"agents\" ] && [ \"$2\" = \"--json\" ]; then\n  echo x >> '{}'\n  sleep 0.15\n  printf '%s' '[{{\"kind\":\"background\",\"sessionId\":\"abcdef12-3456-7890\"}},{{\"kind\":\"interactive\",\"sessionId\":\"ignore-me\"}}]'\n  exit 0\nfi\nif [ \"$1\" = \"stop\" ]; then\n  printf '%s' \"$2\" > '{}'\n  if [ \"$2\" = \"fail0000\" ]; then\n    echo 'first warning' >&2\n    echo 'session already ended' >&2\n    exit 1\n  fi\n  exit 0\nfi\nexit 2\n",
+            calls_log.display(),
+            stop_log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake_claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let in_flight = Arc::new(InFlightList::new());
+    let (a, b, c) = tokio::join!(
+        background_sessions_with(Arc::clone(&in_flight), {
+            let p = fake_claude.clone();
+            move || Some(p)
+        }),
+        background_sessions_with(Arc::clone(&in_flight), {
+            let p = fake_claude.clone();
+            move || Some(p)
+        }),
+        background_sessions_with(Arc::clone(&in_flight), {
+            let p = fake_claude.clone();
+            move || Some(p)
+        }),
+    );
+    let expected = vec!["abcdef12-3456-7890".to_owned()];
+    assert_eq!(a, expected);
+    assert_eq!(b, expected);
+    assert_eq!(c, expected);
+    let count = std::fs::read_to_string(&calls_log).unwrap().lines().count();
+    assert_eq!(count, 1);
+
+    assert_eq!(
+        stop_background_session_with(Some(fake_claude.clone()), "short", false).await,
+        Err("Not a session".to_owned())
+    );
+    assert_eq!(
+        stop_background_session_with(Some(fake_claude.clone()), "abcdef12-3456", true).await,
+        Err("Not in tests".to_owned())
+    );
+    assert_eq!(
+        stop_background_session_with(None, "abcdef12-3456", false).await,
+        Err("Claude Code was not found".to_owned())
+    );
+    assert_eq!(
+        stop_background_session_with(Some(fake_claude.clone()), "abcdef12-3456-7890", false).await,
+        Ok(())
+    );
+    assert_eq!(std::fs::read_to_string(&stop_log).unwrap(), "abcdef12");
+    assert_eq!(
+        stop_background_session_with(Some(fake_claude), "fail0000-rest", false).await,
+        Err("session already ended".to_owned())
+    );
+}
