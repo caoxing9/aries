@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { classifyUnifiedDiff, countUnifiedDiff, diffEntriesOf, editCountsOf, lineCount, unifiedDiffLines } from './diff'
+import { classifyUnifiedDiff, countUnifiedDiff, diffEntriesOf, editCountsOf, lineCount, splitLines } from './diff'
 
 describe('diff', () => {
-  it('counts logical lines without overcounting trailing newlines', () => {
+  it('counts logical lines and splits lines without overcounting trailing newlines', () => {
     expect(lineCount(undefined)).toBe(0)
     expect(lineCount('')).toBe(0)
     expect(lineCount('a')).toBe(1)
@@ -10,29 +10,46 @@ describe('diff', () => {
     expect(lineCount('a\nb\n')).toBe(2)
     expect(lineCount('a\r\nb\r\n')).toBe(2)
     expect(lineCount('\n')).toBe(1)
+
+    expect(splitLines('')).toEqual([])
+    expect(splitLines('a\n')).toEqual(['a'])
+    expect(splitLines('a\r\nb\r\n')).toEqual(['a', 'b'])
+    expect(splitLines('\n')).toEqual([''])
   })
 
-  it('diffs full-file old/new text accurately instead of counting the entire file', () => {
-    const oldLines = Array.from({ length: 1200 }, (_, i) => `line ${i + 1}`)
-    const newLines = oldLines.slice()
-    newLines[600] = 'line 601 edited'
-    newLines.splice(601, 0, 'inserted A', 'inserted B')
-    const oldText = `${oldLines.join('\n')}\n`
-    const newText = `${newLines.join('\n')}\n`
+  it('uses flat fallback without hunks when legacy servers omit unifiedDiff', () => {
+    const detail = {
+      type: 'edit',
+      filePath: '/w/legacy.ts',
+      oldString: 'old 1\r\nold 2\r\n',
+      newString: 'new 1\nnew 2\nnew 3\n',
+    }
+    expect(editCountsOf(detail, 'edit')).toEqual([3, 2])
+    expect(diffEntriesOf(detail)).toEqual([
+      { kind: 'del', text: '-old 1' },
+      { kind: 'del', text: '-old 2' },
+      { kind: 'add', text: '+new 1' },
+      { kind: 'add', text: '+new 2' },
+      { kind: 'add', text: '+new 3' },
+    ])
 
-    const { lines, added, removed } = unifiedDiffLines(oldText, newText)
-    expect([added, removed]).toEqual([3, 1])
-    expect(lines.length).toBeLessThan(15)
-    expect(lines[0]).toBe('@@ -598,7 +598,9 @@')
-    expect(lines).toContain('-line 601')
-    expect(lines).toContain('+line 601 edited')
-    expect(lines).toContain('+inserted A')
+    const pureAdd = { type: 'edit', filePath: '/w/add.ts', newString: 'a\nb\n' }
+    expect(editCountsOf(pureAdd, 'edit')).toEqual([2, 0])
+    expect(diffEntriesOf(pureAdd)).toEqual([
+      { kind: 'add', text: '+a' },
+      { kind: 'add', text: '+b' },
+    ])
 
-    const detail = { type: 'edit', filePath: '/w/big.ts', oldString: oldText, newString: newText }
-    expect(editCountsOf(detail, 'edit')).toEqual([3, 1])
-    const entries = diffEntriesOf(detail)
-    expect(entries.filter((e) => e.kind === 'add')).toHaveLength(3)
-    expect(entries.filter((e) => e.kind === 'del')).toHaveLength(1)
+    const pureDel = { type: 'edit', filePath: '/w/del.ts', oldString: 'x\n' }
+    expect(editCountsOf(pureDel, 'edit')).toEqual([0, 1])
+    expect(diffEntriesOf(pureDel)).toEqual([{ kind: 'del', text: '-x' }])
+
+    const noOp = { type: 'edit', filePath: '/w/same.ts', oldString: 'same\n', newString: 'same\n' }
+    expect(editCountsOf(noOp, 'edit')).toEqual([0, 0])
+    expect(diffEntriesOf(noOp)).toEqual([])
+
+    expect(diffEntriesOf({ type: 'edit', filePath: '/w/empty.ts' })).toEqual([])
+    expect(editCountsOf({ type: 'read', filePath: '/w/a.ts', addedLines: 5, removedLines: 2 }, 'read')).toEqual([0, 0])
   })
 
   it('distinguishes file headers outside hunks from +++ / --- code lines inside hunks', () => {
@@ -45,6 +62,7 @@ describe('diff', () => {
       ' SELECT 1;',
       '+++count;',
       '+SELECT 2;',
+      '\\ No newline at end of file',
       '--- a/doc.md',
       '+++ b/doc.md',
       '@@ -1 +1 @@',
@@ -59,10 +77,11 @@ describe('diff', () => {
     expect(classified[3]).toEqual({ kind: 'del', text: '--- old comment' })
     expect(classified[4]).toEqual({ kind: 'del', text: '----' })
     expect(classified[6]).toEqual({ kind: 'add', text: '+++count;' })
-    expect(classified[8].kind).toBe('meta')
+    expect(classified[8]).toEqual({ kind: 'meta', text: '\\ No newline at end of file' })
     expect(classified[9].kind).toBe('meta')
-    expect(classified[11]).toEqual({ kind: 'del', text: '----' })
-    expect(classified[12]).toEqual({ kind: 'add', text: '++++' })
+    expect(classified[10].kind).toBe('meta')
+    expect(classified[12]).toEqual({ kind: 'del', text: '----' })
+    expect(classified[13]).toEqual({ kind: 'add', text: '++++' })
   })
 
   it('prefers precomputed addedLines/removedLines even when unifiedDiff or content is clipped', () => {
@@ -85,6 +104,19 @@ describe('diff', () => {
         'edit',
       ),
     ).toEqual([420, 180])
+
+    expect(
+      editCountsOf(
+        {
+          type: 'edit',
+          filePath: '/w/bad-counts.ts',
+          unifiedDiff: '@@ -1,1 +1,2 @@\n-a\n+b\n+c\n',
+          addedLines: -1,
+          removedLines: Number.NaN,
+        },
+        'edit',
+      ),
+    ).toEqual([2, 1])
   })
 
   it('handles overwrite write detail carrying unifiedDiff and no-op edits', () => {
@@ -104,53 +136,23 @@ describe('diff', () => {
       editCountsOf({ type: 'edit', filePath: '/w/a.ts', oldString: 'same\n', newString: 'same\n' }, 'edit'),
     ).toEqual([0, 0])
     expect(editCountsOf({ type: 'edit', filePath: '/w/a.ts', unifiedDiff: '' }, 'edit')).toEqual([0, 0])
+    expect(diffEntriesOf({ type: 'edit', filePath: '/w/a.ts', unifiedDiff: '' })).toEqual([])
   })
 
-  it('produces consistent unified diffs and counts across varied multi-hunk inputs', () => {
-    const alphabet = ['a', 'b', 'c', '+++x', '---y', '']
-    let seed = 0x12345678
-    const next = () => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-      return seed
-    }
-    for (let trial = 0; trial < 200; trial++) {
-      const n = next() % 20
-      const m = next() % 20
-      const aLines = Array.from({ length: n }, () => alphabet[next() % alphabet.length])
-      const bLines = Array.from({ length: m }, () => alphabet[next() % alphabet.length])
-      const oldText = aLines.length ? `${aLines.join('\n')}\n` : ''
-      const newText = bLines.length ? `${bLines.join('\n')}\n` : ''
-      const { lines, added, removed } = unifiedDiffLines(oldText, newText)
-      expect(countUnifiedDiff(lines.join('\n'))).toEqual([added, removed])
-      expect(added - removed).toBe(m - n)
-    }
-  })
+  it('reuses cached diff across editCountsOf and diffEntriesOf for unifiedDiff and flat fallback', () => {
+    const unified = ['@@ -10,4 +10,5 @@', ' row-9', '-row-10', '+row-10-changed', '+added-a', ' row-11'].join('\n')
 
-  it('reuses unified cache across editCountsOf and diffEntriesOf and falls back cleanly past MYERS_MAX_D', () => {
-    const oldLines = Array.from({ length: 120 }, (_, i) => `row-${i}`)
-    const newLines = oldLines.slice()
-    newLines[10] = 'row-10-changed'
-    newLines.splice(50, 2)
-    newLines.splice(90, 0, 'added-a', 'added-b', 'added-c')
-    const oldText = `${oldLines.join('\n')}\n`
-    const newText = `${newLines.join('\n')}\n`
+    const u1 = { type: 'edit', filePath: '/a.ts', unifiedDiff: unified }
+    const u2 = { type: 'edit', filePath: '/a.ts', unifiedDiff: unified }
+    expect(editCountsOf(u1, 'edit')).toEqual([2, 1])
+    expect(diffEntriesOf(u1)).toEqual(classifyUnifiedDiff(splitLines(unified)))
+    expect(diffEntriesOf(u2)).toEqual(diffEntriesOf(u1))
+    expect(editCountsOf(u2, 'edit')).toEqual([2, 1])
 
-    const d1 = { type: 'edit', filePath: '/a.ts', oldString: oldText, newString: newText }
-    const d2 = { type: 'edit', filePath: '/a.ts', oldString: oldText, newString: newText }
-    const countsFirst = editCountsOf(d1, 'edit')
-    const entriesAfterCounts = diffEntriesOf(d1)
-    const entriesFirst = diffEntriesOf(d2)
-    const countsAfterEntries = editCountsOf(d2, 'edit')
-
-    expect(countsFirst).toEqual([4, 3])
-    expect(countsAfterEntries).toEqual(countsFirst)
-    expect(entriesAfterCounts).toEqual(entriesFirst)
-    expect(entriesAfterCounts).toEqual(classifyUnifiedDiff(unifiedDiffLines(oldText, newText).lines))
-
-    const aHuge = Array.from({ length: 800 }, (_, i) => `old-${i}`).join('\n') + '\n'
-    const bHuge = Array.from({ length: 800 }, (_, i) => `new-${i}`).join('\n') + '\n'
-    const fallback = unifiedDiffLines(aHuge, bHuge)
-    expect([fallback.added, fallback.removed]).toEqual([800, 800])
-    expect(countUnifiedDiff(fallback.lines.join('\n'))).toEqual([800, 800])
+    const f1 = { type: 'edit', filePath: '/b.ts', oldString: 'a\nb\n', newString: 'c\nd\ne\n' }
+    const f2 = { type: 'edit', filePath: '/b.ts', oldString: 'a\nb\n', newString: 'c\nd\ne\n' }
+    expect(editCountsOf(f1, 'edit')).toEqual([3, 2])
+    expect(diffEntriesOf(f1)).toEqual(diffEntriesOf(f2))
+    expect(editCountsOf(f2, 'edit')).toEqual([3, 2])
   })
 })

@@ -232,15 +232,15 @@ describe('fold', () => {
     expect(changes(run)).toEqual([{ path: 'a.rs', added: 2, removed: 0 }])
   })
 
-  it('excludes canceled edits and diffs legacy full-file oldString/newString accurately', () => {
-    const base = Array.from({ length: 500 }, (_, i) => `line ${i + 1}`)
-    const next = base.slice()
-    next[250] = 'line 251 changed'
-    next.splice(251, 0, 'new line')
-    const legacyEdit = tool('e1', 'edit', 'completed', '/w/big.ts', {
+  it('excludes canceled edits and counts unifiedDiff, legacy flat oldString/newString, and trailing newlines', () => {
+    const unifiedEdit = tool('e1', 'edit', 'completed', '/w/big.ts', {
       filePath: '/w/big.ts',
-      oldString: `${base.join('\n')}\n`,
-      newString: `${next.join('\n')}\n`,
+      unifiedDiff: '@@ -250,3 +250,4 @@\n line 250\n-line 251\n+line 251 changed\n+new line\n line 252\n',
+    })
+    const legacyEdit = tool('e1b', 'edit', 'completed', '/w/legacy.ts', {
+      filePath: '/w/legacy.ts',
+      oldString: 'old 1\nold 2\n',
+      newString: 'new 1\nnew 2\nnew 3\n',
     })
     const canceledEdit = tool('e2', 'edit', 'canceled', '/w/denied.ts', {
       filePath: '/w/denied.ts',
@@ -253,14 +253,16 @@ describe('fold', () => {
       content: 'a\nb\n',
     })
 
-    expect(linesOf(legacyEdit as Extract<Item, { kind: 'tool' }>)).toEqual([2, 1])
+    expect(linesOf(unifiedEdit as Extract<Item, { kind: 'tool' }>)).toEqual([2, 1])
+    expect(linesOf(legacyEdit as Extract<Item, { kind: 'tool' }>)).toEqual([3, 2])
     expect(linesOf(writeWithTrailingNewline as Extract<Item, { kind: 'tool' }>)).toEqual([2, 0])
-    expect(changes([legacyEdit, canceledEdit, writeWithTrailingNewline])).toEqual([
+    expect(changes([unifiedEdit, legacyEdit, canceledEdit, writeWithTrailingNewline])).toEqual([
       { path: '/w/big.ts', added: 2, removed: 1 },
+      { path: '/w/legacy.ts', added: 3, removed: 2 },
       { path: '/w/new.ts', added: 2, removed: 0 },
     ])
-    const [, added, removed] = workSummary([legacyEdit, canceledEdit, writeWithTrailingNewline], 0, 3)
-    expect([added, removed]).toEqual([4, 1])
+    const [, added, removed] = workSummary([unifiedEdit, legacyEdit, canceledEdit, writeWithTrailingNewline], 0, 4)
+    expect([added, removed]).toEqual([7, 3])
   })
 
   it('shortens commands and paths for a line', () => {

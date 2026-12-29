@@ -16,7 +16,7 @@ import zhPhone from './i18n/zh/phone.json'
 import zhTimeline from './i18n/zh/timeline.json'
 import { alertsBetween, globalAttentionCount, globalAttentionSummary, placeName } from './attention'
 import { readableName, uploadName } from './conversation'
-import { classifyUnifiedDiff, countUnifiedDiff, lineCount, splitLines, unifiedDiffLines } from './diff'
+import { classifyUnifiedDiff, countUnifiedDiff, diffEntriesOf, editCountsOf, lineCount, splitLines } from './diff'
 import { foldAs, made, rowKey } from './fold'
 import { splitPullRequestLinks } from './github'
 import { MARK_VIEW } from './mark'
@@ -277,40 +277,6 @@ describe('PBT history: timeline.ts & session.ts (P1–P4)', () => {
 describe('PBT history: diff.ts (P5–P6)', () => {
   const DIFF_LINES = ['a', 'b', 'c', '', '+plus', '-minus', '+++ b/x', '--- a/x', '@@ -1,1 +1,1 @@', '  ctx', '中文行']
 
-  function applyUnifiedHunks(oldLines: string[], diffLines: string[]): string[] {
-    if (diffLines.length === 0) return oldLines.slice()
-    const out: string[] = []
-    let oldIdx = 0
-    let i = 0
-    while (i < diffLines.length) {
-      const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(diffLines[i])
-      if (!m) {
-        i++
-        continue
-      }
-      const oldStart = Number(m[1])
-      const oldCount = m[2] !== undefined ? Number(m[2]) : 1
-      const targetOldIdx = oldCount === 0 ? oldStart : oldStart - 1
-      while (oldIdx < targetOldIdx) out.push(oldLines[oldIdx++])
-      i++
-      while (i < diffLines.length && !diffLines[i].startsWith('@@')) {
-        const l = diffLines[i]
-        if (l.startsWith(' ')) {
-          expect(oldLines[oldIdx]).toBe(l.slice(1))
-          out.push(oldLines[oldIdx++])
-        } else if (l.startsWith('-')) {
-          expect(oldLines[oldIdx]).toBe(l.slice(1))
-          oldIdx++
-        } else if (l.startsWith('+')) {
-          out.push(l.slice(1))
-        }
-        i++
-      }
-    }
-    while (oldIdx < oldLines.length) out.push(oldLines[oldIdx++])
-    return out
-  }
-
   it('P5: splitLines and lineCount satisfy POSIX trailing-newline and CRLF invariance', () => {
     forall(250, 1005, (rng) => {
       const n = rng.int(0, 12)
@@ -328,29 +294,77 @@ describe('PBT history: diff.ts (P5–P6)', () => {
     })
   })
 
-  it('P6: unifiedDiffLines reconstructs newText exactly and countUnifiedDiff preserves added - removed', () => {
+  it('P6: classifyUnifiedDiff, countUnifiedDiff, diffEntriesOf, and editCountsOf preserve hunk semantics and flat fallback', () => {
     forall(250, 1006, (rng) => {
-      const oldArr = Array.from({ length: rng.int(0, 20) }, () => rng.pick(DIFF_LINES))
-      const newArr = Array.from({ length: rng.int(0, 20) }, () => rng.pick(DIFF_LINES))
+      const fileCount = rng.int(1, 3)
+      const lines: string[] = []
+      const expectedKinds: Array<'add' | 'del' | 'hunk' | 'meta' | 'context'> = []
+      let expectedAdd = 0
+      let expectedDel = 0
+
+      for (let f = 0; f < fileCount; f++) {
+        lines.push(`diff --git a/f${f} b/f${f}`, `--- a/f${f}`, `+++ b/f${f}`)
+        expectedKinds.push('meta', 'meta', 'meta')
+        const hunkCount = rng.int(1, 3)
+        let oldCursor = 1
+        let newCursor = 1
+        for (let h = 0; h < hunkCount; h++) {
+          const ops = Array.from({ length: rng.int(1, 8) }, () => rng.pick(['ctx', 'add', 'del'] as const))
+          const oldCount = ops.filter((o) => o !== 'add').length
+          const newCount = ops.filter((o) => o !== 'del').length
+          lines.push(`@@ -${oldCursor},${oldCount} +${newCursor},${newCount} @@`)
+          expectedKinds.push('hunk')
+          for (const op of ops) {
+            const payload = rng.pick(DIFF_LINES)
+            if (op === 'ctx') {
+              lines.push(` ${payload}`)
+              expectedKinds.push('context')
+            } else if (op === 'add') {
+              lines.push(`+${payload}`)
+              expectedKinds.push('add')
+              expectedAdd++
+            } else {
+              lines.push(`-${payload}`)
+              expectedKinds.push('del')
+              expectedDel++
+            }
+          }
+          oldCursor += oldCount + 2
+          newCursor += newCount + 2
+        }
+      }
+
+      const diffText = lines.join('\n')
+      const classified = classifyUnifiedDiff(lines)
+      expect(classified.map((c) => c.kind)).toEqual(expectedKinds)
+      expect(countUnifiedDiff(diffText)).toEqual([expectedAdd, expectedDel])
+      expect(editCountsOf({ unifiedDiff: diffText }, 'edit')).toEqual([expectedAdd, expectedDel])
+      expect(editCountsOf({ unifiedDiff: diffText }, 'write')).toEqual([expectedAdd, expectedDel])
+      expect(diffEntriesOf({ unifiedDiff: diffText })).toEqual(classified)
+
+      const canonAdd = rng.int(0, 50)
+      const canonDel = rng.int(0, 50)
+      expect(editCountsOf({ unifiedDiff: diffText, addedLines: canonAdd, removedLines: canonDel }, 'edit')).toEqual([
+        canonAdd,
+        canonDel,
+      ])
+
+      const oldArr = Array.from({ length: rng.int(0, 10) }, () => rng.pick(DIFF_LINES))
+      const newArr = Array.from({ length: rng.int(0, 10) }, () => rng.pick(DIFF_LINES))
       const oldText = oldArr.length ? `${oldArr.join('\n')}\n` : ''
       const newText = newArr.length ? `${newArr.join('\n')}\n` : ''
-
-      const { lines, added, removed } = unifiedDiffLines(oldText, newText)
+      const legacy = { oldString: oldText, newString: newText }
+      const entries = diffEntriesOf(legacy)
       if (oldText === newText) {
-        expect(lines).toEqual([])
-        expect(added).toBe(0)
-        expect(removed).toBe(0)
+        expect(entries).toEqual([])
+        expect(editCountsOf(legacy, 'edit')).toEqual([0, 0])
       } else {
-        expect(applyUnifiedHunks(splitLines(oldText), lines)).toEqual(splitLines(newText))
-        expect(added - removed).toBe(lineCount(newText) - lineCount(oldText))
-        const withHeaders = ['diff --git a/f b/f', '--- a/f', '+++ b/f', ...lines]
-        const [countedAdd, countedDel] = countUnifiedDiff(withHeaders.join('\n'))
-        expect(countedAdd).toBe(added)
-        expect(countedDel).toBe(removed)
-        const classified = classifyUnifiedDiff(withHeaders)
-        expect(classified[0].kind).toBe('meta')
-        expect(classified[1].kind).toBe('meta')
-        expect(classified[2].kind).toBe('meta')
+        expect(entries.some((e) => e.kind === 'hunk' || e.kind === 'context')).toBe(false)
+        expect(entries).toEqual([
+          ...oldArr.map((line) => ({ kind: 'del' as const, text: `-${line}` })),
+          ...newArr.map((line) => ({ kind: 'add' as const, text: `+${line}` })),
+        ])
+        expect(editCountsOf(legacy, 'edit')).toEqual([newArr.length, oldArr.length])
       }
     })
   })

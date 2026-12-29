@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { alertsBetween } from './attention'
 import { uploadName } from './conversation'
-import { classifyUnifiedDiff, editCountsOf, unifiedDiffLines } from './diff'
+import { classifyUnifiedDiff, countUnifiedDiff, diffEntriesOf, editCountsOf } from './diff'
 import { parsePatch } from './diffView'
 import { made } from './fold'
 import { parseLeadingModelMentions, splitModelMentions } from './mentions'
@@ -29,7 +29,7 @@ function mkAgent(overrides: Partial<Agent> & { id: string }): Agent {
   }
 }
 
-describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimality)', () => {
+describe('Formal verification: @aries/core invariants (C1–C7)', () => {
   it('C1: agentOf recognizes both aries.schedule-id and legacy paseo.schedule-id', () => {
     const a1 = agentOf({ id: 'a1', labels: { 'aries.schedule-id': 'sched-1' } })
     const a2 = agentOf({ id: 'a2', labels: { 'paseo.schedule-id': 'sched-2' } })
@@ -150,10 +150,15 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
     expect(applyLive(afterTwo, m1Echo)).toHaveLength(2)
   })
 
-  it('C7 & Exhaustive Myers Optimality Proof: countsCache keys detailType, diff --git resets hunks, Myers == LCS DP', () => {
+  it('C7: countsCache keys detailType, diff --git resets hunks, canonical counts & flat fallback', () => {
     const detail: Record<string, unknown> = { content: 'a\nb\nc\n', oldString: 'x\n', newString: 'y\nz\n' }
     expect(editCountsOf(detail, 'write')).toEqual([3, 0])
     expect(editCountsOf(detail, 'edit')).toEqual([2, 1])
+    expect(diffEntriesOf(detail)).toEqual([
+      { kind: 'del', text: '-x' },
+      { kind: 'add', text: '+y' },
+      { kind: 'add', text: '+z' },
+    ])
 
     const multi = [
       'diff --git a/a.ts b/a.ts',
@@ -173,33 +178,9 @@ describe('Formal verification: @aries/core invariants (C1–C7 & Myers optimalit
     expect(classified[7].kind).toBe('meta')
     expect(classified[8].kind).toBe('hunk')
     expect(classified[9].kind).toBe('add')
-
-    const allStrings: string[][] = [[]]
-    for (let len = 1; len <= 4; len++) {
-      for (let mask = 0; mask < 1 << len; mask++) {
-        const arr: string[] = []
-        for (let bit = 0; bit < len; bit++) arr.push((mask & (1 << bit)) !== 0 ? 'B' : 'A')
-        allStrings.push(arr)
-      }
-    }
-    const lcsLen = (a: string[], b: string[]): number => {
-      const dp = Array.from({ length: a.length + 1 }, () => new Int32Array(b.length + 1))
-      for (let i = 1; i <= a.length; i++) {
-        for (let j = 1; j <= b.length; j++) {
-          dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1])
-        }
-      }
-      return dp[a.length][b.length]
-    }
-    for (const a of allStrings) {
-      for (const b of allStrings) {
-        const oldText = a.length ? `${a.join('\n')}\n` : ''
-        const newText = b.length ? `${b.join('\n')}\n` : ''
-        const { added, removed } = unifiedDiffLines(oldText, newText)
-        const optimalDist = a.length + b.length - 2 * lcsLen(a, b)
-        expect(added + removed).toBe(optimalDist)
-      }
-    }
+    expect(countUnifiedDiff(multi.join('\n'))).toEqual([1, 1])
+    expect(editCountsOf({ unifiedDiff: multi.join('\n') }, 'edit')).toEqual([1, 1])
+    expect(editCountsOf({ unifiedDiff: multi.join('\n'), addedLines: 9, removedLines: 4 }, 'edit')).toEqual([9, 4])
   })
 
   it('Review regressions (P1-9, P1-10, P1-11, P2-1): parsePatch, made Office exts, Unicode & long mentions', () => {
