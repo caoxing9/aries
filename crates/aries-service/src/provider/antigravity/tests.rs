@@ -375,8 +375,12 @@ fn test_agent(emit: Emit) -> Antigravity {
         "aries-antigravity-test-unused-{}",
         crate::state::id()
     ));
+    let mut turn = TurnState::new();
+    turn.busy = true;
+    turn.prompts = 1;
+    let mut choices = SessionChoices::new();
+    choices.ready = true;
     Antigravity {
-        outdated: Default::default(),
         start: Start {
             family: "antigravity",
             cwd: "/w".into(),
@@ -399,48 +403,15 @@ fn test_agent(emit: Emit) -> Antigravity {
             computer: None,
             skydive: None,
         },
+        outdated: Default::default(),
         emit,
-        process: None,
-        run: None,
-        session: Some("s1".into()),
-        ready: true,
-        choices_pending: false,
-        busy: true,
-        detached: false,
-        detached_idle: None,
-        stopping: false,
-        stop_by: None,
-        restart: false,
-        outcome: Outcome::Completed,
-        next: 0,
-        sent: HashMap::new(),
-        prompts: 1,
-        asks: HashMap::new(),
-        calls: HashMap::new(),
-        child_calls: HashMap::new(),
-        call_order: Vec::new(),
-        background: Vec::new(),
-        background_sent: json!([]),
-        subagents: HashMap::new(),
-        subagent_order: Vec::new(),
-        swarm_roster: HashMap::new(),
-        swarm_title: None,
-        swarm_active: false,
-        conv_to_subagent: HashMap::new(),
-        child_launch_cache: HashMap::new(),
-        pending_question_call: None,
-        last_todo: None,
-        pending_warning: None,
-        message: None,
-        spoke: false,
-        fresh: false,
-        modes: Vec::new(),
-        model: None,
-        thinking: None,
-        mode: None,
-        agent_mode: String::new(),
-        pending_context_prefix: None,
         compaction: Default::default(),
+        transport: AcpTransport::new(Some("s1".into())),
+        turn,
+        choices,
+        tools: ToolTracker::new(),
+        subagents: SubagentTracker::new(),
+        asks: PendingAsks::new(),
     }
 }
 
@@ -698,12 +669,15 @@ fn ask_question_tool_call_normalizes_and_tracks_pending_question() {
             ]
         }
     }));
-    assert_eq!(agent.pending_question_call.as_deref(), Some("call_q1"));
+    assert_eq!(
+        agent.tools.pending_question_call.as_deref(),
+        Some("call_q1")
+    );
     assert_eq!(emitted.borrow().len(), 1);
     assert_eq!(emitted.borrow()[0]["name"], "Ask question");
     assert_eq!(emitted.borrow()[0]["detail"]["type"], "plain_text");
 
-    let (questions, meta) = ask_question_items(&agent.calls["call_q1"]);
+    let (questions, meta) = ask_question_items(&agent.tools.calls["call_q1"]);
     assert_eq!(questions[0]["multiSelect"], false);
     assert_eq!(questions[0]["options"][0]["label"], "Opt A");
     assert_eq!(questions[1]["multiSelect"], true);
@@ -719,7 +693,7 @@ fn ask_question_tool_call_normalizes_and_tracks_pending_question() {
         "toolCallId": "call_q1",
         "status": "completed"
     }));
-    assert_eq!(agent.pending_question_call, None);
+    assert_eq!(agent.tools.pending_question_call, None);
 }
 
 #[test]
@@ -803,11 +777,11 @@ fn background_work_promotes_only_backgrounded_daemons_and_schedules() {
         "status": "in_progress",
         "rawInput": {"Prompt": "Check deployment status"}
     }));
-    assert_eq!(agent.background, vec!["dev1", "sched1"]);
-    agent.prompts = 0;
+    assert_eq!(agent.tools.background, vec!["dev1", "sched1"]);
+    agent.turn.prompts = 0;
     agent.idle();
     // Normal `end_turn` preserves active background work and keeps the process alive.
-    assert_eq!(agent.background, vec!["dev1", "sched1"]);
+    assert_eq!(agent.tools.background, vec!["dev1", "sched1"]);
     assert_eq!(
         backgrounds.borrow().last().unwrap(),
         &json!([
@@ -829,7 +803,7 @@ fn background_work_promotes_only_backgrounded_daemons_and_schedules() {
 
     // 4. Closing the process clears background work.
     agent.close();
-    assert!(agent.background.is_empty());
+    assert!(agent.tools.background.is_empty());
     assert_eq!(backgrounds.borrow().last().unwrap(), &json!([]));
 }
 
@@ -842,23 +816,23 @@ fn detached_wakeup_starts_busy_and_schedules_settle_on_usage_update() {
         Event::Idle(_) => sink.borrow_mut().push("idle"),
         _ => {}
     }));
-    agent.busy = false;
-    agent.prompts = 0;
+    agent.turn.busy = false;
+    agent.turn.prompts = 0;
 
     // Pre-existing background command finishing alone does not flip to busy.
-    agent.calls.insert(
+    agent.tools.calls.insert(
         "dev1".into(),
         json!({"kind":"execute","title":"npm run dev","status":"in_progress","rawInput":{"IsDaemon":true}}),
     );
-    agent.call_order.push("dev1".into());
-    agent.track_background("dev1");
+    agent.tools.call_order.push("dev1".into());
+    agent.tools.track_background("dev1", &mut agent.emit);
     agent.update(&json!({
         "sessionUpdate": "tool_call_update",
         "toolCallId": "dev1",
         "status": "completed"
     }));
-    assert!(!agent.busy);
-    assert!(agent.background.is_empty());
+    assert!(!agent.turn.busy);
+    assert!(agent.tools.background.is_empty());
     assert!(states.borrow().is_empty());
 
     // When the model wakes up with no open prompt, the agent enters a detached busy turn.
@@ -867,9 +841,9 @@ fn detached_wakeup_starts_busy_and_schedules_settle_on_usage_update() {
         "messageId": "wake1",
         "content": {"type": "text", "text": "Dev server stopped."}
     }));
-    assert!(agent.busy);
-    assert!(agent.detached);
-    assert!(agent.detached_idle.is_some());
+    assert!(agent.turn.busy);
+    assert!(agent.turn.detached);
+    assert!(agent.turn.detached_idle.is_some());
     assert_eq!(*states.borrow(), vec!["busy"]);
 
     // A new foreground tool call pauses detached auto-idle until it completes.
@@ -880,13 +854,13 @@ fn detached_wakeup_starts_busy_and_schedules_settle_on_usage_update() {
         "title": "Read log",
         "status": "in_progress"
     }));
-    assert!(agent.detached_idle.is_none());
+    assert!(agent.turn.detached_idle.is_none());
     agent.update(&json!({
         "sessionUpdate": "tool_call_update",
         "toolCallId": "check1",
         "status": "completed"
     }));
-    assert!(agent.detached_idle.is_some());
+    assert!(agent.turn.detached_idle.is_some());
 
     // `usage_update` schedules the short settle timer.
     agent.update(&json!({
@@ -894,12 +868,12 @@ fn detached_wakeup_starts_busy_and_schedules_settle_on_usage_update() {
         "used": 1000,
         "size": 100000
     }));
-    assert!(agent.detached_idle.is_some());
+    assert!(agent.turn.detached_idle.is_some());
 
     // Settling ends the detached turn cleanly.
     agent.idle();
-    assert!(!agent.busy);
-    assert!(!agent.detached);
+    assert!(!agent.turn.busy);
+    assert!(!agent.turn.detached);
     assert_eq!(*states.borrow(), vec!["busy", "idle"]);
 }
 
@@ -1086,11 +1060,15 @@ fn invoke_subagent_and_swarm_track_subagents_and_sync_lifecycle() {
         json!(["call_sw1:fix-1", "call_sw1:fix-2"])
     );
     assert_eq!(
-        agent.subagents["call_sw1:fix-1"].conversation_id.as_deref(),
+        agent.subagents.subagents["call_sw1:fix-1"]
+            .conversation_id
+            .as_deref(),
         Some(w1_cid)
     );
     assert_eq!(
-        agent.subagents["call_sw1:fix-2"].conversation_id.as_deref(),
+        agent.subagents.subagents["call_sw1:fix-2"]
+            .conversation_id
+            .as_deref(),
         Some(w2_cid)
     );
 
@@ -1102,8 +1080,14 @@ fn invoke_subagent_and_swarm_track_subagents_and_sync_lifecycle() {
         "rawInput": {"action": "status"},
         "content": [{"type":"content","content":{"type":"text","text": "@fix-1: waiting\n@fix-2: working"}}]
     }));
-    assert_eq!(agent.subagents["call_sw1:fix-1"].status, "completed");
-    assert_eq!(agent.subagents["call_sw1:fix-2"].status, "running");
+    assert_eq!(
+        agent.subagents.subagents["call_sw1:fix-1"].status,
+        "completed"
+    );
+    assert_eq!(
+        agent.subagents.subagents["call_sw1:fix-2"].status,
+        "running"
+    );
 
     agent.update(&json!({
         "sessionUpdate": "tool_call",
@@ -1112,7 +1096,10 @@ fn invoke_subagent_and_swarm_track_subagents_and_sync_lifecycle() {
         "status": "completed",
         "rawInput": {"action": "kill", "name": "fix-2"}
     }));
-    assert_eq!(agent.subagents["call_sw1:fix-2"].status, "canceled");
+    assert_eq!(
+        agent.subagents.subagents["call_sw1:fix-2"].status,
+        "canceled"
+    );
 }
 
 #[test]
@@ -1196,7 +1183,7 @@ fn live_mode_config_and_title_updates_sync_without_clobbering_host_modes() {
         Event::Title(v) => m4.borrow_mut().push(v),
         _ => {}
     }));
-    agent.modes = vec!["default".into(), "plan".into(), "auto".into()];
+    agent.choices.modes = vec!["default".into(), "plan".into(), "auto".into()];
     agent.start.mode = "acceptEdits".into();
 
     // Host-enforced `acceptEdits` runs on Antigravity's `default` mode: must NOT be clobbered.
@@ -1228,7 +1215,7 @@ fn live_mode_config_and_title_updates_sync_without_clobbering_host_modes() {
     assert_eq!(*modes.borrow(), vec!["plan", "default", "auto"]);
 
     // Before `ready`, `config_option_update` updates local state without clobbering user's Start choices.
-    agent.ready = false;
+    agent.choices.ready = false;
     agent.update(&json!({
         "sessionUpdate": "config_option_update",
         "configOptions": [
@@ -1252,8 +1239,8 @@ async fn updates_while_busy_keep_the_choices_queued_for_the_next_turn() {
         json!({"id":"model","currentValue":"first","options":[{"value":"first"},{"value":"next"}]});
     let thinking = json!({"id":"thought_level","currentValue":"high","options":[{"value":"low"},{"value":"high"}]});
     let config = json!({"configOptions":[model,thinking]});
-    agent.model = Choice::of(&config, "model");
-    agent.thinking = Choice::of(&config, "thought_level");
+    agent.choices.model = Choice::of(&config, "model");
+    agent.choices.thinking = Choice::of(&config, "thought_level");
     agent.start.model = Some("first".into());
     agent
         .command(Command::Thinking(Some("low".into())))
@@ -1401,7 +1388,7 @@ fn changing_models_does_not_change_the_levels_available_to_other_conversations()
     agent.update(
         &json!({"sessionUpdate":"config_option_update","configOptions":[model("gemini-4-neon")]}),
     );
-    assert!(agent.thinking.is_none());
+    assert!(agent.choices.thinking.is_none());
     assert_eq!(models(&agent.start.settings), cached);
     agent.update(&gemini);
     assert_eq!(models(&agent.start.settings), cached);
@@ -1445,8 +1432,8 @@ fn config_option_update_caches_models_preserves_thinking_and_defaults_and_emits_
             {"value":"high","name":"High"}
         ]}
     ]});
-    agent.model = Choice::of(&initial_opened, "model");
-    agent.thinking = Choice::of(&initial_opened, "thought_level");
+    agent.choices.model = Choice::of(&initial_opened, "model");
+    agent.choices.thinking = Choice::of(&initial_opened, "thought_level");
     assert!(save_models(dir.path(), offered_models(&initial_opened), false, None).unwrap());
 
     let switched = json!({
@@ -1917,7 +1904,7 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
         _ => {}
     }));
     agent.start.settings = json!({"env": {"GEMINI_HOME": dir.path().display().to_string()}});
-    agent.session = Some(root_id.to_owned());
+    agent.transport.session = Some(root_id.to_owned());
 
     // Write Antigravity on-disk subagent + inbox + transcript (no UUID in ACP output).
     let brain = dir.path().join("antigravity-acp/brain");
@@ -1976,17 +1963,19 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
         "status": "completed"
     }));
     assert_eq!(
-        agent.subagents["call_sub"].conversation_id.as_deref(),
+        agent.subagents.subagents["call_sub"]
+            .conversation_id
+            .as_deref(),
         Some(sub_cid)
     );
 
     // Poll picks up the model from `transcript.jsonl`.
     agent.poll_subagents();
     assert_eq!(
-        agent.subagents["call_sub"].model.as_deref(),
+        agent.subagents.subagents["call_sub"].model.as_deref(),
         Some("gemini-4-neon-xhigh")
     );
-    assert_eq!(agent.subagents["call_sub"].status, "running");
+    assert_eq!(agent.subagents.subagents["call_sub"].status, "running");
 
     // Forwarded child tool call `<child_cid>:<call_id>` must NOT pollute parent timeline.
     let items_before = items.borrow().len();
@@ -2005,6 +1994,7 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
     );
     assert!(
         agent
+            .tools
             .child_calls
             .contains_key(&format!("{sub_cid}:call_child_1"))
     );
@@ -2015,6 +2005,7 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
     }));
     assert!(
         !agent
+            .tools
             .child_calls
             .contains_key(&format!("{sub_cid}:call_child_1"))
     );
@@ -2053,32 +2044,46 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
         "rawInput": {"action": "add", "name": "reviewer", "brief": "Review changes"}
     }));
     assert_eq!(
-        agent.subagents["call_sw_add"].conversation_id.as_deref(),
+        agent.subagents.subagents["call_sw_add"]
+            .conversation_id
+            .as_deref(),
         Some(w1_cid)
     );
     assert_eq!(
-        agent.subagents["call_sw_add"].swarm_title.as_deref(),
+        agent.subagents.subagents["call_sw_add"]
+            .swarm_title
+            .as_deref(),
         Some("Release Swarm")
     );
     // Mid-turn, unseen roster entries wait until the turn settles so they don't race `swarm add`.
-    assert!(!agent.subagents.contains_key(&format!("swarm:{mon_cid}")));
+    assert!(
+        !agent
+            .subagents
+            .subagents
+            .contains_key(&format!("swarm:{mon_cid}"))
+    );
 
     // Once idle, polling adopts unseen roster members (`@monitor`) and reads `swarm_wait` DONE -> parked ("completed").
-    agent.busy = false;
+    agent.turn.busy = false;
     agent.poll_subagents();
-    assert!(agent.subagents.contains_key(&format!("swarm:{mon_cid}")));
+    assert!(
+        agent
+            .subagents
+            .subagents
+            .contains_key(&format!("swarm:{mon_cid}"))
+    );
     assert_eq!(
-        agent.subagents[&format!("swarm:{mon_cid}")].status,
+        agent.subagents.subagents[&format!("swarm:{mon_cid}")].status,
         "completed"
     );
-    assert_eq!(agent.subagents["call_sw_add"].status, "completed");
+    assert_eq!(agent.subagents.subagents["call_sw_add"].status, "completed");
     agent.update(&json!({
         "sessionUpdate": "tool_call",
         "toolCallId": format!("{w1_cid}:call_wake_1"),
         "title": "Run read_file",
         "status": "in_progress"
     }));
-    assert_eq!(agent.subagents["call_sw_add"].status, "running");
+    assert_eq!(agent.subagents.subagents["call_sw_add"].status, "running");
 
     // Native `post_message`, `read_board`, `swarm_wait` render cleanly on parent timeline.
     agent.update(&json!({
@@ -2103,7 +2108,7 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
     assert_eq!(rb["name"], "Read swarm status");
 
     // MCP tool named `swarm` must NOT be misclassified as native Swarm.
-    let sub_count_before = agent.subagents.len();
+    let sub_count_before = agent.subagents.subagents.len();
     agent.update(&json!({
         "sessionUpdate": "tool_call",
         "toolCallId": "call_mcp_sw",
@@ -2112,7 +2117,7 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
         "_meta": {"is_mcp_tool_call": true},
         "rawInput": {"action": "add", "name": "fake"}
     }));
-    assert_eq!(agent.subagents.len(), sub_count_before);
+    assert_eq!(agent.subagents.subagents.len(), sub_count_before);
 
     // Truncating/rewriting a transcript after a wakeup resets `woke_at_lines` so completion isn't suppressed.
     let mut appended = std::fs::read_to_string(sub_logs.join("transcript.jsonl")).unwrap();
@@ -2124,7 +2129,7 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
     }
     std::fs::write(sub_logs.join("transcript.jsonl"), &appended).unwrap();
     agent.poll_subagents();
-    assert_eq!(agent.subagents["call_sub"].status, "completed");
+    assert_eq!(agent.subagents.subagents["call_sub"].status, "completed");
     agent.update(&json!({
         "sessionUpdate": "tool_call",
         "toolCallId": "call_wake_sub",
@@ -2132,8 +2137,8 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
         "status": "completed",
         "rawInput": {"Recipient": sub_cid, "Message": "Re-run"}
     }));
-    assert_eq!(agent.subagents["call_sub"].status, "running");
-    assert_eq!(agent.subagents["call_sub"].woke_at_lines, 5);
+    assert_eq!(agent.subagents.subagents["call_sub"].status, "running");
+    assert_eq!(agent.subagents.subagents["call_sub"].woke_at_lines, 5);
     // Rewrite transcript shorter (1 line) -> must reset `woke_at_lines` and settle to `completed`.
     std::fs::write(
         sub_logs.join("transcript.jsonl"),
@@ -2144,6 +2149,6 @@ fn resolves_disk_subagent_and_swarm_ids_filters_child_calls_and_formats_board_to
     )
     .unwrap();
     agent.poll_subagents();
-    assert_eq!(agent.subagents["call_sub"].woke_at_lines, 0);
-    assert_eq!(agent.subagents["call_sub"].status, "completed");
+    assert_eq!(agent.subagents.subagents["call_sub"].woke_at_lines, 0);
+    assert_eq!(agent.subagents.subagents["call_sub"].status, "completed");
 }
