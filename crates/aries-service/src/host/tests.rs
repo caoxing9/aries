@@ -1037,7 +1037,7 @@ fn provider_subagents_delete_handles_single_bulk_tombstone_and_reactivation() {
     assert!(!host.state.subagents.contains_key("parent-1"));
 
     let reloaded = State::load(home).unwrap();
-    assert!(reloaded.subagents.get("parent-1").is_none());
+    assert!(!reloaded.subagents.contains_key("parent-1"));
     assert!(
         reloaded
             .dismissed_subagents
@@ -1067,4 +1067,397 @@ fn is_known_cwd_matches_project_and_workspace_roots_exactly() {
     assert!(!host.is_known_cwd(""));
     assert!(!host.is_known_cwd("/repos/other"));
     assert!(!host.is_known_cwd("/repos/aries/../../etc/passwd"));
+}
+
+fn drain_agent_updates(rx: &mut tokio::sync::broadcast::Receiver<Arc<EventFrame>>) -> Vec<Value> {
+    let mut updates = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        let parsed: Value = serde_json::from_str(ev.text.as_str()).unwrap();
+        if parsed.pointer("/message/type").and_then(Value::as_str) == Some("agent_update")
+            && parsed
+                .pointer("/message/payload/kind")
+                .and_then(Value::as_str)
+                == Some("upsert")
+            && let Some(agent) = parsed.pointer("/message/payload/agent")
+        {
+            updates.push(agent.clone());
+        }
+    }
+    updates
+}
+
+fn make_worktree_child(id: &str, parent_id: &str, visibility: &str, cwd: &str) -> Value {
+    json!({
+        "id": id,
+        "provider": "codex",
+        "status": "idle",
+        "cwd": cwd,
+        "parentAgentId": parent_id,
+        "archivedAt": Value::Null,
+        "lineage": {
+            "parentAgentId": parent_id,
+            "visibility": visibility,
+            "role": "worker",
+            "isolation": "worktree",
+            "managedBy": "agent",
+            "notifyParent": true,
+            "diffStat": {"files": ["src/lib.rs"], "additions": 3, "deletions": 1}
+        },
+        "execution": {
+            "version": 1,
+            "intent": "implement",
+            "profile": "isolated_write",
+            "phase": "completed",
+            "attempt": 1,
+            "recoveryAttempts": 0,
+            "recoveryLimit": 0,
+            "reason": "completed",
+            "owner": "agent"
+        }
+    })
+}
+
+#[test]
+fn update_agent_refreshes_supervised_and_promoted_children_only_when_deliverable_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let cwd = home.display().to_string();
+    let mut state = State::default();
+    state.agents.insert(
+        "parent".into(),
+        json!({
+            "id": "parent",
+            "provider": "claude",
+            "status": "idle",
+            "cwd": cwd,
+            "archivedAt": Value::Null,
+        }),
+    );
+    state.agents.insert(
+        "child_sup".into(),
+        make_worktree_child("child_sup", "parent", "supervised", &cwd),
+    );
+    state.agents.insert(
+        "child_prom".into(),
+        make_worktree_child("child_prom", "parent", "promoted", &cwd),
+    );
+    let mut settled_child = make_worktree_child("child_settled", "parent", "supervised", &cwd);
+    settled_child["lineage"]["appliedAt"] = json!("2026-12-26T10:00:00Z");
+    state.agents.insert("child_settled".into(), settled_child);
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    host.state.agents.get_mut("parent").unwrap()["status"] = json!("running");
+    let mut rx = host.events.subscribe();
+
+    host.update_agents(&[
+        "child_sup".into(),
+        "child_prom".into(),
+        "child_settled".into(),
+    ]);
+    let initial = drain_agent_updates(&mut rx);
+    assert_eq!(initial.len(), 3);
+    for agent in &initial {
+        assert_eq!(
+            agent.pointer("/workerState/deliverable/actionable"),
+            Some(&json!(false))
+        );
+    }
+
+    host.update_agent("parent");
+    let unchanged = drain_agent_updates(&mut rx);
+    let unchanged_ids: Vec<&str> = unchanged.iter().filter_map(|a| a["id"].as_str()).collect();
+    assert_eq!(unchanged_ids, vec!["parent"]);
+
+    host.state.agents.get_mut("parent").unwrap()["status"] = json!("idle");
+    host.update_agent("parent");
+    let after_idle = drain_agent_updates(&mut rx);
+    let after_idle_ids: Vec<&str> = after_idle.iter().filter_map(|a| a["id"].as_str()).collect();
+    assert_eq!(after_idle_ids, vec!["parent", "child_prom", "child_sup"]);
+    for child in &after_idle[1..] {
+        assert_eq!(
+            child.pointer("/workerState/deliverable/owner"),
+            Some(&json!("agent"))
+        );
+        assert_eq!(
+            child.pointer("/workerState/deliverable/actionable"),
+            Some(&json!(true))
+        );
+    }
+
+    host.update_agent("parent");
+    let repeat_idle = drain_agent_updates(&mut rx);
+    let repeat_idle_ids: Vec<&str> = repeat_idle
+        .iter()
+        .filter_map(|a| a["id"].as_str())
+        .collect();
+    assert_eq!(repeat_idle_ids, vec!["parent"]);
+
+    host.state.agents.get_mut("parent").unwrap()["collaborationStopped"] = json!(true);
+    host.update_agent("parent");
+    let after_stopped = drain_agent_updates(&mut rx);
+    let after_stopped_ids: Vec<&str> = after_stopped
+        .iter()
+        .filter_map(|a| a["id"].as_str())
+        .collect();
+    assert_eq!(after_stopped_ids, vec!["parent", "child_prom", "child_sup"]);
+    for child in &after_stopped[1..] {
+        assert_eq!(
+            child.pointer("/workerState/deliverable/owner"),
+            Some(&json!("user"))
+        );
+        assert_eq!(
+            child.pointer("/workerState/deliverable/actionable"),
+            Some(&json!(true))
+        );
+    }
+
+    host.state.agents.get_mut("parent").unwrap()["collaborationStopped"] = json!(false);
+    host.state.agents.get_mut("parent").unwrap()["status"] = json!("error");
+    host.state.agents.get_mut("parent").unwrap()["continueAt"] = json!("2026-12-26T12:00:00Z");
+    host.update_agent("parent");
+    let while_limited = drain_agent_updates(&mut rx);
+    assert_eq!(while_limited.len(), 3);
+    for child in &while_limited[1..] {
+        assert_eq!(
+            child.pointer("/workerState/deliverable/owner"),
+            Some(&json!("agent"))
+        );
+        assert_eq!(
+            child.pointer("/workerState/deliverable/actionable"),
+            Some(&json!(false))
+        );
+    }
+
+    host.state.agents.get_mut("parent").unwrap()["continueAt"] = Value::Null;
+    host.update_agent("parent");
+    let after_continue_cleared = drain_agent_updates(&mut rx);
+    assert_eq!(after_continue_cleared.len(), 3);
+    for child in &after_continue_cleared[1..] {
+        assert_eq!(
+            child.pointer("/workerState/deliverable/owner"),
+            Some(&json!("user"))
+        );
+        assert_eq!(
+            child.pointer("/workerState/deliverable/actionable"),
+            Some(&json!(true))
+        );
+    }
+
+    host.state.agents.get_mut("parent").unwrap()["status"] = json!("running");
+    host.state.agents.get_mut("parent").unwrap()["consecutiveWorkerFailures"] = json!(2);
+    host.update_agent("parent");
+    let below_breaker = drain_agent_updates(&mut rx);
+    assert_eq!(below_breaker.len(), 3);
+    for child in &below_breaker[1..] {
+        assert_eq!(
+            child.pointer("/workerState/deliverable/actionable"),
+            Some(&json!(false))
+        );
+    }
+
+    host.state.agents.get_mut("parent").unwrap()["consecutiveWorkerFailures"] = json!(3);
+    host.update_agent("parent");
+    let tripped_breaker = drain_agent_updates(&mut rx);
+    assert_eq!(tripped_breaker.len(), 3);
+    for child in &tripped_breaker[1..] {
+        assert_eq!(
+            child.pointer("/workerState/deliverable/actionable"),
+            Some(&json!(true))
+        );
+    }
+
+    host.update_agent("parent");
+    let repeat_breaker = drain_agent_updates(&mut rx);
+    assert_eq!(repeat_breaker.len(), 1);
+    assert_eq!(repeat_breaker[0]["id"], "parent");
+}
+
+#[test]
+fn finishing_notifying_sibling_refreshes_waiting_sibling_deliverable() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let cwd = home.display().to_string();
+    let mut state = State::default();
+    state.agents.insert(
+        "parent".into(),
+        json!({
+            "id": "parent",
+            "provider": "claude",
+            "status": "idle",
+            "cwd": cwd,
+            "archivedAt": Value::Null,
+        }),
+    );
+    state.agents.insert(
+        "worker_done".into(),
+        make_worktree_child("worker_done", "parent", "supervised", &cwd),
+    );
+    state.agents.insert(
+        "worker_busy".into(),
+        json!({
+            "id": "worker_busy",
+            "provider": "codex",
+            "status": "idle",
+            "cwd": cwd,
+            "parentAgentId": "parent",
+            "archivedAt": Value::Null,
+            "lineage": {
+                "parentAgentId": "parent",
+                "visibility": "supervised",
+                "role": "reviewer",
+                "isolation": "shared-readonly",
+                "managedBy": "agent",
+                "notifyParent": true
+            }
+        }),
+    );
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    host.state.agents.get_mut("worker_busy").unwrap()["status"] = json!("running");
+    let mut rx = host.events.subscribe();
+
+    host.update_agent("worker_done");
+    let before = drain_agent_updates(&mut rx);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0]["id"], "worker_done");
+    assert_eq!(
+        before[0].pointer("/workerState/deliverable/actionable"),
+        Some(&json!(false))
+    );
+
+    host.state.agents.get_mut("worker_busy").unwrap()["status"] = json!("idle");
+    host.update_agent("worker_busy");
+    let after = drain_agent_updates(&mut rx);
+    let ids: Vec<&str> = after.iter().filter_map(|a| a["id"].as_str()).collect();
+    assert_eq!(ids, vec!["worker_busy", "worker_done"]);
+    assert_eq!(
+        after[1].pointer("/workerState/deliverable/actionable"),
+        Some(&json!(true))
+    );
+
+    host.update_agent("worker_busy");
+    let repeat = drain_agent_updates(&mut rx);
+    let repeat_ids: Vec<&str> = repeat.iter().filter_map(|a| a["id"].as_str()).collect();
+    assert_eq!(repeat_ids, vec!["worker_busy"]);
+}
+
+#[test]
+fn isolated_dir_child_refreshes_on_first_parent_update_and_promoted_usage_keeps_worker_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let cwd = home.display().to_string();
+    let mut state = State::default();
+    state.agents.insert(
+        "parent".into(),
+        json!({
+            "id": "parent",
+            "provider": "claude",
+            "status": "idle",
+            "cwd": cwd,
+            "archivedAt": Value::Null,
+        }),
+    );
+    state.agents.insert(
+        "iso_child".into(),
+        json!({
+            "id": "iso_child",
+            "provider": "codex",
+            "status": "idle",
+            "cwd": cwd,
+            "parentAgentId": "parent",
+            "archivedAt": Value::Null,
+            "lineage": {
+                "parentAgentId": "parent",
+                "visibility": "supervised",
+                "role": "worker",
+                "isolation": "isolated-dir",
+                "managedBy": "agent",
+                "notifyParent": true,
+                "artifacts": [
+                    {
+                        "relativePath": "out.md",
+                        "sizeBytes": 64,
+                        "modifiedAt": "2026-12-26T10:00:00Z"
+                    }
+                ]
+            },
+            "execution": {
+                "version": 1,
+                "intent": "implement",
+                "profile": "isolated_write",
+                "phase": "completed",
+                "attempt": 1,
+                "recoveryAttempts": 0,
+                "recoveryLimit": 0,
+                "reason": "completed",
+                "owner": "agent"
+            }
+        }),
+    );
+    state.agents.insert(
+        "promoted_wt".into(),
+        json!({
+            "id": "promoted_wt",
+            "provider": "codex",
+            "status": "idle",
+            "cwd": cwd,
+            "parentAgentId": "parent",
+            "archivedAt": Value::Null,
+            "lineage": {
+                "parentAgentId": "parent",
+                "visibility": "promoted",
+                "role": "worker",
+                "isolation": "worktree",
+                "managedBy": "user",
+                "notifyParent": false,
+                "diffStat": {"files": ["src/main.rs"], "additions": 5, "deletions": 0}
+            }
+        }),
+    );
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    let mut rx = host.events.subscribe();
+
+    host.update_agent("parent");
+    let first = drain_agent_updates(&mut rx);
+    let first_ids: Vec<&str> = first.iter().filter_map(|a| a["id"].as_str()).collect();
+    assert_eq!(first_ids, vec!["parent", "iso_child", "promoted_wt"]);
+    assert_eq!(
+        first[1].pointer("/workerState/deliverable/kind"),
+        Some(&json!("artifacts"))
+    );
+    assert_eq!(
+        first[1].pointer("/workerState/deliverable/actionable"),
+        Some(&json!(true))
+    );
+    assert_eq!(
+        first[2].pointer("/workerState/deliverable/kind"),
+        Some(&json!("worktree"))
+    );
+    assert_eq!(
+        first[2].pointer("/workerState/deliverable/owner"),
+        Some(&json!("user"))
+    );
+    assert_eq!(
+        first[2].pointer("/workerState/deliverable/actionable"),
+        Some(&json!(true))
+    );
+
+    host.update_agent("parent");
+    let second = drain_agent_updates(&mut rx);
+    let second_ids: Vec<&str> = second.iter().filter_map(|a| a["id"].as_str()).collect();
+    assert_eq!(second_ids, vec!["parent"]);
+
+    host.heard("promoted_wt", Event::Usage(json!({"inputTokens": 42})));
+    let usage_updates = drain_agent_updates(&mut rx);
+    assert_eq!(usage_updates.len(), 1);
+    assert_eq!(usage_updates[0]["id"], "promoted_wt");
+    assert_eq!(
+        usage_updates[0].pointer("/workerState/deliverable/kind"),
+        Some(&json!("worktree"))
+    );
+    assert_eq!(
+        usage_updates[0].pointer("/workerState/deliverable/actionable"),
+        Some(&json!(true))
+    );
 }

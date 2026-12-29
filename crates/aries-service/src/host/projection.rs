@@ -21,6 +21,7 @@ pub(super) struct CachedUsageMeta {
 pub(super) struct ProjectionCache {
     pub(super) agent_meta_epoch: Cell<u64>,
     pub(super) usage_meta: HashMap<String, CachedUsageMeta>,
+    pub(super) last_deliverable: HashMap<String, Value>,
 }
 
 impl ProjectionCache {
@@ -28,6 +29,7 @@ impl ProjectionCache {
         Self {
             agent_meta_epoch: Cell::new(0),
             usage_meta: HashMap::new(),
+            last_deliverable: HashMap::new(),
         }
     }
 }
@@ -233,6 +235,59 @@ pub(crate) fn enrich(home: &Path, state: &State, agent: &Value) -> Value {
     enrich_agent(home, state, agent)
 }
 
+fn parent_ids_of(agent: &Value) -> [Option<&str>; 2] {
+    let direct = agent["parentAgentId"].as_str().filter(|id| !id.is_empty());
+    let lineage = agent
+        .pointer("/lineage/parentAgentId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty());
+    [direct, lineage]
+}
+
+fn affected_deliverable_parents(state: &State, targets: &[String]) -> HashSet<String> {
+    let mut parents = HashSet::new();
+    let mut stack: Vec<&str> = targets.iter().map(String::as_str).collect();
+    while let Some(cur) = stack.pop() {
+        if !parents.insert(cur.to_owned()) {
+            continue;
+        }
+        let Some(agent) = state.agents.get(cur) else {
+            continue;
+        };
+        for pid in parent_ids_of(agent).into_iter().flatten() {
+            if pid != cur {
+                stack.push(pid);
+            }
+        }
+    }
+    parents
+}
+
+fn has_parent_in(agent: &Value, parents: &HashSet<String>) -> bool {
+    parent_ids_of(agent)
+        .into_iter()
+        .flatten()
+        .any(|pid| parents.contains(pid))
+}
+
+fn is_unsettled_deliverable_child(agent: &Value) -> bool {
+    if agent["archivedAt"].is_string() {
+        return false;
+    }
+    let Some(lineage) = agent.get("lineage").filter(|value| value.is_object()) else {
+        return false;
+    };
+    if !matches!(
+        lineage["isolation"].as_str(),
+        Some("worktree" | "isolated-dir")
+    ) {
+        return false;
+    }
+    !lineage["appliedAt"].is_string()
+        && !lineage["settledAt"].is_string()
+        && lineage["worktreeRemoved"] != true
+}
+
 impl Host {
     pub(crate) fn update_agent(&mut self, agent: &str) {
         self.update_agent_ids(std::iter::once(agent));
@@ -245,11 +300,13 @@ impl Host {
     }
 
     fn update_agent_ids<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
-        let targets: Vec<String> = ids
-            .into_iter()
-            .filter(|id| self.state.agents.contains_key(*id))
-            .map(str::to_owned)
-            .collect();
+        let mut targets = Vec::new();
+        let mut seen_targets = HashSet::new();
+        for id in ids {
+            if self.state.agents.contains_key(id) && seen_targets.insert(id.to_owned()) {
+                targets.push(id.to_owned());
+            }
+        }
         if targets.is_empty() {
             return;
         }
@@ -257,9 +314,40 @@ impl Host {
         self.projection.agent_meta_epoch.set(next_epoch);
         let config_rev = crate::models::Revision::read(self.home.join("config.json"));
         let mut ctx = EnrichContext::new(&self.home, &self.state);
+        let affected_parents = affected_deliverable_parents(&self.state, &targets);
+        let mut extra_children: Vec<String> = self
+            .state
+            .agents
+            .iter()
+            .filter_map(|(child_id, child)| {
+                if seen_targets.contains(child_id)
+                    || !is_unsettled_deliverable_child(child)
+                    || !has_parent_in(child, &affected_parents)
+                {
+                    return None;
+                }
+                let projection = crate::orchestration::execution::worker_projection_with_index(
+                    child,
+                    &self.state,
+                    &ctx.index,
+                )?;
+                let deliverable = projection
+                    .get("deliverable")
+                    .filter(|value| value.is_object())?;
+                (self.projection.last_deliverable.get(child_id) != Some(deliverable))
+                    .then(|| child_id.clone())
+            })
+            .collect();
+        extra_children.sort();
+        for child_id in extra_children {
+            if seen_targets.insert(child_id.clone()) {
+                targets.push(child_id);
+            }
+        }
         let mut workspaces = Vec::new();
         let mut seen_workspaces = HashSet::new();
         let mut refreshed_meta = Vec::with_capacity(targets.len());
+        let mut refreshed_deliverables = Vec::with_capacity(targets.len());
 
         for id in &targets {
             let Some(record) = self.state.agents.get(id) else {
@@ -270,6 +358,13 @@ impl Host {
             if let Some(meta) = meta {
                 refreshed_meta.push((id.clone(), meta));
             }
+            refreshed_deliverables.push((
+                id.clone(),
+                enriched
+                    .pointer("/workerState/deliverable")
+                    .filter(|value| value.is_object())
+                    .cloned(),
+            ));
             self.publish("agent_update", json!({"kind":"upsert","agent":enriched}));
             if let Some(workspace) = record["workspaceId"].as_str()
                 && seen_workspaces.insert(workspace.to_owned())
@@ -284,8 +379,24 @@ impl Host {
                 .usage_meta
                 .retain(|id, _| agents.contains_key(id));
         }
+        if self.projection.last_deliverable.len() > self.state.agents.len() + 64 {
+            let agents = &self.state.agents;
+            self.projection
+                .last_deliverable
+                .retain(|id, _| agents.contains_key(id));
+        }
         for (id, meta) in refreshed_meta {
             self.projection.usage_meta.insert(id, meta);
+        }
+        for (id, deliverable) in refreshed_deliverables {
+            match deliverable {
+                Some(deliverable) => {
+                    self.projection.last_deliverable.insert(id, deliverable);
+                }
+                None => {
+                    self.projection.last_deliverable.remove(&id);
+                }
+            }
         }
         for workspace in workspaces {
             let status = standing(self.state.agents.values().filter(|agent| {
@@ -330,7 +441,7 @@ impl Host {
                 out["pendingInboxCount"] = json!(pending);
             }
             crate::orchestration::execution::project(&mut out);
-            if out.pointer("/lineage/visibility").and_then(Value::as_str) == Some("supervised")
+            if crate::orchestration::execution::projects_worker_state(&out)
                 && let Some(worker_state) =
                     crate::orchestration::execution::worker_projection(&out, &self.state)
             {
@@ -356,6 +467,20 @@ impl Host {
             }
             out
         };
+        match enriched
+            .pointer("/workerState/deliverable")
+            .filter(|value| value.is_object())
+            .cloned()
+        {
+            Some(deliverable) => {
+                self.projection
+                    .last_deliverable
+                    .insert(agent.to_owned(), deliverable);
+            }
+            None => {
+                self.projection.last_deliverable.remove(agent);
+            }
+        }
         self.publish("agent_update", json!({"kind":"upsert","agent":enriched}));
     }
 }
