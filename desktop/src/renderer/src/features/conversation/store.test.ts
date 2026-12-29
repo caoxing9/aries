@@ -285,8 +285,30 @@ describe('sub-timeline merging & cache bounds', () => {
       hidden = false
       for (const fn of listeners) fn()
       expect(request).toHaveBeenCalledTimes(3)
+
+      const { useHosts } = await import('../hosts/store')
+      useHosts.setState({
+        state: {
+          current: 'remote-mac',
+          via: 'relay',
+          error: null,
+          computer: 'This Mac',
+          localService: true,
+          spaces: [{ id: null, name: 'This Mac', kind: 'mac', detail: '', named: false, current: false }],
+          hosts: [{ id: 'remote-mac', name: 'Office Mac', kind: 'paired', detail: '', current: true, trusted: true }],
+          lenders: [],
+        },
+      })
+      expect(useConversation.getState().elsewhere).toEqual([])
+      vi.advanceTimersByTime(15_000)
+      expect(request).toHaveBeenCalledTimes(3)
+
+      useHosts.setState({ state: null })
+      expect(request).toHaveBeenCalledTimes(4)
     } finally {
       stop()
+      const { useHosts } = await import('../hosts/store')
+      useHosts.setState({ state: null })
       useApp.setState({ conn: prevConn, agents: {} })
       useConversation.setState({ elsewhere: [] })
       vi.useRealTimers()

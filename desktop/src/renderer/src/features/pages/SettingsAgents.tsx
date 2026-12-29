@@ -110,6 +110,7 @@ import {
   updateAgent,
   usePages,
 } from './store'
+import { onAnotherComputer, useHosts } from '../hosts/store'
 import { ProviderMark } from '../ProviderMark'
 
 type Json = Record<string, unknown>
@@ -1358,6 +1359,8 @@ function ModelsField({
   about: string
 }) {
   const connected = useApp((s) => s.conn.status === 'open')
+  const remote = useHosts((s) => onAnotherComputer(s.state))
+  const canFetch = connected && !remote && !!window.aries?.settings
   const [offered, setOffered] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -1372,8 +1375,7 @@ function ModelsField({
     return () => {
       requestSeq.current += 1
     }
-  }, [base, endpoint])
-  const canFetch = connected && isThisMac()
+  }, [base, endpoint, canFetch])
   const ready = canFetch && /^https?:\/\/\S+$/.test(endpoint.trim()) && !!apiKey.trim()
   const load = () => {
     if (!ready) return

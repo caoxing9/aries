@@ -58,6 +58,10 @@ fn e2e_mode() -> bool {
 pub(super) fn is_valid_session_id(session: &str) -> bool {
     (8..=64).contains(&session.len())
         && session
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && session
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }

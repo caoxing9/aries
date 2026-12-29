@@ -652,6 +652,9 @@ fn background_session_json_filtering_and_id_validation() {
     assert!(!is_valid_session_id("bad_session"));
     assert!(!is_valid_session_id("bad/session"));
     assert!(!is_valid_session_id("bad session"));
+    assert!(!is_valid_session_id("--help00"));
+    assert!(!is_valid_session_id("-v123456"));
+    assert!(!is_valid_session_id("-abcdef12"));
 }
 
 #[cfg(unix)]

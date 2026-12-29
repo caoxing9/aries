@@ -18,6 +18,7 @@ import {
 } from '@/store/app'
 import { isMainWindow } from '@/lib/window'
 import { share } from '@/store/share'
+import { onAnotherComputer, useHosts } from '../hosts/store'
 import {
   backgroundOf,
   type BackgroundItem,
@@ -1071,18 +1072,20 @@ let looking: ReturnType<typeof setInterval> | null = null
 
 export function watchElsewhere(): () => void {
   let seq = 0
+  const clear = () => {
+    seq += 1
+    if (get().elsewhere.length) set({ elsewhere: [] })
+  }
   const look = () => {
     if (typeof document !== 'undefined' && document.hidden) return
     const { conn, agents } = useApp.getState()
-    if (conn.status !== 'open') {
-      seq += 1
-      if (get().elsewhere.length) set({ elsewhere: [] })
+    if (conn.status !== 'open' || onAnotherComputer(useHosts.getState().state)) {
+      clear()
       return
     }
     const ours = Object.values(agents).some((a) => a.provider.startsWith('claude') && a.sessionId)
     if (!ours) {
-      seq += 1
-      if (get().elsewhere.length) set({ elsewhere: [] })
+      clear()
       return
     }
     const asked = ++seq
@@ -1094,7 +1097,9 @@ export function watchElsewhere(): () => void {
         const now = get().elsewhere
         if (list.length !== now.length || list.some((s, i) => s !== now[i])) set({ elsewhere: list })
       })
-      .catch(() => {})
+      .catch(() => {
+        if (seq === asked && get().elsewhere.length) set({ elsewhere: [] })
+      })
   }
   const start = () => {
     if (looking || (typeof document !== 'undefined' && document.hidden)) return
@@ -1113,11 +1118,15 @@ export function watchElsewhere(): () => void {
       start()
     }
   }
+  const unsubHosts = useHosts.subscribe((s, before) => {
+    if (onAnotherComputer(s.state) !== onAnotherComputer(before.state)) look()
+  })
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
   look()
   start()
   return () => {
     seq += 1
+    unsubHosts()
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility)
     stop()
   }

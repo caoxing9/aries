@@ -18,26 +18,33 @@ function deferred<T>(): Deferred<T> {
 
 const requestMock = vi.fn()
 
-vi.mock('@/store/app', () => ({
-  client: { request: (...args: unknown[]) => requestMock(...args) },
-  failed: () => () => {},
-  notify: () => {},
-  onConnected: () => () => {},
-  onServiceEvent: () => () => {},
-  useApp: Object.assign(() => ({}), {
-    getState: () => ({ conn: { status: 'open' }, providers: [] }),
-  }),
-}))
+vi.mock('@/store/app', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/store/app')>()
+  return {
+    ...actual,
+    client: Object.assign(Object.create(Object.getPrototypeOf(actual.client)), actual.client, {
+      request: (...args: unknown[]) => requestMock(...args),
+    }),
+    failed: () => () => {},
+    notify: () => {},
+    onConnected: () => () => {},
+    onServiceEvent: () => () => {},
+  }
+})
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0))
 
 const diagnosticText = (name: string, binary: string, version: string) =>
   `${name}\n  Binary: ${binary}\n  Version: ${version}`
 
+const { useApp } = await import('@/store/app')
+const { useHosts } = await import('../hosts/store')
 const { loadAgentUpdate, refreshProviders, updateAgent, usePages } = await import('./store')
 
 beforeEach(() => {
   requestMock.mockReset()
+  useApp.setState({ conn: { status: 'open', hostname: 'local', version: '1.0.0' }, providers: [] })
+  useHosts.setState({ state: null })
   vi.stubGlobal('window', {
     aries: {
       settings: {},
@@ -75,7 +82,7 @@ describe('pages store CLI update checks and updates', () => {
     const refreshPromise = loadAgentUpdate(path, true)
     await updateAgent(path, ['antigravity'])
 
-    expect(requestMock).toHaveBeenCalledWith('provider.cli.inspect.request', { path })
+    expect(requestMock).toHaveBeenCalledWith('provider.cli.inspect.request', { path }, 40_000)
     expect(requestMock).toHaveBeenCalledWith('provider.cli.update.request', { path }, 610_000)
     expect(usePages.getState().agentUpdates[path]).toMatchObject({
       updating: false,
@@ -214,5 +221,33 @@ describe('pages store CLI update checks and updates', () => {
     slowDiag.resolve({ diagnostic: diagnosticText('Codex', '/opt/homebrew/bin/codex', '0.171.0') })
     await flush()
     expect(inspected).toEqual([agyPath, '/opt/homebrew/bin/codex'])
+  })
+
+  it('clears agentUpdates and skips CLI inspect/update when switching to a remote host', async () => {
+    const path = '/Users/me/.local/bin/agy'
+    usePages.setState({
+      agentUpdates: {
+        [path]: { command: 'agy update', install: true, latest: '1.5.27', updating: false },
+      },
+    })
+
+    useHosts.setState({
+      state: {
+        current: 'remote-mac',
+        via: 'relay',
+        error: null,
+        computer: 'This Mac',
+        localService: true,
+        spaces: [{ id: null, name: 'This Mac', kind: 'mac', detail: '', named: false, current: false }],
+        hosts: [{ id: 'remote-mac', name: 'Office Mac', kind: 'paired', detail: '', current: true, trusted: true }],
+        lenders: [],
+      },
+    })
+
+    expect(usePages.getState().agentUpdates).toEqual({})
+
+    await loadAgentUpdate(path, true)
+    await updateAgent(path, ['antigravity'])
+    expect(requestMock).not.toHaveBeenCalled()
   })
 })
