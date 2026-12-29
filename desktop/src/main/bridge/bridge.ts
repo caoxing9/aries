@@ -473,6 +473,29 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     void this.syncPushes()
   }
 
+  removeSpace(home: string): void {
+    if (!home || home === firstSpaceHome()) return
+    const tokensBefore = this.state.spaceTokens.length
+    this.state.spaceTokens = this.state.spaceTokens.filter(([space]) => space !== home)
+    const devicesBefore = this.state.devices.length
+    this.state.devices = this.state.devices.filter((d) => d.space !== home)
+    for (const c of [...this.conns.values()]) {
+      if (c.info.space === home) c.cut()
+    }
+    if (this.state.spaceTokens.length !== tokensBefore || this.state.devices.length !== devicesBefore) {
+      saveState(this.state)
+      this.emitEvent({ type: 'changed' })
+    }
+    const link = this.spaceLinks.get(home)
+    if (link) {
+      link.stopped = true
+      link.wake?.()
+      if (link.socket) this.detachSpaceSocket(link, link.socket)
+      this.spaceLinks.delete(home)
+    }
+    void this.syncPushes()
+  }
+
   private authorize(
     token: string,
     said: string,
@@ -639,7 +662,9 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const hello: Record<string, unknown> = { type: 'hello', protocolVersion: 1 }
     if (credential) hello.auth = { kind: 'localCredential', token: credential }
     socket.send(JSON.stringify(hello))
-    link.synced = this.sendSyncAuth(link).catch(() => {})
+    link.synced = this.sendSyncAuth(link).catch(() => {
+      if (!socket.isClosed) socket.close()
+    })
   }
 
   private detachSpaceSocket(link: SpaceLink, socket: Socket): void {
@@ -885,6 +910,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       const target = relayTarget()
       if (!target) {
         await park()
+        if (!this.stopped && relayTarget()) void this.syncPushes()
         continue
       }
       const base = `${target.tls ? 'wss' : 'ws'}://${target.endpoint}/ws?serverId=${this.state.relayId}&role=server&v=2`
@@ -1173,12 +1199,14 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       if (typeof plain === 'string') {
         const own = this.ownAnswer(plain, toPhone, pairing, space, folder)
         if (own === 'answered') return
-        if (!helloSent && endpoint.credential) {
+        if (!helloSent) {
           try {
             const v = JSON.parse(plain) as unknown
             if (isObject(v) && v.type === 'hello') {
               helloSent = true
-              v.auth = { kind: 'localCredential', token: endpoint.credential }
+              if (endpoint.credential) v.auth = { kind: 'localCredential', token: endpoint.credential }
+              else delete v.auth
+              v.bridged = true
               delete v.lent
               if (isObject(v.capabilities)) delete v.capabilities.todo_interactive
               plain = JSON.stringify(v)
@@ -1248,7 +1276,10 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       }
       case 'aries_push_register':
         void this.registerPush(v, pairing, space).then((reply) => {
-          if (reply) toPhone(reply)
+          if (!reply) return
+          try {
+            toPhone(reply)
+          } catch {}
         })
         return 'answered'
       case 'aries_pictures_request': {

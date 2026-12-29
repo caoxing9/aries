@@ -17,6 +17,7 @@ interface RecordedRpc {
 interface MockService {
   port: number
   credential: string
+  hellos: Record<string, unknown>[]
   rpcs: RecordedRpc[]
   sockets: Set<WebSocket>
   forgotten: { device: string; pairing: string }[]
@@ -36,11 +37,13 @@ async function startMockService(
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
   const port = (server.address() as { port: number }).port
   const credential = options.credential ?? 'mock-cred'
+  const hellos: Record<string, unknown>[] = []
   const rpcs: RecordedRpc[] = []
   const sockets = new Set<WebSocket>()
   const state: MockService = {
     port,
     credential,
+    hellos,
     rpcs,
     sockets,
     forgotten: [],
@@ -62,6 +65,7 @@ async function startMockService(
   wss.on('connection', (ws) => {
     sockets.add(ws)
     let authed = false
+    let bridged = false
     ws.on('close', () => sockets.delete(ws))
     ws.on('message', (data) => {
       const frame = JSON.parse(String(data)) as Record<string, unknown>
@@ -73,6 +77,8 @@ async function startMockService(
           return
         }
         authed = true
+        bridged = frame.bridged === true
+        hellos.push(frame)
         ws.send(
           JSON.stringify({
             type: 'session',
@@ -86,6 +92,18 @@ async function startMockService(
       const type = String(msg.type ?? '')
       const requestId = msg.requestId
       rpcs.push({ type, message: msg })
+      if (bridged && (type === 'push.sync_auth.request' || type === 'push.register.request')) {
+        ws.send(
+          JSON.stringify({
+            type: 'session',
+            message: {
+              type: 'rpc_error',
+              payload: { requestId, error: 'Push management RPCs are not available over bridged connections' },
+            },
+          }),
+        )
+        return
+      }
       if (type === 'push.sync_auth.request') {
         if (typeof msg.baseId === 'string' && msg.baseId && !options.id) {
           state.nextId = msg.baseId
@@ -522,5 +540,76 @@ describe('bridge push SSOT cutover', () => {
       space: spaceHome,
       baseId: 'legacy-root-id',
     })
+  })
+
+  it('tags forwarded phone hello with bridged: true while SpaceLink stays local', async () => {
+    const { serviceHome } = setupDirs()
+    const svc = await startMockService(serviceHome, {
+      relay: { endpoint: '127.0.0.1:4443', useTls: false },
+    })
+    services.push(svc)
+
+    const bridge = new Bridge({ host: '127.0.0.1', bonjour: false })
+    bridges.push(bridge)
+    await bridge.start()
+    await until(() => svc.hellos.length >= 1)
+    expect(svc.hellos[0]?.bridged).toBeUndefined()
+
+    const info = (await bridge.info())!
+    const { socket: phone, sender, receiver } = await connectPhone(bridge.port, bridge.publicKey)
+    try {
+      phone.send(sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: info.token, device: 'Phone' })))
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'hello',
+            protocolVersion: 1,
+            bridged: false,
+            lent: 'spoof',
+            capabilities: { todo_interactive: true },
+          }),
+        ),
+      )
+      expect(JSON.parse(String(receiver.open((await phone.recv(3_000))!))).message.payload.status).toBe('server_info')
+      const phoneHello = svc.hellos.at(-1)!
+      expect(phoneHello.bridged).toBe(true)
+      expect(phoneHello.lent).toBeUndefined()
+      expect((phoneHello.capabilities as Record<string, unknown>).todo_interactive).toBeUndefined()
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'session',
+            message: { type: 'push.sync_auth.request', requestId: 'evil-1', tokens: ['x'] },
+          }),
+        ),
+      )
+      const err = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(err.message.type).toBe('rpc_error')
+      expect(err.message.payload.requestId).toBe('evil-1')
+    } finally {
+      phone.close()
+    }
+  })
+
+  it('tears down SpaceLink and prunes tokens/devices on removeSpace', async () => {
+    const { dir, serviceHome } = setupDirs()
+    const spaceHome = join(dir, 'spaces', 'ephemeral')
+    const mainSvc = await startMockService(serviceHome)
+    const spaceSvc = await startMockService(spaceHome)
+    services.push(mainSvc, spaceSvc)
+
+    const bridge = new Bridge({ host: '127.0.0.1', bonjour: false })
+    bridges.push(bridge)
+    await bridge.start()
+    await bridge.info(spaceHome)
+    await until(() => spaceSvc.sockets.size === 1)
+
+    const spaceSyncsBefore = spaceSvc.rpcs.filter((r) => r.type === 'push.sync_auth.request').length
+    bridge.removeSpace(spaceHome)
+    await until(() => spaceSvc.sockets.size === 0)
+    await bridge.syncPushes()
+    expect(spaceSvc.sockets.size).toBe(0)
+    expect(spaceSvc.rpcs.filter((r) => r.type === 'push.sync_auth.request').length).toBe(spaceSyncsBefore)
   })
 })

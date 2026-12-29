@@ -188,6 +188,9 @@ where
                         if sink.send(Message::Text(answer.to_string().into())).await.is_err() {
                             return "lost".into();
                         }
+                        if target().as_ref() != Some(t) {
+                            return "moved".into();
+                        }
                     }
                     _ => {}
                 }

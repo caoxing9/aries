@@ -413,7 +413,7 @@ export function startHosts(): void {
     }
     if (home) {
       void daemon('stop', home).catch(() => {})
-      void bridge?.syncPushes()
+      bridge?.removeSpace(home)
     }
     if (wasCurrent) switchTo(null)
     else send({ type: 'hosts' })

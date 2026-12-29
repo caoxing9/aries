@@ -126,6 +126,7 @@ pub(crate) async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin + 'static
         shared,
         session_auth,
         who: borrow::Connection::new(hello["lent"].as_str().map(str::to_owned)),
+        bridged: hello["bridged"] == true,
         terminal_output: None,
         slots: HashMap::new(),
         uploads: HashMap::new(),
@@ -149,6 +150,9 @@ pub(crate) async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin + 'static
             event = async { events.as_mut().unwrap().recv().await }, if events.is_some() => match event {
                 Ok(event) => {
                     if event.is_timeline && !ctx.watched_agents.matches(event.agent_id.as_deref()) {
+                        continue;
+                    }
+                    if ctx.bridged && event.kind == "push.forgotten" {
                         continue;
                     }
                     match lens::event(&ctx.shared, &ctx.who, &event) {

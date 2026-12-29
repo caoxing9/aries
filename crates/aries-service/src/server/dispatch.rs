@@ -41,6 +41,7 @@ pub(super) struct SessionContext {
     pub(super) shared: Shared,
     pub(super) session_auth: SessionAuth,
     pub(super) who: borrow::Connection,
+    pub(super) bridged: bool,
     pub(super) watched_agents: WatchedAgentsGuard,
     pub(super) watched_diff: WatchedDiffGuard,
     pub(super) terminal_output: Option<TerminalOutputRx>,
@@ -136,6 +137,17 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
         (request, kind)
     };
     let req_id = &request["requestId"];
+    if ctx.bridged
+        && matches!(
+            kind,
+            "push.register.request" | "push.sync_auth.request" | "aries.push.usage.request"
+        )
+    {
+        return RequestOutcome::Reply(rpc_error(
+            req_id,
+            "Push management RPCs are not available over bridged connections",
+        ));
+    }
     match kind {
         "agent.timeline.set_subscription.request" => {
             let ids = request["agentIds"]

@@ -435,6 +435,9 @@ impl Pusher {
             self.read_at = store::file_stamp(&self.home);
         }
         self.apply_stored(next);
+        if self.current_target().is_none() {
+            self.gateway_target = None;
+        }
     }
 
     /// Something happened worth telling: an approval or a question goes at
