@@ -27,13 +27,16 @@ const {
   messageOf,
   chipsFromNames,
   addImage,
+  addFile,
   noteCaret,
   attachmentsOf,
   mentionPath,
   sendFromComposer,
   bindSession,
+  pruneAgentChatState,
   cleanupSettledSubagents,
   deleteSubagent,
+  subTimelineKey,
   watchSubTimeline,
   loadSubTimeline,
 } = store
@@ -230,7 +233,7 @@ describe('sub-agent timeline watching and LRU eviction', () => {
       store: { subscribe: () => () => {}, getState: () => ({ agents: {} }) },
     } as unknown as Session)
 
-    const unwatch1 = watchSubTimeline('sub-1')
+    const unwatch1 = watchSubTimeline('parent-1', 'sub-1')
     await loadSubTimeline('parent-1', 'sub-1')
     request.mockClear()
 
@@ -241,6 +244,14 @@ describe('sub-agent timeline watching and LRU eviction', () => {
     await Promise.resolve()
     expect(request).toHaveBeenCalledTimes(1)
 
+    request.mockClear()
+    handlers.get('agent.provider_subagents.update')?.({
+      kind: 'upsert',
+      subagent: { id: 'sub-1', parentAgentId: 'parent-2', status: 'running', title: 'Other parent S1' },
+    })
+    await Promise.resolve()
+    expect(request).not.toHaveBeenCalled()
+
     unwatch1()
     request.mockClear()
     handlers.get('agent.provider_subagents.update')?.({
@@ -250,19 +261,42 @@ describe('sub-agent timeline watching and LRU eviction', () => {
     await Promise.resolve()
     expect(request).not.toHaveBeenCalled()
 
-    const unwatchProtected = watchSubTimeline('sub-protected')
+    const unwatchProtected = watchSubTimeline('parent-1', 'sub-protected')
     await loadSubTimeline('parent-1', 'sub-protected')
     for (let i = 0; i < MAX_SUB_TIMELINES + 4; i++) {
       await loadSubTimeline('parent-1', `closed-${i}`)
     }
     const keys = Object.keys(useChat.getState().subTimelines)
     expect(keys).toHaveLength(MAX_SUB_TIMELINES)
-    expect(keys).toContain('sub-protected')
-    expect(keys).not.toContain('sub-1')
-    expect(keys).not.toContain('closed-0')
-    expect(keys).toContain(`closed-${MAX_SUB_TIMELINES + 3}`)
+    expect(keys).toContain(subTimelineKey('parent-1', 'sub-protected'))
+    expect(keys).not.toContain(subTimelineKey('parent-1', 'sub-1'))
+    expect(keys).not.toContain(subTimelineKey('parent-1', 'closed-0'))
+    expect(keys).toContain(subTimelineKey('parent-1', `closed-${MAX_SUB_TIMELINES + 3}`))
 
     unwatchProtected()
+    bindSession(null)
+  })
+
+  it('isolates sub-timelines with the same subagent id under different parents', async () => {
+    const request = vi.fn(async (_type: string, body: Record<string, unknown>) => ({
+      rows: [{ item: { type: 'assistant_message', text: `from ${String(body.parentAgentId)}` } }],
+    }))
+    bindSession({
+      client: { request },
+      onServiceEvent: () => () => {},
+      store: { subscribe: () => () => {}, getState: () => ({ agents: {} }) },
+    } as unknown as Session)
+
+    await loadSubTimeline('parent-a', 'shared-id')
+    await loadSubTimeline('parent-b', 'shared-id')
+
+    expect(useChat.getState().subTimelines[subTimelineKey('parent-a', 'shared-id')]?.items).toEqual([
+      { kind: 'assistant', text: 'from parent-a' },
+    ])
+    expect(useChat.getState().subTimelines[subTimelineKey('parent-b', 'shared-id')]?.items).toEqual([
+      { kind: 'assistant', text: 'from parent-b' },
+    ])
+
     bindSession(null)
   })
 
@@ -293,17 +327,18 @@ describe('sub-agent timeline watching and LRU eviction', () => {
         ],
       },
       subTimelines: {
-        s1: { items: [], loading: false },
-        s2: { items: [], loading: false },
+        [subTimelineKey('p1', 's1')]: { items: [], loading: false },
+        [subTimelineKey('p1', 's2')]: { items: [], loading: false },
       },
     })
 
     expect(await deleteSubagent('p1', 's1')).toBe(true)
     expect(useChat.getState().subagents.p1?.map((s) => s.id)).toEqual(['s2', 's3'])
-    expect(useChat.getState().subTimelines.s1).toBeUndefined()
+    expect(useChat.getState().subTimelines[subTimelineKey('p1', 's1')]).toBeUndefined()
 
     expect(await cleanupSettledSubagents('p1')).toBe(1)
     expect(useChat.getState().subagents.p1?.map((s) => s.id)).toEqual(['s3'])
+    expect(useChat.getState().subTimelines[subTimelineKey('p1', 's2')]).toBeUndefined()
 
     handlers.get('agent.provider_subagents.update')?.({
       kind: 'remove',
@@ -313,6 +348,64 @@ describe('sub-agent timeline watching and LRU eviction', () => {
     expect(useChat.getState().subagents.p1).toEqual([])
 
     bindSession(null)
+  })
+})
+
+describe('mobile adapter upload settlement and agent pruning', () => {
+  it('updates kept undo cache when a file upload settles after its chip was removed', async () => {
+    const handlers = new Map<string, (payload: Record<string, unknown>) => void>()
+    const sent: { type: string; body: Record<string, unknown> }[] = []
+    bindSession({
+      client: {
+        state: { status: 'open', hostname: 'mac', version: '1.0.0' },
+        send: vi.fn((type: string, body: Record<string, unknown>) => sent.push({ type, body })),
+        sendBinary: vi.fn(),
+        request: vi.fn(async () => ({})),
+      },
+      onServiceEvent: (type: string, fn: (payload: Record<string, unknown>) => void) => {
+        handlers.set(type, fn)
+        return () => handlers.delete(type)
+      },
+      store: { subscribe: () => () => {}, getState: () => ({ agents: {} }) },
+    } as unknown as Session)
+
+    const uploading = addFile(K, { name: 'notes.txt', mime: 'text/plain', bytes: new Uint8Array([1, 2, 3]) })
+    const [chip] = useChat.getState().chips[K]
+    const requestId = String(sent[0]?.body.requestId ?? '')
+    expect(chip).toBe(`a:${requestId}`)
+
+    draftTyped(K, '', [])
+    expect(attachmentsOf(K)).toHaveLength(0)
+
+    const file = { id: 'srv-1', fileName: 'notes.txt', size: 3 }
+    handlers.get('file.upload.response')?.({ requestId, file })
+    await uploading
+
+    draftTyped(K, OBJECT, [chip])
+    expect(attachmentsOf(K)).toEqual([expect.objectContaining({ id: requestId, kind: 'file', status: 'ready', file })])
+
+    bindSession(null)
+  })
+
+  it('prunes mobile draft/chip/caret/kept state alongside core state on pruneAgentChatState', () => {
+    addImage(K, image('prune.png'))
+    const [chip] = useChat.getState().chips[K]
+    useChat.setState((s) => ({
+      subagents: { ...s.subagents, [K]: [{ id: 's1', parentId: K, title: 'S1', subtitle: '', status: 'completed' }] },
+      subTimelines: { ...s.subTimelines, [subTimelineKey(K, 's1')]: { items: [], loading: false } },
+    }))
+
+    pruneAgentChatState(K)
+    const state = useChat.getState()
+    expect(K in state.drafts).toBe(false)
+    expect(K in state.chips).toBe(false)
+    expect(K in state.carets).toBe(false)
+    expect(K in state.attachments).toBe(false)
+    expect(K in state.subagents).toBe(false)
+    expect(subTimelineKey(K, 's1') in state.subTimelines).toBe(false)
+
+    draftTyped(K, OBJECT, [chip])
+    expect(attachmentsOf(K)).toHaveLength(0)
   })
 })
 

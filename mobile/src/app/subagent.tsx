@@ -9,7 +9,14 @@ import { childNameContext, formatChildName, indexUnifiedChildren, nativeAsChild 
 import type { Item } from '@aries/core/timeline'
 import { RowView } from '@/features/chat/Rows'
 import { rowEntryKey, stabilizeTimelineRows, type TimelineRowEntry } from '@/features/chat/timelineRows'
-import { deleteSubagent, loadSubTimeline, stopBackground, useChat, watchSubTimeline } from '@/features/chat/store'
+import {
+  deleteSubagent,
+  loadSubTimeline,
+  stopBackground,
+  subTimelineKey,
+  useChat,
+  watchSubTimeline,
+} from '@/features/chat/store'
 import { cachedSupervisedWorkers } from '@/features/orchestration/store'
 import { useSettings, useTurnDuration } from '@/features/settings/store'
 import { useActive, useApp, useAppActive } from '@/lib/app'
@@ -38,11 +45,12 @@ export default function SubagentPage() {
     () => (parentId ? indexUnifiedChildren(siblingWorkers, siblingSubs).get(`native:${id}`) : undefined),
     [parentId, siblingWorkers, siblingSubs, id],
   )
-  const timeline = useChat((s) => s.subTimelines[id])
+  const tlKey = parentId && id ? subTimelineKey(parentId, id) : ''
+  const timeline = useChat((s) => (tlKey ? s.subTimelines[tlKey] : undefined))
   const running = sub?.status === 'running'
   useEffect(() => {
     if (!parentId || !id) return
-    const unwatch = watchSubTimeline(id)
+    const unwatch = watchSubTimeline(parentId, id)
     void loadSubTimeline(parentId, id)
     return unwatch
   }, [parentId, id, activeSession])
@@ -59,7 +67,7 @@ export default function SubagentPage() {
     const timer = setInterval(poll, 2000)
     return () => clearInterval(timer)
   }, [parentId, id, running, appActive, focused])
-  const clockScope = parent && id ? `${parent.id}:${id}` : (id ?? '')
+  const clockScope = parent && id ? subTimelineKey(parent.id, id) : (id ?? '')
   useEffect(() => {
     if (!running && clockScope) clearLiveTurnStart(clockScope)
   }, [running, clockScope])
@@ -70,19 +78,19 @@ export default function SubagentPage() {
     if (running) folded.push({ kind: 'live' })
     return folded.reverse()
   }, [items, running, turnDuration])
-  const stableRef = useRef<{ subId: string; byKey: Map<string, TimelineRowEntry>; items: readonly Item[] }>({
-    subId: '',
+  const stableRef = useRef<{ tlKey: string; byKey: Map<string, TimelineRowEntry>; items: readonly Item[] }>({
+    tlKey: '',
     byKey: new Map(),
     items: NO_ITEMS,
   })
   const entries = useMemo(() => {
     const prev = stableRef.current
-    const prevByKey = prev.subId === id ? prev.byKey : new Map<string, TimelineRowEntry>()
-    const prevItems = prev.subId === id ? prev.items : NO_ITEMS
+    const prevByKey = prev.tlKey === tlKey ? prev.byKey : new Map<string, TimelineRowEntry>()
+    const prevItems = prev.tlKey === tlKey ? prev.items : NO_ITEMS
     const next = stabilizeTimelineRows(prevByKey, prevItems, rows, items, running)
-    stableRef.current = { subId: id, byKey: next.byKey, items }
+    stableRef.current = { tlKey, byKey: next.byKey, items }
     return next.entries
-  }, [id, rows, items, running])
+  }, [tlKey, rows, items, running])
   const subAgent = useMemo(
     () => (parent ? { ...parent, status: running ? 'running' : 'idle', pending: [] } : undefined),
     [parent, running],
