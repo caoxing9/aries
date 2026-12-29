@@ -13,13 +13,9 @@ export default defineConfig(({ command }) => {
           exclude: [
             'electron-updater',
             'ws',
-            '@noble/ciphers',
-            '@noble/curves',
-            '@noble/hashes',
             'bonjour-service',
             'fflate',
             'qrcode',
-            'tweetnacl',
             'zustand',
             '@aries/core',
             '@aries/bridge',
