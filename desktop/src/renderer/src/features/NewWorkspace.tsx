@@ -55,7 +55,14 @@ import { ChipPreview } from './composer/bars'
 import type { Outgoing } from './composer/doc'
 import { McpDialog } from './composer/Mcp'
 import { native } from '@aries/core/slash'
-import { attachmentsOf, clearAttachments, firstMessage, imagesJson, payloadOf } from './conversation/store'
+import {
+  attachmentsOf,
+  clearAttachments,
+  firstMessage,
+  imagesJson,
+  markSentPersisted,
+  payloadOf,
+} from './conversation/store'
 import { AgentsOfChip, startOn, useAgentsOf, useLenders, useTrusted } from './hosts/borrow'
 import { useHosts } from './hosts/store'
 import { ProvidersOf } from './composer/providers'
@@ -258,6 +265,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     })
     setBusy(false)
     if (ok) {
+      markSentPersisted(first.messageId, first.prompt)
       setDraft('new', '')
       clearAttachments('new')
       const typed = useApp.getState().drafts[STARTING_KEY]

@@ -2850,8 +2850,22 @@ function Maintenance() {
     count: number
     bytes: number
   } | null>(null)
-  const read = () => void window.aries.settings?.storage().then(setPictures)
+  const read = () =>
+    void client
+      .request('pictures.storage.request', {})
+      .then((res) =>
+        setPictures({
+          count: typeof res.count === 'number' && Number.isFinite(res.count) ? res.count : 0,
+          bytes: typeof res.bytes === 'number' && Number.isFinite(res.bytes) ? res.bytes : 0,
+        }),
+      )
+      .catch(() => setPictures(null))
   useEffect(read, [])
+  const clearPictures = () =>
+    void client
+      .request('pictures.clear.request', {})
+      .then(read)
+      .catch(() => {})
   return (
     <>
       <SSection title={t('Storage')}>
@@ -2865,7 +2879,7 @@ function Maintenance() {
                 : tf('{} messages · {} on this device', pictures.count, size(pictures.bytes))
             }
           >
-            <Button size="sm" variant="outline" onClick={() => void window.aries.settings.clearPictures().then(read)}>
+            <Button size="sm" variant="outline" onClick={clearPictures}>
               {t('Clear')}
             </Button>
           </SRow>

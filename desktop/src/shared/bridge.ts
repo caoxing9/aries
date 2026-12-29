@@ -79,8 +79,6 @@ export interface SettingsBridge {
   openServiceConfig(): Promise<void>
   openLogs(): Promise<void>
   home(): Promise<string>
-  storage(): Promise<{ count: number; bytes: number }>
-  clearPictures(): Promise<void>
   agentCli(path: string): Promise<{ install: CliInstall | null; command: string | null; latest: string | null }>
   updateAgent(path: string): Promise<{ ok: true } | { ok: false; error: string }>
   endpointModels(base: 'claude' | 'codex', endpoint: string, key: string): Promise<EndpointModels>
@@ -172,13 +170,6 @@ export interface AriesBridge {
     stat(paths: string[]): Promise<{ exists: boolean; dir: boolean; size: number }[]>
     open(path: string): Promise<string>
   }
-  pictures: {
-    find(cwd: string, messageId: string, text: string): Promise<string[]>
-    keep(messageId: string, text: string, pictures: string[]): Promise<void>
-  }
-  followStamps(
-    list: { provider: string; cwd: string; session: string }[],
-  ): Promise<({ size: number; modified: number } | null)[]>
 }
 
 export interface UsageBridge {

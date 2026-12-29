@@ -26,6 +26,7 @@ import {
   fileFrames,
   type ImageInput,
   isImageMime,
+  messagePictures,
   type Queued,
   removeQueued,
   removeSubagents,
@@ -470,16 +471,6 @@ export async function keepSent(
     return
   }
   evictFullImages()
-  let persisted = false
-  const keptOnDisk =
-    typeof window !== 'undefined' && window.aries?.pictures
-      ? window.aries.pictures
-          .keep(messageId, text, whole)
-          .then(() => {
-            persisted = true
-          })
-          .catch(() => {})
-      : undefined
   const thumbs = await Promise.all(whole.map((url) => thumbnail(url)))
   if (agentId && !sentOwner.has(messageId)) return
   set((s) => {
@@ -488,13 +479,15 @@ export async function keepSent(
     return replaceSentEntry(s, messageId, cur, { ...cur, thumbs })
   })
   saveSent()
-  await keptOnDisk
-  if (agentId && !sentOwner.has(messageId)) return
+}
+
+export function markSentPersisted(messageId: string, text: string): void {
+  if (!(messageId in get().sent)) return
+  const owner = sentOwner.get(messageId)
+  if (owner && !(owner in useApp.getState().agents)) return
   clearEmptyPictures(messageId, text)
-  if (persisted) {
-    sentPersisted.add(messageId)
-    evictFullImages()
-  }
+  sentPersisted.add(messageId)
+  evictFullImages()
 }
 
 export function sentOf(item: Extract<Item, { kind: 'user' }>): Sent | undefined {
@@ -518,12 +511,14 @@ export async function deliver(
     attachments.map((a) => String(a.fileName ?? 'file')),
     agentId,
   )
-  return sendMessage(agentId, said, {
+  const ok = await sendMessage(agentId, said, {
     messageId,
     images: imagesJson(images),
     attachments,
     activeTurnBehavior: behavior,
   })
+  if (ok) markSentPersisted(messageId, said)
+  return ok
 }
 
 export async function firstMessage(
@@ -827,7 +822,7 @@ export async function editFrom(
   const whole = sent?.images.length
     ? sent.images
     : sent?.thumbs.length
-      ? ((await window.aries?.pictures?.find(agent.cwd, item.messageId, item.text).catch(() => [])) ?? [])
+      ? await messagePictures(client, agent.id, item.messageId, item.text)
       : []
   const images = (whole.length ? whole : (sent?.thumbs ?? [])).map((url, i) => {
     const mime = /^data:([^;]+);/.exec(url)?.[1] ?? 'image/png'

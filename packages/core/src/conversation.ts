@@ -152,10 +152,15 @@ export function takeNext(list: Queued[] | undefined): [Queued | undefined, Queue
 export async function messagePictures(
   client: Pick<ServiceClient, 'request'>,
   agentId: string,
-  messageId: string,
+  messageId: string | undefined,
+  text?: string,
 ): Promise<string[]> {
+  const body: Json = { agentId }
+  if (messageId) body.messageId = messageId
+  if (text) body.text = text
+  if (!body.messageId && !body.text) return []
   try {
-    const p = await client.request('agent.pictures.request', { agentId, messageId })
+    const p = await client.request('agent.pictures.request', body)
     const list = Array.isArray(p.pictures) ? (p.pictures as Json[]) : []
     return list.flatMap((x) =>
       typeof x?.data === 'string' && typeof x?.mimeType === 'string' ? [`data:${x.mimeType};base64,${x.data}`] : [],

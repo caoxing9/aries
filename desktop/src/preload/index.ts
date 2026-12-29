@@ -75,8 +75,6 @@ const settings = {
     on<Record<string, unknown>>('settings:fileChanged', listener),
   openLogs: call('settings:openLogs'),
   home: call('settings:home'),
-  storage: call('settings:storage'),
-  clearPictures: call('settings:clearPictures'),
   agentCli: call('settings:agentCli'),
   updateAgent: call('settings:updateAgent'),
   endpointModels: call('settings:endpointModels'),
@@ -188,11 +186,6 @@ const bridge: AriesBridge = {
     stat: (paths) => ipcRenderer.invoke('files:stat', paths),
     open: (path) => ipcRenderer.invoke('shell:openPath', path),
   },
-  pictures: {
-    find: (cwd, messageId, text) => ipcRenderer.invoke('pictures:find', cwd, messageId, text),
-    keep: (messageId, text, pictures) => ipcRenderer.invoke('pictures:keep', messageId, text, pictures),
-  },
-  followStamps: (list) => ipcRenderer.invoke('follow:stamps', list),
   hosts,
   island: {
     push: (state) => ipcRenderer.send('island:push', state),

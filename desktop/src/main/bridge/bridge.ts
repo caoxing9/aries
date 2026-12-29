@@ -13,7 +13,6 @@ import { spaceHomeOf, spaces } from './hosts'
 import { formatPairingLink, formatRelayOffer, type LinkUse } from '@aries/bridge/links'
 import { deviceName, lanIp, resolveDeviceName, tailscaleIp } from './net'
 import { DEFAULT_P2P_RELAY, hostedRelay, idOf, newSecret, P2pHost } from './p2p'
-import * as pictures from './pictures'
 import { HIGH_WATER_BYTES, Socket, TimeoutError } from './socket'
 import type { GithubOp } from '../../shared/github'
 import { runGithub } from '../github'
@@ -1244,7 +1243,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       }
     }
     const marked = [
-      '"images"',
       'aries_pictures_request',
       'aries_usage_request',
       'aries_push_register',
@@ -1284,25 +1282,19 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return 'answered'
       case 'aries_pictures_request': {
         const [messageId, words, cwd] = [field('messageId'), field('text'), field('cwd')]
-        const answer = (list: string[]) =>
-          JSON.stringify({ type: 'aries_pictures', messageId, text: words, pictures: list })
-        void (async () => {
-          try {
-            const kept = await pictures.of(messageId, words)
-            if (kept.length) {
-              toPhone(answer(kept))
-              return
-            }
-            const found = await pictures.findInRecords(cwd, messageId, words)
-            toPhone(answer(found))
-          } catch {
-            toPhone(answer([]))
-          }
-        })()
+        void this.requestSpace(space, 'agent.pictures.find_legacy.request', { cwd, messageId, text: words })
+          .then((res) =>
+            Array.isArray(res.pictures) ? res.pictures.filter((p): p is string => typeof p === 'string') : [],
+          )
+          .catch(() => [] as string[])
+          .then((list) => {
+            try {
+              toPhone(JSON.stringify({ type: 'aries_pictures', messageId, text: words, pictures: list }))
+            } catch {}
+          })
         return 'answered'
       }
       default:
-        pictures.keepFrom(v)
         return 'pass'
     }
   }
