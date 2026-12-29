@@ -539,7 +539,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
             let worker_id = text(request, "workerId")?.to_owned();
             let (out, parent_id) = {
                 let mut host = shared.borrow_mut();
-                host.settling_workers.remove(worker_id.as_str());
+                host.orch.settling_workers.remove(worker_id.as_str());
                 let agent = host
                     .state
                     .agents
@@ -590,7 +590,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 let chain = ancestors_to_root(&host.state, &agent_id);
                 let mut updated = Vec::new();
                 for node_id in &chain {
-                    host.inbox_retry.remove(node_id);
+                    host.orch.inbox_retry.remove(node_id);
                     if let Some(node) = host.state.agents.get_mut(node_id) {
                         let mut touched = node_id == &agent_id;
                         if node["collaborationStopped"] == true {

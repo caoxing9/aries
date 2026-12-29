@@ -569,6 +569,7 @@ pub(crate) async fn handle_async(
                             automation_run_id.as_deref(),
                         );
                         let pending_workers = host
+                            .orch
                             .pending_worker_spawns
                             .get(&reservation_key)
                             .copied()
@@ -1407,7 +1408,11 @@ pub(crate) async fn handle_async(
             }
             impl WaiterGuard {
                 fn acquire(shared: &Shared, host: &mut Host, caller_id: String) -> Self {
-                    *host.active_waiters.entry(caller_id.clone()).or_insert(0) += 1;
+                    *host
+                        .orch
+                        .active_waiters
+                        .entry(caller_id.clone())
+                        .or_insert(0) += 1;
                     Self {
                         shared: shared.clone(),
                         caller_id,
@@ -1421,10 +1426,10 @@ pub(crate) async fn handle_async(
                     }
                     self.active = false;
                     if let Ok(mut host) = self.shared.try_borrow_mut()
-                        && let Some(count) = host.active_waiters.get_mut(&self.caller_id)
+                        && let Some(count) = host.orch.active_waiters.get_mut(&self.caller_id)
                     {
                         if *count <= 1 {
-                            host.active_waiters.remove(&self.caller_id);
+                            host.orch.active_waiters.remove(&self.caller_id);
                         } else {
                             *count -= 1;
                         }
@@ -1601,7 +1606,7 @@ pub(crate) async fn handle_async(
                     (caller, targets, Some(out), None, None)
                 } else {
                     let guard = WaiterGuard::acquire(shared, &mut host, caller.clone());
-                    let notify = host.worker_notify.clone();
+                    let notify = host.orch.worker_notify.clone();
                     (caller, targets, None, Some(guard), Some(notify))
                 }
             };

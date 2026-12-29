@@ -6,11 +6,12 @@ pub(super) fn remember(
     message: String,
     patch: Option<git::ReviewPatch>,
 ) {
-    host.review_patches.retain(|(key, ..)| key != worker);
+    host.orch.review_patches.retain(|(key, ..)| key != worker);
     if let Some(patch) = patch {
-        host.review_patches
+        host.orch
+            .review_patches
             .push_front((worker.to_owned(), message, patch));
-        host.review_patches.truncate(16);
+        host.orch.review_patches.truncate(16);
     }
 }
 
@@ -513,6 +514,7 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
             {
                 let prior = truncate_chars(&reply, 6000);
                 let old = host
+                    .orch
                     .review_patches
                     .iter()
                     .find(|(key, turn, _)| key == worker && *turn == message)

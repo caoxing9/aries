@@ -2273,7 +2273,7 @@ fn inbox_wake_retry_cap_hands_off_deliverables_and_clears_retry() {
     }
 
     let mut host = shared.borrow_mut();
-    assert!(!host.inbox_retry.contains_key("parent"));
+    assert!(!host.orch.inbox_retry.contains_key("parent"));
     assert!(!host.state.inbox.contains_key("parent"));
     assert_eq!(host.state.agents["parent"]["requiresAttention"], true);
     assert_eq!(host.state.agents["parent"]["attentionReason"], "error");

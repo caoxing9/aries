@@ -486,15 +486,16 @@ pub(super) fn count_automation_run_workers(
 }
 
 pub(super) fn has_pending_worker_spawns_for_root(host: &Host, root_id: &str) -> bool {
-    host.pending_worker_spawns
+    host.orch
+        .pending_worker_spawns
         .iter()
         .any(|((root, _), count)| root == root_id && *count > 0)
 }
 
 pub(super) fn decrement_pending_spawn(host: &mut Host, key: &(String, Option<String>)) {
-    if let Some(count) = host.pending_worker_spawns.get_mut(key) {
+    if let Some(count) = host.orch.pending_worker_spawns.get_mut(key) {
         if *count <= 1 {
-            host.pending_worker_spawns.remove(key);
+            host.orch.pending_worker_spawns.remove(key);
         } else {
             *count -= 1;
         }
@@ -512,7 +513,11 @@ pub(super) struct SpawnReservation {
 
 impl SpawnReservation {
     pub(super) fn acquire(shared: &Shared, host: &mut Host, key: (String, Option<String>)) -> Self {
-        *host.pending_worker_spawns.entry(key.clone()).or_insert(0) += 1;
+        *host
+            .orch
+            .pending_worker_spawns
+            .entry(key.clone())
+            .or_insert(0) += 1;
         Self {
             shared: shared.clone(),
             key,
@@ -644,7 +649,7 @@ pub(crate) fn teardown_automation_children(
 
     let has_pending_spawns = has_pending_worker_spawns_for_root(host, root_agent_id);
     host.state.inbox.remove(root_agent_id);
-    host.inbox_retry.remove(root_agent_id);
+    host.orch.inbox_retry.remove(root_agent_id);
     if stop_parent
         && (!descendants.is_empty() || has_pending_spawns)
         && let Some(root) = host.state.agents.get_mut(root_agent_id)
@@ -655,7 +660,7 @@ pub(crate) fn teardown_automation_children(
     let mut canceled = Vec::new();
     for child_id in descendants {
         host.state.inbox.remove(&child_id);
-        host.inbox_retry.remove(&child_id);
+        host.orch.inbox_retry.remove(&child_id);
         operation::cancel_queued_operations_for_target(&mut host.state, &child_id);
         let is_active = if let Some(child) = host.state.agents.get_mut(&child_id) {
             let active = matches!(child["status"].as_str(), Some("running" | "initializing"));
@@ -764,7 +769,7 @@ pub(crate) fn on_dismiss_collaboration(
     was_collaboration_stopped: bool,
 ) -> Vec<String> {
     host.state.inbox.remove(agent_id);
-    host.inbox_retry.remove(agent_id);
+    host.orch.inbox_retry.remove(agent_id);
     if let Some(lineage) = host
         .state
         .agents
@@ -796,7 +801,7 @@ pub(crate) fn on_dismiss_collaboration(
             .inbox
             .remove(&desc_id)
             .is_some_and(|q| !q.is_empty());
-        host.inbox_retry.remove(&desc_id);
+        host.orch.inbox_retry.remove(&desc_id);
         let cleared_deferred = host
             .state
             .agents
@@ -840,7 +845,7 @@ pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<
         .collect();
 
     host.state.inbox.remove(worker_id);
-    host.inbox_retry.remove(worker_id);
+    host.orch.inbox_retry.remove(worker_id);
     operation::cancel_queued_operations_for_target(&mut host.state, worker_id);
     if let Some(worker) = host.state.agents.get_mut(worker_id) {
         worker["subtreeStopped"] = json!(true);
@@ -849,7 +854,7 @@ pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<
     let mut canceled = Vec::new();
     for child_id in descendants {
         host.state.inbox.remove(&child_id);
-        host.inbox_retry.remove(&child_id);
+        host.orch.inbox_retry.remove(&child_id);
         operation::cancel_queued_operations_for_target(&mut host.state, &child_id);
         let is_active = if let Some(child) = host.state.agents.get_mut(&child_id) {
             child["subtreeStopped"] = json!(true);
@@ -976,7 +981,7 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
             let mut canceled_children = Vec::new();
             for child_id in descendants {
                 host.state.inbox.remove(&child_id);
-                host.inbox_retry.remove(&child_id);
+                host.orch.inbox_retry.remove(&child_id);
                 operation::cancel_queued_operations_for_target(&mut host.state, &child_id);
                 let is_active = if let Some(child) = host.state.agents.get_mut(&child_id) {
                     let active =
@@ -1073,7 +1078,7 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
             if agent["archivedAt"].is_null()
                 && matches!(agent["status"].as_str(), Some("idle" | "error"))
                 && agent.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
-                && !host.settling_workers.contains(id)
+                && !host.orch.settling_workers.contains(id)
             {
                 let delivered = host
                     .state
@@ -1090,7 +1095,7 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
         }
         let had_already_delivered = !already_delivered.is_empty();
         for id in already_delivered {
-            host.settling_workers.remove(&id);
+            host.orch.settling_workers.remove(&id);
             if let Some(lineage) = host
                 .state
                 .agents
@@ -1131,6 +1136,7 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
                 .filter(|(parent_id, items)| {
                     !items.is_empty()
                         && host
+                            .orch
                             .inbox_retry
                             .get(*parent_id)
                             .is_none_or(|(_, next_at)| now >= *next_at)
@@ -1197,8 +1203,8 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
 pub(crate) fn on_human_message(host: &mut Host, agent_id: &str) -> Option<String> {
     let root = root_of(&host.state, agent_id);
     let chain = ancestors_to_root(&host.state, agent_id);
-    host.inbox_retry.remove(agent_id);
-    host.inbox_retry.remove(&root);
+    host.orch.inbox_retry.remove(agent_id);
+    host.orch.inbox_retry.remove(&root);
     if agent_id == root
         && let Some(root_agent) = host.state.agents.get_mut(&root)
     {
@@ -1383,7 +1389,7 @@ pub(crate) fn on_parent_archive(host: &mut Host, agent_id: &str) -> Vec<String> 
         host.state.inbox.remove(child_id);
         operation::cancel_queued_operations_for_target(&mut host.state, child_id);
         if let Some(child) = host.state.agents.get_mut(child_id) {
-            host.settling_workers.remove(child_id);
+            host.orch.settling_workers.remove(child_id);
             child["archivedAt"] = at.clone();
             child["status"] = json!("idle");
             child["pendingPermissions"] = json!([]);
@@ -1763,7 +1769,8 @@ fn on_finished_with_interruption(
         if reviewing {
             remove_review_diff_artifact(&host.home, agent_id);
             if status != "completed" {
-                host.review_patches
+                host.orch
+                    .review_patches
                     .retain(|(worker, ..)| worker != agent_id);
             }
         }
@@ -1790,7 +1797,7 @@ fn on_finished_with_interruption(
                 if let Some(worker) = host.state.agents.get_mut(agent_id) {
                     execution::mark_settling(worker);
                 }
-                host.settling_workers.insert(agent_id.to_owned());
+                host.orch.settling_workers.insert(agent_id.to_owned());
             }
             if let Some(ref oid) = active_op_id {
                 operation::mark_settling(&mut host.state, oid);
@@ -1840,7 +1847,7 @@ fn on_finished_with_interruption(
                 if let Some(worker) = host.state.agents.get_mut(agent_id) {
                     execution::mark_settling(worker);
                 }
-                host.settling_workers.insert(agent_id.to_owned());
+                host.orch.settling_workers.insert(agent_id.to_owned());
             }
             if let Some(ref oid) = active_op_id {
                 operation::mark_settling(&mut host.state, oid);
@@ -1929,7 +1936,7 @@ pub(super) fn finish_worker_delivery(
         let canceled = delivery["status"] == "canceled";
         let (breaker_active, parent_stopped, canceled_children, nested_escalation) = {
             let mut host = shared.borrow_mut();
-            let mut settling_cleared = host.settling_workers.remove(agent_id);
+            let mut settling_cleared = host.orch.settling_workers.remove(agent_id);
             if let Some(worker) = host.state.agents.get_mut(agent_id) {
                 settling_cleared = settling_cleared
                     || worker.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true);
@@ -2141,7 +2148,7 @@ pub(super) fn finish_worker_delivery(
         maybe_release_deferred_parent_notification(shared, &parent_id);
     } else {
         let mut host = shared.borrow_mut();
-        host.settling_workers.remove(agent_id);
+        host.orch.settling_workers.remove(agent_id);
         if let Some(worker) = host.state.agents.get_mut(agent_id) {
             execution::clear_settling(worker);
         }
@@ -2405,7 +2412,14 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         {
             return;
         }
-        if host.active_waiters.get(parent_id).copied().unwrap_or(0) > 0 {
+        if host
+            .orch
+            .active_waiters
+            .get(parent_id)
+            .copied()
+            .unwrap_or(0)
+            > 0
+        {
             return;
         }
         if is_collaboration_stopped(&host.state, parent_id) {
@@ -2442,12 +2456,13 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
                 if let Err(error) = followup::deliver_queued_peer(shared, parent_id, &peer) {
                     let mut host = shared.borrow_mut();
                     let attempts = host
+                        .orch
                         .inbox_retry
                         .get(parent_id)
                         .map_or(0, |(count, _)| *count)
                         .saturating_add(1);
                     if attempts >= MAX_INBOX_WAKE_RETRIES {
-                        host.inbox_retry.remove(parent_id);
+                        host.orch.inbox_retry.remove(parent_id);
                         promote_subtree_ownership(&mut host, parent_id, "inbox_wake_failed");
                         if let Some(parent) = host.state.agents.get_mut(parent_id) {
                             parent["requiresAttention"] = json!(true);
@@ -2469,7 +2484,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
                         let queue = host.state.inbox.entry(parent_id.to_owned()).or_default();
                         queue.push(peer);
                         let delay_secs = (2u64 << attempts.saturating_sub(1).min(4)).min(30);
-                        host.inbox_retry.insert(
+                        host.orch.inbox_retry.insert(
                             parent_id.to_owned(),
                             (attempts, Instant::now() + Duration::from_secs(delay_secs)),
                         );
@@ -2845,19 +2860,20 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
     ) {
         Ok(_) => {
             operation::advance_target_message(&mut host.state, parent_id, &msg_id);
-            host.inbox_retry.remove(parent_id);
+            host.orch.inbox_retry.remove(parent_id);
             let _ = host.persist();
             host.update_agent(parent_id);
         }
         Err(err) => {
             eprintln!("Could not deliver coalesced worker results to {parent_id}: {err}");
             let attempts = host
+                .orch
                 .inbox_retry
                 .get(parent_id)
                 .map_or(0, |(count, _)| *count)
                 .saturating_add(1);
             if attempts >= MAX_INBOX_WAKE_RETRIES {
-                host.inbox_retry.remove(parent_id);
+                host.orch.inbox_retry.remove(parent_id);
                 promote_subtree_ownership(&mut host, parent_id, "inbox_wake_failed");
                 for item in &batch {
                     if let Some(wid) = item["workerId"].as_str() {
@@ -2901,7 +2917,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
                 }
                 host.state.inbox.insert(parent_id.to_owned(), back);
                 let delay_secs = (2u64 << attempts.saturating_sub(1).min(4)).min(30);
-                host.inbox_retry.insert(
+                host.orch.inbox_retry.insert(
                     parent_id.to_owned(),
                     (attempts, Instant::now() + Duration::from_secs(delay_secs)),
                 );

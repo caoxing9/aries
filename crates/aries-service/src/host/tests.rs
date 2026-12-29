@@ -108,7 +108,7 @@ async fn drop_session_aborts_inflight_task_and_ignores_stale_generation_events()
                 std::future::pending::<()>().await;
             });
             let (tx1, _rx1) = tokio::sync::mpsc::unbounded_channel();
-            shared.borrow_mut().sessions.insert(
+            shared.borrow_mut().sessions.live.insert(
                 agent_id.clone(),
                 LiveSession {
                     experiments: Default::default(),
@@ -128,7 +128,7 @@ async fn drop_session_aborts_inflight_task_and_ignores_stale_generation_events()
                 aborted.load(Ordering::SeqCst),
                 "drop_session must abort an in-flight provider startup task"
             );
-            assert!(!shared.borrow().sessions.contains_key(&agent_id));
+            assert!(!shared.borrow().sessions.live.contains_key(&agent_id));
 
             // Simulate timeout marking the worker `error`, then replay late events from gen 1.
             shared.borrow_mut().state.agents.get_mut(&agent_id).unwrap()["status"] = json!("error");
@@ -144,7 +144,7 @@ async fn drop_session_aborts_inflight_task_and_ignores_stale_generation_events()
             shared.borrow_mut().state.agents.get_mut(&agent_id).unwrap()["status"] = json!("idle");
             let task2 = tokio::task::spawn_local(std::future::pending::<()>());
             let (tx2, _rx2) = tokio::sync::mpsc::unbounded_channel();
-            shared.borrow_mut().sessions.insert(
+            shared.borrow_mut().sessions.live.insert(
                 agent_id.clone(),
                 LiveSession {
                     experiments: Default::default(),
@@ -185,7 +185,7 @@ async fn predictions_wait_for_the_turn_that_finishes_the_workers_results() {
         suggestions: true,
         ..Default::default()
     });
-    host.sessions.insert(
+    host.sessions.live.insert(
         "parent".into(),
         LiveSession {
             experiments: experiments.clone(),
@@ -224,7 +224,8 @@ fn compaction_rewind_persists_context_reset_and_preserves_accounting() {
     )
     .unwrap();
     host.persist().unwrap();
-    host.rewinds
+    host.sessions
+        .rewinds
         .insert("agent".into(), (json!("request"), "first".into(), true));
     host.heard("agent", Event::Rewound(Ok(())));
     let saved = State::load(dir.path()).unwrap();
@@ -250,7 +251,7 @@ fn touch_timeout_base_tracks_exact_monotonic_activity_and_respects_recovery() {
         }),
     );
     let initial = Instant::now() - Duration::from_millis(50);
-    host.active_turns.insert(
+    host.sessions.active_turns.insert(
         agent_id.clone(),
         ActiveTurn {
             message_id: "m1".into(),
@@ -315,7 +316,11 @@ fn touch_timeout_base_tracks_exact_monotonic_activity_and_respects_recovery() {
     );
 
     // While offline recovery is underway, `touch_timeout_base` must NOT extend the timer.
-    host.active_turns.get_mut(&agent_id).unwrap().recovering = true;
+    host.sessions
+        .active_turns
+        .get_mut(&agent_id)
+        .unwrap()
+        .recovering = true;
     std::thread::sleep(Duration::from_millis(5));
     host.heard(&agent_id, Event::Activity);
     assert_eq!(
@@ -359,7 +364,7 @@ fn artifacts_reads_cold_timelines_without_caching_in_host_and_deduplicates() {
     }
 
     let mut host = Host::new(home.to_owned(), state).unwrap();
-    assert!(host.timelines.is_empty());
+    assert!(host.storage.timelines.is_empty());
 
     let found = host.artifacts_all();
     assert_eq!(
@@ -368,12 +373,12 @@ fn artifacts_reads_cold_timelines_without_caching_in_host_and_deduplicates() {
         "duplicate paths across agents must be deduplicated"
     );
     assert!(
-        host.timelines.is_empty(),
+        host.storage.timelines.is_empty(),
         "artifacts_all must not retain cold historical timelines in Host.timelines"
     );
     assert!(host.is_artifact("agent_cold_1", &img));
     assert!(
-        host.timelines.is_empty(),
+        host.storage.timelines.is_empty(),
         "is_artifact must not retain cold historical timelines in Host.timelines"
     );
 }
@@ -428,7 +433,7 @@ fn event_usage_reuses_cached_meta_and_update_agents_batches_cleanly() {
         }
     }
     assert_eq!(seen, vec!["parent_1", "worker_1"]);
-    assert!(host.usage_meta.contains_key("parent_1"));
+    assert!(host.projection.usage_meta.contains_key("parent_1"));
 
     host.heard("parent_1", Event::Usage(json!({"inputTokens": 120})));
     let ev1: Value =
@@ -480,16 +485,16 @@ fn timelines_lru_evicts_idle_flushes_unsaved_and_pins_running_or_watched() {
         tl.push(&json!({"type": "assistant_message", "text": format!("reply-{i}")}));
     }
 
-    assert!(host.timelines.len() <= MAX_WARM_TIMELINES);
-    assert!(host.timelines.contains_key("ag_000"));
-    assert!(host.timelines.contains_key("ag_001"));
-    assert!(!host.timelines.contains_key("ag_002"));
+    assert!(host.storage.timelines.len() <= MAX_WARM_TIMELINES);
+    assert!(host.storage.timelines.contains_key("ag_000"));
+    assert!(host.storage.timelines.contains_key("ag_001"));
+    assert!(!host.storage.timelines.contains_key("ag_002"));
 
     let reloaded = host.timeline("ag_002").unwrap();
     assert_eq!(reloaded.last_reply(), Some("reply-2"));
 
     host.unwatch_agents(&["ag_001".to_owned()]);
-    assert!(!host.watched_agents.contains_key("ag_001"));
+    assert!(!host.storage.watched_agents.contains_key("ag_001"));
 }
 
 #[test]
@@ -526,8 +531,8 @@ fn is_artifact_uses_cache_and_invalidates_on_timeline_change() {
     let mut host = Host::new(home, state).unwrap();
     assert!(host.is_artifact("ag_art", &img_a));
     assert!(!host.is_artifact("ag_art", &img_b));
-    assert!(host.timelines.is_empty());
-    assert!(host.artifact_cache.contains_key("ag_art"));
+    assert!(host.storage.timelines.is_empty());
+    assert!(host.artifacts.entries.contains_key("ag_art"));
 
     host.append(
         "ag_art",
@@ -592,7 +597,7 @@ fn persist_monotonic_gen_prevents_stale_flush_rollback_and_timeline_resurrection
         }),
     );
     let mut host = Host::new(home.to_owned(), state).unwrap();
-    let stale_gen = host.persist_dirty_gen.get();
+    let stale_gen = host.storage.persist_dirty_gen.get();
     let stale_bytes = serde_json::to_vec(&host.state).unwrap();
 
     host.state.agents.get_mut("ag_gen").unwrap()["title"] = json!("v2");
@@ -600,7 +605,7 @@ fn persist_monotonic_gen_prevents_stale_flush_rollback_and_timeline_resurrection
 
     let (_, state_outcome) = flush_disk_batch(
         &host.home,
-        &host.io_lock,
+        &host.storage.io_lock,
         Vec::new(),
         Some(stale_bytes),
         false,
@@ -616,18 +621,18 @@ fn persist_monotonic_gen_prevents_stale_flush_rollback_and_timeline_resurrection
         tl.push(&json!({"type": "tool_call", "callId": "c1", "status": "running"}));
         tl.snapshot_unsaved_log().unwrap()
     };
-    let stale_tl_gen = host.timeline_io_gen.get().wrapping_add(1);
-    host.timeline_io_gen.set(stale_tl_gen);
+    let stale_tl_gen = host.storage.timeline_io_gen.get().wrapping_add(1);
+    host.storage.timeline_io_gen.set(stale_tl_gen);
 
     {
-        let tl = host.timelines.get_mut("ag_gen").unwrap();
+        let tl = host.storage.timelines.get_mut("ag_gen").unwrap();
         tl.push(&json!({"type": "tool_call", "callId": "c1", "status": "completed"}));
-        save_timeline_with(&host.io_lock, &host.timeline_io_gen, tl).unwrap();
+        save_timeline_with(&host.storage.io_lock, &host.storage.timeline_io_gen, tl).unwrap();
     }
 
     let (outcomes, _) = flush_disk_batch(
         &host.home,
-        &host.io_lock,
+        &host.storage.io_lock,
         vec![("ag_gen".into(), stale_tl_gen, stale_batch)],
         None,
         false,
@@ -642,15 +647,23 @@ fn persist_monotonic_gen_prevents_stale_flush_rollback_and_timeline_resurrection
         tl2.push(&json!({"type": "user_message", "text": "m2", "messageId": "m2"}));
         tl2.snapshot_unsaved_log().unwrap()
     };
-    let pre_cut_gen = host.timeline_io_gen.get().wrapping_add(1);
-    host.timeline_io_gen.set(pre_cut_gen);
+    let pre_cut_gen = host.storage.timeline_io_gen.get().wrapping_add(1);
+    host.storage.timeline_io_gen.set(pre_cut_gen);
     {
-        let tl2 = host.timelines.get_mut("ag_gen").unwrap();
-        assert!(cut_timeline_with(&host.io_lock, &host.timeline_io_gen, tl2, "m2").unwrap());
+        let tl2 = host.storage.timelines.get_mut("ag_gen").unwrap();
+        assert!(
+            cut_timeline_with(
+                &host.storage.io_lock,
+                &host.storage.timeline_io_gen,
+                tl2,
+                "m2"
+            )
+            .unwrap()
+        );
     }
     let (cut_outcomes, _) = flush_disk_batch(
         &host.home,
-        &host.io_lock,
+        &host.storage.io_lock,
         vec![("ag_gen".into(), pre_cut_gen, pre_cut_batch)],
         None,
         false,
@@ -666,12 +679,12 @@ fn persist_monotonic_gen_prevents_stale_flush_rollback_and_timeline_resurrection
     let tl3 = host.timeline("ag_gen").unwrap();
     tl3.push(&json!({"type": "user_message", "text": "m3", "messageId": "m3"}));
     let pre_del_batch = tl3.snapshot_unsaved_log().unwrap();
-    let pre_del_gen = host.timeline_io_gen.get().wrapping_add(1);
-    host.timeline_io_gen.set(pre_del_gen);
+    let pre_del_gen = host.storage.timeline_io_gen.get().wrapping_add(1);
+    host.storage.timeline_io_gen.set(pre_del_gen);
     host.forget(&["ag_gen".into()]).unwrap();
     let (del_outcomes, _) = flush_disk_batch(
         &host.home,
-        &host.io_lock,
+        &host.storage.io_lock,
         vec![("ag_gen".into(), pre_del_gen, pre_del_batch)],
         None,
         false,
@@ -716,8 +729,8 @@ async fn shutdown_joins_flusher_and_flushes_coalesced_state_and_timelines() {
                 .unwrap();
             }
             flush_all_on_shutdown(&host).await;
-            assert!(host.borrow().io_flusher_task.is_none());
-            assert!(!host.borrow().io_background_active.get());
+            assert!(host.borrow().storage.io_flusher_task.is_none());
+            assert!(!host.borrow().storage.io_background_active.get());
             let on_disk = State::load(home).unwrap();
             assert_eq!(on_disk.agents["ag_sd"]["title"], "after");
             let tl = Timeline::load(home.join("timelines/ag_sd.jsonl")).unwrap();
@@ -748,7 +761,7 @@ fn timeline_cut_lru_eviction_preserves_seq_floor_and_failed_save_refuses_evictio
     let mut host = Host::new(home.to_owned(), state).unwrap();
     host.timeline("ag_000").unwrap();
     {
-        let tl = host.timelines.get_mut("ag_000").unwrap();
+        let tl = host.storage.timelines.get_mut("ag_000").unwrap();
         tl.push(&json!({"type": "user_message", "text": "u1", "messageId": "u1"}));
         tl.push(&json!({"type": "assistant_message", "text": "a1"}));
         tl.push(&json!({"type": "user_message", "text": "u2", "messageId": "u2"}));
@@ -757,9 +770,17 @@ fn timeline_cut_lru_eviction_preserves_seq_floor_and_failed_save_refuses_evictio
                 &json!({"type": "tool_call", "callId": format!("t{n}"), "status": "completed"}),
             );
         }
-        save_timeline_with(&host.io_lock, &host.timeline_io_gen, tl).unwrap();
+        save_timeline_with(&host.storage.io_lock, &host.storage.timeline_io_gen, tl).unwrap();
         assert_eq!(tl.seq(), 8);
-        assert!(cut_timeline_with(&host.io_lock, &host.timeline_io_gen, tl, "u2").unwrap());
+        assert!(
+            cut_timeline_with(
+                &host.storage.io_lock,
+                &host.storage.timeline_io_gen,
+                tl,
+                "u2"
+            )
+            .unwrap()
+        );
         assert_eq!(tl.seq(), 8);
     }
 
@@ -774,9 +795,9 @@ fn timeline_cut_lru_eviction_preserves_seq_floor_and_failed_save_refuses_evictio
         let id = format!("ag_{i:03}");
         let _ = host.timeline(&id).unwrap();
     }
-    assert!(!host.timelines.contains_key("ag_000"));
-    assert!(host.timelines.contains_key("ag_001"));
-    assert!(host.timelines.get("ag_001").unwrap().has_unsaved());
+    assert!(!host.storage.timelines.contains_key("ag_000"));
+    assert!(host.storage.timelines.contains_key("ag_001"));
+    assert!(host.storage.timelines.get("ag_001").unwrap().has_unsaved());
 
     let reloaded = host.timeline("ag_000").unwrap();
     assert_eq!(reloaded.seq(), 8);
@@ -835,7 +856,8 @@ fn is_artifact_invalidates_after_rewind_deleted_file_and_symlink_repoint() {
     assert!(host.is_artifact("ag_rw", &img_a));
     assert!(host.is_artifact("ag_rw", &img_b));
 
-    host.rewinds
+    host.sessions
+        .rewinds
         .insert("ag_rw".into(), (json!("req-1"), "m2".into(), true));
     host.heard("ag_rw", Event::Rewound(Ok(())));
     assert!(host.is_artifact("ag_rw", &img_a));
