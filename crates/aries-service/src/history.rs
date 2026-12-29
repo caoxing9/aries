@@ -101,6 +101,19 @@ fn typed(text: &str) -> Option<&str> {
         .then_some(text)
 }
 
+fn refused_call(text: &str) -> bool {
+    text.starts_with("The user doesn't want to proceed with this tool use")
+}
+
+fn interrupted_during_a_call(content: &Value) -> bool {
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| block["text"].as_str())
+        .any(|text| text.starts_with("[Request interrupted by user for tool use"))
+}
+
 /// Claude Code's record of a session, as timeline items.
 #[cfg(test)]
 fn claude(record: &str) -> Vec<Value> {
@@ -118,6 +131,7 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
     }
     let mut items = Items::default();
     let mut calls: HashMap<String, (String, Value)> = HashMap::new();
+    let mut refused: Vec<Value> = Vec::new();
     for (start, line) in lines(record) {
         let emit = start >= from;
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
@@ -135,6 +149,15 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
         let content = &entry["message"]["content"];
         match entry["type"].as_str() {
             Some("user") => {
+                if interrupted_during_a_call(content) {
+                    for mut item in refused.drain(..) {
+                        if emit {
+                            item["status"] = json!("canceled");
+                            item["error"] = Value::Null;
+                            items.push(item);
+                        }
+                    }
+                }
                 if let Some(text) = content.as_str().and_then(typed) {
                     if emit {
                         items.push(
@@ -164,11 +187,12 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
                             let Some((name, input)) = calls.remove(id) else {
                                 continue;
                             };
-                            if !emit {
+                            let text = claude_said(&block["content"]);
+                            let refusal = block["is_error"] == true && refused_call(&text);
+                            if !emit && !refusal {
                                 items.note_kind("tool_call");
                                 continue;
                             }
-                            let text = claude_said(&block["content"]);
                             let failed = block["is_error"] == true;
                             let detail = claude_answered_named(
                                 &name,
@@ -178,13 +202,16 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
                                 failed,
                             );
                             let status = if failed { "failed" } else { "completed" };
-                            items.push(tool(
-                                id,
-                                &name,
-                                status,
-                                detail,
-                                failed.then_some(text.as_str()),
-                            ));
+                            let item =
+                                tool(id, &name, status, detail, failed.then_some(text.as_str()));
+                            if refusal {
+                                refused.push(item.clone());
+                            }
+                            if emit {
+                                items.push(item);
+                            } else {
+                                items.note_kind("tool_call");
+                            }
                         }
                         _ => {}
                     }
@@ -212,6 +239,7 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
                 }
             }
             Some("assistant") if entry["message"]["model"] != "<synthetic>" => {
+                refused.clear();
                 for block in content.as_array().into_iter().flatten() {
                     match block["type"].as_str() {
                         Some("text") => {
@@ -1840,6 +1868,7 @@ pub fn record(family: &str, settings: &Value, session: &str) -> Option<PathBuf> 
 fn claude_tail_self_contained(tail: &str) -> bool {
     let mut defined: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut saw_first_item = false;
+    let mut assistant_in_tail = false;
     for (_, line) in lines(tail) {
         let Ok(entry) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -1853,6 +1882,9 @@ fn claude_tail_self_contained(tail: &str) -> bool {
         let content = &entry["message"]["content"];
         match entry["type"].as_str() {
             Some("user") => {
+                if interrupted_during_a_call(content) && !assistant_in_tail {
+                    return false;
+                }
                 if content.as_str().and_then(typed).is_some() {
                     saw_first_item = true;
                 }
@@ -1876,6 +1908,7 @@ fn claude_tail_self_contained(tail: &str) -> bool {
                 }
             }
             Some("assistant") if entry["message"]["model"] != "<synthetic>" => {
+                assistant_in_tail = true;
                 for block in content.as_array().into_iter().flatten() {
                     match block["type"].as_str() {
                         Some("text") => {

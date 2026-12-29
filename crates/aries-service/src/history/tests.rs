@@ -272,6 +272,57 @@ fn claude_code_s_record_is_what_was_said_and_done() {
 }
 
 #[test]
+fn a_call_stopped_in_a_terminal_is_canceled_not_failed() {
+    let refusal = "The user doesn't want to proceed with this tool use. The tool use was rejected.";
+    let line = |entry: Value| format!("{entry}\n");
+    let asked = line(json!({"type":"user","uuid":"u1","message":{"content":"push it"}}))
+        + &line(json!({"type":"assistant","message":{"model":"m","content":[
+            {"type":"tool_use","id":"t1","name":"Bash","input":{"command":"false"}},
+            {"type":"tool_use","id":"t2","name":"Bash","input":{"command":"git push"}}]}}))
+        + &line(json!({"type":"user","message":{"content":[
+            {"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Exit code 1"}]}}))
+        + &line(
+            json!({"type":"user","toolUseResult":"User rejected tool use","message":{"content":[
+            {"type":"tool_result","tool_use_id":"t2","is_error":true,"content":refusal}]}}),
+        );
+    let stopped = line(json!({"type":"user","message":{"content":[
+        {"type":"text","text":"[Request interrupted by user for tool use]"}]}}));
+    let last = |items: &[Value], id: &str| {
+        items
+            .iter()
+            .rev()
+            .find(|item| item["callId"] == id)
+            .map(|item| (item["status"].clone(), item["error"].clone()))
+    };
+
+    let record = asked.clone() + &stopped;
+    let items = claude(&record);
+    assert_eq!(last(&items, "t1").unwrap().0, "failed");
+    assert_eq!(
+        last(&items, "t2").unwrap(),
+        (json!("canceled"), Value::Null)
+    );
+    assert_eq!(items.last().unwrap()["status"], "canceled");
+    assert!(
+        items
+            .iter()
+            .all(|item| item["type"] != "user_message" || item["text"] == "push it")
+    );
+
+    assert_eq!(last(&claude(&asked), "t2").unwrap().0, "failed");
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("s1.jsonl");
+    fs::write(&path, &asked).unwrap();
+    let (_, end) = since("claude", &path, 0).unwrap();
+    fs::write(&path, &record).unwrap();
+    let (said, _) = since("claude", &path, end).unwrap();
+    assert_eq!(said.len(), 1);
+    assert_eq!(last(&said, "t2").unwrap().0, "canceled");
+    assert_eq!(said[0]["detail"]["command"], "git push");
+}
+
+#[test]
 fn a_record_is_read_on_from_where_it_was_read_to() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("s1.jsonl");
