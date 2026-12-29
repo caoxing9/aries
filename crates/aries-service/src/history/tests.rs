@@ -1000,3 +1000,132 @@ fn claude_and_antigravity_history_stamp_subagent_ids_and_orch_brief() {
     assert_eq!(agy_out[2]["detail"]["orch"]["docked"], json!(false));
     assert_eq!(agy_out[2]["detail"]["orch"]["isEvidence"], json!(false));
 }
+
+#[test]
+fn antigravity_edits_multi_replace_and_writes_emit_canonical_unified_diff_and_counts() {
+    let huge_lines = (1..=1500)
+        .map(|i| format!("line {i} with enough padding to exceed sixty kilobytes overall"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(huge_lines.len() > crate::provider::diff::KEPT);
+
+    let record = [
+        json!({
+            "step_index": 0,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "tool_calls": [
+                {
+                    "id": "call-edit-single",
+                    "name": "edit_file",
+                    "args": {
+                        "Path": "\"/w/single.rs\"",
+                        "Target": "\"let a = 1;\\nlet b = 2;\\n\"",
+                        "Replacement": "\"let a = 1;\\nlet b = 3;\\nlet c = 4;\\n\""
+                    }
+                },
+                {
+                    "id": "call-edit-multi",
+                    "name": "edit_file",
+                    "args": {
+                        "Path": "\"/w/multi.rs\"",
+                        "Edits": "[{\"Target\":\"alpha\\n\",\"Replacement\":\"alpha2\\n\"},{\"Target\":\"beta\\ngamma\\n\",\"Replacement\":\"beta2\\n\"}]"
+                    }
+                },
+                {
+                    "id": "call-multi-replace",
+                    "name": "multi_replace_file_content",
+                    "args": {
+                        "TargetFile": "\"/w/chunks.rs\"",
+                        "ReplacementChunks": "[{\"TargetContent\":\"old_one\\n\",\"ReplacementContent\":\"new_one\\nextra_one\\n\"},{\"TargetContent\":\"old_two\\n\",\"ReplacementContent\":\"\"}]"
+                    }
+                },
+                {
+                    "id": "call-write-small",
+                    "name": "write_file",
+                    "args": {
+                        "Path": "\"/w/new.rs\"",
+                        "Content": "\"fn main() {}\\nprintln!(\\\"hi\\\");\\n\""
+                    }
+                },
+                {
+                    "id": "call-write-large",
+                    "name": "write_to_file",
+                    "args": {
+                        "TargetFile": "\"/w/large.txt\"",
+                        "CodeContent": serde_json::to_string(&huge_lines).unwrap()
+                    }
+                }
+            ]
+        }),
+        json!({"step_index": 1, "type": "GENERIC", "status": "DONE", "content": "ok"}),
+        json!({"step_index": 2, "type": "GENERIC", "status": "DONE", "content": "ok"}),
+        json!({"step_index": 3, "type": "GENERIC", "status": "DONE", "content": "ok"}),
+        json!({"step_index": 4, "type": "GENERIC", "status": "DONE", "content": "ok"}),
+        json!({"step_index": 5, "type": "GENERIC", "status": "DONE", "content": "ok"}),
+    ]
+    .iter()
+    .map(|entry| format!("{entry}\n"))
+    .collect::<String>();
+
+    let items = antigravity(&record);
+    assert_eq!(items.len(), 5);
+
+    let single = &items[0]["detail"];
+    assert_eq!(single["type"], "edit");
+    assert_eq!(single["filePath"], "/w/single.rs");
+    assert_eq!(single["addedLines"], 2);
+    assert_eq!(single["removedLines"], 1);
+    assert!(single.get("oldString").is_none());
+    assert!(single.get("newString").is_none());
+    assert!(
+        single["unifiedDiff"]
+            .as_str()
+            .unwrap()
+            .contains("-let b = 2;\n+let b = 3;\n+let c = 4;\n")
+    );
+
+    let multi = &items[1]["detail"];
+    assert_eq!(multi["type"], "edit");
+    assert_eq!(multi["filePath"], "/w/multi.rs");
+    assert_eq!(multi["addedLines"], 2);
+    assert_eq!(multi["removedLines"], 3);
+    assert!(multi.get("oldString").is_none());
+    assert!(multi.get("newString").is_none());
+    let multi_diff = multi["unifiedDiff"].as_str().unwrap();
+    assert!(multi_diff.contains("-alpha\n+alpha2\n"), "{multi_diff}");
+    assert!(
+        multi_diff.contains("-beta\n-gamma\n+beta2\n"),
+        "{multi_diff}"
+    );
+
+    let chunks = &items[2]["detail"];
+    assert_eq!(chunks["type"], "edit");
+    assert_eq!(chunks["filePath"], "/w/chunks.rs");
+    assert_eq!(chunks["addedLines"], 2);
+    assert_eq!(chunks["removedLines"], 2);
+    assert!(chunks.get("oldString").is_none());
+    assert!(chunks.get("newString").is_none());
+    let chunks_diff = chunks["unifiedDiff"].as_str().unwrap();
+    assert!(
+        chunks_diff.contains("-old_one\n+new_one\n+extra_one\n"),
+        "{chunks_diff}"
+    );
+    assert!(chunks_diff.contains("-old_two\n"), "{chunks_diff}");
+
+    let write_small = &items[3]["detail"];
+    assert_eq!(write_small["type"], "write");
+    assert_eq!(write_small["filePath"], "/w/new.rs");
+    assert_eq!(write_small["addedLines"], 2);
+    assert_eq!(write_small["removedLines"], 0);
+    assert_eq!(write_small["content"], "fn main() {}\nprintln!(\"hi\");\n");
+
+    let write_large = &items[4]["detail"];
+    assert_eq!(write_large["type"], "write");
+    assert_eq!(write_large["filePath"], "/w/large.txt");
+    assert_eq!(write_large["addedLines"], 1500);
+    assert_eq!(write_large["removedLines"], 0);
+    let kept_content = write_large["content"].as_str().unwrap();
+    assert!(kept_content.ends_with('…'));
+    assert!(kept_content.len() <= crate::provider::diff::KEPT + '…'.len_utf8());
+}

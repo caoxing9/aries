@@ -311,7 +311,11 @@ impl Host {
                 }
                 return;
             }
-            Event::Asked(request) => {
+            Event::Asked(mut request) => {
+                if request["detail"].is_object() {
+                    let detail = request["detail"].take();
+                    request["detail"] = crate::provider::diff::normalize_tool_detail(detail);
+                }
                 let _ = crate::habits::clear_for_agent(&self.home, agent, record);
                 match record["pendingPermissions"].as_array_mut() {
                     Some(asked) => asked.push(request.clone()),

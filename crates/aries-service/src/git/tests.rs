@@ -540,3 +540,141 @@ async fn diff_digest_tracks_large_dirty_repo_beyond_200_entries_and_unix_mode_ch
         assert_ne!(d3, d4);
     }
 }
+
+#[test]
+fn parse_patch_handles_multi_file_modes_renames_binary_quoted_paths_and_hunk_boundaries() {
+    assert!(parse_patch("").is_empty());
+    assert!(parse_patch("commit preamble without diff header\n").is_empty());
+
+    let multi = [
+        "diff --git a/x.ts b/x.ts",
+        "index 1..2 100644",
+        "--- a/x.ts",
+        "+++ b/x.ts",
+        "@@ -1,2 +1,2 @@",
+        " a",
+        "-b",
+        "+c",
+        "diff --git a/n b/n",
+        "new file mode 100644",
+        "@@ -0,0 +1 @@",
+        "+n",
+        "diff --git a/gone.ts b/gone.ts",
+        "deleted file mode 100644",
+        "@@ -1,2 +0,0 @@",
+        "-old1",
+        "-old2",
+        "diff --git a/old name.ts b/new name.ts",
+        "similarity index 90%",
+        "rename from old name.ts",
+        "rename to new name.ts",
+        "@@ -1,1 +1,1 @@",
+        "-before",
+        "+after",
+        "diff --git a/img.png b/img.png",
+        "new file mode 100644",
+        "Binary files /dev/null and b/img.png differ",
+    ]
+    .join("\n");
+
+    let files = parse_patch(&multi);
+    assert_eq!(files.len(), 5);
+
+    assert_eq!(files[0]["path"], "x.ts");
+    assert!(files[0].get("oldPath").is_none());
+    assert_eq!(files[0]["isNew"], false);
+    assert_eq!(files[0]["isDeleted"], false);
+    assert_eq!(files[0]["additions"], 1);
+    assert_eq!(files[0]["deletions"], 1);
+    assert_eq!(files[0]["status"], "ok");
+    assert_eq!(
+        files[0]["hunks"][0]["lines"],
+        json!([
+            {"type": "context", "content": "a"},
+            {"type": "remove", "content": "b"},
+            {"type": "add", "content": "c"}
+        ])
+    );
+
+    assert_eq!(files[1]["path"], "n");
+    assert_eq!(files[1]["isNew"], true);
+    assert_eq!(files[1]["isDeleted"], false);
+    assert_eq!(files[1]["additions"], 1);
+    assert_eq!(files[1]["deletions"], 0);
+    assert_eq!(files[1]["hunks"][0]["newCount"], 1);
+
+    assert_eq!(files[2]["path"], "gone.ts");
+    assert_eq!(files[2]["isNew"], false);
+    assert_eq!(files[2]["isDeleted"], true);
+    assert_eq!(files[2]["additions"], 0);
+    assert_eq!(files[2]["deletions"], 2);
+
+    assert_eq!(files[3]["path"], "new name.ts");
+    assert_eq!(files[3]["oldPath"], "old name.ts");
+    assert_eq!(files[3]["isNew"], false);
+    assert_eq!(files[3]["isDeleted"], false);
+    assert_eq!(files[3]["additions"], 1);
+    assert_eq!(files[3]["deletions"], 1);
+
+    assert_eq!(files[4]["path"], "img.png");
+    assert_eq!(files[4]["isNew"], true);
+    assert_eq!(files[4]["status"], "binary");
+    assert_eq!(files[4]["hunks"], json!([]));
+    assert_eq!(files[4]["additions"], 0);
+    assert_eq!(files[4]["deletions"], 0);
+
+    let formal_regression = [
+        "diff --git a/doc.md b/doc.md",
+        "--- a/doc.md",
+        "+++ b/doc.md",
+        "@@ -1,1 +1,1 @@",
+        "---old",
+        "+++new",
+        "-- ",
+        "2.45.0",
+    ]
+    .join("\n");
+    let parsed_doc = parse_patch(&formal_regression);
+    assert_eq!(parsed_doc.len(), 1);
+    assert_eq!(parsed_doc[0]["deletions"], 1);
+    assert_eq!(parsed_doc[0]["additions"], 1);
+    assert_eq!(
+        parsed_doc[0]["hunks"][0]["lines"],
+        json!([
+            {"type": "remove", "content": "--old"},
+            {"type": "add", "content": "++new"}
+        ])
+    );
+
+    let quoted_and_special = [
+        r#"diff --git "a/\344\270\255\346\226\207.txt" "b/\344\270\255\346\226\207.txt""#,
+        "@@ -1,1 +1,1 @@",
+        "-old",
+        "\\ No newline at end of file",
+        "+new",
+        r#"diff --git a/plain.txt "b/dir/quote\"name.txt""#,
+        "similarity index 100%",
+        "rename from plain.txt",
+        r#"rename to "dir/quote\"name.txt""#,
+        "diff --git a/dir b/file.rs b/dir b/file.rs",
+        "@@ -1,1 +1,1 @@",
+        "-a",
+        "+b",
+    ]
+    .join("\n");
+    let parsed_quoted = parse_patch(&quoted_and_special);
+    assert_eq!(parsed_quoted.len(), 3);
+    assert_eq!(parsed_quoted[0]["path"], "中文.txt");
+    assert_eq!(parsed_quoted[0]["additions"], 1);
+    assert_eq!(parsed_quoted[0]["deletions"], 1);
+    assert_eq!(parsed_quoted[1]["oldPath"], "plain.txt");
+    assert_eq!(parsed_quoted[1]["path"], "dir/quote\"name.txt");
+    assert_eq!(parsed_quoted[1]["hunks"], json!([]));
+    assert_eq!(parsed_quoted[2]["path"], "dir b/file.rs");
+    assert!(parsed_quoted[2].get("oldPath").is_none());
+
+    let batched = split_batched_diff(&quoted_and_special);
+    assert!(batched.contains_key("中文.txt"));
+    assert!(batched.contains_key("dir/quote\"name.txt"));
+    assert!(batched.contains_key("dir b/file.rs"));
+}

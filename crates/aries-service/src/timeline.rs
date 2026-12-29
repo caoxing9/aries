@@ -65,11 +65,56 @@ const OUTPUT: usize = 2048;
 /// What is left of it at either end, in characters.
 const OUTPUT_ENDS: usize = 400;
 
+fn normalize_legacy_diff_detail(item: &mut Value) {
+    if item["type"] != "tool_call" {
+        return;
+    }
+    let Some(detail) = item.get("detail").and_then(Value::as_object) else {
+        return;
+    };
+    let kind = detail.get("type").and_then(Value::as_str);
+    let has_counts = detail.get("addedLines").and_then(Value::as_u64).is_some()
+        && detail.get("removedLines").and_then(Value::as_u64).is_some();
+    let needs_norm = match kind {
+        Some("edit") => {
+            if let Some(diff) = detail.get("unifiedDiff").and_then(Value::as_str) {
+                !has_counts
+                    || detail.contains_key("oldString")
+                    || detail.contains_key("newString")
+                    || diff.len() > crate::provider::diff::KEPT
+            } else {
+                detail.get("oldString").and_then(Value::as_str).is_some()
+                    || detail.get("newString").and_then(Value::as_str).is_some()
+            }
+        }
+        Some("write") => {
+            if let Some(diff) = detail.get("unifiedDiff").and_then(Value::as_str) {
+                !has_counts || diff.len() > crate::provider::diff::KEPT
+            } else if let Some(content) = detail.get("content").and_then(Value::as_str) {
+                !has_counts || content.len() > crate::provider::diff::KEPT
+            } else {
+                false
+            }
+        }
+        _ => false,
+    };
+    if needs_norm {
+        let detail = item["detail"].take();
+        item["detail"] = crate::provider::diff::normalize_tool_detail(detail);
+    }
+}
+
+fn normalize_item_on_read(item: &mut Value) {
+    crate::orchestration::brief::normalize_timeline_item(item);
+    normalize_legacy_diff_detail(item);
+}
+
 /// `item` as a brief page has it: the long output of a call by its two ends,
 /// `detail.outputCut` the bytes there were. The whole call is asked for when
 /// it is opened ([`Timeline::call`]), so one with no id is left as it is.
 fn brief(item: &Value) -> Value {
     let mut item = crate::orchestration::brief::enrich_item(item);
+    normalize_legacy_diff_detail(&mut item);
     if item["type"] != "tool_call" || item["callId"].as_str().is_none_or(str::is_empty) {
         return item;
     }
@@ -160,7 +205,7 @@ impl Timeline {
         Ok(rows
             .into_iter()
             .map(|(_, mut item)| {
-                crate::orchestration::brief::normalize_timeline_item(&mut item);
+                normalize_item_on_read(&mut item);
                 item
             })
             .collect())
@@ -233,7 +278,7 @@ impl Timeline {
             timeline.rewrite_slice(&timeline.rows)?;
         }
         for row in &mut timeline.rows {
-            crate::orchestration::brief::normalize_timeline_item(&mut row.item);
+            normalize_item_on_read(&mut row.item);
         }
         Ok(timeline)
     }
@@ -414,7 +459,7 @@ impl Timeline {
             && row.item["callId"] == call
         {
             let mut normalized = item.clone();
-            crate::orchestration::brief::normalize_timeline_item(&mut normalized);
+            normalize_item_on_read(&mut normalized);
             row.item = normalized;
             row.end = seq;
             self.unsaved.insert(row.start);
@@ -462,7 +507,7 @@ impl Timeline {
             self.call_index.insert(call.to_owned(), idx);
         }
         let mut stored = item.clone();
-        crate::orchestration::brief::normalize_timeline_item(&mut stored);
+        normalize_item_on_read(&mut stored);
         self.rows.push(Row {
             start: seq,
             end: seq,
@@ -931,7 +976,9 @@ impl Timeline {
                 let item = if short {
                     brief(&row.item)
                 } else {
-                    crate::orchestration::brief::enrich_item(&row.item)
+                    let mut item = crate::orchestration::brief::enrich_item(&row.item);
+                    normalize_legacy_diff_detail(&mut item);
+                    item
                 };
                 json!({"item":item,"seqStart":row.start,"seqEnd":row.end})
             })
