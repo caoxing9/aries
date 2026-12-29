@@ -1048,3 +1048,23 @@ fn provider_subagents_delete_handles_single_bulk_tombstone_and_reactivation() {
     host.forget(&["parent-1".into()]).unwrap();
     assert!(!host.state.dismissed_subagents.contains_key("parent-1"));
 }
+
+#[test]
+fn is_known_cwd_matches_project_and_workspace_roots_exactly() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = State::default();
+    state.projects.insert(
+        "proj-1".into(),
+        json!({"id": "proj-1", "projectRootPath": "/repos/aries"}),
+    );
+    state.workspaces.insert(
+        "ws-1".into(),
+        json!({"id": "ws-1", "workspaceDirectory": "/repos/aries-wt"}),
+    );
+    let host = Host::new(dir.path().to_path_buf(), state).unwrap();
+    assert!(host.is_known_cwd("/repos/aries"));
+    assert!(host.is_known_cwd("/repos/aries-wt"));
+    assert!(!host.is_known_cwd(""));
+    assert!(!host.is_known_cwd("/repos/other"));
+    assert!(!host.is_known_cwd("/repos/aries/../../etc/passwd"));
+}

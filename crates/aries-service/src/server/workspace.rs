@@ -56,14 +56,7 @@ pub(super) fn handle_files(ctx: &SessionContext, kind: &str, request: &Value) ->
     if cwd.is_empty() {
         return RequestOutcome::Reply(rpc_error(req_id, "Missing cwd"));
     }
-    let known = has_workspace(ctx, &cwd)
-        || ctx
-            .shared
-            .borrow()
-            .state
-            .projects
-            .values()
-            .any(|p| p["projectRootPath"] == cwd.as_str());
+    let known = ctx.shared.borrow().is_known_cwd(&cwd);
     let allowed = known || host::artifact_read(&mut ctx.shared.borrow_mut(), &cwd, request);
     let list_dirs_only = !allowed
         && kind == "file_explorer_request"

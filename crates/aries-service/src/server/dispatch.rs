@@ -29,28 +29,6 @@ const RESTART_RPCS: &[&str] = &[
     "skills/keep",
 ];
 
-const SLOW_RPCS: &[&str] = &[
-    "provider_diagnostic_request",
-    "provider.install.request",
-    "provider.installs.request",
-    "provider.install.cancel.request",
-    "provider.models.freshen.request",
-    "refresh_providers_snapshot_request",
-    "fetch_recent_provider_sessions_request",
-    "workspace.recovery.restore.request",
-    "import.projects.request",
-    "import_agent_request",
-    "refresh_agent_request",
-    "provider.login.start.request",
-    "provider.login.wait.request",
-    "provider.login.cancel.request",
-    "provider.login.callback.request",
-    "provider.logout.request",
-    "delete_agents_request",
-    "worktrees.storage.request",
-    "worktrees.cleanup.request",
-];
-
 const ORCHESTRATION_RPCS: &[&str] = &[
     "agent.handoff.prepare.request",
     "agent.handoff.request",
@@ -316,7 +294,7 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
         | "create_terminal_request"
         | "kill_terminal_request"
         | "terminal_input" => reply(req_id, terminal::dispatch(&ctx.shared, request)),
-        kind if SLOW_RPCS.contains(&kind) => {
+        kind if host::handles_async(kind) => {
             let (s, r) = (ctx.shared.clone(), request.clone());
             ctx.spawn_opt(req_id, async move { host::slow(&s, &r).await })
         }
