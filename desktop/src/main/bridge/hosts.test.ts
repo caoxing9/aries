@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -13,7 +13,6 @@ import {
   spaceHomeOf,
   trustHost,
 } from './hosts'
-import { PushRecord, resetPushCache, syncServices } from './push'
 import { wsUrl } from './remote'
 
 const dir = mkdtempSync(join(tmpdir(), 'aries-hosts-test-'))
@@ -88,24 +87,5 @@ describe('saved hosts', () => {
     expect(wsUrl('10.0.0.2:6767')).toBe('ws://10.0.0.2:6767/ws')
     expect(wsUrl('https://mac.tail.ts.net/')).toBe('wss://mac.tail.ts.net/ws')
     expect(wsUrl('wss://x/y')).toBe('wss://x/y')
-  })
-})
-
-describe('push', () => {
-  it('names each space at the gateway after the computer', () => {
-    const r = new PushRecord()
-    r.id = 'abc'
-    expect(r.spaceId(null)).toBe('abc')
-    expect(r.spaceId('/Users/me/.aries/spaces/lin')).toMatch(/^abc-[0-9a-f]{16}$/)
-  })
-
-  it('syncs push service files asynchronously and skips disk work when idle with zero devices', async () => {
-    resetPushCache()
-    const home = join(dir, 'service-push')
-    const written = new Set<string>()
-    expect(await syncServices(null, ['tok'], null, () => home, written)).toEqual([])
-    expect(existsSync(join(home, 'push.json'))).toBe(false)
-    expect(await syncServices(null, ['tok'], null, () => home, written)).toEqual([])
-    expect(written.size).toBe(0)
   })
 })

@@ -50,7 +50,7 @@ const { connectHost: connectHostShared } = await import('@aries/bridge/host')
 const { withP2p } = await import('@aries/bridge/links')
 type HostEnv = import('@aries/bridge/host').HostEnv
 type WebSocketLike = import('@aries/bridge/socket').WebSocketLike
-const { PushRecord, open, seal } = await import('../../src/main/bridge/push')
+const { open, seal } = await import('@aries/bridge/seal')
 const { connectHost, handshake, RemoteProxy, requestPair } = await import('../../src/main/bridge/remote')
 const { Socket } = await import('../../src/main/bridge/socket')
 const nacl = (await import('tweetnacl')).default
@@ -192,7 +192,6 @@ beforeAll(async () => {
   bridge = new Bridge({
     host: '127.0.0.1',
     bonjour: false,
-    pushEvery: 300,
     silenceMs: 4000,
     refusedMs: 1500,
     p2pProgram,
@@ -229,12 +228,15 @@ describe('a phone (Rust) through this bridge', () => {
     expect(of('projects').payload.projects.map((p: { projectRootPath: string }) => p.projectRootPath)).toEqual([
       realProject,
     ])
+    const servicePush = JSON.parse(readFileSync(join(serviceHome, 'push.json'), 'utf8')) as { id: string }
+    expect(servicePush.id).toBeTruthy()
     expect(of('push_info').info).toEqual({
       type: 'aries_push_info',
       gateway: `127.0.0.1:${relayPort}`,
       tls: false,
-      id: PushRecord.load().id,
+      id: servicePush.id,
     })
+    expect(existsSync(join(home, '.aries', 'push.json'))).toBe(false)
     expect(of('pictures').answer).toMatchObject({ type: 'aries_pictures', messageId: 'm-none', pictures: [] })
     expect(of('pong').frame).toMatchObject({ type: 'pong' })
     expect(of('done')).toBeTruthy()
@@ -243,8 +245,8 @@ describe('a phone (Rust) through this bridge', () => {
 
   it('writes push for the service as the Rust side reads it', async () => {
     const qr = bridgeFile().token as string
-    bridge.syncPushes()
-    const read = await interop('push-read', serviceHome, join(home, '.aries', 'push.json'), '').next('push')
+    await bridge.syncPushes()
+    const read = await interop('push-read', serviceHome, join(serviceHome, 'push.json'), '').next('push')
     const service = read.service as Record<string, any>
     expect(service.devices).toEqual([
       {
@@ -263,24 +265,22 @@ describe('a phone (Rust) through this bridge', () => {
     expect(service.secret).toBe(bridgeFile().private)
     expect(service.tokens).toContain(qr)
     expect(service.gateway).toBe(`127.0.0.1:${relayPort}`)
-    expect(service.id).toBe(read.spaceId)
-    expect(read.record).toEqual(PushRecord.load().toJson())
-    const spaced = await interop(
-      'push-read',
-      serviceHome,
-      join(home, '.aries', 'push.json'),
-      '/Users/me/.aries/spaces/lin',
-    ).next('push')
-    expect(spaced.spaceId).toBe(PushRecord.load().spaceId('/Users/me/.aries/spaces/lin'))
+    expect(service.tls).toBe(false)
+    expect(service.id).toBeTruthy()
+    expect(existsSync(join(home, '.aries', 'push.json'))).toBe(false)
   })
 
   it('a device that forgot this computer (the service says so) comes off the push list', async () => {
     const qr = bridgeFile().token as string
+    const beforeId = (JSON.parse(readFileSync(join(serviceHome, 'push.json'), 'utf8')) as { id: string }).id
     writeFileSync(join(serviceHome, 'push-forgotten.json'), JSON.stringify([{ device: 'dev-interop', pairing: qr }]))
-    bridge.syncPushes()
-    expect(PushRecord.load().devices).toEqual([])
+    await bridge.syncPushes()
+    const read = await interop('push-read', serviceHome, join(serviceHome, 'push.json'), '').next('push')
+    const service = read.service as Record<string, any>
+    expect(service.devices).toEqual([])
+    expect(service.id).toBe(beforeId)
     expect(existsSync(join(serviceHome, 'push-forgotten.json'))).toBe(false)
-    expect(existsSync(join(serviceHome, 'push.json'))).toBe(false)
+    expect(existsSync(join(home, '.aries', 'push.json'))).toBe(false)
   })
 
   it('lists the projects through the relay', async () => {

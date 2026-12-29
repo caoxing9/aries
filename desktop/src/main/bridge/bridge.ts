@@ -9,11 +9,11 @@ import { b64, type Frame, generateKey, type Receiver, respond, type Sender, unb6
 import { discoverIn, relayTarget } from './config'
 import { dataPath, firstSpaceHome, isObject, readJson, simpleUuid, str, writePrivate } from './files'
 import * as folderScope from './folderScope'
+import { spaceHomeOf, spaces } from './hosts'
 import { formatPairingLink, formatRelayOffer, type LinkUse } from '@aries/bridge/links'
 import { deviceName, lanIp, resolveDeviceName, tailscaleIp } from './net'
 import { DEFAULT_P2P_RELAY, hostedRelay, idOf, newSecret, P2pHost } from './p2p'
 import * as pictures from './pictures'
-import { activityFrom, eventsFrom, gatewayUrl, PushRecord, syncServices, updateRecord, type Wants } from './push'
 import { HIGH_WATER_BYTES, Socket, TimeoutError } from './socket'
 import type { GithubOp } from '../../shared/github'
 import { runGithub } from '../github'
@@ -62,7 +62,6 @@ export type BridgeEvent =
 export interface BridgeOptions {
   host?: string
   bonjour?: boolean
-  pushEvery?: number
   silenceMs?: number
   refusedMs?: number
   p2pProgram?: string | null
@@ -71,6 +70,42 @@ export interface BridgeOptions {
 const NOT_PAIRED = 'This device is not paired with this computer. Pair it again.'
 const REFUSED_AT_ONCE = 32
 const RELAY_RECHECK_MS = 10_000
+const SPACE_PARK_MS = 10_000
+const SPACE_RPC_TIMEOUT_MS = 10_000
+
+interface PendingRpc {
+  resolve: (payload: Record<string, unknown>) => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+interface SpaceLink {
+  space: string | null
+  home: string
+  socket: Socket | null
+  connecting: Promise<Socket | null> | null
+  synced: Promise<void> | null
+  pending: Map<string, PendingRpc>
+  wake: (() => void) | null
+  looping: boolean
+  stopped: boolean
+}
+
+function legacyPushBaseId(): string | null {
+  const v = readJson(dataPath('push.json'))
+  const id = isObject(v) ? str(v.id)?.trim() : undefined
+  return id || null
+}
+
+function isPushForgottenFrame(frame: string): boolean {
+  if (!frame.includes('push.forgotten')) return false
+  try {
+    const v = JSON.parse(frame) as unknown
+    return isObject(v) && v.type === 'session' && isObject(v.message) && v.message.type === 'push.forgotten'
+  } catch {
+    return false
+  }
+}
 
 interface State {
   privateKey: Uint8Array
@@ -186,13 +221,15 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
   private asking = false
   private readonly answers = new Map<number, (answer: PairAnswer | null) => void>()
   private readonly sockets = new Set<Socket>()
+  private started = false
   private stopped = false
   private relayControl: Socket | null = null
   private relayWake: (() => void) | null = null
-  private pushTimer: ReturnType<typeof setInterval> | null = null
   private pushSyncing: Promise<void> | null = null
   private pushDirty = false
-  private readonly pushWritten = new Set<string>()
+  private cachedBaseId: string | null | undefined
+  private readonly spaceLinks = new Map<string, SpaceLink>()
+  private readonly handledForgotten = new Set<string>()
   private readonly silenceMs: number
   private readonly refusedMs: number
   private refused = 0
@@ -229,14 +266,19 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       const name = await resolveDeviceName()
       if (!this.stopped) advertise(name, this.state.port, b64(this.state.publicKey))
     }
+    this.started = true
     void this.relayLoop()
-    void this.syncPushes()
-    this.pushTimer = setInterval(() => void this.syncPushes(), this.options.pushEvery ?? 10_000)
+    for (const space of this.trackedSpaces()) this.ensureSpaceLink(space)
   }
 
   async stop(): Promise<void> {
     this.stopped = true
-    if (this.pushTimer) clearInterval(this.pushTimer)
+    for (const link of this.spaceLinks.values()) {
+      link.stopped = true
+      link.wake?.()
+      if (link.socket) this.detachSpaceSocket(link, link.socket)
+    }
+    this.spaceLinks.clear()
     stopAdvertising()
     this.relayControl?.close()
     this.relayWake?.()
@@ -332,6 +374,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         token = simpleUuid()
         this.state.spaceTokens.push([space, token])
         saveState(this.state)
+        void this.syncPushes()
       }
     }
     const addr = await this.addrs()
@@ -385,7 +428,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.state.devices = this.state.devices.filter((d) => d.id !== deviceId)
     saveState(this.state)
     for (const c of [...this.conns.values()]) if (c.info.deviceId === deviceId) c.cut()
-    this.forgetPushesOfRevoked()
+    void this.syncPushes()
     this.emitEvent({ type: 'changed' })
   }
 
@@ -416,7 +459,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     this.state.spaceTokens = []
     saveState(this.state)
     for (const c of [...this.conns.values()]) c.cut()
-    this.forgetPushesOfRevoked()
+    void this.syncPushes()
     this.emitEvent({ type: 'changed' })
   }
 
@@ -453,12 +496,284 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
 
   private homeOf = (space: string | null): string => space ?? firstSpaceHome()
 
+  private baseId(): string | null {
+    if (this.cachedBaseId === undefined) this.cachedBaseId = legacyPushBaseId()
+    return this.cachedBaseId
+  }
+
+  private trackedSpaces(): (string | null)[] {
+    const seen = new Set<string | null>([null])
+    for (const [space] of this.state.spaceTokens) seen.add(space)
+    for (const d of this.state.devices) seen.add(d.space)
+    for (const h of spaces()) {
+      const home = spaceHomeOf(h.url)
+      if (home) seen.add(home)
+    }
+    return [...seen]
+  }
+
   private gateway(): { endpoint: string; tls: boolean } | null {
     const target = relayTarget()
-    return target && gatewayUrl(target.endpoint, target.tls, '') ? target : null
+    const endpoint = target?.endpoint.trim() ?? ''
+    if (!endpoint || endpoint.startsWith('relay.paseo.sh')) return null
+    return { endpoint, tls: target!.tls }
+  }
+
+  private syncAuthBody(space: string | null): Record<string, unknown> {
+    const gw = this.gateway()
+    return {
+      baseId: this.baseId(),
+      space,
+      secret: b64(this.state.privateKey),
+      tokens: this.goodTokens(),
+      gateway: gw?.endpoint ?? '',
+      tls: gw?.tls ?? false,
+    }
+  }
+
+  private ensureSpaceLink(space: string | null): SpaceLink {
+    const home = this.homeOf(space)
+    let link = this.spaceLinks.get(home)
+    if (!link) {
+      link = {
+        space,
+        home,
+        socket: null,
+        connecting: null,
+        synced: null,
+        pending: new Map(),
+        wake: null,
+        looping: false,
+        stopped: false,
+      }
+      this.spaceLinks.set(home, link)
+    }
+    if (this.started && !link.looping && !link.stopped && !this.stopped) {
+      link.looping = true
+      void this.spaceLoop(link)
+    }
+    return link
+  }
+
+  private async spaceLoop(link: SpaceLink): Promise<void> {
+    let wait = 500
+    while (!this.stopped && !link.stopped) {
+      let socket = link.socket && !link.socket.isClosed ? link.socket : null
+      if (!socket) {
+        const endpoint = discoverIn(link.home)
+        if (!endpoint.url.endsWith(':0/ws')) {
+          socket = await this.connectLink(link).catch(() => null)
+        }
+      }
+      if (socket && !socket.isClosed) {
+        wait = 500
+        await socket.closed
+        this.detachSpaceSocket(link, socket)
+      }
+      if (this.stopped || link.stopped) return
+      await this.waitSpace(link, wait)
+      wait = Math.min(wait * 2, SPACE_PARK_MS)
+    }
+  }
+
+  private waitSpace(link: SpaceLink, ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      if (this.stopped || link.stopped) return resolve()
+      let settled = false
+      let watcher: FSWatcher | null = null
+      const done = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        watcher?.close()
+        if (link.wake === done) link.wake = null
+        resolve()
+      }
+      const timer = setTimeout(done, ms)
+      try {
+        watcher = watch(link.home, { persistent: false }, (_event, name) => {
+          if (!name || name === 'aries.pid') done()
+        })
+        watcher.on('error', () => {
+          watcher?.close()
+          watcher = null
+        })
+      } catch {
+        watcher = null
+      }
+      link.wake = done
+    })
+  }
+
+  private connectLink(link: SpaceLink): Promise<Socket | null> {
+    if (link.socket && !link.socket.isClosed) return Promise.resolve(link.socket)
+    if (link.connecting) return link.connecting
+    const attempt = (async (): Promise<Socket | null> => {
+      if (this.stopped || link.stopped) return null
+      const endpoint = discoverIn(link.home)
+      if (endpoint.url.endsWith(':0/ws')) return null
+      let socket: Socket
+      try {
+        socket = this.track(await Socket.connect(endpoint.url, 5_000))
+      } catch {
+        return null
+      }
+      if (this.stopped || link.stopped) {
+        socket.close()
+        return null
+      }
+      this.attachSpaceSocket(link, socket, endpoint.credential)
+      link.wake?.()
+      return socket
+    })().finally(() => {
+      if (link.connecting === attempt) link.connecting = null
+    })
+    link.connecting = attempt
+    return attempt
+  }
+
+  private attachSpaceSocket(link: SpaceLink, socket: Socket, credential: string | null): void {
+    link.socket = socket
+    socket.onFrame((frame) => this.onSpaceFrame(link, socket, frame))
+    void socket.closed.then(() => this.detachSpaceSocket(link, socket))
+    const hello: Record<string, unknown> = { type: 'hello', protocolVersion: 1 }
+    if (credential) hello.auth = { kind: 'localCredential', token: credential }
+    socket.send(JSON.stringify(hello))
+    link.synced = this.sendSyncAuth(link).catch(() => {})
+  }
+
+  private detachSpaceSocket(link: SpaceLink, socket: Socket): void {
+    if (link.socket !== socket) return
+    link.socket = null
+    link.synced = null
+    for (const [, pending] of link.pending) {
+      clearTimeout(pending.timer)
+      pending.reject(new Error('Service disconnected'))
+    }
+    link.pending.clear()
+    if (!socket.isClosed) socket.close()
+  }
+
+  private onSpaceFrame(link: SpaceLink, socket: Socket, frame: Frame): void {
+    if (typeof frame !== 'string') return
+    let v: unknown
+    try {
+      v = JSON.parse(frame)
+    } catch {
+      return
+    }
+    if (!isObject(v)) return
+    if (v.type === 'hello.rejected') {
+      socket.close()
+      return
+    }
+    if (v.type !== 'session' || !isObject(v.message)) return
+    const type = str(v.message.type)
+    const payload = isObject(v.message.payload) ? v.message.payload : null
+    if (!type || !payload) return
+    if (type === 'push.forgotten') {
+      const device = str(payload.device)
+      const pairing = str(payload.pairing)
+      if (device && pairing) this.onLiveForgotten(device, pairing)
+      return
+    }
+    const requestId = str(payload.requestId)
+    if (!requestId) return
+    const pending = link.pending.get(requestId)
+    if (!pending) return
+    link.pending.delete(requestId)
+    clearTimeout(pending.timer)
+    if (type === 'rpc_error') pending.reject(new Error(str(payload.error) ?? 'Service request failed'))
+    else pending.resolve(payload)
+  }
+
+  private requestOnSocket(
+    link: SpaceLink,
+    socket: Socket,
+    type: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return new Promise((resolve, reject) => {
+      if (socket.isClosed) return reject(new Error('Service closed'))
+      const requestId = simpleUuid()
+      const timer = setTimeout(() => {
+        link.pending.delete(requestId)
+        reject(new TimeoutError(`Service request ${type} timed out`))
+      }, SPACE_RPC_TIMEOUT_MS)
+      link.pending.set(requestId, { resolve, reject, timer })
+      socket.send(JSON.stringify({ type: 'session', message: { ...body, type, requestId } }))
+    })
+  }
+
+  private async requestSpace(
+    space: string | null,
+    type: string,
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const link = this.ensureSpaceLink(space)
+    const socket = link.socket && !link.socket.isClosed ? link.socket : await this.connectLink(link)
+    if (!socket || socket.isClosed) throw new Error('Service unavailable')
+    if (link.synced) await link.synced
+    if (link.socket !== socket || socket.isClosed) throw new Error('Service disconnected')
+    return this.requestOnSocket(link, socket, type, body)
+  }
+
+  private async sendSyncAuth(link: SpaceLink): Promise<void> {
+    const socket = link.socket
+    if (!socket || socket.isClosed) return
+    const res = await this.requestOnSocket(link, socket, 'push.sync_auth.request', this.syncAuthBody(link.space))
+    this.applyForgotten(res.forgotten)
+  }
+
+  private revokeAndNotifyForgotten(device: string, pairing: string): boolean {
+    const own = this.state.devices.find((d) => d.token === pairing)
+    if (own) this.revoke(own.id)
+    this.emitEvent({ type: 'forgotten', device })
+    return Boolean(own)
+  }
+
+  private onLiveForgotten(device: string, pairing: string): void {
+    const key = `${device}\0${pairing}`
+    if (this.handledForgotten.size >= 256) this.handledForgotten.clear()
+    this.handledForgotten.add(key)
+    const revoked = this.revokeAndNotifyForgotten(device, pairing)
+    if (!revoked) void this.syncPushes()
+  }
+
+  private applyForgotten(list: unknown): void {
+    if (!Array.isArray(list)) return
+    for (const entry of list) {
+      if (!isObject(entry)) continue
+      const device = str(entry.device)
+      const pairing = str(entry.pairing)
+      if (!device || !pairing) continue
+      if (this.handledForgotten.delete(`${device}\0${pairing}`)) continue
+      this.revokeAndNotifyForgotten(device, pairing)
+    }
+  }
+
+  private async syncSpaceAuth(space: string | null): Promise<void> {
+    if (this.stopped) return
+    const link = this.ensureSpaceLink(space)
+    if (link.socket && !link.socket.isClosed) {
+      try {
+        await this.sendSyncAuth(link)
+      } catch {}
+      return
+    }
+    const reused = link.connecting !== null
+    const socket = await this.connectLink(link).catch(() => null)
+    if (!socket || socket.isClosed) return
+    if (link.synced) await link.synced
+    if (reused && link.socket === socket && !socket.isClosed) {
+      try {
+        await this.sendSyncAuth(link)
+      } catch {}
+    }
   }
 
   syncPushes(): Promise<void> {
+    if (this.stopped) return Promise.resolve()
     if (this.pushSyncing) {
       this.pushDirty = true
       return this.pushSyncing
@@ -466,19 +781,17 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const run = (async () => {
       do {
         this.pushDirty = false
-        const gone = await syncServices(
-          this.state.privateKey,
-          this.goodTokens(),
-          this.gateway(),
-          this.homeOf,
-          this.pushWritten,
-        )
-        for (const [device, token] of gone) {
-          updateRecord((r) => r.forget(device, token))
-          const own = this.state.devices.find((d) => d.token === token)
-          if (own) this.revoke(own.id)
-          this.emitEvent({ type: 'forgotten', device })
+        const list = this.trackedSpaces()
+        const active = new Set(list.map((space) => this.homeOf(space)))
+        for (const [home, link] of this.spaceLinks) {
+          if (!active.has(home)) {
+            link.stopped = true
+            link.wake?.()
+            if (link.socket) this.detachSpaceSocket(link, link.socket)
+            this.spaceLinks.delete(home)
+          }
         }
+        await Promise.all(list.map((space) => this.syncSpaceAuth(space)))
       } while (this.pushDirty && !this.stopped)
     })().finally(() => {
       if (this.pushSyncing === run) this.pushSyncing = null
@@ -491,42 +804,36 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     return run
   }
 
-  private forgetPushesOfRevoked(): void {
-    const good = this.goodTokens()
-    updateRecord((r) => r.keepOnly(good))
-    void this.syncPushes()
-  }
-
-  private pushRegister(v: Record<string, unknown>, pairing: string, space: string | null): string {
+  private async registerPush(
+    v: Record<string, unknown>,
+    pairing: string,
+    space: string | null,
+  ): Promise<string | null> {
     const s = (k: string) => str(v[k]) ?? ''
-    const device = s('device')
-    const wants: Wants = {
-      token: s('token'),
-      env: s('env') === 'development' ? 'development' : 'production',
-      app: /^[A-Za-z0-9.-]{1,155}$/.test(s('app')) ? s('app') : '',
-      lang: s('lang'),
-      icon: isAppIconId(v.icon) ? v.icon : '',
-      hide: v.hide === true,
-      pairing,
-      space,
-      events: eventsFrom(v.events),
-      activity: activityFrom(v.activity),
-    }
-    const good = this.goodTokens()
-    if (device) {
-      const changed = updateRecord((r) => {
-        const registered = r.register(device, wants)
-        return r.keepOnly(good) || registered
+    try {
+      const res = await this.requestSpace(space, 'push.register.request', {
+        pairing,
+        device: s('device'),
+        token: s('token'),
+        env: s('env') === 'development' ? 'development' : 'production',
+        app: /^[A-Za-z0-9.-]{1,155}$/.test(s('app')) ? s('app') : '',
+        lang: s('lang'),
+        icon: isAppIconId(v.icon) ? v.icon : '',
+        hide: v.hide === true,
+        ...(isObject(v.events) ? { events: v.events } : {}),
+        ...(isObject(v.activity) ? { activity: v.activity } : {}),
+        space,
+        baseId: this.baseId(),
       })
-      if (changed) void this.syncPushes()
+      return JSON.stringify({
+        type: 'aries_push_info',
+        gateway: str(res.gateway) ?? '',
+        tls: res.tls === true,
+        id: str(res.id) ?? '',
+      })
+    } catch {
+      return null
     }
-    const gateway = this.gateway()
-    return JSON.stringify({
-      type: 'aries_push_info',
-      gateway: gateway?.endpoint ?? '',
-      tls: gateway?.tls ?? false,
-      id: PushRecord.load().spaceId(space),
-    })
   }
 
   private async relayLoop(): Promise<void> {
@@ -773,6 +1080,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const d: Device = { id: simpleUuid(), name: device, token: simpleUuid(), space: answer.space, folder: null, use }
     this.state.devices.push(d)
     saveState(this.state)
+    void this.syncPushes()
     this.emitEvent({ type: 'changed' })
     const lan = await this.addrs()
     if (!lan) return refused
@@ -823,6 +1131,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     )
 
     service.onFrame((frame) => {
+      if (typeof frame === 'string' && isPushForgottenFrame(frame)) return
       if (gate) {
         const passed = gate.fromService(frame)
         try {
@@ -938,7 +1247,9 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return 'answered'
       }
       case 'aries_push_register':
-        toPhone(this.pushRegister(v, pairing, space))
+        void this.registerPush(v, pairing, space).then((reply) => {
+          if (reply) toPhone(reply)
+        })
         return 'answered'
       case 'aries_pictures_request': {
         const [messageId, words, cwd] = [field('messageId'), field('text'), field('cwd')]
