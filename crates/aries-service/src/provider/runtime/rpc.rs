@@ -2,6 +2,12 @@ use super::process::{self, Process};
 use serde_json::{Value, json};
 use std::{collections::HashMap, io};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WireVersion {
+    JsonRpc2,
+    Bare,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RpcError {
     pub code: i64,
@@ -10,17 +16,36 @@ pub(crate) struct RpcError {
 
 pub(crate) struct JsonRpc<S> {
     process: Option<Process>,
+    version: WireVersion,
     next: u64,
     sent: HashMap<u64, S>,
 }
 
 impl<S> JsonRpc<S> {
     pub(crate) fn new() -> Self {
+        Self::with_version(WireVersion::JsonRpc2)
+    }
+
+    pub(crate) fn with_version(version: WireVersion) -> Self {
         Self {
             process: None,
+            version,
             next: 0,
             sent: HashMap::new(),
         }
+    }
+
+    fn envelope(&self, message: Value) -> Value {
+        if self.version != WireVersion::JsonRpc2 {
+            return message;
+        }
+        let Value::Object(entries) = message else {
+            return message;
+        };
+        let mut framed = serde_json::Map::with_capacity(entries.len() + 1);
+        framed.insert("jsonrpc".to_owned(), json!("2.0"));
+        framed.extend(entries);
+        Value::Object(framed)
     }
 
     pub(crate) fn attach(&mut self, process: Process) {
@@ -55,45 +80,42 @@ impl<S> JsonRpc<S> {
     pub(crate) async fn request(&mut self, method: &str, params: Value, tag: S) -> io::Result<u64> {
         self.next += 1;
         let id = self.next;
-        self.send(&json!({
-            "jsonrpc": "2.0",
+        let message = self.envelope(json!({
             "id": id,
             "method": method,
             "params": params,
-        }))
-        .await?;
+        }));
+        self.send(&message).await?;
         self.sent.insert(id, tag);
         Ok(id)
     }
 
     pub(crate) async fn notify(&mut self, method: &str, params: Value) -> io::Result<()> {
-        self.send(&json!({
-            "jsonrpc": "2.0",
-            "method": method,
-            "params": params,
-        }))
-        .await
+        let mut body = json!({"method": method});
+        if !params.is_null() {
+            body["params"] = params;
+        }
+        let message = self.envelope(body);
+        self.send(&message).await
     }
 
     pub(crate) async fn respond(&mut self, id: &Value, result: Value) -> io::Result<()> {
-        self.send(&json!({
-            "jsonrpc": "2.0",
+        let message = self.envelope(json!({
             "id": id,
             "result": result,
-        }))
-        .await
+        }));
+        self.send(&message).await
     }
 
     pub(crate) async fn refuse_unsupported(&mut self, id: &Value, message: &str) -> io::Result<()> {
-        self.send(&json!({
-            "jsonrpc": "2.0",
+        let body = self.envelope(json!({
             "id": id,
             "error": {
                 "code": -32601,
                 "message": message,
             },
-        }))
-        .await
+        }));
+        self.send(&body).await
     }
 
     pub(crate) fn take_sent(&mut self, id: u64) -> Option<S> {
@@ -119,13 +141,12 @@ impl<S> JsonRpc<S> {
         }
         self.next += 1;
         let id = self.next;
-        self.send(&json!({
-            "jsonrpc": "2.0",
+        let body = self.envelope(json!({
             "id": id,
             "method": method,
             "params": params,
-        }))
-        .await?;
+        }));
+        self.send(&body).await?;
         loop {
             let Some(line) = self.next_line().await else {
                 let why = match self.process.take() {
@@ -169,13 +190,29 @@ pub(crate) struct RpcClient {
 
 impl RpcClient {
     pub(crate) fn new(process: Process, cli_name: &'static str) -> Self {
-        let mut rpc = JsonRpc::new();
+        Self::with_version(process, WireVersion::JsonRpc2, cli_name)
+    }
+
+    pub(crate) fn with_version(
+        process: Process,
+        version: WireVersion,
+        cli_name: &'static str,
+    ) -> Self {
+        let mut rpc = JsonRpc::with_version(version);
         rpc.attach(process);
         Self { rpc, cli_name }
     }
 
     pub(crate) fn process(&self) -> Option<&Process> {
         self.rpc.process()
+    }
+
+    pub(crate) async fn notify(&mut self, method: &str, params: Value) -> io::Result<()> {
+        self.rpc.notify(method, params).await
+    }
+
+    pub(crate) async fn next_line(&mut self) -> Option<String> {
+        self.rpc.next_line().await
     }
 
     pub(crate) async fn call_result(

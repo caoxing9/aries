@@ -1240,9 +1240,12 @@ fn tell_codex(host: &Host, agents: &[String], told: &Told) {
         for (settings, thread) in threads {
             let done = match &told {
                 Told::Archived(archived) => {
-                    provider::codex::archive(&settings, &thread, *archived).await
+                    provider::ops::sessions::archive_thread("codex", &settings, &thread, *archived)
+                        .await
                 }
-                Told::Named(name) => provider::codex::rename(&settings, &thread, name).await,
+                Told::Named(name) => {
+                    provider::ops::sessions::rename_thread("codex", &settings, &thread, name).await
+                }
             };
             if let Err(error) = done {
                 let what = match told {
@@ -3470,11 +3473,7 @@ fn provider_features_from_config(
         return Vec::new();
     };
     let settings = &config["providers"][provider];
-    match provider::family(provider, settings) {
-        Some("antigravity") => provider::antigravity::features(settings, cwd, values),
-        Some("codex") => provider::codex::features(settings, values),
-        _ => Vec::new(),
-    }
+    provider::ops::features::features(provider::family(provider, settings), settings, cwd, values)
 }
 
 pub(crate) fn provider_features(
@@ -3526,16 +3525,18 @@ impl FeatureCache {
                 let agents = self
                     .antigravity
                     .entry(key)
-                    .or_insert_with(|| provider::antigravity::discover_agents(settings, cwd))
+                    .or_insert_with(|| {
+                        provider::ops::features::discover_antigravity_agents(settings, cwd)
+                    })
                     .clone();
-                provider::antigravity::features_with_agents(agents, values)
+                provider::ops::features::features_with_antigravity_agents(agents, values)
             }
             Some("codex") => {
                 let speeds = self
                     .codex
                     .entry(provider.to_owned())
                     .or_insert_with(|| crate::models::codex_speeds(settings));
-                provider::codex::features_with_speeds(speeds.as_ref(), values)
+                provider::ops::features::codex_features_with_speeds(speeds.as_ref(), values)
             }
             _ => Vec::new(),
         }
@@ -4394,12 +4395,7 @@ pub async fn commands(shared: &Shared, request: &Value) -> Result<Value, String>
     // asked again next time; till then what it last said them all as
     // stands, else what it could say (Codex's own commands without its
     // skills), else none.
-    let account = |settings: &Value| {
-        (
-            provider::antigravity::models(settings),
-            provider::antigravity::plan(settings),
-        )
-    };
+    let account = |settings: &Value| provider::ops::models::antigravity_models_and_plan(settings);
     let before_models = (family == "antigravity").then(|| account(&settings));
     let outdated = shared
         .borrow_mut()
@@ -4435,7 +4431,7 @@ struct Login {
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
     /// Antigravity's: where Google's reply goes back to the CLI (either
     /// `--login` code paste or loopback redirect).
-    pending: Option<provider::antigravity::Pending>,
+    pending: Option<provider::ops::auth::LoginPending>,
     /// Sends a validated code/URL to `agy acp --login`'s stdin (used once).
     submit: Option<UnboundedSender<String>>,
 }
@@ -4509,40 +4505,20 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             let (settings, family) = provider_of(name)?;
             cancel_login(name);
             let device = request["device"].as_bool().unwrap_or(false);
-            // Codex's sign-in to ChatGPT, or Antigravity's to Google (either
-            // `agy acp --login` code paste or loopback `.callback`).
-            let (started, pending, submit, signing): (
-                Value,
-                _,
-                Option<UnboundedSender<String>>,
-                std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>>>>,
-            ) = match family {
-                Some("codex") => {
-                    let (started, signing) = provider::codex::login(&settings, device)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    (started, None, None, Box::pin(signing))
-                }
-                Some("antigravity") => {
-                    let (started, pending, submit, signing) =
-                        provider::antigravity::login(&settings)
-                            .await
-                            .map_err(|error| error.to_string())?;
-                    (started, pending, submit, signing)
-                }
-                // Grok Build's own, with a code confirmed on xAI's page.
-                Some("grok") => {
-                    let (started, signing) = provider::grok::login(&settings)
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    (started, None, None, Box::pin(signing))
-                }
-                _ => return Err(format!("{name} does not sign in from here")),
-            };
+            let family_name =
+                family.ok_or_else(|| format!("{name} does not sign in from here"))?;
+            let provider::ops::auth::StartedLogin {
+                started,
+                pending,
+                submit,
+                done: signing,
+            } = provider::ops::auth::start_login(family_name, &settings, device).await?;
             let (done, outcome) = tokio::sync::watch::channel(None);
             let (cancel, canceled) = tokio::sync::oneshot::channel::<()>();
             let pasted = pending.is_some();
-            let code_login = matches!(pending, Some(provider::antigravity::Pending::Code { .. }));
+            let code_login = pending
+                .as_ref()
+                .is_some_and(provider::ops::auth::LoginPending::is_code_login);
             LOGINS.with_borrow_mut(|logins| {
                 logins.insert(
                     name.to_owned(),
@@ -4601,9 +4577,8 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             let pending = LOGINS
                 .with_borrow(|logins| logins.get(name).and_then(|login| login.pending.clone()))
                 .ok_or("No sign-in under way")?;
-            let answer = provider::antigravity::reply_for(&pending, pasted)?;
-            match pending {
-                provider::antigravity::Pending::Code { .. } => {
+            match provider::ops::auth::submit_login_reply(&pending, pasted).await? {
+                provider::ops::auth::LoginReply::Code(answer) => {
                     let submit = LOGINS
                         .with_borrow_mut(|logins| {
                             logins.get_mut(name).and_then(|login| login.submit.take())
@@ -4613,9 +4588,7 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                         .send(answer)
                         .map_err(|_| "Antigravity is no longer waiting for this sign-in".to_owned())?;
                 }
-                provider::antigravity::Pending::Loopback { .. } => {
-                    provider::antigravity::forward(&answer).await?;
-                }
+                provider::ops::auth::LoginReply::Forwarded => {}
             }
             Ok(reply(json!({"provider":name})))
         }
@@ -4645,9 +4618,8 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
             }
             tokio::task::yield_now().await;
             let result = match family {
-                Some("antigravity") => provider::antigravity::logout(&settings).await,
-                Some("grok") => provider::grok::logout(&settings).await,
-                _ => Err(format!("{name} does not sign out from here")),
+                Some(family) => provider::ops::auth::logout(family, &settings).await,
+                None => Err(format!("{name} does not sign out from here")),
             };
             shared.borrow_mut().models.finish_logout(name);
             result?;
@@ -4830,12 +4802,18 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                     }
                     let found = if family == "antigravity" {
                         if provider::executable("antigravity", &settings).is_none()
-                            || provider::antigravity::auth_status(&settings)["loggedIn"] != true
+                            || !provider::ops::auth::is_logged_in(family, &settings)
                         {
                             Vec::new()
                         } else {
-                            provider::antigravity::list_sessions(&name, &settings, IMPORT_SCAN, "")
-                                .await
+                            provider::ops::sessions::list_sessions(
+                                family,
+                                &name,
+                                &settings,
+                                IMPORT_SCAN,
+                                "",
+                            )
+                            .await
                         }
                     } else {
                         tokio::task::spawn_blocking(move || {
@@ -4908,12 +4886,14 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                     let query = query.clone();
                     let found = if family == "antigravity" {
                         if provider::executable("antigravity", &settings).is_none()
-                            || provider::antigravity::auth_status(&settings)["loggedIn"] != true
+                            || !provider::ops::auth::is_logged_in(family, &settings)
                         {
                             Vec::new()
                         } else {
-                            provider::antigravity::list_sessions(&name, &settings, limit, &query)
-                                .await
+                            provider::ops::sessions::list_sessions(
+                                family, &name, &settings, limit, &query,
+                            )
+                            .await
                         }
                     } else {
                         tokio::task::spawn_blocking(move || {
@@ -4975,7 +4955,7 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
                     ));
                 }
                 let said = if family == "antigravity" {
-                    provider::antigravity::load_session(&settings, &cwd, &handle).await?
+                    provider::ops::sessions::load_session(family, &settings, &cwd, &handle).await?
                 } else {
                     let (settings, handle) = (settings.clone(), handle.clone());
                     tokio::task::spawn_blocking(move || {
@@ -5614,7 +5594,7 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let family = provider::family(name, settings).ok_or("Unknown provider")?;
             let cwd = request["cwd"].as_str();
             let servers = match family {
-                "antigravity" => provider::antigravity::list_mcp_servers(settings, cwd),
+                "antigravity" => provider::ops::sessions::list_mcp_servers(family, settings, cwd),
                 _ => return Err(format!("{name} MCP servers are not managed here")),
             };
             json!({"provider":name,"servers":servers})
@@ -5626,12 +5606,8 @@ fn answer(shared: &Shared, request: &Value, mut made: Option<Value>) -> Result<V
             let settings = &config["providers"][name];
             let family = provider::family(name, settings).ok_or("Unknown provider")?;
             let cwd = request["cwd"].as_str();
-            let servers = match family {
-                "antigravity" => {
-                    provider::antigravity::mutate_mcp_server(settings, action, request, cwd)?
-                }
-                _ => return Err(format!("{name} MCP servers are not managed here")),
-            };
+            let servers =
+                provider::ops::sessions::mutate_mcp_server(family, settings, action, request, cwd)?;
             // Drop idle sessions for this provider so the next turn picks up the updated MCP config.
             let agents = &host.state.agents;
             let keep: HashSet<String> = host

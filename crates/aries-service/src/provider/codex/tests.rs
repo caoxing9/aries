@@ -343,3 +343,119 @@ fn server_args_injects_aries_orch_mcp_only_when_can_orchestrate() {
             .any(|a| a == r#"mcp_servers.openskydive.args=["mcp"]"#)
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bare_wire_version_omits_jsonrpc_and_null_notify_params() {
+    use crate::provider::runtime::{
+        process::Process,
+        rpc::{JsonRpc, RpcClient, WireVersion},
+    };
+    use std::{path::PathBuf, process::Stdio, time::Duration};
+
+    let script = concat!(
+        "IFS= read -r call1 || exit 2\n",
+        "printf '%s\\n' '{\"id\":88,\"method\":\"server/ping\",\"params\":{}}'\n",
+        "IFS= read -r refused || exit 3\n",
+        "printf '%s\\n' '{\"id\":1,\"result\":{\"ok\":true}}'\n",
+        "IFS= read -r req2 || exit 4\n",
+        "IFS= read -r note_null || exit 5\n",
+        "IFS= read -r note_obj || exit 6\n",
+        "IFS= read -r resp || exit 7\n",
+        "printf '%s\\n' \"$call1\"\n",
+        "printf '%s\\n' \"$refused\"\n",
+        "printf '%s\\n' \"$req2\"\n",
+        "printf '%s\\n' \"$note_null\"\n",
+        "printf '%s\\n' \"$note_obj\"\n",
+        "printf '%s\\n' \"$resp\"\n",
+        "exit 0\n",
+    );
+    let mut command = tokio::process::Command::new("sh");
+    command.args(["-c", script]).stderr(Stdio::piped());
+    let process = Process::from_command("mock-codex", PathBuf::from("/bin/sh"), command).unwrap();
+
+    let mut rpc: JsonRpc<&'static str> = JsonRpc::with_version(WireVersion::Bare);
+    rpc.attach(process);
+
+    let run = async {
+        let ok = rpc
+            .call_with("initialize", json!({"capabilities": null}), "Codex", |_| {})
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ok, json!({"ok": true}));
+
+        let id2 = rpc
+            .request("turn/start", json!({"a": 1}), "turn")
+            .await
+            .unwrap();
+        assert_eq!(rpc.take_sent(id2), Some("turn"));
+        rpc.notify("initialized", Value::Null).await.unwrap();
+        rpc.notify("custom/note", json!({"x": 2})).await.unwrap();
+        rpc.respond(&json!(5), json!({"decision": "accept"}))
+            .await
+            .unwrap();
+
+        let call1: Value = serde_json::from_str(&rpc.next_line().await.unwrap()).unwrap();
+        assert!(call1.get("jsonrpc").is_none());
+        assert_eq!(call1["method"], "initialize");
+
+        let refused: Value = serde_json::from_str(&rpc.next_line().await.unwrap()).unwrap();
+        assert!(refused.get("jsonrpc").is_none());
+        assert_eq!(refused["id"], 88);
+        assert_eq!(refused["error"]["code"], -32601);
+
+        let req2: Value = serde_json::from_str(&rpc.next_line().await.unwrap()).unwrap();
+        assert!(req2.get("jsonrpc").is_none());
+        assert_eq!(req2["id"], id2);
+
+        let note_null: Value = serde_json::from_str(&rpc.next_line().await.unwrap()).unwrap();
+        assert_eq!(note_null, json!({"method": "initialized"}));
+
+        let note_obj: Value = serde_json::from_str(&rpc.next_line().await.unwrap()).unwrap();
+        assert!(note_obj.get("jsonrpc").is_none());
+        assert_eq!(
+            note_obj,
+            json!({"method": "custom/note", "params": {"x": 2}})
+        );
+
+        let resp: Value = serde_json::from_str(&rpc.next_line().await.unwrap()).unwrap();
+        assert!(resp.get("jsonrpc").is_none());
+        assert_eq!(resp, json!({"id": 5, "result": {"decision": "accept"}}));
+    };
+    tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("bare JsonRpc test timed out");
+
+    let client_script = concat!(
+        "IFS= read -r init_req || exit 2\n",
+        "printf '%s\\n' '{\"id\":1,\"result\":{}}'\n",
+        "IFS= read -r init_note || exit 3\n",
+        "printf '%s\\n' \"$init_req\"\n",
+        "printf '%s\\n' \"$init_note\"\n",
+        "exit 0\n",
+    );
+    let mut client_cmd = tokio::process::Command::new("sh");
+    client_cmd
+        .args(["-c", client_script])
+        .stderr(Stdio::piped());
+    let client_proc =
+        Process::from_command("mock-codex", PathBuf::from("/bin/sh"), client_cmd).unwrap();
+    let mut client = RpcClient::with_version(client_proc, WireVersion::Bare, "Codex");
+
+    let run_client = async {
+        assert_eq!(
+            client.call("initialize", json!({})).await.unwrap(),
+            json!({})
+        );
+        client.notify("initialized", Value::Null).await.unwrap();
+        let seen_req: Value = serde_json::from_str(&client.next_line().await.unwrap()).unwrap();
+        assert!(seen_req.get("jsonrpc").is_none());
+        assert_eq!(seen_req["method"], "initialize");
+        let seen_note: Value = serde_json::from_str(&client.next_line().await.unwrap()).unwrap();
+        assert_eq!(seen_note, json!({"method": "initialized"}));
+    };
+    tokio::time::timeout(Duration::from_secs(5), run_client)
+        .await
+        .expect("bare RpcClient test timed out");
+}

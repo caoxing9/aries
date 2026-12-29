@@ -120,16 +120,16 @@ fn each_provider_of_a_family_that_is_on_is_read() {
 }
 
 fn signed_with_method(folder: &Path, method: &str, status: Option<&str>, token: bool) -> Value {
-    let app = folder.join(antigravity::APP_DATA);
+    let app = folder.join(provider::ops::transcript::ANTIGRAVITY_APP_DATA);
     std::fs::create_dir_all(&app).unwrap();
     let _ = std::fs::remove_file(app.join(TOKEN));
     if token {
         std::fs::write(app.join(TOKEN), "{}").unwrap();
     }
-    let _ = std::fs::remove_file(app.join(antigravity::AUTH_STATE_FILE));
+    let _ = std::fs::remove_file(app.join(provider::ops::transcript::ANTIGRAVITY_AUTH_STATE_FILE));
     if let Some(status) = status {
         std::fs::write(
-            app.join(antigravity::AUTH_STATE_FILE),
+            app.join(provider::ops::transcript::ANTIGRAVITY_AUTH_STATE_FILE),
             json!({"authMethod":method,"status":status}).to_string(),
         )
         .unwrap();
@@ -322,7 +322,10 @@ fn antigravity_cache_key_changes_on_sign_out_and_token_update() {
     let settings = signed(dir.path(), Some("authenticated"), true);
     let k1 = antigravity_cache_key("parker", &settings);
     // Replacing the token file with a different payload invalidates the cache key.
-    let token = dir.path().join(antigravity::APP_DATA).join(TOKEN);
+    let token = dir
+        .path()
+        .join(provider::ops::transcript::ANTIGRAVITY_APP_DATA)
+        .join(TOKEN);
     std::fs::write(&token, "{\"token\":{\"access_token\":\"next\"}}").unwrap();
     let k2 = antigravity_cache_key("parker", &settings);
     assert_ne!(k1, k2);

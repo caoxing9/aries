@@ -590,7 +590,7 @@ pub fn detail(name: &str, input: &Value) -> Option<Value> {
             json!({"pattern": input["path"].as_str().unwrap_or(".")}),
         ),
     };
-    Some(provider::claude::detail(own, &input))
+    Some(provider::ops::transcript::claude_detail(own, &input))
 }
 
 /// Whether it is one that changes nothing.

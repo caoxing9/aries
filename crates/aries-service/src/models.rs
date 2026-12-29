@@ -535,15 +535,8 @@ fn codex_model_speeds_in(catalog: &Value, model: &str) -> Option<Vec<String>> {
 /// The models of a provider of `family`, as its CLI lists them on this
 /// host: none if the CLI keeps no list here yet.
 pub fn list(family: &str, settings: &Value) -> Vec<Value> {
-    if family == "grok" {
-        return crate::provider::grok::models(settings);
-    }
-    if family == "dsh" {
-        return crate::provider::dsh::models(settings);
-    }
-    if family == "antigravity" {
-        // Those its account offered the last session it opened.
-        return crate::provider::antigravity::models(settings);
+    if let Some(models) = crate::provider::ops::models::list_models(family, settings) {
+        return models;
     }
     if family == "gemini" {
         return gemini(&read(

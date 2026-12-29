@@ -369,14 +369,14 @@ fn a_command_in_the_background_is_known_by_the_id_its_answer_says() {
     let words =
         "Command running in background with ID: bq5pyot0i. Output is being written to: /tmp/x";
     assert_eq!(
-        Claude::background_id(words, &Value::Null).as_deref(),
+        TaskTracker::background_id(words, &Value::Null).as_deref(),
         Some("bq5pyot0i")
     );
     assert_eq!(
-        Claude::background_id("", &json!({"backgroundTaskId":"b1"})).as_deref(),
+        TaskTracker::background_id("", &json!({"backgroundTaskId":"b1"})).as_deref(),
         Some("b1")
     );
-    assert_eq!(Claude::background_id("done", &Value::Null), None);
+    assert_eq!(TaskTracker::background_id("done", &Value::Null), None);
 }
 
 #[test]

@@ -14,7 +14,9 @@
 //! for, or listed, that this service was not already given.
 
 use crate::provider::{
-    claude::{answered_named, detail, said},
+    ops::transcript::{
+        antigravity_app_data_dir, claude_answered_named, claude_detail, claude_said,
+    },
     tool,
 };
 use serde_json::{Value, json};
@@ -166,11 +168,11 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
                                 items.note_kind("tool_call");
                                 continue;
                             }
-                            let text = said(&block["content"]);
+                            let text = claude_said(&block["content"]);
                             let failed = block["is_error"] == true;
-                            let detail = answered_named(
+                            let detail = claude_answered_named(
                                 &name,
-                                detail(&name, &input),
+                                claude_detail(&name, &input),
                                 &text,
                                 &entry["toolUseResult"],
                                 failed,
@@ -240,7 +242,7 @@ pub(crate) fn claude_items(record: &str, sidechain: bool, from: usize) -> Vec<Va
                                     id,
                                     name,
                                     "running",
-                                    detail(name, &block["input"]),
+                                    claude_detail(name, &block["input"]),
                                     None,
                                 ));
                             } else {
@@ -548,10 +550,7 @@ fn is_valid_antigravity_id(id: &str) -> bool {
 }
 
 fn antigravity_brain_root_dir(settings: &Value) -> Option<cap_std::fs::Dir> {
-    let home = crate::provider::antigravity::home(settings)?;
-    let root = home
-        .join(crate::provider::antigravity::APP_DATA)
-        .join("brain");
+    let root = antigravity_app_data_dir(settings)?.join("brain");
     cap_std::fs::Dir::open_ambient_dir(&root, cap_std::ambient_authority()).ok()
 }
 
@@ -590,9 +589,9 @@ pub fn antigravity_transcript_path(settings: &Value, conversation_id: &str) -> O
     if !is_valid_antigravity_id(conversation_id) {
         return None;
     }
-    let home = crate::provider::antigravity::home(settings)?;
+    let app_data = antigravity_app_data_dir(settings)?;
     Some(
-        home.join(crate::provider::antigravity::APP_DATA)
+        app_data
             .join("brain")
             .join(conversation_id)
             .join(".system_generated")

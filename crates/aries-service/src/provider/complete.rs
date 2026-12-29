@@ -113,7 +113,7 @@ pub fn resolve(
             return Ok(target);
         }
     }
-    Err("No installed provider on this host supports habit suggestions".into())
+    Err("No installed provider on this host supports single-turn completion".into())
 }
 
 /// Runs a single-turn completion and returns the assistant's text reply.

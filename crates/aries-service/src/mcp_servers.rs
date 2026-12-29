@@ -122,8 +122,9 @@ fn files(user: &Path, providers: &Value) -> Vec<File> {
                 }
             }
             Some("antigravity") => {
-                let dir = env("GEMINI_HOME")
-                    .unwrap_or_else(|| user.join(crate::provider::antigravity::DEFAULT_HOME));
+                let dir = env("GEMINI_HOME").unwrap_or_else(|| {
+                    user.join(crate::provider::ops::transcript::antigravity_default_home())
+                });
                 antigravity.push(dir.join("config/mcp_config.json"));
             }
             _ => {}
@@ -131,7 +132,7 @@ fn files(user: &Path, providers: &Value) -> Vec<File> {
     }
     if antigravity.is_empty() {
         antigravity.push(
-            user.join(crate::provider::antigravity::DEFAULT_HOME)
+            user.join(crate::provider::ops::transcript::antigravity_default_home())
                 .join("config/mcp_config.json"),
         );
     }

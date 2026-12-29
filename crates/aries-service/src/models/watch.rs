@@ -61,24 +61,15 @@ struct Source {
 impl Source {
     fn from_executable(family: &str, settings: &Value, executable: PathBuf) -> Self {
         let program = Revision::read(executable);
-        let profile = match family {
-            "antigravity" => format!(
-                "{}:{}",
-                provider::antigravity::method(settings),
-                provider::antigravity::home(settings)
-                    .unwrap_or_default()
-                    .display()
-            ),
-            "grok" => provider::grok::profile(settings),
-            "dsh" => provider::dsh::profile(settings),
-            "claude" => {
+        let profile = provider::ops::models::profile_key(family, settings).unwrap_or_else(|| {
+            if family == "claude" {
                 let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
-                // Another sign-in, another list.
                 let token = super::claude_token(settings).map_or("", |_| ":token");
                 format!("{}{token}", dir.display())
+            } else {
+                String::new()
             }
-            _ => String::new(),
-        };
+        });
         Self { program, profile }
     }
 
@@ -251,25 +242,8 @@ fn catalog_files(family: &str, settings: &Value) -> Vec<PathBuf> {
 }
 
 async fn discover(family: &str, settings: Value) -> Result<(), String> {
-    match family {
-        "antigravity" => provider::antigravity::refresh_models(&settings).await,
-        "claude" => provider::claude::refresh_models(&settings).await,
-        "grok" => {
-            let cwd = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
-            provider::grok::refresh(&settings, &cwd)
-                .await
-                .map(drop)
-                .map_err(|error| error.to_string())
-        }
-        "dsh" => {
-            let cwd = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
-            provider::dsh::refresh(&settings, &cwd)
-                .await
-                .map(drop)
-                .map_err(|error| error.to_string())
-        }
-        _ => Err(format!("Cannot discover models for {family}")),
-    }
+    let cwd = std::env::var("HOME").unwrap_or_else(|_| "/".to_owned());
+    provider::ops::models::refresh_models(family, &settings, &cwd).await
 }
 
 pub(crate) async fn refresh(

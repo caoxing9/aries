@@ -182,7 +182,7 @@ fn p29_claude_with_skills_marked_preserves_legacy_and_marks_skills() {
             cmds.push(Value::Object(obj));
         }
         let input = Value::Array(cmds.clone());
-        let out = crate::provider::claude::with_skills_marked(input.clone());
+        let out = crate::provider::ops::transcript::claude_with_skills_marked(input.clone());
         if legacy || cmds.is_empty() {
             assert_eq!(out, input);
         } else {
@@ -238,7 +238,7 @@ fn p32_codex_skills_of_filters_disabled_and_respects_description_precedence() {
             skills.push(Value::Object(s));
         }
         let payload = json!({"data": [{"skills": skills}]});
-        let parsed = crate::provider::codex::skills_of(&payload);
+        let parsed = crate::provider::ops::transcript::codex_skills_of(&payload);
         assert_eq!(parsed.len(), expected_enabled);
         for item in &parsed {
             assert_eq!(item["kind"], "skill");

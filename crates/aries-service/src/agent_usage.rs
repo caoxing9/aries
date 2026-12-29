@@ -19,7 +19,7 @@
 //! Grok: `grok usage --json`; where that cannot say, its ACP server's
 //! `_x.ai/billing`, as Lody reads it.
 
-use crate::provider::{self, antigravity};
+use crate::provider;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::{
@@ -289,7 +289,7 @@ enum SignIn {
 /// How the provider signed in, if with an account: none when signed out,
 /// with a key, or never found signed in.
 fn sign_in(name: &str, settings: &Value) -> Option<SignIn> {
-    let method = antigravity::method(settings);
+    let method = provider::ops::auth::antigravity_method(settings);
     if !ACCOUNTS.contains(&method) {
         return None;
     }
@@ -305,12 +305,12 @@ fn sign_in(name: &str, settings: &Value) -> Option<SignIn> {
     {
         return None;
     }
-    let folder = antigravity::home(settings)?;
-    let state = antigravity::read_auth_state(&folder, method);
+    let folder = provider::ops::auth::antigravity_home(settings)?;
+    let state = provider::ops::auth::antigravity_read_auth_state(&folder, method);
     if state.as_deref() == Some("unauthenticated") {
         return None;
     }
-    let token = folder.join(antigravity::APP_DATA).join(TOKEN);
+    let token = provider::ops::transcript::antigravity_app_data_dir(settings)?.join(TOKEN);
     if token
         .metadata()
         .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
@@ -431,7 +431,11 @@ async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Option<
     let said = if known.is_some_and(|known| known < USAGE_SINCE) {
         Err(UPDATE)
     } else {
-        let mut asked = command(&agy, settings, antigravity::REMOVED);
+        let mut asked = command(
+            &agy,
+            settings,
+            provider::ops::auth::antigravity_removed_env(),
+        );
         asked
             .args(["usage", "--json"])
             .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
@@ -643,7 +647,10 @@ async fn grok_usage(name: &str, settings: &Value) -> Option<Value> {
     let grok = provider::executable("grok", settings)?;
     // An older Grok Build takes `acp` (below) for a prompt: it is asked
     // nothing.
-    if provider::grok::check(&grok, settings).await.is_err() {
+    if provider::ops::auth::check_grok_cli(&grok, settings)
+        .await
+        .is_err()
+    {
         return None;
     }
     let mut asked = command(&grok, settings, &[]);
@@ -686,22 +693,7 @@ async fn grok_usage(name: &str, settings: &Value) -> Option<Value> {
 async fn billing(grok: &Path, settings: &Value) -> Option<Value> {
     let mut asked = command(grok, settings, &[]);
     asked.arg("acp").stderr(Stdio::null());
-    let process =
-        provider::runtime::process::Process::from_command("grok", grok.to_path_buf(), asked)
-            .ok()?;
-    let mut rpc = provider::runtime::rpc::RpcClient::new(process, "Grok Build");
-    let exchange = async {
-        let init = rpc
-            .call("initialize", provider::grok::initialize())
-            .await
-            .ok()?;
-        if init.is_null() {
-            return None;
-        }
-        let result = rpc.call("_x.ai/billing", json!({})).await.ok()?;
-        (!result.is_null()).then_some(result)
-    };
-    timeout(Duration::from_secs(25), exchange).await.ok()?
+    provider::ops::auth::grok_billing(grok, asked).await
 }
 
 /// The plan's limits in what `grok usage --json` prints, wherever they are in it.
