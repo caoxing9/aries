@@ -5,7 +5,6 @@ import type { Appearance, EditorId } from '../shared/bridge'
 import { setUpAppIcon } from './appIcon'
 import { hostEndpoint, startHosts } from './bridge'
 import { resolveDeviceName } from './bridge/net'
-import { setUpClaude } from './claude'
 import { registerComposer } from './composer'
 import { setUpComputer } from './computer'
 import { setUpDiagnostics } from './diagnostics'
@@ -114,7 +113,6 @@ function start(): void {
   registerUpgrade()
   registerSettings()
   registerComposer()
-  setUpClaude()
   setUpComputer()
   setUpAppIcon()
   ipcMain.handle('app:info', () => ({ name: app.name, version: app.getVersion(), packaged: app.isPackaged }))

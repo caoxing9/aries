@@ -3,7 +3,6 @@ import type { BorrowBridge } from './borrow'
 import type { HostsBridge } from './hosts'
 import type { IslandAsk, IslandState, MenuBarSide } from './island'
 import type { McpServer } from './mcp'
-import type { EndpointModels } from './endpointModels'
 
 export interface ComposerBridge {
   dictate(stop?: boolean): Promise<boolean>
@@ -62,13 +61,6 @@ export interface AppInfo {
   packaged: boolean
 }
 
-export type CliInstall =
-  | { kind: 'claude-native' }
-  | { kind: 'agy-native' }
-  | { kind: 'brew-cask'; name: string }
-  | { kind: 'brew-formula'; name: string }
-  | { kind: 'npm'; name: string }
-
 export interface SettingsBridge {
   fonts(): Promise<{ name: string; fixed: boolean }[]>
   file(): Promise<Record<string, unknown>>
@@ -78,9 +70,6 @@ export interface SettingsBridge {
   openServiceConfig(): Promise<void>
   openLogs(): Promise<void>
   home(): Promise<string>
-  agentCli(path: string): Promise<{ install: CliInstall | null; command: string | null; latest: string | null }>
-  updateAgent(path: string): Promise<{ ok: true } | { ok: false; error: string }>
-  endpointModels(base: 'claude' | 'codex', endpoint: string, key: string): Promise<EndpointModels>
 }
 
 export interface AriesBridge {
@@ -133,8 +122,6 @@ export interface AriesBridge {
   saveDownload(name: string, data: Uint8Array): Promise<string | null>
   carriedServiceVersion(): Promise<string | null>
   stopServiceForUpgrade(): Promise<{ ok: true } | { ok: false; error: string }>
-  claudeBackgroundSessions(): Promise<string[]>
-  claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
   computer?: {
     permissions(): Promise<ComputerPermissions>
     ask(which: 'accessibility' | 'screenRecording'): Promise<ComputerPermissions>

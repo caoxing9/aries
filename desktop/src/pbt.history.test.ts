@@ -15,7 +15,6 @@ vi.mock('electron', () => ({
 import { type LidMode, lidWanted, sudoersRule } from './main/lid'
 import { parseFeed, zipFor } from './main/newId'
 import { changesOf, compareVersions } from './main/releaseNotes'
-import { installOf } from './main/settings'
 import { failWhenStalled, type StallableRequest } from './main/stall'
 import {
   addChips,
@@ -168,22 +167,6 @@ describe('PBT history: desktop composer, main & shared (P43–P64)', () => {
         expect(res).toEqual({ pct: used, resets: now + deltaMs })
       }
     }
-  })
-
-  it('P47: installOf classifies native, brew-cask, brew-formula, npm and rejects bad brew tokens', () => {
-    const rng = makeRng(4700)
-    for (let i = 0; i < 100; i++) {
-      const tok = `tool-${rng.str('abc0123._+-', 1, 10)}`
-      expect(installOf(`/opt/homebrew/Caskroom/${tok}/1.0/bin/x`)).toEqual({ kind: 'brew-cask', name: tok })
-      expect(installOf(`/opt/homebrew/Cellar/${tok}/1.0/bin/x`)).toEqual({ kind: 'brew-formula', name: tok })
-      expect(installOf(`/usr/local/lib/node_modules/@scope/${tok}/bin.js`)).toEqual({
-        kind: 'npm',
-        name: `@scope/${tok}`,
-      })
-      expect(installOf(`/opt/homebrew/Caskroom/${tok};rm/1.0/bin/x`)).toBeNull()
-    }
-    expect(installOf('/Users/me/.local/share/claude/versions/2.0.0')).toEqual({ kind: 'claude-native' })
-    expect(installOf('/Users/me/.local/bin/agy')).toEqual({ kind: 'agy-native' })
   })
 
   it('P49: failWhenStalled timer state machine never cancels on finish/close and fires once on stall', () => {
