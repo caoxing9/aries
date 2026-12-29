@@ -1461,3 +1461,70 @@ fn isolated_dir_child_refreshes_on_first_parent_update_and_promoted_usage_keeps_
         Some(&json!(true))
     );
 }
+
+#[test]
+fn append_publishes_normalized_brief_delivery_and_subagent_ids_on_live_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mut state = State::default();
+    state.agents.insert(
+        "a1".into(),
+        json!({"id": "a1", "workspaceId": "w1", "provider": "claude", "cwd": "/repo", "status": "running"}),
+    );
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    let mut rx = host.events.subscribe();
+
+    host.append(
+        "a1",
+        json!({
+            "type": "tool_call",
+            "callId": "call-orch",
+            "name": "mcp__aries_orch__aries_orch",
+            "status": "completed",
+            "detail": {
+                "type": "unknown",
+                "input": {"action": "delegate", "to": "codex", "label": "Auth audit"},
+                "output": {"workerId": "w1", "agent": {"id": "w1", "provider": "codex"}}
+            }
+        }),
+    )
+    .unwrap();
+    host.append(
+        "a1",
+        json!({
+            "type": "user_message",
+            "source": "orchestration",
+            "text": "Worker result: Auth audit (codex, completed)"
+        }),
+    )
+    .unwrap();
+    host.append(
+        "a1",
+        json!({
+            "type": "tool_call",
+            "callId": "task-1",
+            "name": "Task",
+            "status": "completed",
+            "detail": {"type": "sub_agent", "summary": "Explore"}
+        }),
+    )
+    .unwrap();
+
+    let mut streamed = Vec::new();
+    while let Ok(msg) = rx.try_recv() {
+        let ev: Value = serde_json::from_str(msg.text.as_str()).unwrap();
+        if ev["message"]["type"] == "agent_stream" {
+            streamed.push(ev["message"]["payload"]["event"]["item"].clone());
+        }
+    }
+    assert_eq!(streamed.len(), 3);
+    assert_eq!(streamed[0]["detail"]["orch"]["primaryAction"], "delegate");
+    assert_eq!(streamed[0]["detail"]["orch"]["workerId"], "w1");
+    assert_eq!(streamed[0]["detail"]["orch"]["docked"], true);
+    assert_eq!(
+        streamed[1]["orchestration"]["workers"][0],
+        json!({"workerId": "", "label": "Auth audit", "provider": "codex", "status": "completed"})
+    );
+    assert_eq!(streamed[2]["detail"]["subagentIds"], json!(["task-1"]));
+}

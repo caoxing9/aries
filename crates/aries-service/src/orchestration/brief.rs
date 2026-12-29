@@ -1,34 +1,11 @@
+mod delivery;
+mod tool_brief;
+
 use crate::shell;
-use serde::Serialize;
+use delivery::backfill_orchestration_delivery;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ToolOrchBrief {
-    pub actions: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub primary_action: Option<String>,
-    pub docked: bool,
-    pub is_evidence: bool,
-    pub is_settle: bool,
-    pub is_error: bool,
-    pub peer: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub worker_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub label: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub summary_hint: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub workers_count: Option<u32>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub has_running_worker: bool,
-}
+use tool_brief::{build_tool_orch_brief, is_evidence};
 
 const VALUE_FLAGS: &str = "--to --route --context --attach --role --isolation --group --label --effort --timeout --mode --prompt-file --parent --path --tail --offset --home --title --kind --summary --file --fallback --require --exclude";
 const ORCH_KEYS: &str = "workerId agent completed waitingOnHuman stillRunning workers summary providers boardId isError peer";
@@ -48,22 +25,22 @@ enum TargetScope {
     Only(HashSet<String>),
 }
 
-enum StreamPiece {
+pub(super) enum StreamPiece {
     Json(Value),
     TextLine(String),
 }
 
 #[derive(Default)]
-struct OrchCallScope {
+pub(super) struct OrchCallScope {
     is_mcp: bool,
     restrict_to_actions: bool,
-    actions: Vec<&'static str>,
+    pub(super) actions: Vec<&'static str>,
     targets: HashMap<&'static str, TargetScope>,
     fallback_ids: Vec<(&'static str, String)>,
     delegate_meta: HashMap<&'static str, String>,
     display_extra: HashMap<&'static str, String>,
-    hint_path: Option<String>,
-    hint_summary: Option<String>,
+    pub(super) hint_path: Option<String>,
+    pub(super) hint_summary: Option<String>,
     meta_ids: Vec<String>,
     meta_multi: bool,
 }
@@ -308,7 +285,7 @@ fn needs_enrich(name: &str, detail: &Value, raw_output: &Value) -> bool {
     !obj.contains_key("outputIsError") && raw_output.is_object() && raw_output["isError"] == true
 }
 
-fn non_empty(v: &Value) -> Option<&str> {
+pub(super) fn non_empty(v: &Value) -> Option<&str> {
     v.as_str().map(str::trim).filter(|s| !s.is_empty())
 }
 
@@ -317,424 +294,6 @@ fn is_cli_worker_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-fn is_evidence(a: &str) -> bool {
-    matches!(a, "delegate" | "spawn" | "wait" | "send" | "read" | "apply")
-}
-
-fn is_docked_shell_action(a: &str) -> bool {
-    matches!(a, "delegate" | "spawn" | "wait")
-}
-
-fn is_settle_action(a: &str) -> bool {
-    matches!(a, "apply" | "cleanup")
-}
-
-fn is_quiet_mcp_action(a: &str) -> bool {
-    matches!(
-        a,
-        "targets"
-            | "route"
-            | "status"
-            | "list"
-            | "read"
-            | "diff"
-            | "artifacts"
-            | "cleanup"
-            | "cancel"
-            | "board"
-            | "board_list"
-            | "board_read"
-            | "board_publish"
-            | "board_update"
-            | "board_delete"
-            | "subagents"
-            | "subagents_list"
-            | "subagents_delete"
-    )
-}
-
-fn clip_snippet(raw: &str, max_chars: usize) -> Option<String> {
-    let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
-    let mut chars = line.chars();
-    let kept: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        let prefix: String = kept.chars().take(max_chars.saturating_sub(1)).collect();
-        Some(format!("{prefix}…"))
-    } else {
-        Some(kept)
-    }
-}
-
-fn push_unique_action(out: &mut Vec<String>, raw: &str) {
-    let norm = raw.trim().to_ascii_lowercase();
-    if !norm.is_empty() && !out.iter().any(|existing| existing == &norm) {
-        out.push(norm);
-    }
-}
-
-fn collect_actions(detail: &Value, scope: Option<&OrchCallScope>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    if let Some(arr) = detail.get("orchActions").and_then(Value::as_array) {
-        for item in arr {
-            if let Some(raw) = item.as_str() {
-                push_unique_action(&mut out, raw);
-            }
-        }
-    }
-    if out.is_empty()
-        && let Some(scope) = scope
-    {
-        for &act in &scope.actions {
-            push_unique_action(&mut out, act);
-        }
-    }
-    out
-}
-
-fn extract_non_peer_json(output: &Value) -> Option<Value> {
-    if is_direct_json_obj(output) {
-        return (output["peer"] != true).then(|| output.clone());
-    }
-    split_stream_pieces(&extract_text_output(output))
-        .0
-        .into_iter()
-        .find_map(|p| match p {
-            StreamPiece::Json(v) if v["peer"] != true => Some(v),
-            _ => None,
-        })
-}
-
-fn build_summary_hint(
-    primary_action: Option<&str>,
-    mcp_input: Option<&Value>,
-    orch_meta: Option<&Value>,
-    scope: Option<&OrchCallScope>,
-) -> Option<String> {
-    match primary_action? {
-        "delegate" | "spawn" | "send" => {
-            let raw = mcp_input
-                .and_then(|i| non_empty(&i["prompt"]).or_else(|| non_empty(&i["text"])))?;
-            clip_snippet(raw, 72)
-        }
-        "apply" | "artifacts" => mcp_input
-            .and_then(|i| non_empty(&i["path"]))
-            .or_else(|| scope.and_then(|s| s.hint_path.as_deref()))
-            .map(str::to_owned),
-        "board" | "board_list" | "board_read" | "board_publish" | "board_update"
-        | "board_delete" => mcp_input
-            .and_then(|i| non_empty(&i["title"]))
-            .or_else(|| orch_meta.and_then(|m| non_empty(&m["title"])))
-            .or_else(|| mcp_input.and_then(|i| non_empty(&i["summary"])))
-            .or_else(|| scope.and_then(|s| s.hint_summary.as_deref()))
-            .or_else(|| mcp_input.and_then(|i| non_empty(&i["op"])))
-            .or_else(|| orch_meta.and_then(|m| non_empty(&m["op"])))
-            .map(str::to_owned),
-        _ => None,
-    }
-}
-
-fn build_tool_orch_brief(
-    status: &str,
-    detail: &Value,
-    raw_output: &Value,
-    scope: Option<&OrchCallScope>,
-    is_mcp: bool,
-) -> ToolOrchBrief {
-    let actions = collect_actions(detail, scope);
-    let is_error = detail["outputIsError"] == true;
-    let peer = detail["peer"] == true;
-    let is_evidence_call = !peer
-        && if is_mcp {
-            actions.first().is_some_and(|a| is_evidence(a))
-        } else {
-            actions.iter().any(|a| is_evidence(a))
-        };
-    let is_settle = actions.iter().any(|a| is_settle_action(a));
-    let docked = !is_error
-        && !peer
-        && if is_mcp {
-            actions.first().is_none_or(|a| !is_quiet_mcp_action(a))
-        } else {
-            actions.iter().any(|a| is_docked_shell_action(a))
-        };
-    let effective_workers: &[Value] = if status == "failed"
-        || is_error
-        || peer
-        || (!actions.is_empty() && !actions.iter().any(|a| is_evidence(a)))
-    {
-        &[]
-    } else {
-        detail
-            .get("orchWorkers")
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
-    };
-    let first_worker = (effective_workers.len() == 1).then(|| &effective_workers[0]);
-    let primary_action = first_worker
-        .and_then(|w| non_empty(&w["sourceAction"]))
-        .map(str::to_ascii_lowercase)
-        .or_else(|| {
-            actions
-                .iter()
-                .find(|a| matches!(a.as_str(), "wait" | "delegate" | "spawn"))
-                .cloned()
-        })
-        .or_else(|| actions.iter().find(|a| is_evidence(a)).cloned())
-        .or_else(|| actions.first().cloned());
-    let orch_meta = detail.get("orchMeta").filter(|v| v.is_object());
-    let mcp_input = extract_mcp_input(detail);
-    let output_obj = extract_non_peer_json(raw_output);
-    let worker_id = if effective_workers.len() > 1 {
-        None
-    } else {
-        first_worker
-            .and_then(|w| non_empty(&w["workerId"]))
-            .or_else(|| orch_meta.and_then(|m| non_empty(&m["workerId"])))
-            .or_else(|| mcp_input.as_ref().and_then(|i| non_empty(&i["workerId"])))
-            .or_else(|| {
-                (is_mcp && !peer).then_some(())?;
-                output_obj.as_ref().and_then(|o| {
-                    non_empty(&o["workerId"]).or_else(|| non_empty(&o["agent"]["id"]))
-                })
-            })
-            .map(str::to_owned)
-    };
-    let input_provider = mcp_input
-        .as_ref()
-        .and_then(|i| non_empty(&i["to"]))
-        .and_then(|t| t.split(':').next())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let provider = first_worker
-        .and_then(|w| non_empty(&w["provider"]))
-        .or_else(|| orch_meta.and_then(|m| non_empty(&m["provider"])))
-        .or_else(|| output_obj.as_ref().and_then(|o| non_empty(&o["provider"])))
-        .or_else(|| {
-            output_obj
-                .as_ref()
-                .and_then(|o| non_empty(&o["agent"]["provider"]))
-        })
-        .or(input_provider)
-        .map(str::to_owned);
-    let label = mcp_input
-        .as_ref()
-        .and_then(|i| non_empty(&i["label"]))
-        .or_else(|| first_worker.and_then(|w| non_empty(&w["label"])))
-        .or_else(|| orch_meta.and_then(|m| non_empty(&m["label"])))
-        .or_else(|| output_obj.as_ref().and_then(|o| non_empty(&o["label"])))
-        .or_else(|| {
-            output_obj
-                .as_ref()
-                .and_then(|o| non_empty(&o["agent"]["lineage"]["label"]))
-        })
-        .map(str::to_owned);
-    let role = mcp_input
-        .as_ref()
-        .and_then(|i| non_empty(&i["role"]))
-        .or_else(|| orch_meta.and_then(|m| non_empty(&m["role"])))
-        .or_else(|| first_worker.and_then(|w| non_empty(&w["role"])))
-        .map(str::to_owned);
-    let summary_hint = build_summary_hint(
-        primary_action.as_deref(),
-        mcp_input.as_ref(),
-        orch_meta,
-        scope,
-    );
-    let workers_arr = output_obj
-        .as_ref()
-        .and_then(|o| o.get("workers"))
-        .and_then(Value::as_array);
-    let wait_bucket_sum = output_obj.as_ref().map_or(0usize, |o| {
-        o["completed"].as_array().map_or(0, Vec::len)
-            + o["waitingOnHuman"].as_array().map_or(0, Vec::len)
-            + o["stillRunning"].as_array().map_or(0, Vec::len)
-    });
-    let workers_count = if let Some(arr) = workers_arr {
-        u32::try_from(arr.len()).ok()
-    } else if wait_bucket_sum > 0 {
-        u32::try_from(wait_bucket_sum).ok()
-    } else if !effective_workers.is_empty() {
-        u32::try_from(effective_workers.len()).ok()
-    } else {
-        None
-    };
-    let has_running_worker = workers_arr.is_some_and(|arr| {
-        arr.iter()
-            .any(|w| matches!(w["status"].as_str(), Some("running" | "initializing")))
-    });
-    ToolOrchBrief {
-        actions,
-        primary_action,
-        docked,
-        is_evidence: is_evidence_call,
-        is_settle,
-        is_error,
-        peer,
-        worker_id,
-        provider,
-        label,
-        role,
-        summary_hint,
-        workers_count,
-        has_running_worker,
-    }
-}
-
-fn parse_delivery_status(raw: &str) -> Option<&'static str> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "completed" => Some("completed"),
-        "interrupted" => Some("interrupted"),
-        "failed" => Some("failed"),
-        "canceled" => Some("canceled"),
-        _ => None,
-    }
-}
-
-fn parse_single_delivery_line(first: &str) -> Option<Value> {
-    let prefix = first.get(..14)?;
-    if !prefix.eq_ignore_ascii_case("Worker result:") {
-        return None;
-    }
-    let body = first[14..].trim();
-    let without_close = body.strip_suffix(')')?;
-    let (before_paren, inside) = without_close.rsplit_once('(')?;
-    if !before_paren.chars().last().is_some_and(char::is_whitespace) || inside.contains(')') {
-        return None;
-    }
-    let label = before_paren.trim();
-    let (provider_raw, status_raw) = inside.split_once(',')?;
-    let provider = provider_raw.trim();
-    let status = parse_delivery_status(status_raw)?;
-    if label.is_empty() || provider.is_empty() {
-        return None;
-    }
-    Some(json!({
-        "workerId": "",
-        "label": label,
-        "provider": provider,
-        "status": status,
-    }))
-}
-
-fn is_coalesced_delivery_header(first: &str) -> bool {
-    const PREFIX: &str = "Coalesced results from ";
-    const SUFFIX: &str = " workers";
-    if first.len() <= PREFIX.len() + SUFFIX.len() {
-        return false;
-    }
-    let Some(head) = first.get(..PREFIX.len()) else {
-        return false;
-    };
-    let Some(tail) = first.get(first.len() - SUFFIX.len()..) else {
-        return false;
-    };
-    if !head.eq_ignore_ascii_case(PREFIX) || !tail.eq_ignore_ascii_case(SUFFIX) {
-        return false;
-    }
-    let digits = &first[PREFIX.len()..first.len() - SUFFIX.len()];
-    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn parse_coalesced_delivery_bullet(line: &str) -> Option<Value> {
-    let rest = line.strip_prefix('-')?.trim_start();
-    let (left, status_raw) = rest.rsplit_once('·')?;
-    let status = parse_delivery_status(status_raw)?;
-    let without_close = left.trim_end().strip_suffix(')')?;
-    let (before_paren, who_raw) = without_close.rsplit_once('(')?;
-    if !before_paren.chars().last().is_some_and(char::is_whitespace) || who_raw.contains(')') {
-        return None;
-    }
-    let label = before_paren.trim();
-    let who = who_raw.trim();
-    if label.is_empty() || who.is_empty() {
-        return None;
-    }
-    let (provider, model) = match who.split_once('/') {
-        Some((p, after)) if !p.is_empty() => {
-            let m = after.rsplit('/').next().unwrap_or(after);
-            (p, (!m.is_empty()).then_some(m))
-        }
-        _ => (who, None),
-    };
-    let mut entry = json!({
-        "workerId": "",
-        "label": label,
-        "provider": provider,
-        "status": status,
-    });
-    if let Some(m) = model {
-        entry["model"] = json!(m);
-    }
-    Some(entry)
-}
-
-fn backfill_orchestration_delivery(item: &mut Value) {
-    let orch = item.get("orchestration");
-    let absent = orch.is_none_or(Value::is_null);
-    if !absent {
-        let Some(obj) = orch.and_then(Value::as_object) else {
-            return;
-        };
-        if obj
-            .get("workers")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| !arr.is_empty())
-            || obj
-                .get("kind")
-                .and_then(Value::as_str)
-                .is_some_and(|s| !s.trim().is_empty())
-        {
-            return;
-        }
-    }
-    let Some(text) = item["text"].as_str() else {
-        return;
-    };
-    let lines: Vec<&str> = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
-    let Some(&first) = lines.first() else {
-        return;
-    };
-    let workers = if let Some(single) = parse_single_delivery_line(first) {
-        vec![single]
-    } else if is_coalesced_delivery_header(first) {
-        let parsed: Vec<Value> = lines[1..]
-            .iter()
-            .filter_map(|line| parse_coalesced_delivery_bullet(line))
-            .collect();
-        if !parsed.is_empty() {
-            parsed
-        } else if absent {
-            vec![json!({
-                "workerId": "",
-                "label": first,
-                "provider": "",
-                "status": "completed",
-            })]
-        } else {
-            return;
-        }
-    } else if absent {
-        vec![json!({
-            "workerId": "",
-            "label": first,
-            "provider": "",
-            "status": "completed",
-        })]
-    } else {
-        return;
-    };
-    if absent {
-        item["orchestration"] = json!({"workers": workers});
-    } else if let Some(obj) = item.get_mut("orchestration").and_then(Value::as_object_mut) {
-        obj.insert("workers".into(), Value::Array(workers));
-    }
 }
 
 fn canonical_action(raw: &str, op: Option<&str>) -> Option<&'static str> {
@@ -810,7 +369,7 @@ fn as_json_object(v: &Value) -> Option<Value> {
     }
 }
 
-fn extract_mcp_input(detail: &Value) -> Option<Value> {
+pub(super) fn extract_mcp_input(detail: &Value) -> Option<Value> {
     let obj = as_json_object(&detail["input"])
         .or_else(|| as_json_object(&detail["arguments"]))
         .or_else(|| non_empty(&detail["action"]).map(|_| detail.clone()))?;
@@ -1097,7 +656,7 @@ fn build_orch_scope(detail: &Value, raw_output: &Value, is_mcp: bool) -> Option<
     (!scope.actions.is_empty()).then_some(scope)
 }
 
-fn is_direct_json_obj(output: &Value) -> bool {
+pub(super) fn is_direct_json_obj(output: &Value) -> bool {
     output.as_object().is_some_and(|o| {
         !o.get("content").is_some_and(Value::is_array)
             && (ORCH_KEYS.split(' ').any(|k| o.contains_key(k))
@@ -1105,7 +664,7 @@ fn is_direct_json_obj(output: &Value) -> bool {
     })
 }
 
-fn extract_text_output(output: &Value) -> String {
+pub(super) fn extract_text_output(output: &Value) -> String {
     match output {
         Value::String(s) => s.clone(),
         Value::Array(parts) => parts
@@ -1186,7 +745,7 @@ fn looks_like_json_object_start(bytes: &[u8], brace_at: usize) -> bool {
         .is_some_and(|&b| b == b'"')
 }
 
-fn split_stream_pieces(raw: &str) -> (Vec<StreamPiece>, bool) {
+pub(super) fn split_stream_pieces(raw: &str) -> (Vec<StreamPiece>, bool) {
     let body = raw.find("\n\n[Aries Inbox").map_or(raw, |i| &raw[..i]);
     let bytes = body.as_bytes();
     let (mut pieces, mut i, mut unclosed) = (Vec::new(), 0, false);

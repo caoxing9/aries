@@ -920,4 +920,34 @@ describe('turnSubagents unified model', () => {
     expect(isChildRunning(child)).toBe(true)
     expect(childLifecycle(child)).toBe('running')
   })
+
+  it('keeps completed MCP isError delegate calls surfaced inline as orchestration tools instead of docked or folded', () => {
+    const failedMcp = mkTool('c-mcp-err', 'mcp__aries_orch__aries_orch', 'unknown', 'completed', '', {
+      outputIsError: true,
+      orch: {
+        actions: ['delegate'],
+        primaryAction: 'delegate',
+        docked: true,
+        isEvidence: true,
+        isSettle: false,
+        isError: true,
+        peer: false,
+        provider: 'codex',
+        label: 'Auth audit',
+      },
+      orchActions: ['delegate'],
+    })
+    expect(isOrchToolCall(failedMcp)).toBe(true)
+    expect(isOrchToolFailed(failedMcp)).toBe(true)
+    expect(isDockedSubagentToolItem(failedMcp)).toBe(false)
+    expect(extractOrchestrationToolWorkers(failedMcp)).toEqual([])
+
+    const items: Item[] = [
+      { kind: 'user', messageId: 'u-err', text: 'delegate' },
+      failedMcp,
+      { kind: 'assistant', text: 'Delegation failed.', at: '2026-12-28T08:01:00.000Z' },
+    ]
+    const folded = foldAs(items, false, {}, 'quiet', { dockedSubagents: true })
+    expect(folded.some((row) => row.kind === 'item' && row.index === 1)).toBe(true)
+  })
 })

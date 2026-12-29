@@ -639,7 +639,7 @@ fn stamps_canonical_tool_orch_brief_for_mcp_and_shell_actions() {
         json!({"isError": true, "content": [{"type": "text", "text": "boom"}]}),
     ));
     assert_eq!(mcp_err["detail"]["orch"]["isError"], json!(true));
-    assert_eq!(mcp_err["detail"]["orch"]["docked"], json!(false));
+    assert_eq!(mcp_err["detail"]["orch"]["docked"], json!(true));
 
     for (item, want_action) in [
         (

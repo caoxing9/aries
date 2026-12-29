@@ -475,7 +475,7 @@ fn answered_named_preserves_orch_workers_before_60kb_clip() {
     assert_eq!(shell_detail["orch"]["docked"], json!(true));
     assert_eq!(shell_detail["orch"]["workersCount"], json!(2));
     assert_eq!(err_detail["orch"]["isError"], json!(true));
-    assert_eq!(err_detail["orch"]["docked"], json!(false));
+    assert_eq!(err_detail["orch"]["docked"], json!(true));
 }
 
 #[test]
