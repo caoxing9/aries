@@ -46,7 +46,14 @@ function sameRow(a: Row, b: Row): boolean {
       const nb = b as Extract<Row, { kind: 'group' | 'work' }>
       const pg = a.group
       const ng = nb.group
-      return pg.id === ng.id && pg.start === ng.start && pg.end === ng.end && pg.live === ng.live && pg.open === ng.open
+      return (
+        pg.id === ng.id &&
+        pg.start === ng.start &&
+        pg.end === ng.end &&
+        pg.live === ng.live &&
+        pg.open === ng.open &&
+        pg.dockedSubagents === ng.dockedSubagents
+      )
     }
     case 'subagents': {
       const nb = b as Extract<Row, { kind: 'subagents' }>
@@ -72,8 +79,6 @@ function sameRow(a: Row, b: Row): boolean {
         sameTurnMeta(a.turnMeta, nb.turnMeta)
       )
     }
-    default:
-      return false
   }
 }
 
@@ -97,8 +102,6 @@ function rowSliceUnchanged(row: Row, prevItems: readonly Item[], items: readonly
       return sameSlice(prevItems, items, row.start, row.end)
     case 'item':
       return !row.turnMeta || sameSlice(prevItems, items, row.turnMeta.start, row.turnMeta.end)
-    default:
-      return true
   }
 }
 

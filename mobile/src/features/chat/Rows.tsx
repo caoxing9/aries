@@ -1050,12 +1050,14 @@ function LiveLine({
   runHint,
   items,
   placement = 'bottom-left',
+  dockedSubagents = false,
 }: {
   agent: Agent
   clockScope: string
   runHint?: string
   items: Item[]
   placement?: TurnDurationPlacement
+  dockedSubagents?: boolean
 }) {
   const showClock = isBottomTurnDuration(placement)
   const clockRight = placement === 'bottom-right'
@@ -1064,7 +1066,7 @@ function LiveLine({
     if (!showClock) return
     return subscribeTick(() => tick((n) => n + 1))
   }, [showClock])
-  const doing = nowDoing(agent, items)
+  const doing = nowDoing(agent, items, { dockedSubagents })
   const now = Date.now()
   const turnStart = lastTurnStart(items)
   const began = resolveLiveTurnStart(
@@ -1280,6 +1282,7 @@ interface RowViewProps {
   onAttach: (text: string) => void
   subId?: string
   turnDuration?: TurnDurationPlacement
+  dockedSubagents?: boolean
 }
 
 function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
@@ -1290,7 +1293,8 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
     prev.onToggle !== next.onToggle ||
     prev.onAttach !== next.onAttach ||
     prev.subId !== next.subId ||
-    prev.turnDuration !== next.turnDuration
+    prev.turnDuration !== next.turnDuration ||
+    prev.dockedSubagents !== next.dockedSubagents
   ) {
     return false
   }
@@ -1326,6 +1330,7 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
         pg.end === ng.end &&
         pg.live === ng.live &&
         pg.open === ng.open &&
+        pg.dockedSubagents === ng.dockedSubagents &&
         sameSlice(prev.items, next.items, pg.start, pg.end)
       )
     }
@@ -1377,8 +1382,6 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
       }
       return true
     }
-    default:
-      return false
   }
 }
 
@@ -1391,6 +1394,7 @@ export const RowView = memo(function RowView({
   onAttach,
   subId,
   turnDuration = 'bottom-left',
+  dockedSubagents = false,
 }: RowViewProps) {
   useZh()
   const liveRun = streaming ?? isRunning(agent)
@@ -1403,7 +1407,16 @@ export const RowView = memo(function RowView({
       return <Text className="pt-3 pb-1 text-center text-xs text-faint">{label}</Text>
     }
     case 'live':
-      return <LiveLine agent={agent} clockScope={clockScope} runHint={runHint} items={items} placement={turnDuration} />
+      return (
+        <LiveLine
+          agent={agent}
+          clockScope={clockScope}
+          runHint={runHint}
+          items={items}
+          placement={turnDuration}
+          dockedSubagents={dockedSubagents}
+        />
+      )
     case 'thought':
       return (
         <Pressable onPress={() => onToggle(row.id)} className="flex-row items-center gap-1.5 py-1.5 active:opacity-60">
@@ -1429,7 +1442,7 @@ export const RowView = memo(function RowView({
     case 'work':
     case 'group': {
       const slice = items.slice(row.group.start, row.group.end)
-      const summaryWords = describe(summarize(slice)).trim()
+      const summaryWords = describe(summarize(slice, row.group.dockedSubagents)).trim()
       const hasThought = slice.some((i) => i.kind === 'reasoning' && i.text.trim())
       const words = summaryWords || (hasThought ? (row.group.live ? t('Thinking…') : t('Thought')) : '')
       if (!words) return null
@@ -1550,7 +1563,5 @@ export const RowView = memo(function RowView({
           return <HandoffRow item={item} />
       }
     }
-    default:
-      return null
   }
 }, areRowPropsEqual)

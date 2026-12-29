@@ -431,6 +431,7 @@ const ChatTimeline = memo(function ChatTimeline({
         onToggle={ctx.handleToggle}
         onAttach={ctx.attach}
         turnDuration={ctx.turnDuration}
+        dockedSubagents
       />
     )
   }, [])
