@@ -155,7 +155,9 @@ fn test_start() -> Start {
         fork_from: None,
         fork_fallback_context: None,
         access_policy: super::super::AccessPolicy::Standard,
-        orchestration: super::super::OrchestrationContext::default(),
+        orchestration: super::super::OrchestrationPolicy::default(),
+        computer: None,
+        skydive: None,
     }
 }
 
@@ -496,7 +498,9 @@ fn live_mode_switch_keeps_isolated_ro_guarded_claude_in_default_cli_mode() {
             git_dir: None,
             autonomous: false,
         },
-        orchestration: crate::provider::OrchestrationContext::default(),
+        orchestration: crate::provider::OrchestrationPolicy::default(),
+        computer: None,
+        skydive: None,
     };
     assert_eq!(effective_cli_mode(&isolated), "default");
 

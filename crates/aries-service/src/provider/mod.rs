@@ -22,9 +22,8 @@ pub(crate) mod dsh;
 pub(crate) mod elicitation;
 pub(crate) mod grok;
 pub(crate) mod install;
-pub(crate) mod policy;
 
-pub use policy::{AccessPolicy, OrchestrationContext};
+pub use crate::policy::{AccessPolicy, OrchestrationPolicy};
 
 use serde_json::{Value, json};
 use std::{
@@ -408,7 +407,29 @@ pub struct Start {
     pub access_policy: AccessPolicy,
     /// Orchestration identity & home directory for source-level auto-approval of
     /// Aries's own delegation CLI / MCP tool / skill reads.
-    pub orchestration: OrchestrationContext,
+    pub orchestration: OrchestrationPolicy,
+    pub computer: Option<PathBuf>,
+    pub skydive: Option<PathBuf>,
+}
+
+pub(crate) fn policy_context(start: &Start, is_acp: bool) -> crate::policy::PolicyContext<'_> {
+    crate::policy::PolicyContext {
+        cwd: &start.cwd,
+        additional_directories: &start.additional_directories,
+        mode_rank: mode_rank(start.family, &start.mode),
+        access_policy: &start.access_policy,
+        orchestration: &start.orchestration,
+        is_acp,
+    }
+}
+
+pub(crate) fn evaluate_asked(
+    start: &Start,
+    request: &Value,
+    is_acp: bool,
+) -> crate::policy::Decision {
+    let ctx = policy_context(start, is_acp);
+    crate::policy::evaluate_asked(&ctx, request)
 }
 
 impl Start {
@@ -520,7 +541,7 @@ pub(crate) fn todo_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
 /// Its variables (telemetry off) are in the session's own environment too,
 /// for the CLIs that pass on only what is named (Codex `env_vars`).
 pub(crate) fn computer_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
-    let driver = start.orchestration.computer.as_deref()?;
+    let driver = start.computer.as_deref()?;
     Some(OrchMcpSpec {
         command: driver.display().to_string(),
         args: crate::computer::args(),
@@ -534,7 +555,7 @@ pub(crate) fn computer_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
 /// OpenSkydive's stdio MCP server, given a session while web pages go
 /// through it ([`crate::computer::skydive_for_session`]).
 pub(crate) fn skydive_mcp_spec(start: &Start) -> Option<OrchMcpSpec> {
-    let program = start.orchestration.skydive.as_deref()?;
+    let program = start.skydive.as_deref()?;
     Some(OrchMcpSpec {
         command: program.display().to_string(),
         args: crate::computer::SKYDIVE_ARGS.map(str::to_owned).to_vec(),

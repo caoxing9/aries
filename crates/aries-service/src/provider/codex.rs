@@ -799,7 +799,9 @@ impl Codex {
             fork_from: None,
             fork_fallback_context: None,
             access_policy: super::AccessPolicy::Standard,
-            orchestration: super::OrchestrationContext::default(),
+            orchestration: super::OrchestrationPolicy::default(),
+            computer: None,
+            skydive: None,
         };
         let process = spawn(settings, cwd, args, env)?;
         Ok(Codex {
@@ -1566,13 +1568,13 @@ impl Codex {
             payload["autoResolveAt"] = json!(super::auto_resolve_at());
         }
         if questions.is_none() {
-            match super::policy::evaluate_asked(&self.start, &payload, false) {
-                super::policy::Decision::Allow => {
+            match super::evaluate_asked(&self.start, &payload, false) {
+                crate::policy::Decision::Allow => {
                     return self
                         .send(json!({"id":request,"result":{"decision":"accept"}}))
                         .await;
                 }
-                super::policy::Decision::Deny { message } => {
+                crate::policy::Decision::Deny { message } => {
                     (self.emit)(Event::PolicyDenied {
                         tool: name.to_owned(),
                         reason: "policy_denied".to_owned(),
@@ -1582,7 +1584,7 @@ impl Codex {
                         .send(json!({"id":request,"result":{"decision":"decline"}}))
                         .await;
                 }
-                super::policy::Decision::Ask => {}
+                crate::policy::Decision::Ask => {}
             }
         }
         (self.emit)(Event::Asked(payload));
@@ -1609,12 +1611,12 @@ impl Codex {
             "input":{"message":message,"server":server},
             "detail":{"type":"plain_text","text":message},
             "actions":elicitation::actions(params)});
-        match super::policy::evaluate_asked(&self.start, &payload, false) {
-            super::policy::Decision::Allow => {
+        match super::evaluate_asked(&self.start, &payload, false) {
+            crate::policy::Decision::Allow => {
                 let result = elicitation::response(params, Some(elicitation::Grant::Once));
                 return self.send(json!({"id":request,"result":result})).await;
             }
-            super::policy::Decision::Deny { message } => {
+            crate::policy::Decision::Deny { message } => {
                 (self.emit)(Event::PolicyDenied {
                     tool: format!("mcp__{server}"),
                     reason: "policy_denied".to_owned(),
@@ -1624,7 +1626,7 @@ impl Codex {
                     .send(json!({"id":request,"result":elicitation::response(params, None)}))
                     .await;
             }
-            super::policy::Decision::Ask => {}
+            crate::policy::Decision::Ask => {}
         }
         (self.emit)(Event::Asked(payload));
         self.asks.insert(

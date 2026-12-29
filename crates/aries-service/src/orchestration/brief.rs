@@ -1,4 +1,4 @@
-use crate::provider::policy;
+use crate::shell;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -567,7 +567,7 @@ fn build_orch_scope(detail: &Value, raw_output: &Value, is_mcp: bool) -> Option<
     let stmts = (detail["type"] == "shell")
         .then(|| detail["command"].as_str())
         .flatten()
-        .and_then(policy::parse_shell_statements)?;
+        .and_then(shell::parse_shell_statements)?;
     let mut scope = OrchCallScope {
         restrict_to_actions: true,
         ..OrchCallScope::default()

@@ -368,7 +368,7 @@ fn is_mcp_wrapper_object(obj: &serde_json::Map<String, Value>) -> bool {
     has_server && has_tool
 }
 
-pub(super) fn is_mcp_call(call: &Value) -> bool {
+fn is_mcp_call(call: &Value) -> bool {
     if call["_meta"]["is_mcp_tool_call"] == true {
         return true;
     }
@@ -1687,8 +1687,8 @@ impl Acp {
             _ => known,
         };
         let shown = row(id, &known);
-        match super::policy::evaluate_acp(&self.start, &known, &shown, false) {
-            super::policy::Decision::Allow => {
+        match evaluate_acp(&self.start, &known, &shown, false) {
+            crate::policy::Decision::Allow => {
                 let pick = ["allow_once", "allow_always"].iter().find_map(|kind| {
                     params["options"]
                         .as_array()?
@@ -1704,7 +1704,7 @@ impl Acp {
                     .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
                     .await;
             }
-            super::policy::Decision::Deny { message } => {
+            crate::policy::Decision::Deny { message } => {
                 (self.emit)(Event::PolicyDenied {
                     tool: shown["name"]
                         .as_str()
@@ -1729,7 +1729,7 @@ impl Acp {
                     .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
                     .await;
             }
-            super::policy::Decision::Ask => {}
+            crate::policy::Decision::Ask => {}
         }
         let input = &known["rawInput"];
         let asked = crate::state::id();
@@ -1952,6 +1952,106 @@ fn grok_new_params(mut params: Value, start: &Start) -> Value {
         start.fork_fallback_context.as_deref(),
     );
     params
+}
+
+pub(super) fn tool_request<'a>(
+    known: &'a Value,
+    shown: &'a Value,
+    is_question: bool,
+) -> crate::policy::ToolRequest<'a> {
+    let kind = if is_question { "question" } else { "tool" };
+    let name = shown["name"]
+        .as_str()
+        .or_else(|| known["title"].as_str())
+        .unwrap_or_default();
+    let detail = &shown["detail"];
+    let acp_kind = known["kind"].as_str().unwrap_or_default();
+    let is_mcp = is_mcp_call(known);
+    let detail_type = match detail["type"].as_str() {
+        Some(dt) if !dt.is_empty() && dt != "unknown" => dt,
+        _ if is_mcp => "mcp",
+        _ => match acp_kind {
+            "read" => "read",
+            "search" => "search",
+            "think" => "think",
+            "execute" => "shell",
+            "edit" | "delete" | "move" => "edit",
+            "write" => "write",
+            "fetch" => "fetch",
+            _ => detail["type"].as_str().unwrap_or_default(),
+        },
+    };
+    if is_mcp {
+        return crate::policy::ToolRequest {
+            kind,
+            name,
+            detail_type,
+            command: None,
+            command_cwd: None,
+            file_paths: Vec::new(),
+        };
+    }
+    let input = &known["rawInput"];
+    let command = crate::shell::extract_command(detail.get("command"))
+        .or_else(|| crate::shell::extract_command(input.get("command")))
+        .or_else(|| crate::shell::extract_command(input.get("CommandLine")))
+        .or_else(|| crate::shell::extract_command(input.get("command_line")))
+        .or_else(|| crate::shell::extract_command(input.get("commandLine")));
+    let command_cwd = detail["cwd"]
+        .as_str()
+        .or_else(|| input["cwd"].as_str())
+        .or_else(|| input["Cwd"].as_str())
+        .or_else(|| input["dir_path"].as_str())
+        .or_else(|| input["directory"].as_str())
+        .filter(|s| !s.trim().is_empty());
+
+    let mut file_paths = Vec::new();
+    for loc in known["locations"].as_array().into_iter().flatten() {
+        if let Some(p) = loc["path"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            && !file_paths.contains(&p)
+        {
+            file_paths.push(p);
+        }
+    }
+    for candidate in [
+        detail["filePath"].as_str(),
+        input["file_path"].as_str(),
+        input["absolute_path"].as_str(),
+        input["path"].as_str(),
+        input["Path"].as_str(),
+        input["TargetFile"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let trimmed = candidate.trim();
+        if !trimmed.is_empty() && !file_paths.contains(&trimmed) {
+            file_paths.push(trimmed);
+        }
+    }
+
+    crate::policy::ToolRequest {
+        kind,
+        name,
+        detail_type,
+        command,
+        command_cwd,
+        file_paths,
+    }
+}
+
+pub(super) fn evaluate_acp(
+    start: &Start,
+    known: &Value,
+    shown: &Value,
+    is_question: bool,
+) -> crate::policy::Decision {
+    let ctx = super::policy_context(start, true);
+    let req = tool_request(known, shown, is_question);
+    crate::policy::evaluate(&ctx, &req)
 }
 
 #[cfg(test)]

@@ -199,7 +199,9 @@ fn readonly_access_policy_uses_kernel_readonly_sandbox_without_approval_prompts(
         fork_from: Some("thr_parent".into()),
         fork_fallback_context: None,
         access_policy: super::super::AccessPolicy::ReadOnly,
-        orchestration: super::super::OrchestrationContext::default(),
+        orchestration: super::super::OrchestrationPolicy::default(),
+        computer: None,
+        skydive: None,
     };
     let ro_params = thread_base_params(&start);
     assert_eq!(ro_params["sandbox"], "read-only");
@@ -284,16 +286,16 @@ fn server_args_injects_aries_orch_mcp_only_when_can_orchestrate() {
         fork_from: None,
         fork_fallback_context: None,
         access_policy: super::super::AccessPolicy::Standard,
-        orchestration: super::super::OrchestrationContext {
+        orchestration: super::super::OrchestrationPolicy {
             can_orchestrate: false,
             can_message: false,
             aries_home: Some(std::path::PathBuf::from("/tmp/aries home")),
             memory: false,
             todo: false,
-            computer: None,
-            skydive: None,
             borrowed: false,
         },
+        computer: None,
+        skydive: None,
     };
     assert_eq!(server_args_for(&start).unwrap(), vec!["app-server"]);
 
@@ -314,7 +316,7 @@ fn server_args_injects_aries_orch_mcp_only_when_can_orchestrate() {
     assert!(!args.iter().any(|a| a.contains("cua-driver")));
 
     // Computer use on: the driver, its telemetry switched off by name.
-    start.orchestration.computer = Some(std::path::PathBuf::from("/opt/aries/cua-driver"));
+    start.computer = Some(std::path::PathBuf::from("/opt/aries/cua-driver"));
     let args = server_args_for(&start).unwrap();
     assert_eq!(args.last().map(String::as_str), Some("app-server"));
     assert!(
@@ -330,7 +332,7 @@ fn server_args_injects_aries_orch_mcp_only_when_can_orchestrate() {
     assert!(!args.iter().any(|a| a.contains("openskydive")));
 
     // Web pages through OpenSkydive: its server too.
-    start.orchestration.skydive = Some(std::path::PathBuf::from("/opt/aries/openskydive"));
+    start.skydive = Some(std::path::PathBuf::from("/opt/aries/openskydive"));
     let args = server_args_for(&start).unwrap();
     assert!(
         args.iter()

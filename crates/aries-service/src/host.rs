@@ -3991,15 +3991,12 @@ fn session(
         .is_none()
         .then(|| field("forkFallbackContext"))
         .flatten();
-    let orchestration = provider::OrchestrationContext {
+    let orchestration = provider::OrchestrationPolicy {
         can_orchestrate: can_orch,
         can_message,
         aries_home: Some(host.home.clone()),
         memory: memory_on,
         todo: todo_on,
-        // Claude has it from its plugin folder instead.
-        computer: computer.filter(|_| family != "claude"),
-        skydive: skydive.filter(|_| family != "claude"),
         borrowed,
     };
     let mut additional_directories = normalize_dirs(&agent["additionalDirectories"], &cwd);
@@ -4040,6 +4037,8 @@ fn session(
         fork_fallback_context,
         access_policy,
         orchestration,
+        computer: computer.filter(|_| family != "claude"),
+        skydive: skydive.filter(|_| family != "claude"),
     };
     host.next_session_gen = host.next_session_gen.wrapping_add(1);
     if host.next_session_gen == 0 {

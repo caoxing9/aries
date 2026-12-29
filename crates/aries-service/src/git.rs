@@ -1036,6 +1036,25 @@ async fn run_worktree_setup(home: &Path, source_root: &str, worktree_dir: &str) 
     }
 }
 
+pub fn resolve_worktree_git_dir(worktree_dir: &str) -> Option<String> {
+    let dot_git = Path::new(worktree_dir).join(".git");
+    let content = std::fs::read_to_string(&dot_git).ok()?;
+    let raw = content
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))?
+        .trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let resolved = if Path::new(raw).is_absolute() {
+        PathBuf::from(raw)
+    } else {
+        Path::new(worktree_dir).join(raw)
+    };
+    let canonical = std::fs::canonicalize(&resolved).unwrap_or(resolved);
+    Some(canonical.display().to_string())
+}
+
 /// Creates a dedicated temporary git worktree for a delegated worker starting
 /// from `base`, a dirty-tree snapshot (when `base.is_none() && from_dirty` and
 /// `source_cwd` has uncommitted changes), or `HEAD` of `source_cwd`.
@@ -1118,7 +1137,7 @@ pub async fn worktree_for_worker(
         return Err(String::from_utf8_lossy(&result.stderr).trim().into());
     }
     let path_str = target.display().to_string();
-    let git_dir = crate::provider::policy::resolve_worktree_git_dir(&path_str);
+    let git_dir = resolve_worktree_git_dir(&path_str);
     let setup_result = run_worktree_setup(home, &root, &path_str).await;
     let mut out = json!({
         "id": id,

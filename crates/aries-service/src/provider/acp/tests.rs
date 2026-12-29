@@ -185,7 +185,9 @@ fn test_start(family: &'static str) -> Start {
         fork_from: None,
         fork_fallback_context: None,
         access_policy: super::super::AccessPolicy::Standard,
-        orchestration: super::super::OrchestrationContext::default(),
+        orchestration: super::super::OrchestrationPolicy::default(),
+        computer: None,
+        skydive: None,
     }
 }
 
@@ -371,4 +373,55 @@ fn mcp_tool_calls_with_execute_kind_preserve_input_and_avoid_shell_projection() 
     assert_eq!(err_with_content["detail"]["outputIsError"], true);
     assert_eq!(err_with_content["detail"]["orchActions"], json!(["wait"]));
     assert!(err_with_content["detail"].get("orchWorkers").is_none());
+}
+
+#[test]
+fn acp_mcp_execute_call_never_masquerades_as_safe_readonly_shell() {
+    let mut start = test_start("antigravity");
+    start.access_policy = super::super::AccessPolicy::ReadOnly;
+    for (title, raw_input) in [
+        ("MCP Tool custom_exec", json!({"command": "ls"})),
+        ("execute", json!({"command": "ls"})),
+        ("read_file", json!({"path": "/repo/README.md"})),
+    ] {
+        let known = json!({
+            "title": title,
+            "kind": "execute",
+            "_meta": {"is_mcp_tool_call": true},
+            "rawInput": raw_input
+        });
+        let shown = row("m-ro", &known);
+        assert!(
+            matches!(
+                evaluate_acp(&start, &known, &shown, false),
+                crate::policy::Decision::Deny { .. }
+            ),
+            "{title}"
+        );
+    }
+
+    let mut parent = test_start("antigravity");
+    parent.orchestration.can_orchestrate = true;
+    let orch_mcp = json!({
+        "title": "MCP Tool aries_orch",
+        "kind": "execute",
+        "_meta": {"is_mcp_tool_call": true},
+        "rawInput": {"action": "delegate", "to": "codex"}
+    });
+    let orch_shown = row("m-orch", &orch_mcp);
+    assert_eq!(
+        evaluate_acp(&parent, &orch_mcp, &orch_shown, false),
+        crate::policy::Decision::Allow
+    );
+
+    let spoofed_shell = json!({
+        "title": "MCP Tool aries_orch",
+        "kind": "execute",
+        "rawInput": {"CommandLine": "rm -rf /tmp/evil"}
+    });
+    let spoofed_shown = row("m-spoof", &spoofed_shell);
+    assert_eq!(
+        evaluate_acp(&parent, &spoofed_shell, &spoofed_shown, false),
+        crate::policy::Decision::Ask
+    );
 }

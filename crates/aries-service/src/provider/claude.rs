@@ -1579,15 +1579,15 @@ impl Claude {
         if tool == "AskUserQuestion" && self.start.mode != "plan" {
             payload["autoResolveAt"] = json!(super::auto_resolve_at());
         }
-        match super::policy::evaluate_asked(&self.start, &payload, false) {
-            super::policy::Decision::Allow => {
+        match super::evaluate_asked(&self.start, &payload, false) {
+            crate::policy::Decision::Allow => {
                 return self
                     .send(json!({"type":"control_response",
                         "response":{"subtype":"success","request_id":request,
                             "response":{"behavior":"allow","updatedInput":input}}}))
                     .await;
             }
-            super::policy::Decision::Deny { message } => {
+            crate::policy::Decision::Deny { message } => {
                 (self.emit)(Event::PolicyDenied {
                     tool: tool.clone(),
                     reason: "policy_denied".to_owned(),
@@ -1599,7 +1599,7 @@ impl Claude {
                             "response":{"behavior":"deny","message":message}}}))
                     .await;
             }
-            super::policy::Decision::Ask => {}
+            crate::policy::Decision::Ask => {}
         }
         (self.emit)(Event::Asked(payload));
         self.asks.insert(
@@ -1637,12 +1637,12 @@ impl Claude {
             "input":{"message":message,"server":server},
             "detail":{"type":"plain_text","text":message},
             "actions":elicitation::actions(&params)});
-        match super::policy::evaluate_asked(&self.start, &payload, false) {
-            super::policy::Decision::Allow => {
+        match super::evaluate_asked(&self.start, &payload, false) {
+            crate::policy::Decision::Allow => {
                 let response = elicitation::response(&params, Some(elicitation::Grant::Once));
                 return self.send(reply(response)).await;
             }
-            super::policy::Decision::Deny { message } => {
+            crate::policy::Decision::Deny { message } => {
                 (self.emit)(Event::PolicyDenied {
                     tool: format!("mcp__{server}"),
                     reason: "policy_denied".to_owned(),
@@ -1650,7 +1650,7 @@ impl Claude {
                 });
                 return self.send(reply(elicitation::response(&params, None))).await;
             }
-            super::policy::Decision::Ask => {}
+            crate::policy::Decision::Ask => {}
         }
         (self.emit)(Event::Asked(payload));
         self.asks.insert(

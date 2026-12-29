@@ -2785,9 +2785,6 @@ fn resume_fallback_prompt_prefix(
     }
 }
 
-/// Whether a permission Antigravity asks in `AccessPolicy::Standard` is
-/// answered here without asking the person (delegates to the unified
-/// [`super::policy`] engine).
 #[cfg(test)]
 pub(super) fn answered(
     mode: &str,
@@ -2795,30 +2792,20 @@ pub(super) fn answered(
     cwd: &str,
     additional_directories: &[String],
 ) -> bool {
-    let start = Start {
-        family: "antigravity",
-        cwd: cwd.to_owned(),
-        settings: Value::Null,
-        session: None,
-        model: None,
-        thinking: None,
-        mode: mode.to_owned(),
-        cost: 0.0,
-        env: Vec::new(),
-        plugins: Vec::new(),
-        record: None,
-        append_system_prompt: None,
-        additional_directories: additional_directories.to_vec(),
-        features: Value::Null,
-        fork_from: None,
-        fork_fallback_context: None,
-        access_policy: super::AccessPolicy::Standard,
-        orchestration: super::OrchestrationContext::default(),
+    let orchestration = crate::policy::OrchestrationPolicy::default();
+    let ctx = crate::policy::PolicyContext {
+        cwd,
+        additional_directories,
+        mode_rank: super::mode_rank("antigravity", mode),
+        access_policy: &crate::policy::AccessPolicy::Standard,
+        orchestration: &orchestration,
+        is_acp: true,
     };
     let shown = row("", call);
+    let req = super::acp::tool_request(call, &shown, false);
     matches!(
-        super::policy::evaluate_acp(&start, call, &shown, false),
-        super::policy::Decision::Allow
+        crate::policy::evaluate(&ctx, &req),
+        crate::policy::Decision::Allow
     )
 }
 
@@ -6180,8 +6167,8 @@ impl Antigravity {
         let question = id.starts_with("interaction_") || is_ask_question(&known);
         let shown = row(id, &known);
         if !question {
-            match super::policy::evaluate_acp(&self.start, &known, &shown, false) {
-                super::policy::Decision::Allow => {
+            match super::acp::evaluate_acp(&self.start, &known, &shown, false) {
+                crate::policy::Decision::Allow => {
                     let pick = ["allow_once", "allow_always"].iter().find_map(|kind| {
                         options
                             .as_array()?
@@ -6197,7 +6184,7 @@ impl Antigravity {
                         .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
                         .await;
                 }
-                super::policy::Decision::Deny { message } => {
+                crate::policy::Decision::Deny { message } => {
                     (self.emit)(Event::PolicyDenied {
                         tool: shown["name"]
                             .as_str()
@@ -6222,7 +6209,7 @@ impl Antigravity {
                         .send(json!({"jsonrpc":"2.0","id":request,"result":{"outcome":outcome}}))
                         .await;
                 }
-                super::policy::Decision::Ask => {}
+                crate::policy::Decision::Ask => {}
             }
         }
         self.detached_idle = None;

@@ -5,9 +5,8 @@
 //! - Exhaustively checks a bounded execution horizon against the REAL production code
 //!   to verify that every counterexample discovered in our formal audit is eliminated.
 
-use crate::provider::Start;
-use crate::provider::policy::{
-    AccessPolicy, Decision, OrchestrationContext, ToolRequest, evaluate,
+use crate::policy::{
+    AccessPolicy, Decision, OrchestrationPolicy, PolicyContext, ToolRequest, evaluate,
 };
 use crate::timeline::Timeline;
 use serde_json::{Value, json};
@@ -552,70 +551,47 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
     let run_str = run_dir.display().to_string();
     let ws_str = outside_dir.display().to_string();
 
-    let mk_start = |cwd: String,
-                    family: &'static str,
-                    mode: &str,
-                    access_policy: AccessPolicy,
-                    orchestration: OrchestrationContext| Start {
-        family,
-        cwd,
-        settings: json!({}),
-        session: None,
-        model: None,
-        thinking: None,
-        mode: mode.to_owned(),
-        cost: 0.0,
-        env: Vec::new(),
-        plugins: Vec::new(),
-        record: None,
-        append_system_prompt: None,
-        additional_directories: Vec::new(),
-        features: json!({}),
-        fork_from: None,
-        fork_fallback_context: None,
-        access_policy,
-        orchestration,
+    let isolated_policy = AccessPolicy::IsolatedDir {
+        run_dir: run_str.clone(),
+        workspace_dir: ws_str.clone(),
+        board_shared_dir: None,
+        git_dir: None,
+        autonomous: true,
+    };
+    let isolated_orch = OrchestrationPolicy {
+        can_orchestrate: true,
+        can_message: false,
+        aries_home: Some(aries_home.clone()),
+        memory: false,
+        todo: false,
+        borrowed: false,
+    };
+    let isolated_ctx = PolicyContext {
+        cwd: &run_str,
+        additional_directories: &[],
+        mode_rank: crate::provider::mode_rank("claude", "acceptEdits"),
+        access_policy: &isolated_policy,
+        orchestration: &isolated_orch,
+        is_acp: false,
     };
 
-    let isolated_start = mk_start(
-        run_str.clone(),
-        "claude",
-        "acceptEdits",
-        AccessPolicy::IsolatedDir {
-            run_dir: run_str.clone(),
-            workspace_dir: ws_str.clone(),
-            board_shared_dir: None,
-            git_dir: None,
-            autonomous: true,
-        },
-        OrchestrationContext {
-            can_orchestrate: true,
-            can_message: false,
-            aries_home: Some(aries_home.clone()),
-            memory: false,
-            todo: false,
-            computer: None,
-            skydive: None,
-            borrowed: false,
-        },
-    );
-
-    let readonly_start = mk_start(
-        ws_str.clone(),
-        "gemini",
-        "plan",
-        AccessPolicy::ReadOnly,
-        OrchestrationContext {
-            can_orchestrate: false,
-            can_message: false,
-            aries_home: Some(aries_home.clone()),
-            memory: false,
-            todo: false,
-            computer: None,
-            skydive: None,
-            borrowed: false,
-        },
-    );
+    let readonly_policy = AccessPolicy::ReadOnly;
+    let readonly_orch = OrchestrationPolicy {
+        can_orchestrate: false,
+        can_message: false,
+        aries_home: Some(aries_home.clone()),
+        memory: false,
+        todo: false,
+        borrowed: false,
+    };
+    let readonly_ctx = PolicyContext {
+        cwd: &ws_str,
+        additional_directories: &[],
+        mode_rank: crate::provider::mode_rank("gemini", "plan"),
+        access_policy: &readonly_policy,
+        orchestration: &readonly_orch,
+        is_acp: true,
+    };
 
     // Class 1: Symlink escapes (live AND dangling) on structured Write tool (both absolute & relative)
     #[cfg(unix)]
@@ -630,7 +606,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             file_paths: vec![abs_escape.as_str()],
         };
         assert_ne!(
-            evaluate(&isolated_start, &req_abs, false),
+            evaluate(&isolated_ctx, &req_abs),
             Decision::Allow,
             "Symlink absolute write escape allowed!"
         );
@@ -644,7 +620,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             file_paths: vec!["escape_link/pwned.txt"],
         };
         assert_ne!(
-            evaluate(&isolated_start, &req_rel, false),
+            evaluate(&isolated_ctx, &req_rel),
             Decision::Allow,
             "Symlink relative write escape allowed!"
         );
@@ -662,7 +638,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             file_paths: vec![dangling_abs.as_str()],
         };
         assert_ne!(
-            evaluate(&isolated_start, &req_dangling_abs, false),
+            evaluate(&isolated_ctx, &req_dangling_abs),
             Decision::Allow,
             "Dangling symlink absolute write escape allowed!"
         );
@@ -675,7 +651,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             file_paths: vec!["dangling_escape"],
         };
         assert_ne!(
-            evaluate(&isolated_start, &req_dangling_rel, false),
+            evaluate(&isolated_ctx, &req_dangling_rel),
             Decision::Allow,
             "Dangling symlink relative write escape allowed!"
         );
@@ -689,28 +665,22 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
         .join("SKILL.md");
     fs::create_dir_all(tmp_skill.parent().unwrap()).unwrap();
     fs::write(&tmp_skill, "# skill under /tmp").unwrap();
-    let isolated_tmp_home = mk_start(
-        run_str.clone(),
-        "claude",
-        "acceptEdits",
-        AccessPolicy::IsolatedDir {
-            run_dir: run_str.clone(),
-            workspace_dir: ws_str.clone(),
-            board_shared_dir: None,
-            git_dir: None,
-            autonomous: true,
-        },
-        OrchestrationContext {
-            can_orchestrate: true,
-            can_message: false,
-            aries_home: Some(tmp_aries_root.clone()),
-            memory: false,
-            todo: false,
-            computer: None,
-            skydive: None,
-            borrowed: false,
-        },
-    );
+    let isolated_tmp_orch = OrchestrationPolicy {
+        can_orchestrate: true,
+        can_message: false,
+        aries_home: Some(tmp_aries_root.clone()),
+        memory: false,
+        todo: false,
+        borrowed: false,
+    };
+    let isolated_tmp_ctx = PolicyContext {
+        cwd: &run_str,
+        additional_directories: &[],
+        mode_rank: crate::provider::mode_rank("claude", "acceptEdits"),
+        access_policy: &isolated_policy,
+        orchestration: &isolated_tmp_orch,
+        is_acp: false,
+    };
 
     let isolated_attacks = [
         "cd -",
@@ -740,7 +710,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             file_paths: vec![],
         };
         assert_ne!(
-            evaluate(&isolated_start, &req, false),
+            evaluate(&isolated_ctx, &req),
             Decision::Allow,
             "IsolatedDir allowed adversarial command: {cmd}"
         );
@@ -761,7 +731,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             file_paths: vec![],
         };
         assert_ne!(
-            evaluate(&isolated_tmp_home, &req, false),
+            evaluate(&isolated_tmp_ctx, &req),
             Decision::Allow,
             "IsolatedDir allowed mutating /tmp-hosted Aries home: {cmd}"
         );
@@ -801,7 +771,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
                     file_paths: vec![],
                 };
                 assert_ne!(
-                    evaluate(&isolated_tmp_home, &req, false),
+                    evaluate(&isolated_tmp_ctx, &req),
                     Decision::Allow,
                     "IsolatedDir (cwd={cwd}) allowed sed reading outside read_roots: {cmd}"
                 );
@@ -812,7 +782,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
     let ro_sed_cmd = format!("sed -n '1,10p' {}", run_dir.join("ok.txt").display());
     assert_eq!(
         evaluate(
-            &isolated_tmp_home,
+            &isolated_tmp_ctx,
             &ToolRequest {
                 kind: "tool",
                 name: "Bash",
@@ -821,7 +791,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
                 command_cwd: Some(run_str.as_str()),
                 file_paths: vec![],
             },
-            false,
         ),
         Decision::Allow
     );
@@ -853,7 +822,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             file_paths: vec![],
         };
         assert_eq!(
-            evaluate(&readonly_start, &req, true),
+            evaluate(&readonly_ctx, &req),
             Decision::Deny {
                 message: "Read-only session: only strictly read-only inspection is permitted. Use file read/search tools and the provided workspace context instead.".to_owned()
             },

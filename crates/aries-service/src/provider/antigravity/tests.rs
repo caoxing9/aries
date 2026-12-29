@@ -395,7 +395,9 @@ fn test_agent(emit: Emit) -> Antigravity {
             fork_from: None,
             fork_fallback_context: None,
             access_policy: super::super::AccessPolicy::Standard,
-            orchestration: super::super::OrchestrationContext::default(),
+            orchestration: super::super::OrchestrationPolicy::default(),
+            computer: None,
+            skydive: None,
         },
         emit,
         process: None,
@@ -1629,21 +1631,21 @@ fn mcp_config_mutates_profile_and_formats_project_acp_servers() {
         fork_from: None,
         fork_fallback_context: None,
         access_policy: super::super::AccessPolicy::Standard,
-        orchestration: super::super::OrchestrationContext {
+        orchestration: super::super::OrchestrationPolicy {
             can_orchestrate: false,
             can_message: false,
             aries_home: Some(PathBuf::from("/tmp/aries-svc")),
             memory: false,
             todo: false,
-            computer: None,
-            skydive: None,
             borrowed: false,
         },
+        computer: None,
+        skydive: None,
     };
     let without_orch = session_mcp_servers_for(&start, false, false);
     assert!(!without_orch.iter().any(|s| s["name"] == "aries_orch"));
     assert!(!without_orch.iter().any(|s| s["name"] == "cua-driver"));
-    start.orchestration.computer = Some(PathBuf::from("/opt/aries/cua-driver"));
+    start.computer = Some(PathBuf::from("/opt/aries/cua-driver"));
     let with_computer = session_mcp_servers_for(&start, false, false);
     let computer = with_computer
         .iter()
@@ -1656,7 +1658,7 @@ fn mcp_config_mutates_profile_and_formats_project_acp_servers() {
         json!({"name": "CUA_DRIVER_RS_TELEMETRY_ENABLED", "value": "false"})
     );
     assert!(!with_computer.iter().any(|s| s["name"] == "openskydive"));
-    start.orchestration.skydive = Some(PathBuf::from("/opt/aries/openskydive"));
+    start.skydive = Some(PathBuf::from("/opt/aries/openskydive"));
     assert!(
         session_mcp_servers_for(&start, false, false).contains(&json!({
             "name": "openskydive",
@@ -1665,8 +1667,8 @@ fn mcp_config_mutates_profile_and_formats_project_acp_servers() {
             "env": [],
         }))
     );
-    start.orchestration.computer = None;
-    start.orchestration.skydive = None;
+    start.computer = None;
+    start.skydive = None;
 
     start.orchestration.can_message = true;
     let messages = session_mcp_servers_for(&start, false, false);

@@ -240,7 +240,7 @@ fn orchestration_skill_discovery_guards_readonly_and_generates_claude_plugin() {
 
 #[test]
 fn aries_cli_classifier_allows_safe_orchestration_and_rejects_injections() {
-    use crate::provider::policy::is_safe_aries_orch_cli;
+    use crate::policy::is_safe_aries_orch_cli;
     // Safe `aries delegate` / `aries worker` CLI calls
     assert!(is_safe_aries_orch_cli(
         "aries delegate --to codex --group g1 --label tests \"Write tests\" >/dev/null"
@@ -1114,7 +1114,7 @@ fn route_shorthand_parses_directives_and_rejects_unknown_tokens() {
 
     assert!(parse_route_shorthand("route:").is_err());
     assert!(parse_route_shorthand("route:unknown_mode").is_err());
-    assert!(crate::provider::policy::is_safe_aries_orch_cli(
+    assert!(crate::policy::is_safe_aries_orch_cli(
         "aries delegate --route different_family --prefer-quota --require enforcesReadOnly --fallback codex --context clean --attach README.md --no-notify \"Check\""
     ));
 }
@@ -1214,7 +1214,7 @@ fn mcp_schema_stays_compact_and_includes_apply_and_cleanup() {
 
 #[test]
 fn readonly_policy_allows_echo_and_regex_sed_while_blocking_writes() {
-    use crate::provider::policy::{is_safe_aries_orch_cli, is_safe_readonly_shell};
+    use crate::policy::{is_safe_aries_orch_cli, is_safe_readonly_shell};
     assert!(is_safe_readonly_shell(
         r#"ls -d node_modules/foo 2>/dev/null || echo "NOT INSTALLED""#
     ));

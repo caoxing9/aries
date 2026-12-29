@@ -231,7 +231,7 @@ pub(crate) fn access_policy_for(
                 .as_str()
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
-                .or_else(|| provider::policy::resolve_worktree_git_dir(wt_dir));
+                .or_else(|| crate::git::resolve_worktree_git_dir(wt_dir));
             provider::AccessPolicy::IsolatedDir {
                 run_dir: wt_dir.to_owned(),
                 workspace_dir,
@@ -274,9 +274,6 @@ pub(crate) fn access_policy_for(
     }
 }
 
-/// Host-level safety-net permission policy evaluator delegating directly to the
-/// unified [`provider::policy`] engine (all 5 provider adapters evaluate the
-/// exact same policy at the source before emitting `Event::Asked`).
 pub(crate) fn auto_answer_permission(
     host: &Host,
     agent_id: &str,
@@ -295,51 +292,34 @@ fn auto_answer_permission_in(
     let config = crate::config::read(home).unwrap_or(Value::Null);
     let prov = agent["provider"].as_str().unwrap_or_default();
     let family = provider::family(prov, &config["providers"][prov]).unwrap_or("claude");
-    let mode = agent["currentModeId"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let cwd = agent["cwd"].as_str().unwrap_or_default().to_owned();
-    let additional_directories = agent["additionalDirectories"]
+    let mode = agent["currentModeId"].as_str().unwrap_or_default();
+    let cwd = agent["cwd"].as_str().unwrap_or_default();
+    let additional_directories: Vec<String> = agent["additionalDirectories"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|v| v.as_str().map(str::to_owned))
         .collect();
-    let start = provider::Start {
-        family,
-        cwd,
-        settings: Value::Null,
-        session: None,
-        model: None,
-        thinking: None,
-        mode,
-        cost: 0.0,
-        env: Vec::new(),
-        plugins: Vec::new(),
-        record: None,
-        append_system_prompt: None,
-        additional_directories,
-        features: Value::Null,
-        fork_from: None,
-        fork_fallback_context: None,
-        access_policy: access_policy_for(home, &config, state, agent),
-        orchestration: provider::OrchestrationContext {
-            can_orchestrate: can_orchestrate_in(Some(home), state, agent_id),
-            can_message: can_message_in(Some(home), state, agent_id),
-            aries_home: Some(home.to_path_buf()),
-            memory: crate::memory::enabled(&config),
-            todo: crate::todo::enabled(&config),
-            // Asking about a tool: no server is started from here.
-            computer: None,
-            skydive: None,
-            borrowed: agent["cwd"]
-                .as_str()
-                .is_some_and(|cwd| crate::borrow::of_cwd(home, cwd).is_some()),
-        },
+    let access_policy = access_policy_for(home, &config, state, agent);
+    let orchestration = crate::policy::OrchestrationPolicy {
+        can_orchestrate: can_orchestrate_in(Some(home), state, agent_id),
+        can_message: can_message_in(Some(home), state, agent_id),
+        aries_home: Some(home.to_path_buf()),
+        memory: crate::memory::enabled(&config),
+        todo: crate::todo::enabled(&config),
+        borrowed: agent["cwd"]
+            .as_str()
+            .is_some_and(|cwd| crate::borrow::of_cwd(home, cwd).is_some()),
     };
-    let is_acp = provider::uses_acp_permission_protocol(family);
-    provider::policy::evaluate_asked(&start, request, is_acp).to_response()
+    let ctx = crate::policy::PolicyContext {
+        cwd,
+        additional_directories: &additional_directories,
+        mode_rank: provider::mode_rank(family, mode),
+        access_policy: &access_policy,
+        orchestration: &orchestration,
+        is_acp: provider::uses_acp_permission_protocol(family),
+    };
+    crate::policy::evaluate_asked(&ctx, request).to_response()
 }
 
 /// Ensures the on-demand orchestration skill file exists under `<home>/skills/aries-orchestration/SKILL.md`.
