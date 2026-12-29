@@ -1,13 +1,7 @@
 import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
 import { tookLabel } from './text'
-import {
-  type Item,
-  type OrchestrationDeliveryWorker,
-  parseOrchestrationDelivery,
-  stableItemId,
-  visibleInlineTodos,
-} from './timeline'
+import { type Item, stableItemId, visibleInlineTodos } from './timeline'
 import {
   isCompletedOrchSettleTool,
   isDockedSubagentToolItem,
@@ -62,7 +56,6 @@ export type Row =
       kind: 'item'
       index: number
       grouped: boolean
-      orchNested?: boolean
       turnEnd: boolean
       turnMeta?: TurnMeta
       key?: string
@@ -76,19 +69,8 @@ export type Row =
       live?: boolean
     }
   | { kind: 'turn-meta'; meta: TurnMeta; position: 'top' | 'bottom' }
-  | { kind: 'group'; group: Group; orchNested?: boolean }
+  | { kind: 'group'; group: Group }
   | { kind: 'work'; group: Group }
-  | {
-      kind: 'orch'
-      start: number
-      end: number
-      id: string
-      live: boolean
-      open: boolean
-      workerCount: number
-      problemCount: number
-      deliveries: number[]
-    }
   | {
       kind: 'subagents'
       id: string
@@ -115,8 +97,6 @@ export function rowKey(row: Row): string {
       return `g:${row.group.id}`
     case 'work':
       return row.group.id
-    case 'orch':
-      return `o:${row.id}`
     case 'subagents':
       return `sa:${row.id}`
     case 'changes':
@@ -149,23 +129,10 @@ const statusOf = (i: Item): string => (i.kind === 'tool' ? i.status : '')
 
 const isHumanTurnStart = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
   i?.kind === 'user' && i.source !== 'orchestration' && i.source !== 'peer' && i.source !== 'limit'
-const isOrchDelivery = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
-  i?.kind === 'user' && i.source === 'orchestration' && parseOrchestrationDelivery(i).length > 0
+const isOrchItem = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
+  i?.kind === 'user' && i.source === 'orchestration'
 const isInjectedUserItem = (i: Item | undefined): i is Extract<Item, { kind: 'user' }> =>
   i?.kind === 'user' && (i.source === 'orchestration' || i.source === 'peer' || i.source === 'limit')
-
-export interface OrchRunSummary {
-  workers: OrchestrationDeliveryWorker[]
-  phases: { id: string; label: string; workers: OrchestrationDeliveryWorker[] }[]
-  completedCount: number
-  problemCount: number
-  interruptedCount: number
-  recoveredInterruptedCount: number
-  unrecoveredInterruptedCount: number
-  failedCount: number
-}
-
-const orchSummaryCache = new WeakMap<Item, { run: Item[]; summary: OrchRunSummary }>()
 
 function sameTurnItems(cachedItems: Item[], items: Item[], start: number, end: number): boolean {
   const len = end - start
@@ -174,92 +141,6 @@ function sameTurnItems(cachedItems: Item[], items: Item[], start: number, end: n
     if (cachedItems[i] !== items[start + i]) return false
   }
   return true
-}
-
-export function summarizeOrchRun(items: Item[], start: number, end: number): OrchRunSummary {
-  if (start < end) {
-    const cached = orchSummaryCache.get(items[start])
-    if (cached && sameTurnItems(cached.run, items, start, end)) return cached.summary
-  }
-  const workers: OrchestrationDeliveryWorker[] = []
-  const seenKey = new Map<string, number>()
-  const earlierInterruptedIds = new Set<string>()
-  for (let i = start; i < end; i++) {
-    const it = items[i]
-    if (!isOrchDelivery(it)) continue
-    for (const w of parseOrchestrationDelivery(it)) {
-      if (w.workerId && w.status === 'interrupted') earlierInterruptedIds.add(w.workerId)
-      const key = w.workerId ? `id:${w.workerId}` : `lbl:${w.label}:${w.provider}:${i}`
-      const existing = seenKey.get(key)
-      if (existing !== undefined) {
-        workers[existing] = w
-      } else {
-        seenKey.set(key, workers.length)
-        workers.push(w)
-      }
-    }
-  }
-  const phases: { id: string; label: string; workers: OrchestrationDeliveryWorker[] }[] = []
-  const byGroup = new Map<string, { id: string; label: string; workers: OrchestrationDeliveryWorker[] }>()
-  for (const w of workers) {
-    const gid = w.group?.trim()
-    if (gid) {
-      let ph = byGroup.get(gid)
-      if (!ph) {
-        const label = gid
-          .replace(/[-_]+/g, ' ')
-          .trim()
-          .replace(/\b([a-z])(\w*)/g, (_, a: string, b: string) => `${a.toUpperCase()}${b}`)
-        ph = { id: gid, label: label || gid, workers: [] }
-        byGroup.set(gid, ph)
-        phases.push(ph)
-      }
-      ph.workers.push(w)
-    } else {
-      const prev = phases[phases.length - 1]
-      if (prev && prev.id === '__ungrouped__') {
-        prev.workers.push(w)
-      } else {
-        phases.push({ id: '__ungrouped__', label: '', workers: [w] })
-      }
-    }
-  }
-
-  let completedCount = 0
-  let interruptedCount = 0
-  let recoveredInterruptedCount = 0
-  let failedCount = 0
-
-  for (let i = 0; i < workers.length; i++) {
-    const w = workers[i]
-    if (w.status === 'completed') {
-      completedCount++
-      if (w.workerId && earlierInterruptedIds.has(w.workerId)) {
-        interruptedCount++
-        recoveredInterruptedCount++
-      }
-    } else if (w.status === 'interrupted') {
-      interruptedCount++
-    } else if (w.status === 'failed') {
-      failedCount++
-    }
-  }
-
-  const unrecoveredInterruptedCount = interruptedCount - recoveredInterruptedCount
-  const summary: OrchRunSummary = {
-    workers,
-    phases,
-    completedCount,
-    problemCount: unrecoveredInterruptedCount + failedCount,
-    interruptedCount,
-    recoveredInterruptedCount,
-    unrecoveredInterruptedCount,
-    failedCount,
-  }
-  if (start < end) {
-    orchSummaryCache.set(items[start], { run: items.slice(start, end), summary })
-  }
-  return summary
 }
 
 interface CachedTurn {
@@ -295,7 +176,6 @@ function cloneRow(r: Row): Row {
   if (r.kind === 'group' || r.kind === 'work') return { ...r, group: { ...r.group } }
   if (r.kind === 'turn-meta') return { ...r, meta: { ...r.meta } }
   if (r.kind === 'item') return r.turnMeta ? { ...r, turnMeta: { ...r.turnMeta } } : { ...r }
-  if (r.kind === 'orch') return { ...r, deliveries: r.deliveries.slice() }
   if (r.kind === 'subagents') return { ...r }
   return { ...r }
 }
@@ -344,8 +224,8 @@ export function foldAs(
     ? (idx: number): boolean => items[idx]?.kind === 'todo' && !inlineTodos.has(idx)
     : () => false
   const hiddenItem = dockedSubagents
-    ? (idx: number): boolean => hiddenTodo(idx) || isDockedSubagentTool(items[idx]) || isOrchDelivery(items[idx])
-    : hiddenTodo
+    ? (idx: number): boolean => hiddenTodo(idx) || isDockedSubagentTool(items[idx]) || isOrchItem(items[idx])
+    : (idx: number): boolean => hiddenTodo(idx) || isOrchItem(items[idx])
   const placement: TurnDurationPlacement = options?.turnDuration ?? 'bottom-left'
   const settling = options?.settling === true
   const modeKey = `${display}|${placement}|${dockedSubagents ? 1 : 0}`
@@ -625,17 +505,13 @@ function turn(
   const settlingTurn = !live && settling && end === items.length
   const took = live ? undefined : turnDuration(items, start, end)
 
-  const deliveries: number[] = []
   const thoughts: number[] = []
   let lastInjected = -1
   let steps = 0
   let broke = false
   for (let i = body; i < end; i++) {
     const it = items[i]
-    if (isOrchDelivery(it)) {
-      deliveries.push(i)
-      lastInjected = i
-    } else if (isInjectedUserItem(it)) {
+    if (isInjectedUserItem(it)) {
       lastInjected = i
     } else if (it.kind === 'reasoning' && it.text.trim()) {
       thoughts.push(i)
@@ -654,7 +530,7 @@ function turn(
       break
     }
   }
-  const hasWork = steps > 0 || thoughts.length > 0 || (!dockedSubagents && deliveries.length > 0)
+  const hasWork = steps > 0 || thoughts.length > 0
   const meta: TurnMeta = {
     id: stableTurnKey('tm', items, start),
     start,
@@ -680,7 +556,7 @@ function turn(
         const r = rows[i]
         if (r.kind === 'item' && r.index === meta.reply) {
           if (!topPlacement) r.turnMeta = meta
-          if (!live && dockedSubagents) r.turnEnd = true
+          if (!live) r.turnEnd = true
           return
         }
       }
@@ -716,81 +592,6 @@ function turn(
       entries: subagentsGroup.entries,
       open: readChoice(subId) ?? false,
     })
-  }
-
-  if (deliveries.length > 0 && !dockedSubagents) {
-    const orchEnd = !live && finalReply !== undefined ? finalReply : end
-    const summary = summarizeOrchRun(items, body, orchEnd)
-    const lead = items[start]
-    const firstDel = items[deliveries[0]]
-    const leadId = lead?.kind === 'user' ? stableItemId(lead) : undefined
-    const firstDelId = stableItemId(firstDel)
-    const bodyId = stableItemId(items[body])
-    const id = leadId
-      ? `orch:${leadId}`
-      : lead?.kind === 'user' && lead.messageId
-        ? `orch:${lead.messageId}`
-        : firstDelId
-          ? `orch:${firstDelId}`
-          : firstDel?.kind === 'user' && firstDel.messageId
-            ? `orch:${firstDel.messageId}`
-            : bodyId
-              ? `orch:${bodyId}`
-              : `orch:#${body}`
-    const defaultOpen = live || finalReply === undefined
-    const open = readChoice(id) ?? defaultOpen
-    rows.push({
-      kind: 'orch',
-      start: body,
-      end: orchEnd,
-      id,
-      live,
-      open,
-      workerCount: summary.workers.length,
-      problemCount: summary.problemCount,
-      deliveries,
-    })
-    if (open) {
-      const before = rows.length
-      if (display === 'quiet') {
-        quietRange(items, body, orchEnd, running, readChoice, hiddenItem, false, rows)
-      } else {
-        foldRange(items, body, orchEnd, running, readChoice, hiddenItem, false, rows)
-      }
-      for (let i = before; i < rows.length; i++) {
-        const r = rows[i]
-        if (r.kind === 'item') {
-          r.orchNested = true
-          r.turnEnd = false
-        } else if (r.kind === 'group') {
-          r.orchNested = true
-        }
-      }
-    } else {
-      for (let i = body; i < orchEnd; i++) {
-        const k = items[i].kind
-        if (
-          k === 'error' ||
-          k === 'notice' ||
-          k === 'compaction' ||
-          k === 'handoff' ||
-          (k === 'todo' && !hiddenItem(i))
-        ) {
-          rows.push(makeItemRow(items, i, false, false))
-        }
-      }
-    }
-    if (!live && finalReply !== undefined) {
-      rows.push(makeItemRow(items, finalReply, false, true))
-      if (display === 'quiet') {
-        quietRange(items, finalReply + 1, end, running, readChoice, hiddenItem, false, rows)
-      } else {
-        foldRange(items, finalReply + 1, end, running, readChoice, hiddenItem, false, rows)
-      }
-    }
-    attachBottomMeta()
-    if (!live && !settlingTurn) cards(items, body, end, rows)
-    return
   }
 
   if (display === 'quiet') {

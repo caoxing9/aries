@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Item, pageOf, parseOrchestrationDelivery, withOlder } from './timeline'
+import { type Item, pageOf, parseOrchestrationDelivery, stableItemId, withOlder } from './timeline'
 import type { TurnSubagent, TurnSubagentsSnapshot } from './turnSubagents'
 import {
   artifacts,
@@ -17,7 +17,6 @@ import {
   made,
   resolveLiveTurnStart,
   turns,
-  summarizeOrchRun,
   rowKey,
   sameSlice,
   sameTurnMeta,
@@ -771,87 +770,12 @@ describe('fold', () => {
     ]
 
     const settled = foldAs(items, false, {}, 'quiet')
-    expect(settled.map((r) => r.kind)).toEqual(['item', 'orch', 'item'])
-    const orch = settled[1]
-    expect(orch.kind === 'orch' && orch.open).toBe(false)
-    expect(orch.kind === 'orch' && orch.workerCount).toBe(3)
-    expect(orch.kind === 'orch' && orch.problemCount).toBe(1)
-    expect(settled[2]).toMatchObject({ kind: 'item', index: 6, turnEnd: true })
-
-    const expanded = foldAs(items, false, { [orch.kind === 'orch' ? orch.id : '']: true }, 'quiet')
-    expect(expanded.some((r) => r.kind === 'item' && r.index === 3 && r.orchNested === true)).toBe(true)
-    expect(expanded.some((r) => r.kind === 'item' && r.index === 5 && r.orchNested === true)).toBe(true)
-    expect(expanded[expanded.length - 1]).toMatchObject({ kind: 'item', index: 6, turnEnd: true })
-    expect((expanded[expanded.length - 1] as { orchNested?: boolean }).orchNested).toBeUndefined()
+    expect(settled.some((r) => r.kind === 'item' && (r.index === 3 || r.index === 5))).toBe(false)
+    expect(settled[settled.length - 1]).toMatchObject({ kind: 'item', index: 6, turnEnd: true })
 
     const rail = turns(items, (s) => s.split('\n')[0])
     expect(rail).toHaveLength(1)
     expect(rail[0]?.reply).toContain('All two stages merged into main cleanly.')
-
-    const live = foldAs(items.slice(0, 6), true, {}, 'quiet')
-    const liveOrch = live.find((r) => r.kind === 'orch')
-    expect(liveOrch && liveOrch.kind === 'orch' && liveOrch.open).toBe(true)
-
-    const summary = summarizeOrchRun(items, 1, 6)
-    expect(summary.workers).toHaveLength(3)
-    expect(summary.interruptedCount).toBe(1)
-    expect(summary.unrecoveredInterruptedCount).toBe(1)
-    expect(summary.recoveredInterruptedCount).toBe(0)
-    expect(summary.phases[0]?.label).toBe('Stage2')
-
-    const withSameIdRetry: Item[] = [
-      ...items.slice(0, 6),
-      {
-        kind: 'user',
-        messageId: 'm-orch-3',
-        source: 'orchestration',
-        text: 'Worker result: Stage 2 Review (parker, completed)',
-        orchestration: {
-          workers: [
-            {
-              workerId: 'w2r',
-              label: 'Stage 2 Review (B3 WorkingMark + B1.1 DiffView)',
-              provider: 'parker',
-              role: 'reviewer',
-              status: 'completed',
-            },
-          ],
-        },
-      },
-      items[6],
-    ]
-    const recoveredSummary = summarizeOrchRun(withSameIdRetry, 1, 7)
-    expect(recoveredSummary.interruptedCount).toBe(1)
-    expect(recoveredSummary.recoveredInterruptedCount).toBe(1)
-    expect(recoveredSummary.unrecoveredInterruptedCount).toBe(0)
-    expect(recoveredSummary.problemCount).toBe(0)
-
-    const differentWorkerSamePrefix: Item[] = [
-      ...items.slice(0, 6),
-      {
-        kind: 'user',
-        messageId: 'm-orch-diff-id',
-        source: 'orchestration',
-        text: 'Worker result: Stage 2 Review retry (codex, completed)',
-        orchestration: {
-          workers: [
-            {
-              workerId: 'w2r-retry',
-              label: 'Stage 2 Review retry',
-              provider: 'codex',
-              role: 'reviewer',
-              status: 'completed',
-            },
-          ],
-        },
-      },
-      items[6],
-    ]
-    const stillBroken = summarizeOrchRun(differentWorkerSamePrefix, 1, 7)
-    expect(stillBroken.interruptedCount).toBe(1)
-    expect(stillBroken.recoveredInterruptedCount).toBe(0)
-    expect(stillBroken.unrecoveredInterruptedCount).toBe(1)
-    expect(stillBroken.problemCount).toBe(1)
   })
 
   it('reads canonical orchestration.workers from parseOrchestrationDelivery without legacy text scraping', () => {
@@ -1038,84 +962,7 @@ describe('fold', () => {
     }
   })
 
-  it('only recovers orchestration failures when the exact same workerId later succeeds and keeps made() fast on pathological inputs', () => {
-    const sameIdFailedThenDone: Item[] = [
-      {
-        kind: 'user',
-        text: 'orch',
-        source: 'orchestration',
-        orchestration: {
-          workers: [{ workerId: 'w1', label: 'Build API', provider: 'codex', status: 'failed' }],
-        },
-      },
-      {
-        kind: 'user',
-        text: 'orch',
-        source: 'orchestration',
-        orchestration: {
-          workers: [{ workerId: 'w1', label: 'Build API', provider: 'codex', status: 'completed' }],
-        },
-      },
-    ]
-    const failedRecovered = summarizeOrchRun(sameIdFailedThenDone, 0, 2)
-    expect(failedRecovered.workers).toHaveLength(1)
-    expect(failedRecovered.completedCount).toBe(1)
-    expect(failedRecovered.failedCount).toBe(0)
-    expect(failedRecovered.problemCount).toBe(0)
-
-    const sameIdDoneThenInterrupted: Item[] = [
-      {
-        kind: 'user',
-        text: 'orch',
-        source: 'orchestration',
-        orchestration: {
-          workers: [{ workerId: 'w1', label: 'Build API', provider: 'codex', status: 'completed' }],
-        },
-      },
-      {
-        kind: 'user',
-        text: 'orch',
-        source: 'orchestration',
-        orchestration: {
-          workers: [{ workerId: 'w1', label: 'Build API', provider: 'codex', status: 'interrupted' }],
-        },
-      },
-    ]
-    const regressed = summarizeOrchRun(sameIdDoneThenInterrupted, 0, 2)
-    expect(regressed.completedCount).toBe(0)
-    expect(regressed.recoveredInterruptedCount).toBe(0)
-    expect(regressed.unrecoveredInterruptedCount).toBe(1)
-    expect(regressed.problemCount).toBe(1)
-
-    const diffIdIdenticalLabel: Item = {
-      kind: 'user',
-      text: 'orch',
-      source: 'orchestration',
-      orchestration: {
-        workers: [
-          { workerId: 'w1', label: 'Audit Core', provider: 'codex', status: 'interrupted' },
-          { workerId: 'w2', label: 'Audit Core', provider: 'codex', status: 'completed' },
-        ],
-      },
-    }
-    const notRecovered = summarizeOrchRun([diffIdIdenticalLabel], 0, 1)
-    expect(notRecovered.recoveredInterruptedCount).toBe(0)
-    expect(notRecovered.unrecoveredInterruptedCount).toBe(1)
-    expect(notRecovered.problemCount).toBe(1)
-
-    const emptyIdEntries: Item = {
-      kind: 'user',
-      text: 'orch',
-      source: 'orchestration',
-      orchestration: {
-        workers: [
-          { workerId: '', label: 'Audit Core', provider: 'codex', status: 'interrupted' },
-          { workerId: '', label: 'Audit Core', provider: 'codex', status: 'completed' },
-        ],
-      },
-    }
-    expect(summarizeOrchRun([emptyIdEntries], 0, 1).recoveredInterruptedCount).toBe(0)
-
+  it('keeps made() fast on pathological inputs', () => {
     const t0 = Date.now()
     const evilMade = made([wrote('w1', 'chart.pdf'), said(`${'.'.repeat(30_000)}a`)])
     expect(evilMade).toEqual(['chart.pdf'])
@@ -1277,8 +1124,8 @@ describe('fold', () => {
       said('Paused due to repeated failures.'),
     ]
     const collapsedOrchRows = foldAs(collapsedOrchWithNotice, false, {}, 'quiet')
-    expect(collapsedOrchRows.map((r) => r.kind)).toEqual(['item', 'orch', 'item', 'item'])
-    expect(collapsedOrchRows[1]).toMatchObject({ kind: 'orch', open: false })
+    expect(collapsedOrchRows.map((r) => r.kind)).toEqual(['item', 'item', 'item', 'item'])
+    expect(collapsedOrchRows[1]).toMatchObject({ kind: 'item', index: 1, grouped: false })
     expect(collapsedOrchRows[2]).toMatchObject({ kind: 'item', index: 3, grouped: false })
     expect(collapsedOrchRows[3]).toMatchObject({ kind: 'item', index: 4, turnEnd: true })
 
@@ -1324,8 +1171,11 @@ describe('fold', () => {
       mcp('c-clean', 'aries_orch', { type: 'unknown', orch: brief(['cleanup'], { isSettle: true }) }, 'completed'),
     ]
     const trailingSettled = foldAs(trailingCleanupOrch, false, {}, 'quiet')
-    expect(trailingSettled[1]).toMatchObject({ kind: 'orch', open: false })
-    expect(trailingSettled[2]).toMatchObject({ kind: 'item', index: 3, turnEnd: true })
+    expect(trailingSettled.find((r) => r.kind === 'item' && r.index === 3)).toMatchObject({
+      kind: 'item',
+      index: 3,
+      turnEnd: true,
+    })
 
     const failedTrailingApply: Item[] = [
       ...trailingCleanupOrch.slice(0, 4),
@@ -1340,7 +1190,11 @@ describe('fold', () => {
       ),
     ]
     const failedTrailingRows = foldAs(failedTrailingApply, false, {}, 'quiet')
-    expect(failedTrailingRows[1]).toMatchObject({ kind: 'orch', open: true })
+    expect(failedTrailingRows.find((r) => r.kind === 'item' && r.index === 3)).toMatchObject({
+      kind: 'item',
+      index: 3,
+      turnEnd: false,
+    })
 
     const shellTrailingCleanup: Item[] = [
       ...trailingCleanupOrch.slice(0, 4),
@@ -1368,11 +1222,14 @@ describe('fold', () => {
       },
     ]
     const shellSettledRows = foldAs(shellTrailingCleanup, false, {}, 'quiet')
-    expect(shellSettledRows[1]).toMatchObject({ kind: 'orch', open: false })
-    expect(shellSettledRows[2]).toMatchObject({ kind: 'item', index: 3, turnEnd: true })
+    expect(shellSettledRows.find((r) => r.kind === 'item' && r.index === 3)).toMatchObject({
+      kind: 'item',
+      index: 3,
+      turnEnd: true,
+    })
   })
 
-  it('prefers deduplicated stableItemId over duplicate messageId for time, turn-meta, thought, and orch keys', () => {
+  it('prefers deduplicated stableItemId over duplicate messageId for time, turn-meta, thought, and subagents keys', () => {
     const dupPage = pageOf({
       epoch: 'ep1',
       entries: [
@@ -1475,16 +1332,87 @@ describe('fold', () => {
         },
       ],
     })
-    const orchFolded = foldAs(orchPage.items, false, {}, 'quiet', { turnDuration: 'top-left' })
+    const firstOrchTurnKey = stableItemId(orchPage.items[0])!
+    const secondOrchTurnKey = stableItemId(orchPage.items[3])!
+    expect(firstOrchTurnKey).not.toBe(secondOrchTurnKey)
+    const subSnapshot: TurnSubagentsSnapshot = {
+      parentAgentId: 'p1',
+      epoch: 'ep2',
+      revision: 1,
+      live: {
+        phase: 'settled',
+        crownMode: 'settled',
+        suppressLastTurnSettled: false,
+        waitingOnWorkers: false,
+        waveKey: 'p1:idle',
+        active: [],
+        completedKeys: [],
+        runningCount: 0,
+        waitingCount: 0,
+        doneInActiveCount: 0,
+        totalActiveCount: 0,
+        completedCount: 0,
+      },
+      turns: {
+        [firstOrchTurnKey]: {
+          turnKey: firstOrchTurnKey,
+          startSeq: 1,
+          endSeq: 3,
+          hasRunningTool: false,
+          entries: [
+            {
+              key: 'w:w-a',
+              kind: 'worker',
+              childId: 'w-a',
+              seq: 1,
+              status: 'completed',
+              origin: 'worker',
+              title: 'Task A',
+              provider: 'codex',
+              clickable: true,
+              firstSeenOrder: 0,
+            },
+          ],
+        },
+        [secondOrchTurnKey]: {
+          turnKey: secondOrchTurnKey,
+          startSeq: 4,
+          endSeq: 6,
+          hasRunningTool: false,
+          entries: [
+            {
+              key: 'w:w-b',
+              kind: 'worker',
+              childId: 'w-b',
+              seq: 2,
+              status: 'completed',
+              origin: 'worker',
+              title: 'Task B',
+              provider: 'codex',
+              clickable: true,
+              firstSeenOrder: 1,
+            },
+          ],
+        },
+      },
+    }
+    const orchFolded = foldAs(orchPage.items, false, {}, 'quiet', {
+      turnDuration: 'top-left',
+      dockedSubagents: true,
+      turnSubagents: subSnapshot,
+    })
     const orchKeys = orchFolded.map(rowKey)
     expect(new Set(orchKeys).size).toBe(orchKeys.length)
-    const orchRows = orchFolded.filter((r) => r.kind === 'orch')
-    expect(orchRows).toHaveLength(2)
-    expect(orchRows[0].id).not.toBe(orchRows[1].id)
-    const openSecondOrch = foldAs(orchPage.items, false, { [orchRows[1].id]: true }, 'quiet')
-    const toggledOrchs = openSecondOrch.filter((r) => r.kind === 'orch')
-    expect(toggledOrchs[0]).toMatchObject({ open: false })
-    expect(toggledOrchs[1]).toMatchObject({ open: true })
+    const subRows = orchFolded.filter((r) => r.kind === 'subagents')
+    expect(subRows).toHaveLength(2)
+    expect(subRows[0].id).not.toBe(subRows[1].id)
+    const openSecondSub = foldAs(orchPage.items, false, { [subRows[1].id]: true }, 'quiet', {
+      dockedSubagents: true,
+      turnSubagents: subSnapshot,
+    })
+    const toggledSubs = openSecondSub.filter((r) => r.kind === 'subagents')
+    expect(toggledSubs[0]).toMatchObject({ open: false })
+    expect(toggledSubs[1]).toMatchObject({ open: true })
 
     const bottomPage = pageOf({
       epoch: 'ep3',
@@ -1677,7 +1605,7 @@ describe('fold', () => {
       dockedSubagents: true,
       turnSubagents: deliverySnapshot,
     })
-    expect(liveDocked.some((r) => r.kind === 'orch' || r.kind === 'subagents')).toBe(false)
+    expect(liveDocked.some((r) => r.kind === 'subagents')).toBe(false)
     expect(liveDocked.filter((r) => r.kind === 'item')).toHaveLength(1)
 
     const settledDocked = foldAs(withDelivery, false, {}, 'quiet', {
@@ -1826,6 +1754,9 @@ describe('fold', () => {
       dockedSubagents: true,
       turnSubagents: mkTurnSnapshot({}),
     })
-    expect(recoveryRows.some((r) => r.kind === 'subagents' || r.kind === 'orch')).toBe(false)
+    expect(recoveryRows.some((r) => r.kind === 'subagents')).toBe(false)
+    expect(recoveryRows.some((r) => r.kind === 'item' && r.index === 1)).toBe(false)
+    const undockedRecoveryRows = foldAs(recoveryOnlyTurn, false, {}, 'quiet')
+    expect(undockedRecoveryRows.some((r) => r.kind === 'item' && r.index === 1)).toBe(false)
   })
 })

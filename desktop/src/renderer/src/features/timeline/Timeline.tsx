@@ -1,8 +1,6 @@
 import {
-  AlertTriangle,
   ArrowRight,
   Bot,
-  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -13,13 +11,11 @@ import {
   Layers,
   LoaderCircle,
   RotateCw,
-  XCircle,
 } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import { isZh, t, tf } from '@/i18n'
-import { type Agent, isRunning, supervisedWorkersOf, workerExecutionReason } from '@aries/core/model'
-import { type Compaction, type Item, parseOrchestrationDelivery } from '@aries/core/timeline'
+import { type Agent, isRunning } from '@aries/core/model'
+import { type Compaction, type Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import {
   cancelContinue,
@@ -57,25 +53,18 @@ import {
   rowKey,
   sameSlice,
   sameTurnMeta,
-  summarizeOrchRun,
   turnArtifacts,
   type TurnDurationPlacement,
   turnMade,
   type TurnMeta,
 } from '@aries/core/fold'
 import { splitPullRequestLinks } from '@aries/core/github'
-import {
-  cleanModelId,
-  type DirectModelTarget,
-  formatModelDisplay,
-  modelDisplayParts,
-  splitModelMentions,
-} from '@aries/core/mentions'
+import { type DirectModelTarget, formatModelDisplay, modelDisplayParts, splitModelMentions } from '@aries/core/mentions'
 import { LiveRow } from './Live'
 import { Markdown, PullRequestChip } from './Markdown'
 import { NoteLayer, SentNotes } from './Notes'
 import { SentQuotes } from './Quotes'
-import { findPictures, picturesKey, setFold, toggleThought, useTimelineUi } from './store'
+import { findPictures, picturesKey, toggleThought, useTimelineUi } from './store'
 import {
   chatTime,
   compactionLabels,
@@ -92,7 +81,6 @@ import {
 import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
-import { indexUnifiedChildren, templateIncludesRole, workerOrigin, workerRoleKey } from '@aries/core/subagents'
 import {
   sameTurnSubagentEntries,
   sortTurnSubagents,
@@ -100,7 +88,7 @@ import {
   turnSubagentToOrigin,
 } from '@aries/core/turnSubagents'
 import { Mark } from '../composer/marks'
-import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
+import { ChildDisplayTitle, ChildOriginMark } from '../orchestration/ChildOrigin'
 import { openSubagentView, openWorkerView } from '../orchestration/store'
 
 export function segments(text: string): ({ text: string } | { chip: string })[] {
@@ -234,156 +222,6 @@ function MessageTime({ at }: { at?: string }) {
   ) : null
 }
 
-function deliveryStatusMeta(status: string): {
-  label: string
-  tone: string
-  icon: 'ok' | 'interrupted' | 'failed' | 'canceled'
-} {
-  switch (status) {
-    case 'interrupted':
-      return { label: t('Interrupted'), tone: 'bg-(--warn)/12 text-(--warn)', icon: 'interrupted' }
-    case 'failed':
-      return { label: t('Failed'), tone: 'bg-(--danger)/12 text-(--danger)', icon: 'failed' }
-    case 'canceled':
-      return { label: t('Stopped'), tone: 'bg-muted text-muted-foreground', icon: 'canceled' }
-    default:
-      return { label: t('Completed'), tone: 'bg-(--dot-success)/12 text-(--dot-success)', icon: 'ok' }
-  }
-}
-
-const OrchestrationDeliveryRow = memo(function OrchestrationDeliveryRow({
-  agentId,
-  item,
-}: {
-  agentId: string
-  item: Extract<Item, { kind: 'user' }>
-}) {
-  const workers = useMemo(() => parseOrchestrationDelivery(item), [item])
-  const parentProvider = useApp((s) => s.agents[agentId]?.provider)
-  const children = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agentId)))
-  const liveAgents = useApp(
-    useShallow((s) =>
-      workers.map((w) => {
-        const a = w.workerId ? s.agents[w.workerId] : undefined
-        return a && !a.archived ? a : undefined
-      }),
-    ),
-  )
-  const providers = useApp((s) => s.providers)
-  const nameFormat = useSettings((s) => s.subtaskNameFormat)
-  const subs = useConversation((s) => s.subagents[agentId])
-  const seqMap = useMemo(() => indexUnifiedChildren(children, subs ?? []), [children, subs])
-  if (!workers.length) return null
-
-  return (
-    <div className="my-0.5 flex flex-col" data-testid="orchestration-delivery">
-      {workers.map((w, idx) => {
-        const liveAgent = liveAgents[idx]
-        const targetId = liveAgent?.id
-        const effectiveStatus = w.status || w.workerState?.phase || 'completed'
-        const meta = deliveryStatusMeta(effectiveStatus)
-        const modelText = w.model ? cleanModelId(w.model) : liveAgent?.model ? cleanModelId(liveAgent.model) : undefined
-        const provDisplay =
-          w.provider && w.provider !== parentProvider ? formatModelDisplay(w.provider, modelText, providers) : undefined
-        const origin = workerOrigin(
-          {
-            provider: w.provider || liveAgent?.provider || '',
-            lineage: liveAgent?.lineage ?? (w.role ? { role: w.role } : undefined),
-          },
-          parentProvider,
-        )
-        const roleKey = workerRoleKey(liveAgent?.lineage?.role ?? w.role)
-        const seq = targetId ? seqMap.get(`worker:${targetId}`) : undefined
-        const provId = w.provider || liveAgent?.provider || ''
-        const provName = providers.find((p) => p.id === provId)?.label ?? provId
-        const nameCtx = {
-          ...(seq !== undefined ? { seq } : {}),
-          roleKey,
-          rawTitle: w.label,
-          providerLabel: provName,
-          modelLabel: modelText,
-        }
-        const badge =
-          origin.badge && !(templateIncludesRole(nameFormat) && origin.badge === roleKey) ? origin.badge : undefined
-        const diff = liveAgent?.lineage?.diffStat ?? w.diffStat
-        const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0)
-        const errorText =
-          w.error ||
-          liveAgent?.workerState?.interruption?.message ||
-          w.workerState?.interruption?.message ||
-          (liveAgent ? workerExecutionReason(liveAgent) : undefined)
-        const inner = (
-          <>
-            <span className="flex size-4 shrink-0 items-center justify-center">
-              {meta.icon === 'interrupted' ? (
-                <AlertTriangle className="size-3.5 text-(--warn)" />
-              ) : meta.icon === 'failed' ? (
-                <XCircle className="size-3.5 text-(--danger)" />
-              ) : (
-                <Check className="size-3.5 text-muted-foreground/70" />
-              )}
-            </span>
-            <ChildOriginMark
-              origin={origin}
-              provider={w.provider || liveAgent?.provider}
-              size={13}
-              className="opacity-85 group-hover/del:opacity-100"
-            />
-            <ChildDisplayTitle ctx={nameCtx} className="text-[12.5px] font-medium text-foreground/80" />
-            <ChildOriginBadge badge={badge} />
-            {provDisplay && (
-              <span className="hidden min-w-0 shrink truncate text-[12px] text-(--fg-faint) sm:inline">
-                {provDisplay}
-              </span>
-            )}
-            {errorText && (effectiveStatus === 'interrupted' || effectiveStatus === 'failed') && (
-              <span
-                className={cn(
-                  'min-w-0 flex-1 truncate text-[12px]',
-                  effectiveStatus === 'failed' ? 'text-(--danger)/85' : 'text-(--warn)',
-                )}
-                title={errorText}
-              >
-                {errorText}
-              </span>
-            )}
-            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11.5px] text-(--fg-faint)">
-              {hasDiff && diff && (
-                <span className="font-mono text-[11px] tabular-nums">
-                  <span className="text-(--ok)">+{diff.additions}</span>
-                  {diff.deletions > 0 && <span className="ml-1 text-(--danger)">−{diff.deletions}</span>}
-                </span>
-              )}
-              {effectiveStatus === 'interrupted' && <span className="text-(--warn)">{meta.label}</span>}
-              {effectiveStatus === 'failed' && <span className="text-(--danger)">{meta.label}</span>}
-              {effectiveStatus === 'canceled' && <span>{meta.label}</span>}
-              {targetId && (
-                <ChevronRight className="size-3.5 opacity-60 transition-opacity group-hover/del:opacity-100" />
-              )}
-            </span>
-          </>
-        )
-        const baseCls =
-          'group/del -mx-2 flex h-[30px] w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left transition-colors'
-        return targetId ? (
-          <button
-            key={`${w.workerId || w.label}-${idx}`}
-            type="button"
-            onClick={() => openWorkerView(agentId, targetId)}
-            className={cn(baseCls, 'hover:bg-(--hl)')}
-          >
-            {inner}
-          </button>
-        ) : (
-          <div key={`${w.workerId || w.label}-${idx}`} className={baseCls}>
-            {inner}
-          </div>
-        )
-      })}
-    </div>
-  )
-})
-
 function TurnSubagentsBatchRow({ agentId, row }: { agentId: string; row: Extract<Row, { kind: 'subagents' }> }) {
   const showCompleted = useSettings((s) => s.showCompletedSubtasks)
   const sortOrder = useSettings((s) => s.subtaskSortOrder)
@@ -423,43 +261,6 @@ function TurnSubagentsBatchRow({ agentId, row }: { agentId: string; row: Extract
       entries={entries}
       testId="orchestration-run-row"
     />
-  )
-}
-
-function OrchestrationRunRow({
-  agentId,
-  items,
-  row,
-}: {
-  agentId: string
-  items: Item[]
-  row: Extract<Row, { kind: 'orch' }>
-}) {
-  const summary = useMemo(() => summarizeOrchRun(items, row.start, row.end), [items, row.start, row.end])
-  const namedPhases = summary.phases.filter((p) => p.label).length
-  const parts: string[] = []
-  if (namedPhases > 1) parts.push(tf(namedPhases === 1 ? '{} phase' : '{} phases', namedPhases))
-  parts.push(tf(summary.workers.length === 1 ? '{} worker' : '{} workers', summary.workers.length))
-  if (summary.unrecoveredInterruptedCount > 0) parts.push(tf('{} interrupted', summary.unrecoveredInterruptedCount))
-  else if (summary.recoveredInterruptedCount > 0) parts.push(tf('{} retried', summary.recoveredInterruptedCount))
-  if (summary.failedCount > 0) parts.push(tf('{} failed', summary.failedCount))
-
-  return (
-    <div className="my-0.5" data-testid="orchestration-run-row" data-open={row.open || undefined}>
-      <button
-        type="button"
-        onClick={() => setFold(agentId, row.id, !row.open)}
-        className="group -mx-2 flex h-7 max-w-[calc(100%+1rem)] items-center gap-1.5 rounded-lg px-2 text-left text-[12.5px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
-      >
-        <span className="min-w-0 truncate tabular-nums">{parts.join(' · ')}</span>
-        {row.live && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary" />}
-        {row.open ? (
-          <ChevronDown className="size-3.5 shrink-0 opacity-65 transition-opacity group-hover:opacity-100" />
-        ) : (
-          <ChevronRight className="size-3.5 shrink-0 opacity-65 transition-opacity group-hover:opacity-100" />
-        )}
-      </button>
-    </div>
   )
 }
 
@@ -997,19 +798,6 @@ export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
         sameSlice(prev.items, next.items, pg.start, pg.end)
       )
     }
-    case 'orch': {
-      const n = next.row as Extract<Row, { kind: 'orch' }>
-      return (
-        prev.row.id === n.id &&
-        prev.row.start === n.start &&
-        prev.row.end === n.end &&
-        prev.row.live === n.live &&
-        prev.row.open === n.open &&
-        prev.row.workerCount === n.workerCount &&
-        prev.row.problemCount === n.problemCount &&
-        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
-      )
-    }
     case 'subagents': {
       const n = next.row as Extract<Row, { kind: 'subagents' }>
       return (
@@ -1135,8 +923,6 @@ const RowView = memo(function RowView({
       )
     case 'work':
       return row.group.live ? null : <WorkLine agentId={agentId} items={items} group={row.group} />
-    case 'orch':
-      return <OrchestrationRunRow agentId={agentId} items={items} row={row} />
     case 'subagents':
       return <TurnSubagentsBatchRow agentId={agentId} row={row} />
     case 'group':
@@ -1153,9 +939,7 @@ const RowView = memo(function RowView({
   const last = isLast
   switch (item.kind) {
     case 'user':
-      return item.source === 'orchestration' ? (
-        <OrchestrationDeliveryRow agentId={agentId} item={item} />
-      ) : item.source === 'limit' ? (
+      return item.source === 'orchestration' ? null : item.source === 'limit' ? (
         <p className="text-center text-[12px] text-(--fg-faint) select-none">
           {t('Usage limit lifted · continued by itself')}
         </p>
@@ -1299,7 +1083,6 @@ export function isRowBeforeSplit(row: Row, splitAt: number): boolean {
     case 'item':
       return row.index < splitAt && (!row.turnMeta || row.turnMeta.end <= splitAt)
     case 'thought':
-    case 'orch':
     case 'changes':
     case 'made':
     case 'artifacts':
@@ -1585,8 +1368,6 @@ export function Timeline(props: {
             kind === 'tool' ||
             kind === 'reasoning'
           const grouped = row.kind === 'item' && row.grouped
-          const orchNested = (row.kind === 'item' || row.kind === 'group') && !!row.orchNested
-          const orchNarration = row.kind === 'item' && !!row.orchNested && kind === 'assistant'
           const settledRow = isRowBeforeSplit(row, splitAt)
           const rowItems = settledRow ? settledItems : items
           const containRow = settledRow && i < rows.length - TAIL_UNCONTAINED_ROWS
@@ -1594,7 +1375,6 @@ export function Timeline(props: {
             <div
               key={rowKey(row)}
               data-row={row.kind === 'item' ? row.index : undefined}
-              data-orch-nested={orchNested || undefined}
               className={cn(
                 'relative px-6',
                 containRow && 'timeline-row-settled',
@@ -1606,18 +1386,9 @@ export function Timeline(props: {
                 row.kind === 'time' && i > 0 && 'pt-4',
                 isHumanUser && row.kind === 'item' && row.index > 0 && prev?.kind !== 'time' && 'pt-5',
                 grouped && 'pl-12',
-                orchNested && !grouped && 'pl-10',
-                orchNarration && 'opacity-80',
               )}
             >
-              {(grouped || orchNested) && (
-                <span
-                  className={cn(
-                    'absolute inset-y-0 left-[30px] w-px',
-                    orchNested && !grouped ? 'bg-border/75' : 'bg-border',
-                  )}
-                />
-              )}
+              {grouped && <span className="absolute inset-y-0 left-[30px] w-px bg-border" />}
               <RowView
                 row={row}
                 items={rowItems}
