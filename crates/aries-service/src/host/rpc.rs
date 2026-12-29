@@ -2,6 +2,7 @@ mod agent_data;
 mod agents;
 mod config;
 mod delete;
+mod pictures;
 mod projects;
 mod workspaces;
 
@@ -75,6 +76,10 @@ pub(crate) fn handles_async(kind: &str) -> bool {
             | "delete_agents_request"
             | "worktrees.storage.request"
             | "worktrees.cleanup.request"
+            | "agent.pictures.request"
+            | "pictures.storage.request"
+            | "pictures.clear.request"
+            | "agent.pictures.find_legacy.request"
     )
 }
 
@@ -124,6 +129,12 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
         "delete_agents_request" => delete::handle(shared, request, reply).await,
         "worktrees.storage.request" => worktree_gc::storage_report(shared).await.map(reply),
         "worktrees.cleanup.request" => worktree_gc::cleanup_all_eligible(shared).await.map(reply),
+        "agent.pictures.request"
+        | "pictures.storage.request"
+        | "pictures.clear.request"
+        | "agent.pictures.find_legacy.request" => pictures::handle_async(shared, kind, request)
+            .await
+            .map(reply),
         _ => return None,
     })
 }

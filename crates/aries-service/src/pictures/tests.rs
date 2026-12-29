@@ -144,16 +144,29 @@ fn legacy_kept_resolves_id_text_see_redirect_and_ignores_isolated_dirs() {
     assert!(legacy_kept(&service_home, "", "   ").is_empty());
     assert!(legacy_kept(&isolated_home, "msg-123", "direct prompt").is_empty());
 
+    let custom_inside = Path::new("/custom/data/main");
     assert_eq!(
         legacy_sent_dir_with_env(&isolated_home, Some(Path::new("/custom/data"))),
+        None
+    );
+    assert_eq!(
+        legacy_sent_dir_with_env(custom_inside, Some(Path::new("/custom/data"))),
         Some(PathBuf::from("/custom/data/sent-pictures"))
+    );
+    assert_eq!(
+        legacy_sent_dir_with_env(&service_home, Some(Path::new("/custom/data"))),
+        Some(legacy_dir.clone())
     );
     assert_eq!(
         legacy_sent_dir_with_env(&isolated_home, Some(Path::new(""))),
         None
     );
-    assert!(is_primary_legacy_owner_with_env(
+    assert!(!is_primary_legacy_owner_with_env(
         &isolated_home,
+        Some(Path::new("/custom/data"))
+    ));
+    assert!(is_primary_legacy_owner_with_env(
+        custom_inside,
         Some(Path::new("/custom/data"))
     ));
     assert!(is_primary_legacy_owner_with_env(&service_home, None));

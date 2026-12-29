@@ -2846,6 +2846,7 @@ function WorktreesStorageRow() {
 }
 
 function Maintenance() {
+  const conn = useApp((s) => s.conn)
   const [pictures, setPictures] = useState<{
     count: number
     bytes: number
@@ -2860,7 +2861,9 @@ function Maintenance() {
         }),
       )
       .catch(() => setPictures(null))
-  useEffect(read, [])
+  useEffect(() => {
+    if (conn.status === 'open') read()
+  }, [conn])
   const clearPictures = () =>
     void client
       .request('pictures.clear.request', {})

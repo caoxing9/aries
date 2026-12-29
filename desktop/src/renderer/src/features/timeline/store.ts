@@ -615,6 +615,7 @@ export function clearEmptyPictures(messageId: string | undefined, text: string):
 
 export function findPictures(agentId: string, messageId: string | undefined, text: string): void {
   if (!messageId && !text.trim()) return
+  if (useApp.getState().conn.status !== 'open') return
   const key = picturesKey(messageId, text)
   if (key in get().pictures || looking.has(key)) return
   looking.add(key)

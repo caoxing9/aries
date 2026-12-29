@@ -16,7 +16,7 @@
 mod records;
 mod stamps;
 
-pub use records::{codex_pictures, record_for_cwd};
+pub use records::{claude_pictures, codex_pictures, record_for_cwd};
 pub use stamps::stamps;
 
 use crate::provider::{
@@ -1806,40 +1806,6 @@ pub fn antigravity_subagent(settings: &Value, conversation_id: &str) -> Option<V
         .map_or(buf.len(), |i| i + 1);
     let record = String::from_utf8_lossy(&buf[line_start..]);
     Some(antigravity_with_truncation(&record, true))
-}
-
-/// The pictures of the message Claude Code recorded under `message`
-/// (its uuid, the id the message was sent with), as `{mimeType, data}`:
-/// for messages whose pictures this service did not keep itself.
-pub fn claude_pictures(settings: &Value, session: &str, message: &str) -> Vec<Value> {
-    if message.is_empty() {
-        return Vec::new();
-    }
-    let Some(record) =
-        claude_record(settings, session).and_then(|path| fs::read_to_string(path).ok())
-    else {
-        return Vec::new();
-    };
-    let needle = format!("\"uuid\":\"{message}\"");
-    let Some(entry) = record
-        .lines()
-        .filter(|line| line.contains(&needle))
-        .find_map(|line| serde_json::from_str::<Value>(line).ok())
-    else {
-        return Vec::new();
-    };
-    entry["message"]["content"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|block| block["type"] == "image" && block["source"]["type"] == "base64")
-        .filter_map(|block| {
-            let mime = block["source"]["media_type"].as_str()?;
-            let data = block["source"]["data"].as_str()?;
-            mime.starts_with("image/")
-                .then(|| json!({"mimeType":mime,"data":data}))
-        })
-        .collect()
 }
 
 /// Makes a session that is `session` up to, and not with, the message

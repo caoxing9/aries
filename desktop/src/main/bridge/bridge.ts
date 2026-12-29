@@ -1282,7 +1282,9 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return 'answered'
       case 'aries_pictures_request': {
         const [messageId, words, cwd] = [field('messageId'), field('text'), field('cwd')]
-        void this.requestSpace(space, 'agent.pictures.find_legacy.request', { cwd, messageId, text: words })
+        const body: Record<string, unknown> = { cwd, messageId, text: words }
+        if (folder) body.scopeFolder = folder
+        void this.requestSpace(space, 'agent.pictures.find_legacy.request', body)
           .then((res) =>
             Array.isArray(res.pictures) ? res.pictures.filter((p): p is string => typeof p === 'string') : [],
           )

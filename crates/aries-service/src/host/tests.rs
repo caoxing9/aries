@@ -2385,8 +2385,8 @@ fn lens_denies_push_rpcs_and_hides_push_forgotten_from_lent_connections() {
     assert!(crate::lens::event(&shared, &local, &forgotten).is_some());
 }
 
-#[test]
-fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
+#[tokio::test]
+async fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("service");
     let legacy_dir = root.path().join("sent-pictures");
@@ -2518,7 +2518,7 @@ fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
     )
     .unwrap();
 
-    let from_kept = dispatch(
+    let from_kept = slow(
         &shared,
         &json!({
             "type": "agent.pictures.request",
@@ -2527,13 +2527,15 @@ fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
             "messageId": "shared-msg",
         }),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(
         from_kept["message"]["payload"]["pictures"],
         json!([{"mimeType": "image/png", "data": kept_a}])
     );
 
-    let from_codex_text = dispatch(
+    let from_codex_text = slow(
         &shared,
         &json!({
             "type": "agent.pictures.request",
@@ -2542,13 +2544,15 @@ fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
             "text": "check ui",
         }),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(
         from_codex_text["message"]["payload"]["pictures"],
         json!([{"mimeType": "image/png", "data": "Q09ERVg="}])
     );
 
-    let from_claude = dispatch(
+    let from_claude = slow(
         &shared,
         &json!({
             "type": "agent.pictures.request",
@@ -2557,13 +2561,15 @@ fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
             "messageId": "claude-msg-1",
         }),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(
         from_claude["message"]["payload"]["pictures"],
         json!([{"mimeType": "image/jpeg", "data": "Q0xBVURF"}])
     );
 
-    let from_legacy = dispatch(
+    let from_legacy = slow(
         &shared,
         &json!({
             "type": "agent.pictures.request",
@@ -2572,13 +2578,15 @@ fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
             "messageId": "legacy-only",
         }),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(
         from_legacy["message"]["payload"]["pictures"],
         json!([{"mimeType": "image/webp", "data": "TEVHQUNZ"}])
     );
 
-    let lent_cannot_read_legacy = dispatch(
+    let lent_cannot_read_legacy = slow(
         &shared,
         &json!({
             "type": "agent.pictures.request",
@@ -2587,13 +2595,32 @@ fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
             "messageId": "legacy-only",
         }),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(
         lent_cannot_read_legacy["message"]["payload"]["pictures"],
         json!([])
     );
 
-    let find_cwd_preferred = dispatch(
+    let unknown_cannot_read_legacy = slow(
+        &shared,
+        &json!({
+            "type": "agent.pictures.request",
+            "requestId": "p4c",
+            "agentId": "does-not-exist",
+            "messageId": "legacy-only",
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        unknown_cannot_read_legacy["message"]["payload"]["pictures"],
+        json!([])
+    );
+
+    let find_cwd_preferred = slow(
         &shared,
         &json!({
             "type": "agent.pictures.find_legacy.request",
@@ -2602,13 +2629,15 @@ fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
             "messageId": "shared-msg",
         }),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(
         find_cwd_preferred["message"]["payload"]["pictures"],
         json!([format!("data:image/png;base64,{kept_b}")])
     );
 
-    let find_legacy_file = dispatch(
+    let find_legacy_file = slow(
         &shared,
         &json!({
             "type": "agent.pictures.find_legacy.request",
@@ -2616,13 +2645,66 @@ fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
             "messageId": "legacy-only",
         }),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(
         find_legacy_file["message"]["payload"]["pictures"],
         json!(["data:image/webp;base64,TEVHQUNZ"])
     );
 
-    let find_provider = dispatch(
+    let scoped_blocks_outside_and_legacy = slow(
+        &shared,
+        &json!({
+            "type": "agent.pictures.find_legacy.request",
+            "requestId": "f2b",
+            "scopeFolder": "/tmp/proj-a",
+            "messageId": "legacy-only",
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        scoped_blocks_outside_and_legacy["message"]["payload"]["pictures"],
+        json!([])
+    );
+
+    let scoped_blocks_other_folder_agent = slow(
+        &shared,
+        &json!({
+            "type": "agent.pictures.find_legacy.request",
+            "requestId": "f2c",
+            "scopeFolder": "/tmp/proj-a",
+            "text": "check ui",
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        scoped_blocks_other_folder_agent["message"]["payload"]["pictures"],
+        json!([])
+    );
+
+    let scoped_allows_inside_folder = slow(
+        &shared,
+        &json!({
+            "type": "agent.pictures.find_legacy.request",
+            "requestId": "f2d",
+            "scopeFolder": "/tmp/proj-a",
+            "messageId": "claude-msg-1",
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        scoped_allows_inside_folder["message"]["payload"]["pictures"],
+        json!(["data:image/jpeg;base64,Q0xBVURF"])
+    );
+
+    let find_provider = slow(
         &shared,
         &json!({
             "type": "agent.pictures.find_legacy.request",
@@ -2631,30 +2713,38 @@ fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
             "text": "check ui",
         }),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(
         find_provider["message"]["payload"]["pictures"],
         json!(["data:image/png;base64,Q09ERVg="])
     );
 
-    let stored = dispatch(
+    let stored = slow(
         &shared,
         &json!({"type": "pictures.storage.request", "requestId": "s1"}),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(stored["message"]["payload"]["count"], 3);
     assert!(stored["message"]["payload"]["bytes"].as_u64().unwrap() > 0);
 
-    let cleared = dispatch(
+    let cleared = slow(
         &shared,
         &json!({"type": "pictures.clear.request", "requestId": "c1"}),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(cleared["message"]["payload"]["ok"], true);
-    let stored_after = dispatch(
+    let stored_after = slow(
         &shared,
         &json!({"type": "pictures.storage.request", "requestId": "s2"}),
     )
+    .await
+    .unwrap()
     .unwrap();
     assert_eq!(stored_after["message"]["payload"]["count"], 0);
     assert_eq!(stored_after["message"]["payload"]["bytes"], 0);

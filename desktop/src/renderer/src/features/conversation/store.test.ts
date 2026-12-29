@@ -340,11 +340,16 @@ describe('sub-timeline merging & cache bounds', () => {
       modes: [],
       pending: [],
     })
-    useApp.setState({ agents: { a1: mk('a1') } })
+    useApp.setState({ agents: { a1: mk('a1') }, conn: { status: 'connecting', attempt: 0 } })
     useConversation.setState({ sent: {}, sentByText: {} })
     useTimelineUi.setState({ pictures: {} })
 
     try {
+      findPictures('a1', 'pic-a', 'see a')
+      expect(request).not.toHaveBeenCalled()
+      expect(picturesKey('pic-a', 'see a') in useTimelineUi.getState().pictures).toBe(false)
+
+      useApp.setState({ conn: { status: 'open', hostname: 'test', version: '1.0.0' } })
       findPictures('a1', undefined, '   ')
       expect(request).not.toHaveBeenCalled()
 

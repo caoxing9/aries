@@ -207,6 +207,9 @@ pub fn kept(home: &Path, agent: &str, message: &str) -> Vec<Value> {
     let mut found: Vec<(usize, String, PathBuf)> = entries
         .flatten()
         .filter_map(|entry| {
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
             let name = entry.file_name().into_string().ok()?;
             let (index, extension) = name.strip_prefix(&prefix)?.split_once('.')?;
             Some((index.parse().ok()?, extension.to_owned(), entry.path()))
@@ -258,9 +261,6 @@ fn is_secondary_space(home: &Path) -> bool {
 }
 
 fn legacy_sent_dir_with_env(home: &Path, data_dir: Option<&Path>) -> Option<PathBuf> {
-    if let Some(dir) = data_dir.filter(|dir| !dir.as_os_str().is_empty()) {
-        return Some(dir.join("sent-pictures"));
-    }
     if home.file_name() == Some(OsStr::new("service")) {
         return home.parent().map(|parent| parent.join("sent-pictures"));
     }
@@ -269,6 +269,9 @@ fn legacy_sent_dir_with_env(home: &Path, data_dir: Option<&Path>) -> Option<Path
             .parent()
             .and_then(Path::parent)
             .map(|parent| parent.join("sent-pictures"));
+    }
+    if let Some(dir) = data_dir.filter(|dir| !dir.as_os_str().is_empty() && home.starts_with(dir)) {
+        return Some(dir.join("sent-pictures"));
     }
     None
 }
@@ -282,8 +285,8 @@ fn is_primary_legacy_owner_with_env(home: &Path, data_dir: Option<&Path>) -> boo
     if is_secondary_space(home) {
         return false;
     }
-    data_dir.is_some_and(|dir| !dir.as_os_str().is_empty())
-        || home.file_name() == Some(OsStr::new("service"))
+    home.file_name() == Some(OsStr::new("service"))
+        || data_dir.is_some_and(|dir| !dir.as_os_str().is_empty() && home.starts_with(dir))
 }
 
 fn is_primary_legacy_owner(home: &Path) -> bool {
@@ -311,7 +314,14 @@ fn read_legacy_key(dir: &Path, key: &str, depth: usize) -> Option<Vec<Value>> {
     if key.is_empty() {
         return None;
     }
-    let raw = fs::read_to_string(dir.join(format!("{key}.json"))).ok()?;
+    let path = dir.join(format!("{key}.json"));
+    if !fs::symlink_metadata(&path)
+        .ok()
+        .is_some_and(|meta| meta.file_type().is_file())
+    {
+        return None;
+    }
+    let raw = fs::read_to_string(&path).ok()?;
     let parsed: Value = serde_json::from_str(&raw).ok()?;
     match parsed {
         Value::Array(items) => {

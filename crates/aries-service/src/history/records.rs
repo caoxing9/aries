@@ -1,4 +1,4 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{self, BufRead, BufReader},
@@ -151,6 +151,51 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
+pub fn claude_pictures(settings: &Value, session: &str, message: &str) -> Vec<Value> {
+    if message.is_empty() {
+        return Vec::new();
+    }
+    let Some(path) = claude_record(settings, session) else {
+        return Vec::new();
+    };
+    let Ok(file) = fs::File::open(path) else {
+        return Vec::new();
+    };
+    let needle = format!("\"uuid\":\"{message}\"");
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut buf = Vec::new();
+    while let Ok(Some(oversized)) = read_bounded_line(&mut reader, &mut buf, MAX_LINE_BYTES) {
+        if oversized || buf.is_empty() {
+            continue;
+        }
+        let Ok(line) = std::str::from_utf8(&buf) else {
+            continue;
+        };
+        if !line.contains(&needle) {
+            continue;
+        }
+        let Ok(entry) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if entry["uuid"].as_str() != Some(message) {
+            continue;
+        }
+        return entry["message"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|block| block["type"] == "image" && block["source"]["type"] == "base64")
+            .filter_map(|block| {
+                let mime = block["source"]["media_type"].as_str()?;
+                let data = block["source"]["data"].as_str()?;
+                mime.starts_with("image/")
+                    .then(|| json!({"mimeType":mime,"data":data}))
+            })
+            .collect();
+    }
+    Vec::new()
+}
+
 pub fn codex_pictures(settings: &Value, session: &str, message: &str, text: &str) -> Vec<Value> {
     let trimmed = text.trim();
     if message.is_empty() && trimmed.is_empty() {
@@ -199,7 +244,8 @@ pub fn codex_pictures(settings: &Value, session: &str, message: &str, text: &str
         let same_words = !trimmed.is_empty()
             && !texts.is_empty()
             && (texts.iter().any(|part| part.trim() == trimmed)
-                || normalized_words(&texts.join(" ")) == normalized_target);
+                || (!normalized_target.is_empty()
+                    && normalized_words(&texts.join(" ")) == normalized_target));
         if !same_id && !same_words {
             continue;
         }

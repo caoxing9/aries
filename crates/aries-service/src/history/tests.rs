@@ -1342,3 +1342,38 @@ fn record_for_cwd_and_stamps_handle_claude_codex_profiles_and_cache_lifecycle() 
     let after_delete = stamps(&config, &items);
     assert!(after_delete[1].is_none());
 }
+
+#[test]
+fn codex_pictures_does_not_match_image_tag_only_query_to_other_image_only_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = "33333333-4444-4555-8666-777777777777";
+    let sessions = dir
+        .path()
+        .join("sessions")
+        .join("2026")
+        .join("01")
+        .join("03");
+    fs::create_dir_all(&sessions).unwrap();
+    fs::write(
+        sessions.join(format!("rollout-{session}.jsonl")),
+        format!(
+            "{}\n",
+            json!({
+                "payload": {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "<image>   </image>"},
+                        {"type": "input_image", "image_url": "data:image/png;base64,T05MWQ=="}
+                    ]
+                }
+            })
+        ),
+    )
+    .unwrap();
+    let settings = json!({"env": {"CODEX_HOME": dir.path()}});
+    assert!(codex_pictures(&settings, session, "", "<image></image>").is_empty());
+    assert_eq!(
+        codex_pictures(&settings, session, "", "<image>   </image>"),
+        vec![json!({"mimeType": "image/png", "data": "T05MWQ=="})]
+    );
+}

@@ -702,6 +702,57 @@ describe('bridge push SSOT cutover', () => {
     }
   })
 
+  it('passes scopeFolder on agent.pictures.find_legacy.request for folder-scoped devices', async () => {
+    const { dir, serviceHome } = setupDirs()
+    const svc = await startMockService(serviceHome)
+    svc.legacyPictures = []
+    services.push(svc)
+
+    const initial = new Bridge({ host: '127.0.0.1', bonjour: false })
+    await initial.start()
+    await initial.stop()
+    const raw = JSON.parse(readFileSync(join(dir, 'bridge.json'), 'utf8')) as Record<string, unknown>
+    raw.devices = [
+      { id: 'd-scoped', name: 'Scoped Phone', token: 'tok-scoped', space: null, folder: '/allowed/proj', use: 'all' },
+    ]
+    writeFileSync(join(dir, 'bridge.json'), JSON.stringify(raw))
+
+    const bridge = new Bridge({ host: '127.0.0.1', bonjour: false })
+    bridges.push(bridge)
+    await bridge.start()
+
+    const { socket: phone, sender, receiver } = await connectPhone(bridge.port, bridge.publicKey)
+    try {
+      phone.send(
+        sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: 'tok-scoped', device: 'Scoped Phone' })),
+      )
+      phone.send(sender.seal(JSON.stringify({ type: 'hello', protocolVersion: 1 })))
+      expect(JSON.parse(String(receiver.open((await phone.recv(3_000))!))).message.payload.status).toBe('server_info')
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'aries_pictures_request',
+            messageId: 'm-empty-cwd',
+            text: '',
+            cwd: '',
+          }),
+        ),
+      )
+      const res = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(res).toEqual({ type: 'aries_pictures', messageId: 'm-empty-cwd', text: '', pictures: [] })
+      const req = svc.rpcs.find((r) => r.type === 'agent.pictures.find_legacy.request')!
+      expect(req.message).toMatchObject({
+        type: 'agent.pictures.find_legacy.request',
+        cwd: '',
+        scopeFolder: '/allowed/proj',
+        messageId: 'm-empty-cwd',
+      })
+    } finally {
+      phone.close()
+    }
+  })
+
   it('tears down SpaceLink and prunes tokens/devices on removeSpace', async () => {
     const { dir, serviceHome } = setupDirs()
     const spaceHome = join(dir, 'spaces', 'ephemeral')

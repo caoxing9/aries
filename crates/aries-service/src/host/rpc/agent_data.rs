@@ -27,12 +27,6 @@ pub(super) fn handle(
         "fetch_agent_timeline_request" => fetch_timeline(host, request).map(Reply::Payload),
         "agent.turn_subagents.get.request" => get_turn_subagents(host, request).map(Reply::Payload),
         "agent.tool_call.get.request" => get_tool_call(host, request).map(Reply::Payload),
-        "agent.pictures.request" => fetch_pictures(host, request).map(Reply::Payload),
-        "pictures.storage.request" => Ok(Reply::Payload(pictures_storage(host))),
-        "pictures.clear.request" => pictures_clear(host).map(Reply::Payload),
-        "agent.pictures.find_legacy.request" => {
-            Ok(Reply::Payload(find_legacy_pictures(host, request)))
-        }
         "agent.rewind.request" => rewind(shared, host, request),
         "agent.fork_context.request" => fork_context(host, request).map(Reply::Payload),
         "agent.background_work.list.request" => {
@@ -140,96 +134,6 @@ fn get_tool_call(host: &mut Host, request: &Value) -> Result<Value, String> {
         .map(crate::orchestration::brief::enrich_item)
         .ok_or("That call is not in this conversation")?;
     Ok(json!({"agentId": agent, "item": item}))
-}
-
-fn fetch_pictures(host: &Host, request: &Value) -> Result<Value, String> {
-    let agent = text(request, "agentId")?;
-    let message = request["messageId"].as_str().unwrap_or_default();
-    let body_text = request["text"].as_str().unwrap_or_default();
-    if message.is_empty() && body_text.trim().is_empty() {
-        return Ok(json!({"agentId": agent, "messageId": message, "pictures": []}));
-    }
-    let mut pictures = if !message.is_empty() {
-        crate::pictures::kept(&host.home, agent, message)
-    } else {
-        Vec::new()
-    };
-    if pictures.is_empty() {
-        pictures = host.provider_pictures(agent, message, body_text);
-    }
-    let is_lent_agent = host
-        .state
-        .agents
-        .get(agent)
-        .is_some_and(crate::borrow::is_lent);
-    if pictures.is_empty() && !is_lent_agent {
-        pictures = crate::pictures::legacy_kept(&host.home, message, body_text);
-    }
-    Ok(json!({"agentId": agent, "messageId": message, "pictures": pictures}))
-}
-
-fn pictures_storage(host: &Host) -> Value {
-    let (count, bytes) = crate::pictures::storage(&host.home);
-    json!({"count": count, "bytes": bytes})
-}
-
-fn pictures_clear(host: &Host) -> Result<Value, String> {
-    crate::pictures::clear(&host.home).map_err(|error| error.to_string())?;
-    Ok(json!({"ok": true}))
-}
-
-fn find_legacy_pictures(host: &Host, request: &Value) -> Value {
-    let cwd = request["cwd"].as_str().unwrap_or_default().trim();
-    let message = request["messageId"].as_str().unwrap_or_default();
-    let body_text = request["text"].as_str().unwrap_or_default();
-    if message.is_empty() && body_text.trim().is_empty() {
-        return json!({"pictures": []});
-    }
-    let mut agents: Vec<(&str, &str, Option<&str>)> = host
-        .state
-        .agents
-        .iter()
-        .filter(|(_, record)| !crate::borrow::is_lent(record))
-        .map(|(id, record)| {
-            let updated = record["updatedAt"].as_str().unwrap_or_default();
-            let agent_cwd = record["cwd"].as_str().or_else(|| {
-                record["workspaceId"]
-                    .as_str()
-                    .and_then(|ws| host.state.workspaces.get(ws))
-                    .and_then(|ws| ws["workspaceDirectory"].as_str())
-            });
-            (id.as_str(), updated, agent_cwd)
-        })
-        .collect();
-    agents.sort_by(|left, right| right.1.cmp(left.1).then_with(|| left.0.cmp(right.0)));
-    let preferred: Vec<String> = if cwd.is_empty() {
-        Vec::new()
-    } else {
-        agents
-            .iter()
-            .filter(|(_, _, agent_cwd)| *agent_cwd == Some(cwd))
-            .map(|(id, ..)| (*id).to_owned())
-            .collect()
-    };
-    let all: Vec<String> = agents.iter().map(|(id, ..)| (*id).to_owned()).collect();
-    let mut found = crate::pictures::find_across_agents(&host.home, &preferred, &all, message);
-    if found.is_empty() {
-        found = crate::pictures::legacy_kept(&host.home, message, body_text);
-    }
-    if found.is_empty() {
-        let mut seen = std::collections::HashSet::new();
-        for agent_id in preferred.iter().chain(all.iter()) {
-            if !seen.insert(agent_id.as_str()) {
-                continue;
-            }
-            let pics = host.provider_pictures(agent_id, message, body_text);
-            if !pics.is_empty() {
-                found = pics;
-                break;
-            }
-        }
-    }
-    json!({"pictures": crate::pictures::to_data_urls(&found)})
 }
 
 fn rewind(shared: &Shared, host: &mut Host, request: &Value) -> Result<Reply, String> {
