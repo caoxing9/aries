@@ -19,6 +19,67 @@ export const INBOX_PAGE = 80
 export const INBOX_MAX = 500
 export const STATES = ['open', 'merged', 'closed'] as const
 
+export interface InboxFilters {
+  status: [boolean, boolean, boolean, boolean]
+  hidden: string[]
+  time: 'all' | 'day' | 'week' | 'month'
+  reviewOnly: boolean
+  query: string
+}
+
+export const NO_FILTERS: InboxFilters = {
+  status: [false, false, false, false],
+  hidden: [],
+  time: 'all',
+  reviewOnly: false,
+  query: '',
+}
+
+export interface ParsedRepoKey {
+  root: string
+  state: string
+  mine: boolean
+}
+
+export const inboxKey = (state: string): string => `inbox:${state}`
+
+export const repoKey = (root: string, state: string, mine = false): string =>
+  `repo:${root}#${state}${mine ? ':mine' : ''}`
+
+export const viewKey = (repo: string, number: number): string => `view:${repo}#${number}`
+
+export const checksKey = (repo: string, number: number): string => `checks:${repo}#${number}`
+
+export const diffKey = (repo: string, number: number): string => `diff:${repo}#${number}`
+
+export function githubOpKey(op: GithubOp): string {
+  switch (op.op) {
+    case 'inbox':
+      return inboxKey(op.state)
+    case 'repo':
+      return repoKey(op.root, op.state, op.mine)
+    case 'diff':
+      return diffKey(op.repo, op.number)
+    case 'checks':
+      return checksKey(op.repo, op.number)
+    case 'view':
+    case 'act':
+    case 'comment':
+      return viewKey(op.repo, op.number)
+  }
+}
+
+export function parseRepoKey(key: string): ParsedRepoKey | null {
+  if (!key.startsWith('repo:')) return null
+  const mine = key.endsWith(':mine')
+  const body = key.slice(5, mine ? -5 : undefined)
+  const sep = body.lastIndexOf('#')
+  if (sep <= 0) return null
+  const state = body.slice(sep + 1)
+  if (!state) return null
+  return { root: body.slice(0, sep), state, mine }
+}
+
 export interface InboxItem {
   repo: string
   number: number
@@ -150,6 +211,76 @@ export const isOpen = (d: Detail): boolean => d.state.toLowerCase() === 'open'
 export const isMerged = (d: Detail): boolean => d.state.toLowerCase() === 'merged'
 
 const cmpIsoDesc = (a: string, b: string): number => (b > a ? 1 : b < a ? -1 : 0)
+
+export const narrowed = (f: InboxFilters): boolean =>
+  f.status.some(Boolean) || f.hidden.length > 0 || f.time !== 'all' || f.reviewOnly
+
+export function statesOf(f: InboxFilters): string[] {
+  const [open, draft, merged, closed] = f.status
+  if (!(open || draft || merged || closed)) return [...STATES]
+  return [...(open || draft ? ['open'] : []), ...(merged ? ['merged'] : []), ...(closed ? ['closed'] : [])]
+}
+
+export function shows(f: InboxFilters, item: InboxItem, now = Date.now()): boolean {
+  const [open, draft, merged, closed] = f.status
+  if (open || draft || merged || closed) {
+    const ok = item.state === 'merged' ? merged : item.state === 'closed' ? closed : item.draft ? draft : open
+    if (!ok) return false
+  }
+  if (f.hidden.some((r) => r.toLowerCase() === item.repo.toLowerCase()) || (f.reviewOnly && !item.reviewRequested))
+    return false
+  const span = { day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000, all: 0 }[f.time]
+  const at = Date.parse(item.updatedAt)
+  if (span && Number.isFinite(at) && now - at > span) return false
+  const q = f.query.trim().toLowerCase()
+  return (
+    !q ||
+    item.title.toLowerCase().includes(q) ||
+    item.repo.toLowerCase().includes(q) ||
+    `#${item.number}`.includes(q) ||
+    item.author.toLowerCase().includes(q)
+  )
+}
+
+export function inboxItems(st: { data: Record<string, GithubAnswer>; filters?: InboxFilters }): InboxItem[] {
+  const out: InboxItem[] = []
+  const seen = new Set<string>()
+  const filters = st.filters ?? NO_FILTERS
+  for (const state of statesOf(filters)) {
+    const a = st.data[inboxKey(state)]
+    if (!a?.ok) continue
+    for (const item of inboxOf(a.value, state).items) {
+      const id = `${item.repo}#${item.number}`
+      if (seen.has(id)) continue
+      seen.add(id)
+      out.push(item)
+    }
+  }
+  return out.sort((a, b) => cmpIsoDesc(a.updatedAt, b.updatedAt))
+}
+
+export const unseen = (
+  seen: Record<string, string>,
+  item: Pick<InboxItem, 'repo' | 'number' | 'updatedAt'>,
+): boolean => {
+  const at = seen[`${item.repo}#${item.number}`]
+  return !at || at < item.updatedAt
+}
+
+export function localRootOf(data: Record<string, GithubAnswer>, repo: string): string | undefined {
+  for (const state of STATES) {
+    const a = data[inboxKey(state)]
+    if (!a?.ok) continue
+    const found = localOf(inboxOf(a.value).local, repo)
+    if (found) return found
+  }
+  for (const [key, a] of Object.entries(data)) {
+    if (!key.startsWith('inbox:') || !a.ok) continue
+    const found = localOf(inboxOf(a.value).local, repo)
+    if (found) return found
+  }
+  return undefined
+}
 
 export function localOf(local: Record<string, string>, repo: string): string | undefined {
   if (repo in local) return local[repo]
