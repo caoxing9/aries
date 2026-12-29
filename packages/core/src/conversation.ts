@@ -108,11 +108,18 @@ export function relativeTo(path: string, cwd: string): string {
   return path
 }
 
+export type SendBehavior = 'steer' | 'interrupt' | 'queue'
+
 export interface ImageInput {
   name: string
   mime: string
   data: string
 }
+
+export const bracketName = (name: string): string => name.replace(/[[\]\n]/g, ' ').trim()
+
+export const imagesJson = (images: ImageInput[]): Json[] =>
+  images.map((i) => ({ data: i.data, mimeType: i.mime, name: bracketName(i.name) }))
 
 export interface Queued {
   id: string
@@ -385,6 +392,53 @@ export function sortSubagents(list: Subagent[]): Subagent[] {
     .map((s, i) => [s, i] as const)
     .sort((a, b) => Number(b[0].status === 'running') - Number(a[0].status === 'running') || a[1] - b[1])
     .map(([s]) => s)
+}
+
+export interface SubTimeline {
+  items: Item[]
+  loading: boolean
+  error?: string
+}
+
+export const subTimelineKey = (parentId: string, id: string): string => `${parentId}:${id}`
+
+export function capRecord<T>(record: Record<string, T>, max: number, keepKey?: string): Record<string, T> {
+  const keys = Object.keys(record)
+  if (keys.length <= max) return record
+  let excess = keys.length - max
+  let next: Record<string, T> | null = null
+  for (const k of keys) {
+    if (excess <= 0) break
+    if (keepKey !== undefined && k === keepKey) continue
+    if (!next) next = { ...record }
+    delete next[k]
+    excess -= 1
+  }
+  return next ?? record
+}
+
+export function mergeSubTimelineItems(items: readonly Item[]): Item[] {
+  const out: Item[] = []
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    const last = out[out.length - 1]
+    if (item.kind === 'assistant') {
+      if (last?.kind === 'assistant') {
+        out[out.length - 1] = { ...last, text: last.text + item.text, at: item.at ?? last.at }
+      } else if (item.text.trim()) {
+        out.push(item)
+      }
+    } else if (item.kind === 'reasoning') {
+      if (last?.kind === 'reasoning') {
+        out[out.length - 1] = { ...last, text: last.text + item.text }
+      } else {
+        out.push(item)
+      }
+    } else {
+      out.push(item)
+    }
+  }
+  return out
 }
 
 export interface BackgroundItem {
