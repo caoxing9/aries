@@ -753,6 +753,11 @@ pub fn snapshot(config: &Value) -> Value {
             {
                 entry["plan"] = plan;
             }
+            if family == Some("codex")
+                && let Some(version) = crate::models::codex_catalog_client_version(settings)
+            {
+                entry["catalogClientVersion"] = json!(version);
+            }
             entry
         })
         .collect();
@@ -996,5 +1001,95 @@ mod tests {
         assert!(default_names.contains("grok"));
         assert!(default_names.contains("dsh"));
         assert!(default_names.contains("antigravity"));
+    }
+
+    #[test]
+    fn snapshot_exposes_codex_catalog_client_version_and_claude_is_main() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude_dir = dir.path().join("claude");
+        let claude_catalog = claude_dir.join("cache").join("model-catalog");
+        std::fs::create_dir_all(&claude_catalog).unwrap();
+        std::fs::write(
+            claude_catalog.join("me-cc.json"),
+            json!({
+                "fetchedAt": 1000,
+                "catalog": {
+                    "config": {
+                        "models": [
+                            {"id": "claude-opus-5-5", "name": "Opus 5.5", "section": "main"},
+                            {"id": "claude-opus-4", "name": "Opus 4", "section": "overflow"}
+                        ]
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            claude_dir.join("settings.json"),
+            json!({
+                "env": {
+                    "ANTHROPIC_BASE_URL": "https://example.test",
+                    "ANTHROPIC_MODEL": "glm-4.6"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let codex_dir = dir.path().join("codex");
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        std::fs::write(
+            codex_dir.join("models_cache.json"),
+            json!({
+                "client_version": "0.171.0",
+                "models": [{"slug": "gpt-6-sol", "display_name": "GPT-6-Sol", "priority": 1}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let codex_empty = dir.path().join("codex-empty");
+        std::fs::create_dir_all(&codex_empty).unwrap();
+
+        let config = json!({
+            "providers": {
+                "claude": {"env": {"CLAUDE_CONFIG_DIR": claude_dir.display().to_string()}},
+                "codex": {"env": {"CODEX_HOME": codex_dir.display().to_string()}},
+                "codex-alt": {
+                    "extends": "codex",
+                    "env": {"CODEX_HOME": codex_empty.display().to_string()}
+                }
+            }
+        });
+
+        let snap = snapshot(&config);
+        let entries = snap["entries"].as_array().unwrap();
+
+        let codex_entry = entries.iter().find(|e| e["provider"] == "codex").unwrap();
+        assert_eq!(codex_entry["catalogClientVersion"], json!("0.171.0"));
+
+        let codex_alt = entries
+            .iter()
+            .find(|e| e["provider"] == "codex-alt")
+            .unwrap();
+        assert!(codex_alt.get("catalogClientVersion").is_none());
+
+        let claude_entry = entries.iter().find(|e| e["provider"] == "claude").unwrap();
+        assert!(claude_entry.get("catalogClientVersion").is_none());
+        let claude_models: Vec<(&str, bool)> = claude_entry["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| (m["id"].as_str().unwrap(), m["isMain"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(
+            claude_models,
+            [
+                ("glm-4.6", true),
+                ("claude-opus-5-5", false),
+                ("claude-opus-4", false),
+            ]
+        );
     }
 }

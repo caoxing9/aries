@@ -212,3 +212,234 @@ fn codex_speeds_cache_serves_hits_and_invalidates_on_file_update() {
     assert_eq!(speeds3.len(), 2);
     assert_eq!(tier3, "ultrafast");
 }
+
+#[test]
+fn claude_catalog_preserves_order_main_section_and_effort_options() {
+    let catalog = json!({"catalog":{"config":{"models":[
+        {"id":"claude-opus-5-5","name":"Opus 5.5","section":"main","thinking":{"effort_options":[
+            {"id":"low","name":"Low"},
+            {"id":"medium","name":"Medium","badge":{"message":"Recommended"}},
+            {"id":"xhigh","name":"Extra"}
+        ]}},
+        {"id":"claude-fable-5-2","name":"Fable 5.2","section":"main"},
+        {"id":"claude-opus-5","name":"Opus 5","section":"overflow"},
+        {"name":"no id"}
+    ]}}});
+    let list = claude(&catalog, &Value::Null);
+    let summary: Vec<(&str, bool)> = list
+        .iter()
+        .map(|m| (m["id"].as_str().unwrap(), m["isMain"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("claude-opus-5-5", true),
+            ("claude-fable-5-2", true),
+            ("claude-opus-5", false),
+        ]
+    );
+    assert_eq!(
+        list[0]["thinkingOptions"],
+        json!([
+            {"id":"low","label":"Low"},
+            {"id":"medium","label":"Medium"},
+            {"id":"xhigh","label":"Extra"}
+        ])
+    );
+    assert_eq!(list[0]["defaultThinkingOptionId"], json!("medium"));
+    assert!(claude(&json!({}), &Value::Null).is_empty());
+}
+
+#[test]
+fn codex_catalog_orders_by_priority_and_reads_client_version_and_path() {
+    let catalog = json!({"client_version":"0.171.0","models":[
+        {"slug":"gpt-6-sol","display_name":"GPT-6-Sol","visibility":"list","priority":5,"default_reasoning_level":"medium","supported_reasoning_levels":[
+            {"effort":"low","description":""},
+            {"effort":"high"},
+            {"effort":"xhigh","description":"Extra high reasoning depth"},
+            {"effort":"max"}
+        ]},
+        {"slug":"codex-auto-review","display_name":"Codex Auto Review","visibility":"hide","priority":1},
+        {"slug":"gpt-6.1-sol","display_name":"GPT-6.1-Sol","visibility":"list","priority":1,"service_tiers":[
+            {"id":"priority","name":"Fast","description":"2x speed"},
+            {"id":"ultrafast","name":"Ultrafast"}
+        ]}
+    ]});
+    let list = codex(&catalog, "");
+    assert_eq!(ids(&list, "id"), ["gpt-6.1-sol", "gpt-6-sol"]);
+    assert_eq!(
+        list[1]["thinkingOptions"],
+        json!([
+            {"id":"low","label":"Low"},
+            {"id":"high","label":"High"},
+            {"id":"xhigh","label":"Extra high","description":"Extra high reasoning depth"},
+            {"id":"max","label":"Max"}
+        ])
+    );
+    assert_eq!(list[0]["thinkingOptions"], json!([]));
+    assert_eq!(
+        list[0]["speedOptions"],
+        json!([
+            {"id":"priority","label":"Fast","description":"2x speed"},
+            {"id":"ultrafast","label":"Ultrafast","description":""}
+        ])
+    );
+    assert_eq!(list[1]["speedOptions"], json!([]));
+    assert_eq!(
+        codex_catalog_client_in(&json!({"client_version":"0.171.0","models":[]})),
+        Some("0.171.0".to_owned())
+    );
+    assert_eq!(
+        codex_catalog_client_in(&json!({"client_version":"  ","models":[]})),
+        None
+    );
+    assert_eq!(
+        codex_catalog_with_home("", Path::new("/h/.codex"), Path::new("/h")),
+        Path::new("/h/.codex/models_cache.json")
+    );
+    assert_eq!(
+        codex_catalog_with_home(
+            "model_catalog_json = \"/a/b.json\"\n",
+            Path::new("/h/.codex"),
+            Path::new("/h")
+        ),
+        Path::new("/a/b.json")
+    );
+    assert_eq!(
+        codex_catalog_with_home(
+            "model_catalog_json='cat.json'",
+            Path::new("/h/.codex"),
+            Path::new("/h")
+        ),
+        Path::new("/h/.codex/cat.json")
+    );
+    assert_eq!(
+        codex_catalog_with_home(
+            "model_catalog_json = \"~/custom/cat.json\"",
+            Path::new("/h/.codex"),
+            Path::new("/h")
+        ),
+        Path::new("/h/custom/cat.json")
+    );
+}
+
+#[test]
+fn claude_configured_models_surface_first_and_demote_catalog_on_custom_endpoint() {
+    let settings = json!({"env":{
+        "ANTHROPIC_BASE_URL":"https://example.test",
+        "ANTHROPIC_MODEL":"glm-4.6",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL":"glm-4.6",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL":"glm-4.5-air"
+    }});
+    let (configured, another) = claude_configured(&settings);
+    assert!(another);
+    assert_eq!(configured, ["glm-4.6", "glm-4.5-air"]);
+
+    let catalog = json!({"catalog":{"config":{"models":[
+        {"id":"claude-opus","name":"Claude Opus","section":"main","thinking":{"effort_options":[{"id":"high","name":"High"}]}}
+    ]}}});
+    let merged = claude(&catalog, &settings);
+    let summary: Vec<(&str, bool, bool)> = merged
+        .iter()
+        .map(|m| {
+            (
+                m["id"].as_str().unwrap(),
+                m["isMain"].as_bool().unwrap(),
+                m["isDefault"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("glm-4.6", true, true),
+            ("glm-4.5-air", true, false),
+            ("claude-opus", false, false),
+        ]
+    );
+
+    let same_endpoint = json!({"env":{"ANTHROPIC_DEFAULT_OPUS_MODEL":"claude-opus-old"}});
+    let catalog_two = json!({"catalog":{"config":{"models":[
+        {"id":"claude-sonnet","name":"Claude Sonnet","section":"main"},
+        {"id":"claude-opus-old","name":"Claude Opus Old","section":"overflow","thinking":{"effort_options":[{"id":"high","name":"High"}]}}
+    ]}}});
+    let promoted = claude(&catalog_two, &same_endpoint);
+    assert_eq!(ids(&promoted, "id"), ["claude-opus-old", "claude-sonnet"]);
+    assert_eq!(ids(&promoted, "isMain"), [true, true]);
+    assert_eq!(promoted[0]["label"], "Claude Opus Old");
+    assert_eq!(
+        promoted[0]["thinkingOptions"],
+        json!([{"id":"high","label":"High"}])
+    );
+
+    let base_url_only = json!({"env":{"ANTHROPIC_BASE_URL":"https://example.test"}});
+    assert_eq!(ids(&claude(&catalog, &base_url_only), "isMain"), [true]);
+
+    let configured_only = claude(&Value::Null, &settings);
+    assert_eq!(ids(&configured_only, "id"), ["glm-4.6", "glm-4.5-air"]);
+    assert_eq!(ids(&configured_only, "isMain"), [true, true]);
+    assert_eq!(ids(&configured_only, "isDefault"), [true, false]);
+
+    let codex_switched = codex(
+        &Value::Null,
+        "model = \"deepseek-chat\" # switched\nmodel_reasoning_effort = \"high\"\n\n[x]\nmodel = \"no\"\n",
+    );
+    assert_eq!(codex_switched.len(), 1);
+    assert_eq!(codex_switched[0]["id"], "deepseek-chat");
+    assert_eq!(codex_switched[0]["defaultThinkingOptionId"], "high");
+    assert_eq!(
+        codex_switched[0]["thinkingOptions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert!(codex(&Value::Null, "[profiles.a]\nmodel = \"p\"\n").is_empty());
+}
+
+#[test]
+fn codex_catalog_client_version_uses_cache_and_invalidates_on_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = json!({"env": {"CODEX_HOME": dir.path().display().to_string()}});
+    fs::write(
+        dir.path().join("models_cache.json"),
+        json!({"client_version": "0.171.0", "models": []}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        codex_catalog_client_version(&settings),
+        Some("0.171.0".to_owned())
+    );
+    assert_eq!(
+        codex_catalog_client_version(&settings),
+        Some("0.171.0".to_owned())
+    );
+
+    fs::write(
+        dir.path().join("models_cache.json"),
+        json!({"client_version": "0.172.0", "models": [{"slug": "m1"}]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        codex_catalog_client_version(&settings),
+        Some("0.172.0".to_owned())
+    );
+}
+
+#[test]
+fn keep_claude_marks_saved_models_as_main() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = json!({"env": {"CLAUDE_CONFIG_DIR": dir.path().display().to_string()}});
+    keep_claude(
+        &settings,
+        &json!([
+            {"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"Opus 5.5 · Complex","supportedEffortLevels":["high"]}
+        ]),
+    )
+    .unwrap();
+    let saved = read(dir.path().join("cache").join(CLAUDE_SAID));
+    let models = claude(&saved, &Value::Null);
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0]["id"], "claude-opus-5-5");
+    assert_eq!(models[0]["isMain"], true);
+}
