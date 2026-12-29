@@ -71,8 +71,18 @@ fn title(id: &str) -> String {
 /// default and its effort as that model's.
 fn claude(catalog: &Value, settings: &Value) -> Vec<Value> {
     let config = &catalog["catalog"]["config"];
-    let chosen = settings["model"]
-        .as_str()
+    let env_model = settings
+        .pointer("/env/ANTHROPIC_MODEL")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty());
+    let chosen = env_model
+        .or_else(|| {
+            settings["model"]
+                .as_str()
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+        })
         .map(|model| model.trim_end_matches("[1m]"));
     let chosen = chosen.map(|model| {
         config["provider_alias_targets"][model]["default"]
@@ -80,6 +90,11 @@ fn claude(catalog: &Value, settings: &Value) -> Vec<Value> {
             .unwrap_or(model)
     });
     let effort = settings["effortLevel"].as_str();
+    let has_sections = config["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|model| model["section"].is_string());
     let catalog_models: Vec<Value> = config["models"]
         .as_array()
         .into_iter()
@@ -117,7 +132,7 @@ fn claude(catalog: &Value, settings: &Value) -> Vec<Value> {
                 "description": model["description"],
                 "isDefault": chosen == Some(id),
                 "isSelectable": true,
-                "isMain": model["section"].as_str() == Some("main"),
+                "isMain": !has_sections || model["section"].as_str() == Some("main"),
                 "thinkingOptions": options,
                 "defaultThinkingOptionId": level,
             }))
@@ -191,6 +206,9 @@ fn apply_claude_configured(
     for mut model in catalog_models {
         let is_main = model["isMain"] == true && !another_endpoint;
         model["isMain"] = json!(is_main);
+        if another_endpoint {
+            model["isDefault"] = json!(false);
+        }
         list.push(model);
     }
     list
@@ -636,7 +654,7 @@ pub fn list(family: &str, settings: &Value) -> Vec<Value> {
         return codex(&cached.catalog, &cached.config);
     }
     let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
-    let own = read(dir.join("settings.json"));
+    let own = merge_claude_settings(read(dir.join("settings.json")), settings);
     if claude_token(settings).is_some() {
         let said_catalog = read(dir.join("cache").join(CLAUDE_SAID));
         if !said_catalog.is_null() {
@@ -647,6 +665,38 @@ pub fn list(family: &str, settings: &Value) -> Vec<Value> {
         }
     }
     claude(&claude_catalog(&dir), &own)
+}
+
+fn merge_claude_settings(mut own: Value, provider_settings: &Value) -> Value {
+    let Some(extra_env) = provider_settings.get("env").and_then(Value::as_object) else {
+        return own;
+    };
+    if extra_env.is_empty() {
+        return own;
+    }
+    if !own.is_object() {
+        own = json!({});
+    }
+    let env_slot = own
+        .as_object_mut()
+        .unwrap()
+        .entry("env".to_owned())
+        .or_insert_with(|| json!({}));
+    if !env_slot.is_object() {
+        *env_slot = json!({});
+    }
+    let target = env_slot.as_object_mut().unwrap();
+    for (key, value) in extra_env {
+        let existing = target
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if existing.is_none() {
+            target.insert(key.clone(), value.clone());
+        }
+    }
+    own
 }
 
 /// Gemini CLI's models, as its sessions offer them (it lists them only to

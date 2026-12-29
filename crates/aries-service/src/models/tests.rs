@@ -443,3 +443,72 @@ fn keep_claude_marks_saved_models_as_main() {
     assert_eq!(models[0]["id"], "claude-opus-5-5");
     assert_eq!(models[0]["isMain"], true);
 }
+
+#[test]
+fn sectionless_claude_catalog_marks_all_models_as_main() {
+    let legacy_said = json!({"catalog":{"config":{"models":[
+        {"id":"claude-opus-4-6","name":"Opus 4.6"},
+        {"id":"claude-sonnet-4-6","name":"Sonnet 4.6"}
+    ]}}});
+    let models = claude(&legacy_said, &Value::Null);
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0]["isMain"], true);
+    assert_eq!(models[1]["isMain"], true);
+}
+
+#[test]
+fn anthropic_base_url_and_env_model_override_legacy_model_default_and_merge_provider_env() {
+    let catalog = json!({"catalog":{"config":{
+        "provider_alias_targets": {"opus": {"default": "claude-opus-4-6"}},
+        "models":[
+            {"id":"claude-opus-4-6","name":"Opus 4.6","section":"main"},
+            {"id":"claude-sonnet-4-6","name":"Sonnet 4.6","section":"main"}
+        ]
+    }}});
+    let own = json!({
+        "model": "opus",
+        "env": {
+            "ANTHROPIC_BASE_URL": "https://proxy.example.com",
+            "ANTHROPIC_MODEL": "glm-4.6"
+        }
+    });
+    let models = claude(&catalog, &own);
+    assert_eq!(models[0]["id"], "glm-4.6");
+    assert_eq!(models[0]["isDefault"], true);
+    assert_eq!(models[0]["isMain"], true);
+    assert_eq!(models[1]["id"], "claude-opus-4-6");
+    assert_eq!(models[1]["isDefault"], false);
+    assert_eq!(models[1]["isMain"], false);
+
+    let own_without_env_model = json!({
+        "model": "opus",
+        "env": {
+            "ANTHROPIC_BASE_URL": "https://proxy.example.com",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-v3"
+        }
+    });
+    let fallback = claude(&catalog, &own_without_env_model);
+    assert_eq!(fallback[0]["id"], "deepseek-v3");
+    assert_eq!(fallback[0]["isDefault"], true);
+    assert_eq!(fallback[1]["id"], "claude-opus-4-6");
+    assert_eq!(fallback[1]["isDefault"], false);
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("settings.json"),
+        json!({"model": "opus"}).to_string(),
+    )
+    .unwrap();
+    let provider_settings = json!({
+        "env": {
+            "CLAUDE_CONFIG_DIR": dir.path().display().to_string(),
+            "ANTHROPIC_BASE_URL": "https://proxy.example.com",
+            "ANTHROPIC_MODEL": "custom-endpoint-model"
+        }
+    });
+    let listed = list("claude", &provider_settings);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["id"], "custom-endpoint-model");
+    assert_eq!(listed[0]["isDefault"], true);
+    assert_eq!(listed[0]["isMain"], true);
+}

@@ -163,7 +163,7 @@ fn macos_bundled_cli(provider: &str, home: Option<&Path>, system_apps: &Path) ->
                 dir.join("claude"),
             ]
             .into_iter()
-            .find(|path| path.is_file())
+            .find(|path| crate::platform::is_executable_file(path))
         });
     }
     if provider == "codex" {
@@ -178,7 +178,7 @@ fn macos_bundled_cli(provider: &str, home: Option<&Path>, system_apps: &Path) ->
                     resources.join("codex-cli/bin/codex"),
                     resources.join("codex"),
                 ] {
-                    if candidate.is_file() {
+                    if crate::platform::is_executable_file(&candidate) {
                         return Some(candidate);
                     }
                 }
@@ -221,15 +221,70 @@ fn compare_version_desc(a: &str, b: &str) -> Ordering {
     cmp_version(&version_key(b), &version_key(a)).then_with(|| b.cmp(a))
 }
 
-pub(crate) fn executable(family: &str, settings: &Value) -> Option<PathBuf> {
+fn is_managed_cli_path(path: &Path, family: &str, default_bin: Option<&str>) -> bool {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    if family == "claude" && raw.contains("/Library/Application Support/Claude/claude-code/") {
+        return true;
+    }
+    if family == "codex"
+        && (raw.contains("/ChatGPT.app/Contents/Resources/")
+            || raw.contains("/Codex.app/Contents/Resources/"))
+    {
+        return true;
+    }
+    let Some(file_name) = path.file_name().and_then(OsStr::to_str) else {
+        return false;
+    };
+    let expected = default_bin.unwrap_or(family);
+    let matches_name = crate::platform::program_names(expected)
+        .iter()
+        .any(|name| name.to_str() == Some(file_name));
+    if !matches_name {
+        return false;
+    }
+    [
+        "/.nvm/versions/node/",
+        "/fnm/node-versions/",
+        "/.claude/local/",
+        "/.bun/bin/",
+        "/.volta/bin/",
+        "/Library/pnpm/",
+        "/.local/share/pnpm/",
+        "/.yarn/bin/",
+        "/.local/bin/",
+        "/.npm-global/bin/",
+        "/opt/homebrew/bin/",
+        "/usr/local/bin/",
+    ]
+    .iter()
+    .any(|marker| raw.contains(marker))
+}
+
+fn executable_with(
+    family: &str,
+    settings: &Value,
+    fallback: impl FnOnce(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
     let explicit = settings.pointer("/command/0").and_then(Value::as_str);
     let default_bin = super::super::registry::spec_by_name(family).map(|spec| spec.binary_name);
     if explicit.is_none() || explicit == Some(family) || explicit == default_bin {
-        return binary(family);
+        return fallback(family);
     }
-    explicit
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute() && path.is_file())
+    let path = PathBuf::from(explicit?);
+    if !path.is_absolute() {
+        return None;
+    }
+    if crate::platform::is_executable_file(&path) {
+        return Some(path);
+    }
+    if is_managed_cli_path(&path, family, default_bin) {
+        return fallback(family);
+    }
+    None
+}
+
+pub(crate) fn executable(family: &str, settings: &Value) -> Option<PathBuf> {
+    executable_with(family, settings, binary)
 }
 
 #[cfg(test)]
@@ -242,6 +297,11 @@ mod tests {
             fs::create_dir_all(parent).unwrap();
         }
         fs::write(path, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     fn bin_name(name: &str) -> String {
@@ -408,5 +468,66 @@ mod tests {
             );
             assert_eq!(found.as_deref(), Some(expected.as_path()), "{label}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_non_executable_files_in_discovery_and_bundled_apps() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let system_apps = dir.path().join("Applications");
+        let stray = home.join(".local/bin/claude");
+        fs::create_dir_all(stray.parent().unwrap()).unwrap();
+        fs::write(&stray, "not executable").unwrap();
+        fs::set_permissions(&stray, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let newer_non_exec =
+            home.join("Library/Application Support/Claude/claude-code/2.2.0/claude");
+        fs::create_dir_all(newer_non_exec.parent().unwrap()).unwrap();
+        fs::write(&newer_non_exec, "not executable").unwrap();
+        fs::set_permissions(&newer_non_exec, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let real = home.join("Library/Application Support/Claude/claude-code/2.1.0/claude");
+        touch(&real);
+
+        let found = on_host_in(
+            "claude",
+            OsStr::new(""),
+            Some(&home),
+            &[],
+            Some(&system_apps),
+        );
+        assert_eq!(found.as_deref(), Some(real.as_path()));
+    }
+
+    #[test]
+    fn executable_heals_stale_managed_paths_but_preserves_custom_override_errors() {
+        let fallback_path = PathBuf::from("/recovered/bin/claude");
+        let stale_bundled = serde_json::json!({
+            "command": ["/Users/me/Library/Application Support/Claude/claude-code/2.1.9/claude"]
+        });
+        assert_eq!(
+            executable_with("claude", &stale_bundled, |_| Some(fallback_path.clone())),
+            Some(fallback_path.clone())
+        );
+
+        let stale_nvm = serde_json::json!({
+            "command": ["/Users/me/.nvm/versions/node/v20.11.0/bin/codex"]
+        });
+        let codex_fallback = PathBuf::from("/recovered/bin/codex");
+        assert_eq!(
+            executable_with("codex", &stale_nvm, |_| Some(codex_fallback.clone())),
+            Some(codex_fallback)
+        );
+
+        let custom_missing = serde_json::json!({
+            "command": ["/tmp/definitely-missing-custom-claude-binary"]
+        });
+        assert_eq!(
+            executable_with("claude", &custom_missing, |_| Some(fallback_path)),
+            None
+        );
     }
 }

@@ -471,6 +471,11 @@ mod tests {
         check(&shared, &mut shared.borrow_mut(), &config);
         assert!(!shared.borrow().models.programs.contains_key(name));
         fs::write(&cli, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&cli, fs::Permissions::from_mode(0o755)).unwrap();
+        }
         poll(&shared);
         let previous = {
             let mut host = shared.borrow_mut();

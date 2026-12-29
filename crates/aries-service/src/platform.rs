@@ -36,12 +36,30 @@ pub fn program_names(program: &str) -> Vec<OsString> {
     }
 }
 
+pub fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 /// `program` in `dir`, under the first of its names that is a file.
 pub fn in_dir(dir: &Path, program: &str) -> Option<PathBuf> {
     program_names(program)
         .into_iter()
         .map(|name| dir.join(name))
-        .find(|path| path.is_file())
+        .find(|path| is_executable_file(path))
 }
 
 /// The POSIX shell that runs the commands of hooks, plugins and
