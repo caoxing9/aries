@@ -25,7 +25,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -34,7 +34,7 @@ import { type Diagnostic, methodName, type Standing, STANDING_LABEL, standingOf 
 import { elapsed } from '@aries/core/installs'
 import { type Provider, type ProviderPlan, providerAvailable } from '@aries/core/model'
 import { cn } from '@/lib/utils'
-import { notify, useApp } from '@/store/app'
+import { client, notify, useApp } from '@/store/app'
 import { type DefaultPermission, updateSettings, useSettings } from '@/store/settings'
 import { Spinner, Switch } from '@/components/blocks'
 import { Actions, Sheet } from './dialogs'
@@ -1357,29 +1357,45 @@ function ModelsField({
   placeholder: string
   about: string
 }) {
+  const connected = useApp((s) => s.conn.status === 'open')
   const [offered, setOffered] = useState<string[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState('')
+  const requestSeq = useRef(0)
   useEffect(() => {
+    requestSeq.current += 1
     setOffered(null)
     setError(null)
     setFilter('')
+    setBusy(false)
+    return () => {
+      requestSeq.current += 1
+    }
   }, [base, endpoint])
-  const ready = /^https?:\/\/\S+$/.test(endpoint.trim()) && !!apiKey.trim()
+  const canFetch = connected && isThisMac()
+  const ready = canFetch && /^https?:\/\/\S+$/.test(endpoint.trim()) && !!apiKey.trim()
   const load = () => {
+    if (!ready) return
+    const seq = ++requestSeq.current
     setBusy(true)
     setError(null)
-    const asked = `${base} ${endpoint}`
-    void window.aries.settings
-      .endpointModels(base, endpoint, apiKey)
+    void client
+      .request('provider.endpoint_models.request', { base, endpoint, key: apiKey }, 60_000)
       .then((r) => {
-        if (asked !== `${base} ${endpoint}`) return
-        if (r.ok) setOffered(r.ids)
-        else setError(r.error)
+        if (requestSeq.current !== seq) return
+        if (r.ok === true && Array.isArray(r.ids)) {
+          setOffered(r.ids.filter((id): id is string => typeof id === 'string'))
+        } else {
+          setError(typeof r.error === 'string' && r.error ? r.error : 'no model list')
+        }
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setBusy(false))
+      .catch((e: unknown) => {
+        if (requestSeq.current === seq) setError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => {
+        if (requestSeq.current === seq) setBusy(false)
+      })
   }
   const chosen = parseModels(value).map(([m]) => m)
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
@@ -1407,7 +1423,9 @@ function ModelsField({
         placeholder={placeholder}
       />
       <span className="text-[11px] text-muted-foreground">
-        {ready || offered ? about : `${about}. ${t('With the address and the key in, the endpoint can list them')}`}
+        {!canFetch || ready || offered
+          ? about
+          : `${about}. ${t('With the address and the key in, the endpoint can list them')}`}
       </span>
       {error && <Hint className="text-warning">{tf('The endpoint did not list its models: {}', error)}</Hint>}
       {offered && (

@@ -1,19 +1,9 @@
 import { execFile } from 'node:child_process'
-import {
-  existsSync,
-  type FSWatcher,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  watch,
-} from 'node:fs'
+import { existsSync, type FSWatcher, lstatSync, readFileSync, watch } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
-import { app, ipcMain, net, shell } from 'electron'
-import { type EndpointModels, modelIdsOf, modelListUrls } from '../shared/endpointModels'
+import { dirname, join } from 'node:path'
+import { app, ipcMain, shell } from 'electron'
 import { dataDir, dataPath, readJson, writePrivate } from './bridge/files'
 import { serviceHome } from './service'
 import { sendToAll } from './window'
@@ -194,112 +184,6 @@ function openServiceConfigFile(): void {
   else void shell.openPath(file)
 }
 
-export type Install =
-  | { kind: 'claude-native' }
-  | { kind: 'agy-native' }
-  | { kind: 'brew-cask'; name: string }
-  | { kind: 'brew-formula'; name: string }
-  | { kind: 'npm'; name: string }
-
-const BREW_TOKEN = /^[A-Za-z0-9][A-Za-z0-9@._+-]*$/
-
-function caskFromWrapper(script: string): string | null {
-  if (!script.startsWith('#!')) return null
-  for (const raw of script.split('\n')) {
-    const line = raw.trim()
-    if (!line || line.startsWith('#')) continue
-    const execMatch = /^exec\s+(?:--\s+)?(?:'([^']+)'|"([^"]+)"|([^\s'"]+))/.exec(line)
-    if (!execMatch) continue
-    const target = execMatch[1] ?? execMatch[2] ?? execMatch[3]
-    const cask = /\/Caskroom\/([^/\s'"]+)\//.exec(target)?.[1]
-    if (cask && BREW_TOKEN.test(cask)) return cask
-  }
-  return null
-}
-
-export function installOf(path: string): Install | null {
-  const real = path.replace(/\\/g, '/')
-  if (real.includes('/.local/share/claude/versions/')) return { kind: 'claude-native' }
-  if (real.endsWith('/.local/bin/claude.exe')) return { kind: 'claude-native' }
-  const after = (marker: string): string | null => {
-    const i = real.indexOf(marker)
-    if (i < 0) return null
-    const first = real.slice(i + marker.length).split('/')[0]
-    return first && BREW_TOKEN.test(first) ? first : null
-  }
-  const cask = after('/Caskroom/')
-  if (cask) return { kind: 'brew-cask', name: cask }
-  const formula = after('/Cellar/')
-  if (formula) return { kind: 'brew-formula', name: formula }
-  const at = real.lastIndexOf('/node_modules/')
-  if (at >= 0) {
-    const parts = real.slice(at + '/node_modules/'.length).split('/')
-    if (!parts[0]) return null
-    const name = parts[0].startsWith('@') ? (parts[1] ? `${parts[0]}/${parts[1]}` : null) : parts[0]
-    return name ? { kind: 'npm', name } : null
-  }
-  if (
-    real.endsWith('/.local/bin/agy') ||
-    real.includes('/antigravity/bin/agy') ||
-    real.includes('/.local/share/antigravity/') ||
-    real.endsWith('/agy/bin/agy.exe')
-  ) {
-    return { kind: 'agy-native' }
-  }
-  return null
-}
-
-export function resolveInstall(path: string): Install | null {
-  let real = path
-  try {
-    real = realpathSync(path)
-  } catch {}
-  const direct = installOf(real)
-  if (direct) return direct
-  try {
-    const st = statSync(real)
-    if (!st.isFile() || st.size > 4096) return null
-    const text = readFileSync(real, 'utf8')
-    const cask = caskFromWrapper(text)
-    if (cask) return { kind: 'brew-cask', name: cask }
-    if (/\.(cmd|ps1)$/i.test(real)) {
-      const pkg = /[\\/]node_modules[\\/]((?:@[^\\/"\s]+[\\/])?[^\\/"\s]+)/.exec(text)?.[1]
-      if (pkg) return installOf(`/node_modules/${pkg.replace(/\\/g, '/')}`)
-    }
-  } catch {}
-  return null
-}
-
-export function commandLine(i: Install): string {
-  switch (i.kind) {
-    case 'claude-native':
-      return 'claude update'
-    case 'agy-native':
-      return 'agy update'
-    case 'brew-cask':
-      return `brew upgrade --cask ${i.name}`
-    case 'brew-formula':
-      return `brew upgrade ${i.name}`
-    case 'npm':
-      return `npm install -g ${i.name}@latest`
-  }
-}
-
-const brew = (): string => ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'].find((p) => existsSync(p)) ?? 'brew'
-export function npmFor(path: string, real: string, home = homedir()): { npm: string | null; prefix: string | null } {
-  const at = real.replace(/\\/g, '/').indexOf('/lib/node_modules/')
-  const prefix = at > 0 ? real.slice(0, at) : null
-  const dirs = [
-    ...(prefix ? [join(prefix, 'bin')] : []),
-    dirname(path),
-    ...(process.env.PATH ?? '').split(delimiter).filter(Boolean),
-    ...installDirs(home),
-  ]
-  return { npm: dirs.map((d) => join(d, 'npm')).find(isFile) ?? null, prefix }
-}
-
-const NPM_NAME = /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i
-
 function run(
   program: string,
   args: string[],
@@ -325,152 +209,6 @@ function run(
   })
 }
 
-export function versionOf(text: string): string | null {
-  return (
-    text.split(/[\s()v,-]/).find((w) => w.split('.').length >= 2 && w.split('.').every((n) => /^\d+$/.test(n))) ?? null
-  )
-}
-
-export const ANTIGRAVITY_MANIFEST_BASE =
-  'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests'
-
-export function antigravityManifestTarget(
-  platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch,
-  musl = platform === 'linux' &&
-    existsSync(arch === 'arm64' ? '/lib/libc.musl-aarch64.so.1' : '/lib/libc.musl-x86_64.so.1'),
-): string | null {
-  if (platform !== 'darwin' && platform !== 'linux' && platform !== 'win32') return null
-  if (arch !== 'x64' && arch !== 'arm64') return null
-  const os = platform === 'win32' ? 'windows' : platform
-  const cpu = arch === 'x64' ? 'amd64' : 'arm64'
-  return `${os}_${cpu}${platform === 'linux' && musl ? '_musl' : ''}`
-}
-
-export async function latest(i: Install): Promise<string> {
-  if (i.kind === 'agy-native') {
-    const target = antigravityManifestTarget()
-    if (!target) throw new Error('unsupported platform for Antigravity CLI')
-    const res = await fetch(`${ANTIGRAVITY_MANIFEST_BASE}/${target}.json`, { signal: AbortSignal.timeout(10_000) })
-    if (!res.ok) throw new Error(`antigravity manifest: ${res.status}`)
-    const body = (await res.json()) as { version?: unknown } | null
-    const v = body?.version
-    const version = typeof v === 'string' ? versionOf(v) : null
-    if (!version) throw new Error('no version in Antigravity manifest')
-    return version
-  }
-  if (i.kind === 'brew-cask' || i.kind === 'brew-formula') {
-    const kind = i.kind === 'brew-formula' ? '--formula' : '--cask'
-    const json = JSON.parse(await run(brew(), ['info', '--json=v2', kind, i.name], process.env, 30_000))
-    const v = json?.casks?.[0]?.version ?? json?.formulae?.[0]?.versions?.stable
-    const version = typeof v === 'string' ? versionOf(v) : null
-    if (!version) throw new Error('no version in brew info')
-    return version
-  }
-  const name = i.kind === 'npm' ? i.name : '@anthropic-ai/claude-code'
-  const res = await fetch(`https://registry.npmjs.org/${name}/latest`, { signal: AbortSignal.timeout(10_000) })
-  if (!res.ok) throw new Error(`npm: ${res.status}`)
-  const v = ((await res.json()) as { version?: unknown }).version
-  if (typeof v !== 'string') throw new Error('no version from npm')
-  return v
-}
-
-export interface AgentCli {
-  install: Install | null
-  command: string | null
-  latest: string | null
-}
-
-async function agentCli(path: unknown): Promise<AgentCli> {
-  if (typeof path !== 'string' || !isAbsolute(path)) return { install: null, command: null, latest: null }
-  const install = resolveInstall(path)
-  const newest = install && !process.env.ARIES_E2E ? await latest(install).catch(() => null) : null
-  return { install, command: install ? commandLine(install) : null, latest: newest }
-}
-
-export async function updateAgent(path: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (typeof path !== 'string' || !isAbsolute(path)) return { ok: false, error: 'no such program' }
-  const install = resolveInstall(path)
-  if (!install) return { ok: false, error: 'Aries does not know how it was installed' }
-  if (install.kind === 'npm' && !NPM_NAME.test(install.name)) return { ok: false, error: 'not an npm package' }
-  let real = path
-  try {
-    real = realpathSync(path)
-  } catch {}
-  const found = install.kind === 'npm' && process.platform !== 'win32' ? npmFor(path, real) : null
-  if (found && !found.npm) return { ok: false, error: 'npm was not found' }
-  const [program, args]: [string, string[]] =
-    install.kind === 'npm' && process.platform === 'win32'
-      ? ['cmd.exe', ['/d', '/c', 'npm', 'install', '-g', `${install.name}@latest`]]
-      : install.kind === 'claude-native' || install.kind === 'agy-native'
-        ? [path, ['update']]
-        : install.kind === 'brew-cask'
-          ? [brew(), ['upgrade', '--cask', install.name]]
-          : install.kind === 'brew-formula'
-            ? [brew(), ['upgrade', install.name]]
-            : [
-                found?.npm ?? 'npm',
-                ['install', '-g', ...(found?.prefix ? ['--prefix', found.prefix] : []), `${install.name}@latest`],
-              ]
-  try {
-    const env: NodeJS.ProcessEnv = { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_INSTALL_CLEANUP: '1' }
-    if (found?.npm) env.PATH = [dirname(found.npm), process.env.PATH].filter(Boolean).join(delimiter)
-    if (install.kind === 'agy-native') {
-      for (const key of Object.keys(env)) {
-        if (key.toUpperCase() === 'AGY_CLI_DISABLE_AUTO_UPDATE') delete env[key]
-      }
-    }
-    await run(program, args, env)
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, error: (error as Error).message }
-  }
-}
-
-const versionKey = (name: string): number[] => name.split('.').map((p) => Number.parseInt(p, 10) || 0)
-const byVersion = (a: number[], b: number[]): number => {
-  for (let i = 0; i < Math.max(a.length, b.length); i++)
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0)
-  return 0
-}
-const isFile = (p: string): boolean => {
-  try {
-    return statSync(p).isFile()
-  } catch {
-    return false
-  }
-}
-
-function installDirs(home: string): string[] {
-  const dirs = [
-    '.local/bin',
-    '.claude/local',
-    '.npm-global/bin',
-    '.bun/bin',
-    '.volta/bin',
-    'Library/pnpm',
-    '.local/share/pnpm',
-    '.yarn/bin',
-  ].map((d) => join(home, d))
-  dirs.push('/opt/homebrew/bin', '/usr/local/bin')
-  for (const versions of [
-    join(home, '.nvm/versions/node'),
-    join(home, '.local/share/fnm/node-versions'),
-    join(home, 'Library/Application Support/fnm/node-versions'),
-  ]) {
-    let nodes: string[] = []
-    try {
-      nodes = readdirSync(versions)
-    } catch {
-      continue
-    }
-    nodes
-      .sort((a, b) => byVersion(versionKey(b.replace(/^v/, '')), versionKey(a.replace(/^v/, ''))))
-      .forEach((n) => dirs.push(join(versions, n, 'bin'), join(versions, n, 'installation/bin')))
-  }
-  return dirs
-}
-
 const FONTS_SCRIPT =
   'ObjC.import("AppKit");' +
   'const fams = $.NSFontManager.sharedFontManager.availableFontFamilies.js.map((x) => x.js).filter((f) => !f.startsWith("."));' +
@@ -489,39 +227,6 @@ function fontFamilies(): Promise<{ name: string; fixed: boolean }[]> {
   return fonts
 }
 
-async function endpointModels(base: unknown, endpoint: unknown, key: unknown): Promise<EndpointModels> {
-  if ((base !== 'claude' && base !== 'codex') || typeof endpoint !== 'string' || typeof key !== 'string')
-    return { ok: false, error: 'bad request' }
-  const urls = modelListUrls(base, endpoint)
-  if (!urls.length) return { ok: false, error: 'not a URL' }
-  const token = key.trim()
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-    if (base === 'claude') {
-      headers['x-api-key'] = token
-      headers['anthropic-version'] = '2023-06-01'
-    }
-  }
-  let error = ''
-  for (const url of urls) {
-    try {
-      const res = await net.fetch(url, { headers, cache: 'no-store', signal: AbortSignal.timeout(15_000) })
-      if (!res.ok) {
-        error ||= `HTTP ${res.status}`
-        if (res.status === 401 || res.status === 403) break
-        continue
-      }
-      const ids = modelIdsOf(await res.json().catch(() => null))
-      if (ids?.length) return { ok: true, ids }
-      error ||= 'no model list'
-    } catch (e) {
-      error ||= e instanceof Error ? e.message : String(e)
-    }
-  }
-  return { ok: false, error: error || 'no model list' }
-}
-
 export function registerSettings(): void {
   watchSettingsFile()
   app.on('before-quit', stopWatchingSettingsFile)
@@ -536,9 +241,4 @@ export function registerSettings(): void {
     else void shell.openPath(dataDir())
   })
   ipcMain.handle('settings:home', () => homedir())
-  ipcMain.handle('settings:agentCli', (_event, path: unknown) => agentCli(path))
-  ipcMain.handle('settings:updateAgent', (_event, path: unknown) => updateAgent(path))
-  ipcMain.handle('settings:endpointModels', (_event, base: unknown, endpoint: unknown, key: unknown) =>
-    endpointModels(base, endpoint, key),
-  )
 }

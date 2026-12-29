@@ -263,16 +263,16 @@ export async function loadAgentUpdate(path: string, force = false): Promise<void
     }))
   }
   try {
-    const a = await window.aries.settings.agentCli(path)
+    const a = await client.request('provider.cli.inspect.request', { path })
     if (agentUpdateGen.get(path) !== gen || usePages.getState().agentUpdates[path]?.updating) return
     set((st) => ({
       agentUpdates: {
         ...st.agentUpdates,
         [path]: {
           ...(st.agentUpdates[path] ?? { updating: false }),
-          command: a.command,
-          install: !!a.install,
-          latest: a.latest,
+          command: typeof a.command === 'string' ? a.command : null,
+          install: typeof a.install === 'object' && a.install !== null,
+          latest: typeof a.latest === 'string' ? a.latest : null,
         },
       },
     }))
@@ -292,7 +292,11 @@ export async function updateAgent(path: string, providers: string[]): Promise<vo
   put({ updating: true, error: undefined })
   let r: { ok: true } | { ok: false; error: string }
   try {
-    r = await window.aries.settings.updateAgent(path)
+    const res = await client.request('provider.cli.update.request', { path }, 610_000)
+    r =
+      res.ok === true
+        ? { ok: true }
+        : { ok: false, error: typeof res.error === 'string' && res.error ? res.error : 'Update failed' }
   } catch (error) {
     r = { ok: false, error: error instanceof Error ? error.message : String(error) }
   }

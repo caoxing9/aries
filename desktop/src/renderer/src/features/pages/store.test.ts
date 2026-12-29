@@ -17,8 +17,6 @@ function deferred<T>(): Deferred<T> {
 }
 
 const requestMock = vi.fn()
-const agentCliMock = vi.fn()
-const updateAgentMock = vi.fn()
 
 vi.mock('@/store/app', () => ({
   client: { request: (...args: unknown[]) => requestMock(...args) },
@@ -40,14 +38,9 @@ const { loadAgentUpdate, refreshProviders, updateAgent, usePages } = await impor
 
 beforeEach(() => {
   requestMock.mockReset()
-  agentCliMock.mockReset()
-  updateAgentMock.mockReset()
   vi.stubGlobal('window', {
     aries: {
-      settings: {
-        agentCli: (...args: unknown[]) => agentCliMock(...args),
-        updateAgent: (...args: unknown[]) => updateAgentMock(...args),
-      },
+      settings: {},
     },
   })
   usePages.setState({
@@ -73,12 +66,17 @@ describe('pages store CLI update checks and updates', () => {
     })
 
     const refreshCheck = deferred<{ install: { kind: string } | null; command: string | null; latest: string | null }>()
-    agentCliMock.mockReturnValueOnce(refreshCheck.promise)
-    updateAgentMock.mockResolvedValueOnce({ ok: false, error: 'permission denied' })
+    requestMock.mockImplementation((method: string) => {
+      if (method === 'provider.cli.inspect.request') return refreshCheck.promise
+      if (method === 'provider.cli.update.request') return Promise.resolve({ ok: false, error: 'permission denied' })
+      return Promise.resolve({})
+    })
 
     const refreshPromise = loadAgentUpdate(path, true)
     await updateAgent(path, ['antigravity'])
 
+    expect(requestMock).toHaveBeenCalledWith('provider.cli.inspect.request', { path })
+    expect(requestMock).toHaveBeenCalledWith('provider.cli.update.request', { path }, 610_000)
     expect(usePages.getState().agentUpdates[path]).toMatchObject({
       updating: false,
       error: 'permission denied',
@@ -108,22 +106,29 @@ describe('pages store CLI update checks and updates', () => {
 
     const staleCheck = deferred<{ install: { kind: string } | null; command: string | null; latest: string | null }>()
     const freshCheck = deferred<{ install: { kind: string } | null; command: string | null; latest: string | null }>()
-    agentCliMock.mockReturnValueOnce(staleCheck.promise).mockReturnValueOnce(freshCheck.promise)
-    updateAgentMock.mockResolvedValueOnce({ ok: true })
-    requestMock.mockImplementation(async (method: string, params?: { provider?: string }) => {
-      if (method === 'provider_diagnostic_request') {
-        return { diagnostic: diagnosticText(params?.provider ?? 'Antigravity CLI', path, '1.5.27') }
+    let inspectCalls = 0
+    requestMock.mockImplementation((method: string, params?: { provider?: string }) => {
+      if (method === 'provider.cli.inspect.request') {
+        inspectCalls += 1
+        return inspectCalls === 1 ? staleCheck.promise : freshCheck.promise
       }
-      return {}
+      if (method === 'provider.cli.update.request') {
+        return Promise.resolve({ ok: true })
+      }
+      if (method === 'provider_diagnostic_request') {
+        return Promise.resolve({ diagnostic: diagnosticText(params?.provider ?? 'Antigravity CLI', path, '1.5.27') })
+      }
+      return Promise.resolve({})
     })
 
     const stalePromise = loadAgentUpdate(path, true)
     await updateAgent(path, ['antigravity'])
     await flush()
 
+    expect(requestMock).toHaveBeenCalledWith('provider.cli.update.request', { path }, 610_000)
     expect(usePages.getState().diagnostics.antigravity).toMatchObject({ path, version: '1.5.27' })
     expect(usePages.getState().diagnostics.parker).toMatchObject({ path, version: '1.5.27' })
-    expect(agentCliMock).toHaveBeenCalledTimes(2)
+    expect(inspectCalls).toBe(2)
 
     freshCheck.resolve({ install: { kind: 'agy-native' }, command: 'agy update', latest: '1.5.27' })
     await flush()
@@ -137,7 +142,7 @@ describe('pages store CLI update checks and updates', () => {
     })
   })
 
-  it('recovers cleanly when the updateAgent IPC promise rejects so retries still work', async () => {
+  it('recovers cleanly when the CLI update RPC rejects so retries still work', async () => {
     const path = '/Users/me/.local/bin/agy'
     usePages.setState({
       agentUpdates: {
@@ -145,25 +150,37 @@ describe('pages store CLI update checks and updates', () => {
       },
     })
 
-    updateAgentMock.mockRejectedValueOnce(new Error('IPC channel closed'))
-    await updateAgent(path, ['antigravity'])
-
-    expect(usePages.getState().agentUpdates[path]).toMatchObject({
-      updating: false,
-      error: 'IPC channel closed',
+    let updateCalls = 0
+    requestMock.mockImplementation((method: string) => {
+      if (method === 'provider.cli.update.request') {
+        updateCalls += 1
+        if (updateCalls === 1) return Promise.reject(new Error('RPC disconnected'))
+        return Promise.resolve({ ok: true })
+      }
+      if (method === 'provider.cli.inspect.request') {
+        return Promise.resolve({ install: { kind: 'agy-native' }, command: 'agy update', latest: '1.5.28' })
+      }
+      if (method === 'provider_diagnostic_request') {
+        return Promise.resolve({ diagnostic: diagnosticText('Antigravity CLI', path, '1.5.28') })
+      }
+      return Promise.resolve({})
     })
 
-    agentCliMock.mockResolvedValueOnce({ install: { kind: 'agy-native' }, command: 'agy update', latest: '1.5.28' })
+    await updateAgent(path, ['antigravity'])
+
+    expect(requestMock).toHaveBeenCalledWith('provider.cli.update.request', { path }, 610_000)
+    expect(usePages.getState().agentUpdates[path]).toMatchObject({
+      updating: false,
+      error: 'RPC disconnected',
+    })
+
     await loadAgentUpdate(path, true)
     expect(usePages.getState().agentUpdates[path]).toMatchObject({
       updating: false,
       latest: '1.5.28',
-      error: 'IPC channel closed',
+      error: 'RPC disconnected',
     })
 
-    updateAgentMock.mockResolvedValueOnce({ ok: true })
-    requestMock.mockResolvedValue({ diagnostic: diagnosticText('Antigravity CLI', path, '1.5.28') })
-    agentCliMock.mockResolvedValueOnce({ install: { kind: 'agy-native' }, command: 'agy update', latest: '1.5.28' })
     await updateAgent(path, ['antigravity'])
     await flush()
 
@@ -174,26 +191,28 @@ describe('pages store CLI update checks and updates', () => {
   it('starts update checks as each diagnostic resolves without waiting on a slow provider, deduplicating shared binaries', async () => {
     const agyPath = '/Users/me/.local/bin/agy'
     const slowDiag = deferred<{ diagnostic: string }>()
+    const inspected: string[] = []
 
-    requestMock.mockImplementation((method: string, params?: { provider?: string }) => {
+    requestMock.mockImplementation((method: string, params?: { provider?: string; path?: string }) => {
       if (method === 'provider_diagnostic_request') {
         if (params?.provider === 'codex') return slowDiag.promise
         return Promise.resolve({ diagnostic: diagnosticText('Antigravity CLI', agyPath, '1.5.25') })
       }
+      if (method === 'provider.cli.inspect.request') {
+        if (params?.path) inspected.push(params.path)
+        return Promise.resolve({ install: { kind: 'agy-native' }, command: 'agy update', latest: '1.5.27' })
+      }
       return Promise.resolve({})
     })
-    agentCliMock.mockResolvedValue({ install: { kind: 'agy-native' }, command: 'agy update', latest: '1.5.27' })
 
     refreshProviders(['antigravity', 'parker', 'codex'])
     await flush()
 
-    expect(agentCliMock).toHaveBeenCalledTimes(1)
-    expect(agentCliMock).toHaveBeenCalledWith(agyPath)
+    expect(inspected).toEqual([agyPath])
     expect(usePages.getState().agentUpdates[agyPath]?.latest).toBe('1.5.27')
 
     slowDiag.resolve({ diagnostic: diagnosticText('Codex', '/opt/homebrew/bin/codex', '0.171.0') })
     await flush()
-    expect(agentCliMock).toHaveBeenCalledTimes(2)
-    expect(agentCliMock).toHaveBeenLastCalledWith('/opt/homebrew/bin/codex')
+    expect(inspected).toEqual([agyPath, '/opt/homebrew/bin/codex'])
   })
 })

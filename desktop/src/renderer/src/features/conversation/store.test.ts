@@ -8,6 +8,7 @@ import { selectedTextIn, subscribeSelectionChange } from './MessageActions'
 import {
   capRecord,
   cleanupSettledSubagents,
+  closeElsewhere,
   commandsKey,
   deleteSubagent,
   deliver,
@@ -233,13 +234,13 @@ describe('sub-timeline merging & cache bounds', () => {
     expect(st.subTimelines[subTimelineKey('a2', 'sub-2')]).toBeDefined()
   })
 
-  it('pauses watchElsewhere polling while document is hidden and refreshes immediately when visible', () => {
+  it('pauses watchElsewhere polling while document is hidden and refreshes immediately when visible', async () => {
     vi.useFakeTimers()
+    const prevConn = useApp.getState().conn
     const listeners = new Set<() => void>()
     let hidden = false
     const prevDoc = globalThis.document
-    const prevWin = globalThis.window
-    const claudeBackgroundSessions = vi.fn(async () => ['sess-1'])
+    const request = vi.spyOn(client, 'request').mockResolvedValue({ sessions: ['sess-1'] })
     Object.defineProperty(globalThis, 'document', {
       configurable: true,
       value: {
@@ -249,10 +250,6 @@ describe('sub-timeline merging & cache bounds', () => {
         addEventListener: (_: string, fn: () => void) => listeners.add(fn),
         removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
       },
-    })
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: { aries: { claudeBackgroundSessions } },
     })
     const mk = (id: string): Agent => ({
       id,
@@ -270,26 +267,56 @@ describe('sub-timeline merging & cache bounds', () => {
       modes: [],
       pending: [],
     })
-    useApp.setState({ agents: { a1: mk('a1') } })
+    useApp.setState({ conn: { status: 'open', hostname: 'local', version: '1.0.0' }, agents: { a1: mk('a1') } })
     const stop = watchElsewhere()
     try {
-      expect(claudeBackgroundSessions).toHaveBeenCalledTimes(1)
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(request).toHaveBeenCalledWith('provider.claude.background.list.request', {})
+      await Promise.resolve()
+      expect(useConversation.getState().elsewhere).toEqual(['sess-1'])
       vi.advanceTimersByTime(5000)
-      expect(claudeBackgroundSessions).toHaveBeenCalledTimes(2)
+      expect(request).toHaveBeenCalledTimes(2)
 
       hidden = true
       for (const fn of listeners) fn()
       vi.advanceTimersByTime(20_000)
-      expect(claudeBackgroundSessions).toHaveBeenCalledTimes(2)
+      expect(request).toHaveBeenCalledTimes(2)
 
       hidden = false
       for (const fn of listeners) fn()
-      expect(claudeBackgroundSessions).toHaveBeenCalledTimes(3)
+      expect(request).toHaveBeenCalledTimes(3)
     } finally {
       stop()
+      useApp.setState({ conn: prevConn, agents: {} })
+      useConversation.setState({ elsewhere: [] })
       vi.useRealTimers()
+      vi.restoreAllMocks()
       Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc })
-      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
+    }
+  })
+
+  it('stops a background Claude session via RPC and handles errors cleanly', async () => {
+    const request = vi
+      .spyOn(client, 'request')
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, error: 'not found' })
+      .mockRejectedValueOnce(new Error('not available on remote host'))
+    useConversation.setState({ elsewhere: ['sess-1', 'sess-2'] })
+    try {
+      await closeElsewhere('sess-1')
+      expect(request).toHaveBeenNthCalledWith(1, 'provider.claude.background.stop.request', { session: 'sess-1' })
+      expect(useConversation.getState().elsewhere).toEqual(['sess-2'])
+
+      await closeElsewhere('sess-2')
+      expect(request).toHaveBeenNthCalledWith(2, 'provider.claude.background.stop.request', { session: 'sess-2' })
+      expect(useConversation.getState().elsewhere).toEqual(['sess-2'])
+
+      await closeElsewhere('sess-2')
+      expect(request).toHaveBeenNthCalledWith(3, 'provider.claude.background.stop.request', { session: 'sess-2' })
+      expect(useConversation.getState().elsewhere).toEqual(['sess-2'])
+    } finally {
+      useConversation.setState({ elsewhere: [] })
+      vi.restoreAllMocks()
     }
   })
 

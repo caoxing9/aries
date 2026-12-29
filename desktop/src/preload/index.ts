@@ -75,9 +75,6 @@ const settings = {
     on<Record<string, unknown>>('settings:fileChanged', listener),
   openLogs: call('settings:openLogs'),
   home: call('settings:home'),
-  agentCli: call('settings:agentCli'),
-  updateAgent: call('settings:updateAgent'),
-  endpointModels: call('settings:endpointModels'),
 } as SettingsBridge
 
 const borrow = {
@@ -146,8 +143,6 @@ const bridge: AriesBridge = {
   carriedServiceVersion: () => ipcRenderer.invoke('service:carriedVersion'),
   stopServiceForUpgrade: () => ipcRenderer.invoke('service:stopForUpgrade'),
   saveDownload: (name, data) => ipcRenderer.invoke('files:saveDownload', name, data),
-  claudeBackgroundSessions: () => ipcRenderer.invoke('claude:backgroundSessions'),
-  claudeStop: (session) => ipcRenderer.invoke('claude:stop', session),
   computer: {
     permissions: () => ipcRenderer.invoke('computer:permissions'),
     ask: (which) => ipcRenderer.invoke('computer:ask', which),
