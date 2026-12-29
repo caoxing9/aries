@@ -246,17 +246,14 @@ impl Timeline {
         self.rows.len()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn rows(&self) -> &[Row] {
         &self.rows
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn has_subagent_rows(&self) -> bool {
         self.rows.iter().any(row_has_subagent_signal)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn current_turn_key(&self, epoch: &str) -> Option<String> {
         if self.rows.is_empty() {
             return None;
@@ -273,7 +270,6 @@ impl Timeline {
         )
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn leading_turn_key(&self, epoch: &str, first_row_start: u64) -> Option<String> {
         let idx = self
             .rows
@@ -984,7 +980,6 @@ fn tool_target_preview(detail: &Value) -> Option<String> {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn is_human_user_message(item: &Value) -> bool {
     item["type"].as_str() == Some("user_message")
         && !matches!(
@@ -993,7 +988,6 @@ pub fn is_human_user_message(item: &Value) -> bool {
         )
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn turn_key_for_human_row(row: &Row, epoch: &str) -> String {
     if let Some(mid) = row.item["messageId"]
         .as_str()
@@ -1006,12 +1000,11 @@ pub fn turn_key_for_human_row(row: &Row, epoch: &str) -> String {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn row_has_subagent_signal(row: &Row) -> bool {
-    match row.item["type"].as_str() {
-        Some("user_message") => row.item["source"].as_str() == Some("orchestration"),
+pub fn item_has_subagent_signal(item: &Value) -> bool {
+    match item["type"].as_str() {
+        Some("user_message") => item["source"].as_str() == Some("orchestration"),
         Some("tool_call") => {
-            let detail = &row.item["detail"];
+            let detail = &item["detail"];
             detail["type"].as_str() == Some("sub_agent")
                 || detail.get("orch").is_some_and(Value::is_object)
                 || detail
@@ -1025,6 +1018,10 @@ pub fn row_has_subagent_signal(row: &Row) -> bool {
         }
         _ => false,
     }
+}
+
+pub fn row_has_subagent_signal(row: &Row) -> bool {
+    item_has_subagent_signal(&row.item)
 }
 
 #[cfg(test)]

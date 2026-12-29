@@ -1,5 +1,10 @@
 use super::{Host, now};
-use crate::{provider, state::State};
+use crate::{
+    orchestration::{SubagentDockPhase, TurnSubagentsSnapshot},
+    provider,
+    state::State,
+    timeline::Timeline,
+};
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -18,10 +23,17 @@ pub(super) struct CachedUsageMeta {
     feature_values: Value,
 }
 
+pub(super) struct CachedTurnSubagents {
+    revision: u64,
+    epoch: String,
+    snapshot: TurnSubagentsSnapshot,
+}
+
 pub(super) struct ProjectionCache {
     pub(super) agent_meta_epoch: Cell<u64>,
     pub(super) usage_meta: HashMap<String, CachedUsageMeta>,
     pub(super) last_deliverable: HashMap<String, Value>,
+    pub(super) turn_subagents: HashMap<String, CachedTurnSubagents>,
 }
 
 impl ProjectionCache {
@@ -30,6 +42,7 @@ impl ProjectionCache {
             agent_meta_epoch: Cell::new(0),
             usage_meta: HashMap::new(),
             last_deliverable: HashMap::new(),
+            turn_subagents: HashMap::new(),
         }
     }
 }
@@ -373,17 +386,19 @@ impl Host {
             }
         }
         drop(ctx);
-        if self.projection.usage_meta.len() > self.state.agents.len() + 64 {
-            let agents = &self.state.agents;
-            self.projection
-                .usage_meta
-                .retain(|id, _| agents.contains_key(id));
+        let limit = self.state.agents.len() + 64;
+        let agents = &self.state.agents;
+        let cache = &mut self.projection;
+        if cache.usage_meta.len() > limit {
+            cache.usage_meta.retain(|id, _| agents.contains_key(id));
         }
-        if self.projection.last_deliverable.len() > self.state.agents.len() + 64 {
-            let agents = &self.state.agents;
-            self.projection
+        if cache.last_deliverable.len() > limit {
+            cache
                 .last_deliverable
                 .retain(|id, _| agents.contains_key(id));
+        }
+        if cache.turn_subagents.len() > limit {
+            cache.turn_subagents.retain(|id, _| agents.contains_key(id));
         }
         for (id, meta) in refreshed_meta {
             self.projection.usage_meta.insert(id, meta);
@@ -415,6 +430,104 @@ impl Host {
                     json!({"kind":"upsert","workspace":record}),
                 );
             }
+        }
+        let mut subagent_parents: Vec<String> = affected_parents.into_iter().collect();
+        subagent_parents.sort();
+        for parent_id in subagent_parents {
+            self.maybe_publish_turn_subagents(&parent_id);
+        }
+    }
+
+    fn has_live_turn_subagents_signal(&self, parent_id: &str) -> bool {
+        crate::orchestration::has_turn_subagents_signal(&self.state, parent_id, &[])
+            || self
+                .storage
+                .timelines
+                .get(parent_id)
+                .is_some_and(Timeline::has_subagent_rows)
+    }
+
+    pub(super) fn has_turn_subagents_signal(&self, parent_id: &str) -> bool {
+        self.projection.turn_subagents.contains_key(parent_id)
+            || self.has_live_turn_subagents_signal(parent_id)
+    }
+
+    fn refresh_turn_subagents_cache(
+        &mut self,
+        parent_id: &str,
+    ) -> Result<(TurnSubagentsSnapshot, bool), String> {
+        if !self.state.agents.contains_key(parent_id) {
+            return Err("Unknown conversation".into());
+        }
+        let epoch = self.epoch(parent_id);
+        self.timeline(parent_id)?;
+        let rows = self
+            .storage
+            .timelines
+            .get(parent_id)
+            .map(Timeline::rows)
+            .unwrap_or(&[]);
+        let index = crate::orchestration::AgentIndex::build(&self.state);
+        let mut snapshot = crate::orchestration::project_turn_subagents(
+            &self.state,
+            parent_id,
+            &epoch,
+            0,
+            rows,
+            &index,
+        );
+        if let Some(cached) = self.projection.turn_subagents.get(parent_id)
+            && cached.epoch == epoch
+            && cached.snapshot.live == snapshot.live
+            && cached.snapshot.turns == snapshot.turns
+        {
+            return Ok((cached.snapshot.clone(), false));
+        }
+        let revision = self
+            .projection
+            .turn_subagents
+            .get(parent_id)
+            .map_or(1, |cached| cached.revision + 1);
+        snapshot.revision = revision;
+        self.projection.turn_subagents.insert(
+            parent_id.to_owned(),
+            CachedTurnSubagents {
+                revision,
+                epoch,
+                snapshot: snapshot.clone(),
+            },
+        );
+        Ok((snapshot, true))
+    }
+
+    pub(super) fn turn_subagents_snapshot(
+        &mut self,
+        parent_id: &str,
+    ) -> Result<TurnSubagentsSnapshot, String> {
+        self.refresh_turn_subagents_cache(parent_id)
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    pub(crate) fn maybe_publish_turn_subagents(&mut self, parent_id: &str) {
+        if !self.state.agents.contains_key(parent_id) {
+            return;
+        }
+        if !self.has_live_turn_subagents_signal(parent_id) {
+            let epoch = self.epoch(parent_id);
+            let Some(cached) = self.projection.turn_subagents.get(parent_id) else {
+                return;
+            };
+            if cached.epoch == epoch
+                && cached.snapshot.live.phase == SubagentDockPhase::Hidden
+                && cached.snapshot.turns.is_empty()
+            {
+                return;
+            }
+        }
+        if let Ok((snapshot, true)) = self.refresh_turn_subagents_cache(parent_id)
+            && let Ok(payload) = serde_json::to_value(&snapshot)
+        {
+            self.publish("agent.turn_subagents.update", payload);
         }
     }
 

@@ -321,6 +321,7 @@ async fn a_computer_paired_for_the_agents_sees_and_does_nothing_else() {
         json!({"type":"plugin/list"}),
         json!({"type":"delete_agents_request","agentIds":[of(&mine)]}),
         json!({"type":"fetch_agent_timeline_request","agentId":of(&mine)}),
+        json!({"type":"agent.turn_subagents.get.request","agentId":of(&mine)}),
         json!({"type":"agent.tool_call.get.request","agentId":of(&mine),"callId":"c"}),
         json!({"type":"send_agent_message_request","agentId":of(&mine),"text":"hi"}),
         json!({"type":"create_agent_request","workspaceId":mine["workspace"]["id"],"config":{"provider":"claude"}}),
@@ -340,6 +341,25 @@ async fn a_computer_paired_for_the_agents_sees_and_does_nothing_else() {
     )
     .await;
     assert_eq!(said["type"], "rpc_error");
+    let said = ask(
+        &mut tablet,
+        json!({"type":"agent.turn_subagents.get.request","agentId":of(&lent)}),
+    )
+    .await;
+    assert_eq!(said["type"], "rpc_error");
+    let own_subagents = ask(
+        &mut laptop,
+        json!({"type":"agent.turn_subagents.get.request","agentId":of(&lent)}),
+    )
+    .await;
+    assert_eq!(
+        own_subagents["type"], "agent.turn_subagents.get.response",
+        "{own_subagents}"
+    );
+    assert_eq!(
+        own_subagents["payload"]["turnSubagents"]["parentAgentId"],
+        of(&lent)
+    );
     let said = ask(
         &mut tablet,
         json!({"type":"borrow/serve","ids":[place["id"]]}),

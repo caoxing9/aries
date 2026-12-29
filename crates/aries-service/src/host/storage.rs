@@ -371,6 +371,9 @@ impl Host {
             self.sessions.rewinds.remove(agent);
             self.sessions.behind.remove(agent);
             self.artifacts.entries.remove(agent);
+            self.projection.usage_meta.remove(agent);
+            self.projection.last_deliverable.remove(agent);
+            self.projection.turn_subagents.remove(agent);
             self.storage
                 .timelines
                 .retain(|key, _| key != agent && !key.starts_with(&started));
@@ -437,12 +440,23 @@ impl Host {
             }
             self.storage.dirty_timelines.remove(agent);
         }
+        let should_publish_turn_subagents = crate::timeline::is_human_user_message(&item)
+            || crate::timeline::item_has_subagent_signal(&item)
+            || (item_kind == "user_message" && self.projection.turn_subagents.contains_key(agent));
         let epoch = self.epoch(agent);
         self.publish(
             "agent_stream",
             json!({"agentId":agent,"seq":seq,"epoch":epoch,"event":{"type":"timeline","item":item}}),
         );
+        if should_publish_turn_subagents {
+            self.maybe_publish_turn_subagents(agent);
+        }
         Ok(seq)
+    }
+
+    pub(crate) fn current_turn_key(&mut self, agent: &str) -> Option<String> {
+        let epoch = self.epoch(agent);
+        self.timeline(agent).ok()?.current_turn_key(&epoch)
     }
 
     pub(super) fn epoch(&self, agent: &str) -> String {

@@ -238,6 +238,7 @@ fn build_lineage(
     prepared: &PreparedWorkspace,
     isolated_run_dir: Option<&str>,
     managed_by: &str,
+    origin_turn_key: Option<&str>,
 ) -> Value {
     let mut lineage = json!({
         "parentAgentId": plan.parent_id,
@@ -251,6 +252,9 @@ fn build_lineage(
         "wakeGroupId": plan.wake_group,
         "notifyParent": plan.notify_parent,
     });
+    if let Some(turn_key) = origin_turn_key {
+        lineage["originTurnKey"] = json!(turn_key);
+    }
     if let Some(ref task) = plan.mention_task {
         lineage["userMention"] = json!(true);
         lineage["mentionTask"] = json!(task);
@@ -490,6 +494,7 @@ pub(super) fn prepare_child_agent(
         isolated_run_dir.as_deref(),
         fork_from.is_some(),
     );
+    let origin_turn_key = host.current_turn_key(&plan.parent_id);
     let mut child = json!({
         "id": worker_id,
         "provider": plan.target_provider,
@@ -507,7 +512,13 @@ pub(super) fn prepare_child_agent(
         "titleCustom": plan.label.is_some(),
         "createdAt": created,
         "updatedAt": created,
-        "lineage": build_lineage(plan, prepared, isolated_run_dir.as_deref(), managed_by),
+        "lineage": build_lineage(
+            plan,
+            prepared,
+            isolated_run_dir.as_deref(),
+            managed_by,
+            origin_turn_key.as_deref(),
+        ),
     });
     if inherited_feature_values
         .as_object()

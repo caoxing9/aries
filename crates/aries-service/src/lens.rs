@@ -19,11 +19,12 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The events of a conversation that go to the computer it works for.
-const EVENTS: [&str; 8] = [
+const EVENTS: [&str; 9] = [
     "agent_update",
     "workspace_update",
     "agent_stream",
     "agent.timeline.replacement",
+    "agent.turn_subagents.update",
     "agent_permission_request",
     "agent_permission_resolved",
     "agent_attention_required",
@@ -259,6 +260,7 @@ pub fn admit(shared: &Shared, who: &Connection, request: &Value) -> Result<Value
         }
         "fetch_agent_request"
         | "fetch_agent_timeline_request"
+        | "agent.turn_subagents.get.request"
         | "agent.pictures.request"
         | "agent.tool_call.get.request"
         | "clear_agent_attention"

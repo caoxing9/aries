@@ -155,6 +155,7 @@ impl Host {
         let _ = crate::habits::clear_for_agent(&self.home, agent, record);
         self.persist().map_err(|error| error.to_string())?;
         self.publish("agent.timeline.replacement", json!({"agentId":agent}));
+        self.maybe_publish_turn_subagents(agent);
         Ok(())
     }
 

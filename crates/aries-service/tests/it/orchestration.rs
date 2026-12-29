@@ -9552,3 +9552,173 @@ done
         false
     );
 }
+
+#[tokio::test]
+async fn turn_subagents_rpc_timeline_pagination_origin_turn_key_and_live_ws_updates() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo_dir = svc.0.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+    init_git_repo(&repo_dir);
+
+    let claude_log = svc.0.path().join("claude.log");
+    let codex_log = svc.0.path().join("codex.log");
+    install_mock_claude(svc.0.path(), &claude_log);
+    install_mock_codex(svc.0.path(), &codex_log);
+
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "providers": {
+                "claude": {"enabled": true},
+                "codex": {"enabled": true}
+            },
+            "orchestration": {"enabled": true}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    svc.start();
+    let mut sock = svc.connect().await;
+
+    let created = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {"kind": "directory", "path": repo_dir.display().to_string()},
+            "agent": {"config": {"provider": "claude", "modeId": "auto"}, "initialPrompt": "Initial goal"}
+        }),
+    )
+    .await;
+    let parent_id = created["payload"]["agent"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_turn_done(&mut sock, &parent_id).await;
+
+    let send_resp = ask(
+        &mut sock,
+        json!({
+            "type": "send_agent_message_request",
+            "agentId": parent_id,
+            "messageId": "msg-turn-2",
+            "text": "DELEGATE_COHORT",
+        }),
+    )
+    .await;
+    assert_eq!(
+        send_resp["type"], "send_agent_message_response",
+        "{send_resp}"
+    );
+
+    let mut updates: Vec<Value> = Vec::new();
+    let mut saw_settled = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let frame = read_timeout(&mut sock, remaining).await;
+        if frame.pointer("/message/type").and_then(Value::as_str)
+            == Some("agent.turn_subagents.update")
+            && frame
+                .pointer("/message/payload/parentAgentId")
+                .and_then(Value::as_str)
+                == Some(parent_id.as_str())
+        {
+            let payload = frame["message"]["payload"].clone();
+            let is_settled = payload.pointer("/live/phase").and_then(Value::as_str)
+                == Some("settled")
+                && payload
+                    .pointer("/turns/u:msg-turn-2/entries")
+                    .and_then(Value::as_array)
+                    .is_some_and(|entries| entries.len() == 2);
+            updates.push(payload);
+            if is_settled {
+                saw_settled = true;
+                break;
+            }
+        }
+    }
+    assert!(
+        saw_settled,
+        "expected settled agent.turn_subagents.update for u:msg-turn-2, got: {updates:?}"
+    );
+    assert!(
+        updates.len() >= 2,
+        "expected multiple live updates: {updates:?}"
+    );
+
+    let mut prev_rev = 0u64;
+    let mut saw_active = false;
+    for update in &updates {
+        let rev = update["revision"].as_u64().unwrap();
+        assert!(rev > prev_rev, "non-monotonic revision {rev} <= {prev_rev}");
+        prev_rev = rev;
+        if update.pointer("/live/phase").and_then(Value::as_str) == Some("active") {
+            saw_active = true;
+        }
+    }
+    assert!(saw_active, "expected active phase update in {updates:?}");
+
+    let fetched = ask(
+        &mut sock,
+        json!({
+            "type": "agent.turn_subagents.get.request",
+            "agentId": parent_id,
+        }),
+    )
+    .await;
+    assert_eq!(
+        fetched["type"], "agent.turn_subagents.get.response",
+        "{fetched}"
+    );
+    let snapshot = &fetched["payload"]["turnSubagents"];
+    assert_eq!(snapshot["parentAgentId"], parent_id);
+    assert_eq!(snapshot["revision"], prev_rev);
+    assert_eq!(snapshot["live"]["phase"], "settled");
+    let entries = snapshot["turns"]["u:msg-turn-2"]["entries"]
+        .as_array()
+        .unwrap();
+    assert_eq!(entries.len(), 2, "{snapshot}");
+    let worker_ids: Vec<&str> = entries
+        .iter()
+        .filter_map(|e| e["childId"].as_str())
+        .collect();
+    assert_eq!(worker_ids.len(), 2, "{entries:?}");
+
+    for wid in &worker_ids {
+        let worker = ask(
+            &mut sock,
+            json!({"type": "fetch_agent_request", "agentId": wid}),
+        )
+        .await;
+        assert_eq!(
+            worker["payload"]["agent"]["lineage"]["originTurnKey"], "u:msg-turn-2",
+            "{worker}"
+        );
+    }
+
+    let tail_page = ask(
+        &mut sock,
+        json!({
+            "type": "fetch_agent_timeline_request",
+            "agentId": parent_id,
+            "direction": "tail",
+            "limit": 2,
+            "brief": true,
+        }),
+    )
+    .await;
+    assert_eq!(
+        tail_page["type"], "fetch_agent_timeline_response",
+        "{tail_page}"
+    );
+    assert_eq!(tail_page["payload"]["leadingTurnKey"], "u:msg-turn-2");
+    assert_eq!(tail_page["payload"]["turnSubagents"]["revision"], prev_rev);
+    assert_eq!(
+        tail_page["payload"]["turnSubagents"]["turns"]["u:msg-turn-2"]["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}

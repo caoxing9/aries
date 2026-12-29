@@ -698,11 +698,12 @@ async fn an_agent_s_own_agents_commands_and_kept_rules() {
         "{draft}"
     );
 
-    ask(
+    let sent = ask(
         &mut socket,
         json!({"type":"send_agent_message_request","agentId":agent,"text":"go"}),
     )
     .await;
+    let message_id = sent["payload"]["messageId"].as_str().unwrap();
     let asked = until(&mut socket, "permission_requested").await;
     let actions: Vec<_> = asked["request"]["actions"]
         .as_array()
@@ -724,7 +725,8 @@ async fn an_agent_s_own_agents_commands_and_kept_rules() {
     assert_eq!(
         started["payload"]["subagents"],
         json!([{"id":"task1","parentAgentId":agent,
-        "status":"completed","title":"Look around","subtitle":"Explore"}]),
+        "status":"completed","title":"Look around","subtitle":"Explore",
+        "originTurnKey":format!("u:{message_id}")}]),
         "{started}"
     );
     let theirs = ask(

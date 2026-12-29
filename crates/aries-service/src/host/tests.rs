@@ -1528,3 +1528,590 @@ fn append_publishes_normalized_brief_delivery_and_subagent_ids_on_live_stream() 
     );
     assert_eq!(streamed[2]["detail"]["subagentIds"], json!(["task-1"]));
 }
+
+fn drain_turn_subagent_updates(
+    rx: &mut tokio::sync::broadcast::Receiver<Arc<EventFrame>>,
+) -> Vec<Value> {
+    let mut updates = Vec::new();
+    while let Ok(ev) = rx.try_recv() {
+        let parsed: Value = serde_json::from_str(ev.text.as_str()).unwrap();
+        if parsed.pointer("/message/type").and_then(Value::as_str)
+            == Some("agent.turn_subagents.update")
+        {
+            updates.push(parsed["message"]["payload"].clone());
+        }
+    }
+    updates
+}
+
+#[test]
+fn fetch_timeline_emits_turn_subagents_and_leading_turn_key_across_pagination() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let cwd = home.display().to_string();
+    let mut state = State::default();
+    state.agents.insert(
+        "parent".into(),
+        json!({
+            "id": "parent",
+            "workspaceId": "ws1",
+            "provider": "claude",
+            "cwd": cwd,
+            "status": "idle",
+            "archivedAt": Value::Null,
+        }),
+    );
+    state.agents.insert(
+        "solo".into(),
+        json!({
+            "id": "solo",
+            "workspaceId": "ws1",
+            "provider": "claude",
+            "cwd": cwd,
+            "status": "idle",
+            "archivedAt": Value::Null,
+        }),
+    );
+    for (wid, label, turn) in [("w1", "Audit", "u:m1"), ("w2", "Patch", "u:m2")] {
+        state.agents.insert(
+            wid.into(),
+            json!({
+                "id": wid,
+                "workspaceId": "ws1",
+                "provider": "codex",
+                "cwd": cwd,
+                "parentAgentId": "parent",
+                "status": "idle",
+                "archivedAt": Value::Null,
+                "lineage": {
+                    "parentAgentId": "parent",
+                    "role": "worker",
+                    "visibility": "supervised",
+                    "label": label,
+                    "outcome": "completed",
+                    "originTurnKey": turn,
+                },
+            }),
+        );
+    }
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    host.append(
+        "parent",
+        json!({"type": "user_message", "messageId": "m1", "text": "Run audit"}),
+    )
+    .unwrap();
+    host.append(
+        "parent",
+        json!({
+            "type": "tool_call",
+            "callId": "call-w1",
+            "name": "mcp__aries_orch__aries_orch",
+            "status": "completed",
+            "detail": {
+                "type": "unknown",
+                "input": {"action": "delegate", "to": "codex", "label": "Audit"},
+                "output": {"workerId": "w1", "agent": {"id": "w1", "provider": "codex"}}
+            }
+        }),
+    )
+    .unwrap();
+    host.append(
+        "parent",
+        json!({"type": "assistant_message", "text": "Audit done"}),
+    )
+    .unwrap();
+    host.append(
+        "parent",
+        json!({"type": "user_message", "messageId": "m2", "text": "Run patch"}),
+    )
+    .unwrap();
+    host.append(
+        "parent",
+        json!({
+            "type": "tool_call",
+            "callId": "call-w2",
+            "name": "mcp__aries_orch__aries_orch",
+            "status": "completed",
+            "detail": {
+                "type": "unknown",
+                "input": {"action": "delegate", "to": "codex", "label": "Patch"},
+                "output": {"workerId": "w2", "agent": {"id": "w2", "provider": "codex"}}
+            }
+        }),
+    )
+    .unwrap();
+    host.append(
+        "parent",
+        json!({"type": "assistant_message", "text": "Patch done"}),
+    )
+    .unwrap();
+    host.append(
+        "solo",
+        json!({"type": "user_message", "messageId": "s1", "text": "Hello"}),
+    )
+    .unwrap();
+    host.append("solo", json!({"type": "assistant_message", "text": "Hi"}))
+        .unwrap();
+
+    let shared: Shared = Rc::new(RefCell::new(host));
+
+    let tail_resp = dispatch(
+        &shared,
+        &json!({
+            "type": "fetch_agent_timeline_request",
+            "requestId": "req-tail",
+            "agentId": "parent",
+            "direction": "tail",
+            "limit": 2,
+            "brief": true,
+        }),
+    )
+    .unwrap();
+    let tail = &tail_resp["message"]["payload"];
+    assert_eq!(tail["hasOlder"], true);
+    assert_eq!(tail["leadingTurnKey"], "u:m2");
+    assert_eq!(tail["turnSubagents"]["parentAgentId"], "parent");
+    assert_eq!(tail["turnSubagents"]["epoch"], "parent");
+    assert!(tail["turnSubagents"]["turns"]["u:m2"].is_object());
+    assert!(tail["turnSubagents"]["turns"].get("u:m1").is_none());
+    let tail_rev = tail["turnSubagents"]["revision"].as_u64().unwrap();
+    assert!(tail_rev >= 1);
+
+    let older_resp = dispatch(
+        &shared,
+        &json!({
+            "type": "fetch_agent_timeline_request",
+            "requestId": "req-older",
+            "agentId": "parent",
+            "direction": "before",
+            "cursor": tail["startCursor"],
+            "limit": 2,
+            "brief": true,
+        }),
+    )
+    .unwrap();
+    let older = &older_resp["message"]["payload"];
+    assert_eq!(older["hasOlder"], true);
+    assert_eq!(older["leadingTurnKey"], "u:m1");
+    assert!(older["turnSubagents"]["turns"]["u:m1"].is_object());
+    assert_eq!(older["turnSubagents"]["revision"], tail_rev);
+
+    let head_resp = dispatch(
+        &shared,
+        &json!({
+            "type": "fetch_agent_timeline_request",
+            "requestId": "req-head",
+            "agentId": "parent",
+            "direction": "before",
+            "cursor": older["startCursor"],
+            "limit": 10,
+            "brief": true,
+        }),
+    )
+    .unwrap();
+    let head = &head_resp["message"]["payload"];
+    assert_eq!(head["hasOlder"], false);
+    assert!(head.get("leadingTurnKey").is_none());
+    assert!(head["turnSubagents"]["turns"]["u:m1"].is_object());
+
+    let get1 = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.turn_subagents.get.request",
+            "requestId": "req-get-1",
+            "agentId": "parent",
+        }),
+    )
+    .unwrap();
+    let get2 = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.turn_subagents.get.request",
+            "requestId": "req-get-2",
+            "agentId": "parent",
+        }),
+    )
+    .unwrap();
+    assert_eq!(get1["message"]["type"], "agent.turn_subagents.get.response");
+    let snap1 = &get1["message"]["payload"]["turnSubagents"];
+    let snap2 = &get2["message"]["payload"]["turnSubagents"];
+    assert_eq!(snap1, snap2);
+    assert_eq!(snap1["revision"], tail_rev);
+    assert!(snap1["turns"]["u:m1"].is_object());
+    assert!(snap1["turns"]["u:m2"].is_object());
+
+    let solo_resp = dispatch(
+        &shared,
+        &json!({
+            "type": "fetch_agent_timeline_request",
+            "requestId": "req-solo",
+            "agentId": "solo",
+            "direction": "tail",
+            "limit": 10,
+            "brief": true,
+        }),
+    )
+    .unwrap();
+    assert!(
+        solo_resp["message"]["payload"]
+            .get("turnSubagents")
+            .is_none()
+    );
+}
+
+#[test]
+fn turn_subagents_updates_push_deduped_monotonic_revisions_across_all_choke_points() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let cwd = home.display().to_string();
+    let mut state = State::default();
+    state.agents.insert(
+        "parent".into(),
+        json!({
+            "id": "parent",
+            "workspaceId": "ws1",
+            "provider": "claude",
+            "cwd": cwd,
+            "status": "idle",
+            "archivedAt": Value::Null,
+        }),
+    );
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    let mut rx = host.events.subscribe();
+    host.heard("parent", Event::Busy);
+    assert!(drain_turn_subagent_updates(&mut rx).is_empty());
+    let mut last_rev = 0u64;
+    let assert_monotonic = |updates: &[Value], last_rev: &mut u64| {
+        for update in updates {
+            let rev = update["revision"].as_u64().unwrap();
+            assert!(
+                rev > *last_rev,
+                "expected revision > {}, got {}",
+                *last_rev,
+                rev
+            );
+            *last_rev = rev;
+        }
+    };
+
+    host.append(
+        "parent",
+        json!({"type": "user_message", "messageId": "m1", "text": "Explore repo"}),
+    )
+    .unwrap();
+    assert!(drain_turn_subagent_updates(&mut rx).is_empty());
+
+    host.append(
+        "parent",
+        json!({
+            "type": "tool_call",
+            "callId": "sub-1",
+            "name": "Task",
+            "status": "running",
+            "detail": {"type": "sub_agent", "description": "Explore"}
+        }),
+    )
+    .unwrap();
+    let u1 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u1.len(), 1);
+    assert_monotonic(&u1, &mut last_rev);
+    assert_eq!(u1[0]["turns"]["u:m1"]["hasRunningTool"], true);
+
+    host.append(
+        "parent",
+        json!({"type": "assistant_message", "text": "Streaming delta"}),
+    )
+    .unwrap();
+    assert!(drain_turn_subagent_updates(&mut rx).is_empty());
+
+    host.subagent(
+        "parent",
+        &json!({"id": "sub-1", "status": "running", "title": "Explore"}),
+    );
+    assert_eq!(host.state.subagents["parent"][0]["originTurnKey"], "u:m1");
+    let u2 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u2.len(), 1);
+    assert_monotonic(&u2, &mut last_rev);
+    assert_eq!(u2[0]["live"]["phase"], "active");
+    assert_eq!(u2[0]["live"]["active"][0]["childId"], "sub-1");
+
+    host.subagent(
+        "parent",
+        &json!({"id": "sub-1", "status": "running", "title": "Explore"}),
+    );
+    assert!(drain_turn_subagent_updates(&mut rx).is_empty());
+
+    host.append(
+        "parent",
+        json!({
+            "type": "tool_call",
+            "callId": "sub-1",
+            "name": "Task",
+            "status": "completed",
+            "detail": {"type": "sub_agent", "description": "Explore"}
+        }),
+    )
+    .unwrap();
+    let u3 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u3.len(), 1);
+    assert_monotonic(&u3, &mut last_rev);
+
+    host.subagent(
+        "parent",
+        &json!({"id": "sub-1", "status": "completed", "title": "Explore"}),
+    );
+    let u4 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u4.len(), 1);
+    assert_monotonic(&u4, &mut last_rev);
+    assert_eq!(u4[0]["live"]["phase"], "synthesizing");
+
+    host.finished("parent", &Outcome::Completed);
+    let u5 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u5.len(), 1);
+    assert_monotonic(&u5, &mut last_rev);
+    assert_eq!(u5[0]["live"]["phase"], "settled");
+    assert_eq!(u5[0]["turns"]["u:m1"]["entries"][0]["clickable"], true);
+    assert_eq!(u5[0]["turns"]["u:m1"]["entries"][0]["childId"], "sub-1");
+
+    host.append(
+        "parent",
+        json!({"type": "user_message", "messageId": "m2", "text": "Second turn"}),
+    )
+    .unwrap();
+    let u6 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u6.len(), 1);
+    assert_monotonic(&u6, &mut last_rev);
+
+    host.subagent(
+        "parent",
+        &json!({"id": "sub-1", "status": "completed", "title": "Explore updated"}),
+    );
+    assert_eq!(host.state.subagents["parent"][0]["originTurnKey"], "u:m1");
+    let u7 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u7.len(), 1);
+    assert_monotonic(&u7, &mut last_rev);
+
+    host.delete_provider_subagents("parent", &["sub-1".into()], false, false)
+        .unwrap();
+    let u8 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u8.len(), 1);
+    assert_monotonic(&u8, &mut last_rev);
+    assert_eq!(u8[0]["turns"]["u:m1"]["entries"][0]["clickable"], false);
+    assert!(
+        u8[0]["turns"]["u:m1"]["entries"][0]
+            .get("childId")
+            .is_none()
+    );
+    assert!(u8[0]["turns"]["u:m1"]["entries"][0].get("seq").is_none());
+
+    host.state.agents.insert(
+        "w1".into(),
+        json!({
+            "id": "w1",
+            "workspaceId": "ws1",
+            "provider": "codex",
+            "cwd": cwd,
+            "parentAgentId": "parent",
+            "status": "running",
+            "archivedAt": Value::Null,
+            "lineage": {
+                "parentAgentId": "parent",
+                "role": "worker",
+                "visibility": "supervised",
+                "label": "Build",
+                "originTurnKey": "u:m2",
+            },
+        }),
+    );
+    host.update_agent("w1");
+    let u9 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u9.len(), 1);
+    assert_monotonic(&u9, &mut last_rev);
+    assert_eq!(u9[0]["live"]["phase"], "active");
+    assert_eq!(u9[0]["live"]["runningCount"], 1);
+
+    host.update_agent("w1");
+    assert!(drain_turn_subagent_updates(&mut rx).is_empty());
+
+    host.finished("w1", &Outcome::Completed);
+    let u10 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u10.len(), 1);
+    assert_monotonic(&u10, &mut last_rev);
+    assert_eq!(u10[0]["live"]["runningCount"], 0);
+
+    host.heard("parent", Event::Busy);
+    let u11 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u11.len(), 1);
+    assert_monotonic(&u11, &mut last_rev);
+    assert_eq!(u11[0]["live"]["phase"], "synthesizing");
+
+    host.finished("parent", &Outcome::Completed);
+    let u12 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u12.len(), 1);
+    assert_monotonic(&u12, &mut last_rev);
+    assert_eq!(u12[0]["live"]["phase"], "settled");
+
+    host.sessions
+        .rewinds
+        .insert("parent".into(), (json!("rw-1"), "m2".into(), true));
+    host.heard("parent", Event::Rewound(Ok(())));
+    let u13 = drain_turn_subagent_updates(&mut rx);
+    assert_eq!(u13.len(), 1);
+    assert_monotonic(&u13, &mut last_rev);
+    assert_eq!(u13[0]["epoch"], "parent.1");
+}
+
+#[test]
+fn single_agent_chat_without_subagents_emits_zero_turn_subagent_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let cwd = home.display().to_string();
+    let mut state = State::default();
+    state.agents.insert(
+        "solo".into(),
+        json!({
+            "id": "solo",
+            "workspaceId": "ws1",
+            "provider": "claude",
+            "cwd": cwd,
+            "status": "idle",
+            "archivedAt": Value::Null,
+        }),
+    );
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    let mut rx = host.events.subscribe();
+
+    host.append(
+        "solo",
+        json!({"type": "user_message", "messageId": "m1", "text": "Hello"}),
+    )
+    .unwrap();
+    host.heard("solo", Event::Busy);
+    host.append(
+        "solo",
+        json!({
+            "type": "tool_call",
+            "callId": "read-1",
+            "name": "Read",
+            "status": "completed",
+            "detail": {"type": "read", "filePath": "README.md"}
+        }),
+    )
+    .unwrap();
+    host.append(
+        "solo",
+        json!({"type": "assistant_message", "text": "World"}),
+    )
+    .unwrap();
+    host.finished("solo", &Outcome::Completed);
+    host.update_agent("solo");
+    host.sessions
+        .rewinds
+        .insert("solo".into(), (json!("rw-solo"), "m1".into(), true));
+    host.heard("solo", Event::Rewound(Ok(())));
+
+    assert!(drain_turn_subagent_updates(&mut rx).is_empty());
+    assert!(!host.projection.turn_subagents.contains_key("solo"));
+
+    let _ = host.turn_subagents_snapshot("solo").unwrap();
+    host.append(
+        "solo",
+        json!({"type": "user_message", "messageId": "m2", "text": "Follow up"}),
+    )
+    .unwrap();
+    host.append("solo", json!({"type": "assistant_message", "text": "Ok"}))
+        .unwrap();
+    host.finished("solo", &Outcome::Completed);
+    assert!(drain_turn_subagent_updates(&mut rx).is_empty());
+}
+
+#[test]
+fn lens_scopes_turn_subagents_rpc_and_events_to_owned_lent_agents() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let laptop = crate::borrow::Connection::new(Some("laptop".into()));
+    let tablet = crate::borrow::Connection::new(Some("tablet".into()));
+    let local = crate::borrow::Connection::new(None);
+
+    let place_a = crate::borrow::handle(
+        home,
+        &json!({"type": "borrow/open", "requestId": "o1", "name": "web"}),
+        &laptop,
+        |_| true,
+    )
+    .unwrap()
+    .unwrap();
+    let cwd_a = place_a["message"]["payload"]["cwd"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let place_b = crate::borrow::handle(
+        home,
+        &json!({"type": "borrow/open", "requestId": "o2", "name": "app"}),
+        &tablet,
+        |_| true,
+    )
+    .unwrap()
+    .unwrap();
+    let cwd_b = place_b["message"]["payload"]["cwd"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let mut state = State::default();
+    state.agents.insert(
+        "mine".into(),
+        json!({"id": "mine", "provider": "claude", "cwd": home.join("local").display().to_string()}),
+    );
+    state.agents.insert(
+        "lent_a".into(),
+        json!({"id": "lent_a", "provider": "claude", "cwd": cwd_a}),
+    );
+    state.agents.insert(
+        "lent_b".into(),
+        json!({"id": "lent_b", "provider": "claude", "cwd": cwd_b}),
+    );
+    let host = Host::new(home.to_owned(), state).unwrap();
+    let shared: Shared = Rc::new(RefCell::new(host));
+
+    let ask_for = |id: &str| {
+        json!({
+            "type": "agent.turn_subagents.get.request",
+            "requestId": "r1",
+            "agentId": id,
+            "extra": "ignored",
+        })
+    };
+    let admitted = crate::lens::admit(&shared, &laptop, &ask_for("lent_a")).unwrap();
+    assert_eq!(admitted["agentId"], "lent_a");
+    assert!(admitted.get("extra").is_none());
+    assert!(crate::lens::admit(&shared, &laptop, &ask_for("mine")).is_err());
+    assert!(crate::lens::admit(&shared, &laptop, &ask_for("lent_b")).is_err());
+    assert!(crate::lens::admit(&shared, &tablet, &ask_for("lent_a")).is_err());
+    assert!(crate::lens::admit(&shared, &local, &ask_for("mine")).is_ok());
+
+    let (lent_frame, mine_frame) = {
+        let host = shared.borrow();
+        (
+            EventFrame::new(
+                &host.state,
+                "agent.turn_subagents.update",
+                json!({"parentAgentId": "lent_a", "epoch": "lent_a", "revision": 1}),
+            ),
+            EventFrame::new(
+                &host.state,
+                "agent.turn_subagents.update",
+                json!({"parentAgentId": "mine", "epoch": "mine", "revision": 1}),
+            ),
+        )
+    };
+    assert!(crate::lens::event(&shared, &laptop, &lent_frame).is_some());
+    assert!(crate::lens::event(&shared, &tablet, &lent_frame).is_none());
+    assert!(crate::lens::event(&shared, &local, &lent_frame).is_none());
+    assert!(crate::lens::event(&shared, &local, &mine_frame).is_some());
+    assert!(crate::lens::event(&shared, &laptop, &mine_frame).is_none());
+    assert!(crate::lens::event(&shared, &tablet, &mine_frame).is_none());
+}

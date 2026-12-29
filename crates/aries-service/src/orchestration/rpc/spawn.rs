@@ -466,6 +466,7 @@ pub(super) async fn handle_spawn(
                     "agent_update",
                     json!({"kind": "remove", "agentId": worker_id}),
                 );
+                host.maybe_publish_turn_subagents(&plan.parent_id);
                 return Err(err);
             }
         };

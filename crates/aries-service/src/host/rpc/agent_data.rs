@@ -25,6 +25,7 @@ pub(super) fn handle(
         }))),
         "agent.artifacts.request" => fetch_artifacts(host, request).map(Reply::Payload),
         "fetch_agent_timeline_request" => fetch_timeline(host, request).map(Reply::Payload),
+        "agent.turn_subagents.get.request" => get_turn_subagents(host, request).map(Reply::Payload),
         "agent.tool_call.get.request" => get_tool_call(host, request).map(Reply::Payload),
         "agent.pictures.request" => fetch_pictures(host, request).map(Reply::Payload),
         "agent.rewind.request" => rewind(shared, host, request),
@@ -79,9 +80,51 @@ fn fetch_artifacts(host: &mut Host, request: &Value) -> Result<Value, String> {
 fn fetch_timeline(host: &mut Host, request: &Value) -> Result<Value, String> {
     let agent = text(request, "agentId")?;
     let epoch = host.epoch(agent);
-    let mut page = host.timeline(agent)?.page(&epoch, request);
+    let (mut page, leading_turn_key) = {
+        let timeline = host.timeline(agent)?;
+        let page = timeline.page(&epoch, request);
+        let first_start = page["entries"]
+            .as_array()
+            .and_then(|entries| entries.first())
+            .and_then(|entry| entry["seqStart"].as_u64());
+        let leading_turn_key =
+            first_start.and_then(|start| timeline.leading_turn_key(&epoch, start));
+        (page, leading_turn_key)
+    };
+    if let Some(key) = leading_turn_key {
+        page["leadingTurnKey"] = json!(key);
+    }
+    if host.has_turn_subagents_signal(agent) {
+        let snapshot = host.turn_subagents_snapshot(agent)?;
+        let covers_all = page["hasOlder"] == false && page["hasNewer"] == false;
+        let filtered = match page["entries"]
+            .as_array()
+            .filter(|rows| !rows.is_empty() && !covers_all)
+        {
+            Some(rows) => {
+                let min_seq = rows[0]["seqStart"].as_u64().unwrap_or(0);
+                let max_seq = rows
+                    .iter()
+                    .filter_map(|entry| entry["seqEnd"].as_u64())
+                    .max()
+                    .unwrap_or(min_seq);
+                crate::orchestration::filter_snapshot_for_seq_range(&snapshot, min_seq, max_seq)
+            }
+            None => snapshot,
+        };
+        page["turnSubagents"] =
+            serde_json::to_value(&filtered).map_err(|error| error.to_string())?;
+    }
     page["agent"] = enrich_agent(&host.home, &host.state, &host.state.agents[agent]);
     Ok(page)
+}
+
+fn get_turn_subagents(host: &mut Host, request: &Value) -> Result<Value, String> {
+    let agent = text(request, "agentId")?;
+    let snapshot = host.turn_subagents_snapshot(agent)?;
+    Ok(json!({
+        "turnSubagents": serde_json::to_value(&snapshot).map_err(|error| error.to_string())?,
+    }))
 }
 
 fn get_tool_call(host: &mut Host, request: &Value) -> Result<Value, String> {

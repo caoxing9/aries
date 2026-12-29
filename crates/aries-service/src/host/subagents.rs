@@ -157,8 +157,11 @@ impl Host {
                 changed = true;
             }
         }
-        if changed && let Err(error) = self.persist() {
-            eprintln!("Saving synced Antigravity swarm subagents: {error}");
+        if changed {
+            if let Err(error) = self.persist() {
+                eprintln!("Saving synced Antigravity swarm subagents: {error}");
+            }
+            self.maybe_publish_turn_subagents(agent);
         }
     }
 
@@ -373,6 +376,7 @@ impl Host {
                     "subagentIds": deleted_ids,
                 }),
             );
+            self.maybe_publish_turn_subagents(parent);
         }
 
         Ok(json!({
@@ -395,26 +399,52 @@ impl Host {
                 return;
             }
         }
+        let existing_pos = self
+            .state
+            .subagents
+            .get(agent)
+            .and_then(|started| started.iter().position(|record| record["id"] == id));
+        let needs_origin_turn_key = existing_pos.is_none()
+            && known["originTurnKey"]
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty());
+        let origin_turn_key = if needs_origin_turn_key {
+            self.current_turn_key(agent)
+        } else {
+            None
+        };
         let started = self.state.subagents.entry(agent.to_owned()).or_default();
-        let at = started
-            .iter()
-            .position(|record| record["id"] == id)
-            .unwrap_or_else(|| {
-                started.push(json!({"id":id,"parentAgentId":agent}));
-                started.len() - 1
-            });
+        let at = existing_pos.unwrap_or_else(|| {
+            started.push(json!({"id":id,"parentAgentId":agent}));
+            started.len() - 1
+        });
         for (key, value) in known
             .as_object()
             .into_iter()
             .flatten()
             .filter(|(_, value)| !value.is_null())
         {
+            if key == "originTurnKey"
+                && started[at]["originTurnKey"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty())
+            {
+                continue;
+            }
             started[at][key] = value.clone();
+        }
+        if let Some(turn_key) = origin_turn_key
+            && started[at]["originTurnKey"]
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty())
+        {
+            started[at]["originTurnKey"] = json!(turn_key);
         }
         let record = started[at].clone();
         self.publish(
             "agent.provider_subagents.update",
             json!({"kind":"upsert","subagent":record}),
         );
+        self.maybe_publish_turn_subagents(agent);
     }
 }
