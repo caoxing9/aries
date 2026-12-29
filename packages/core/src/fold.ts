@@ -829,7 +829,8 @@ function turn(
   const firstId = stableItemId(firstItem)
   const id =
     firstItem.kind === 'tool' && firstItem.callId ? `w:${firstItem.callId}` : firstId ? `w:${firstId}` : `w:#${first}`
-  if (live || settlingTurn || broke) {
+  const unanswered = finalReply === undefined
+  if (live || settlingTurn || broke || unanswered) {
     foldRange(items, body, end, running, readChoice, hiddenItem, dockedSubagents, rows)
   } else {
     const open = readChoice(id) ?? false

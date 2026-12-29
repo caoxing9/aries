@@ -130,6 +130,22 @@ describe('fold', () => {
     expect(keys(items, false)).toEqual(['0', '1', 'bottom:tm:#0'])
   })
 
+  it('keeps a turn that ended without a reply open, so what it said can still be read', () => {
+    const items: Item[] = [
+      asked('go'),
+      said('Looking.'),
+      tool('a', 'shell', 'completed', 'ls'),
+      tool('b', 'shell', 'completed', 'pwd'),
+      tool('c', 'shell', 'completed', 'git status'),
+      { kind: 'compaction', status: 'completed' },
+      said('The fix is pushed and the checks are running.'),
+      tool('d', 'shell', 'failed', 'gh pr edit'),
+    ]
+    expect(keys(items, false)).toEqual(['0', '1', 'g:a', '5', '6', '7', 'bottom:tm:#0'])
+    items.push(said('Done.'))
+    expect(keys(items, false)).toEqual(['0', 'w:a', '5', '8'])
+  })
+
   it('finds the files a turn made, apart from the ones it changed', () => {
     const items = [
       asked('chart my spending'),
