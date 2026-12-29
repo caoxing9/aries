@@ -114,7 +114,7 @@ impl Host {
                 }
             }
         }
-        crate::orchestration::operation::fail_active_operations_on_restart(&mut state);
+        crate::orchestration::fail_active_operations_on_restart(&mut state);
         state.inbox.retain(|parent_id, items| {
             !items.is_empty()
                 && state

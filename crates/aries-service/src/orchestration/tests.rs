@@ -1,10 +1,10 @@
 use super::context::{normalize_isolation, parse_spawn_context, read_attached_context_file};
-use super::lifecycle::{effective_worker_timeout_secs, worker_timeout_secs};
 use super::mcp::{mcp_call_request, mcp_tool_schema};
 use super::router::{
     RouteSpec, agent_route_or_default, parse_route_shorthand, resolve_route_with_quota,
     resolve_target_or_route_with_quota,
 };
+use super::timeouts::{effective_worker_timeout_secs, worker_timeout_secs};
 use super::tree::tree_stats;
 use super::*;
 use crate::state::State;
@@ -2203,9 +2203,9 @@ fn queue_error_brake_cancels_queued_followups_after_failure_or_user_cancel() {
     );
 
     let shared: Shared = std::rc::Rc::new(std::cell::RefCell::new(host));
-    lifecycle::drain_worker_queue(&shared, "w-fail");
-    lifecycle::drain_worker_queue(&shared, "w-cancel");
-    lifecycle::drain_worker_queue(&shared, "w-interrupt");
+    delivery_finish::drain_worker_queue(&shared, "w-fail");
+    delivery_finish::drain_worker_queue(&shared, "w-cancel");
+    delivery_finish::drain_worker_queue(&shared, "w-interrupt");
 
     let host = shared.borrow();
     assert!(!host.state.worker_queues.contains_key("w-fail"));
@@ -2269,7 +2269,7 @@ fn inbox_wake_retry_cap_hands_off_deliverables_and_clears_retry() {
     );
     let host = Host::new(dir.path().to_path_buf(), state).unwrap();
     let shared: Shared = std::rc::Rc::new(std::cell::RefCell::new(host));
-    for _ in 0..lifecycle::MAX_INBOX_WAKE_RETRIES {
+    for _ in 0..wake::MAX_INBOX_WAKE_RETRIES {
         maybe_flush_inbox(&shared, "parent");
     }
 

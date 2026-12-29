@@ -1,13 +1,14 @@
 use super::super::{
-    inbox,
-    lifecycle::{maybe_flush_inbox, maybe_release_deferred_parent_notification, on_finished},
-    now, operation,
+    delivery_finish::maybe_release_deferred_parent_notification,
+    inbox, now, operation,
     router::{
         RouteResolution, agent_route_or_default, list_targets, resolve_route,
         resolve_target_or_route_with_quota,
     },
+    settlement::on_finished,
     text,
     tree::{agent_by_token, ancestors_to_root, is_ancestor, root_of},
+    wake::maybe_flush_inbox,
 };
 use crate::{
     host::{self, Shared, envelope},

@@ -2,35 +2,34 @@ mod access;
 mod board;
 pub(crate) mod brief;
 mod context;
-pub(crate) mod delivery;
+mod delivery;
+mod delivery_finish;
 pub(crate) mod execution;
 mod followup;
-mod handlers_async;
-pub(crate) mod inbox;
-pub(crate) mod lifecycle;
-pub(crate) mod mcp;
-pub(crate) mod operation;
+mod inbox;
+mod mcp;
+mod operation;
+mod reconcile;
 mod router;
 mod rpc;
-pub(crate) mod stuck;
+mod settlement;
+mod stuck;
+mod teardown;
 #[cfg(test)]
 mod tests;
+mod timeouts;
 mod tree;
+mod wake;
 mod wiring;
 
 use crate::{
     git,
-    host::{self, Host, Shared, envelope},
+    host::{self, Host, Shared},
     provider::{self, FailureKind, Outcome},
     state::{State, id},
 };
 use serde_json::{Value, json};
-use std::{
-    cmp::Reverse,
-    fs,
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{cmp::Reverse, fs, path::Path};
 
 pub const MAX_DEPTH: u8 = 4;
 pub const MAX_WORKERS_PER_GROUP: usize = 4;
@@ -62,20 +61,27 @@ pub(crate) use board::{
     list_all_run_dir_relative_paths_checked, shared_entry_name,
 };
 pub(crate) use context::build_handoff_brief;
-pub(crate) use handlers_async::handle_async;
-pub(crate) use lifecycle::{
-    maybe_flush_inbox, on_dismiss_collaboration, on_finished, on_human_message, on_parent_archive,
-    on_parent_cancel, on_permission_asked, on_permission_settled, reconcile_inboxes,
-    refresh_unapplied_direct_workers, teardown_automation_children,
-};
+pub(crate) use delivery_finish::{on_permission_asked, on_permission_settled};
+#[cfg(test)]
+pub(crate) use mcp::mcp_tool_schema;
 pub use mcp::{MESSAGES_ONLY, run_mcp_stdio};
-pub(crate) use router::{list_targets, resolve_target};
-pub(crate) use rpc::handle_sync;
-pub(crate) use tree::{
-    AgentIndex, active_workers_compaction_summary, agent_by_token, depth_of,
-    has_active_notifying_subtree, is_ancestor, is_collaboration_stopped, is_notifying_worker,
-    root_of, workers_under,
+pub(crate) use operation::fail_active_operations_on_restart;
+pub(crate) use reconcile::{on_human_message, reconcile_inboxes};
+pub(crate) use router::list_targets;
+#[cfg(test)]
+pub(crate) use router::resolve_target;
+pub(crate) use rpc::{handle_async, handle_sync, handles_async};
+pub(crate) use settlement::{on_finished, refresh_unapplied_direct_workers};
+pub(crate) use teardown::{
+    on_dismiss_collaboration, on_parent_archive, on_parent_cancel, teardown_automation_children,
 };
+#[cfg(test)]
+pub(crate) use tree::depth_of;
+pub(crate) use tree::{
+    AgentIndex, active_workers_compaction_summary, agent_by_token, has_active_notifying_subtree,
+    is_ancestor, is_collaboration_stopped, is_notifying_worker, root_of, workers_under,
+};
+pub(crate) use wake::maybe_flush_inbox;
 #[cfg(test)]
 use wiring::SKILL_CONTENT;
 pub(crate) use wiring::{

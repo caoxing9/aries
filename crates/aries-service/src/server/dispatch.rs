@@ -29,22 +29,6 @@ const RESTART_RPCS: &[&str] = &[
     "skills/keep",
 ];
 
-const ORCHESTRATION_RPCS: &[&str] = &[
-    "agent.handoff.prepare.request",
-    "agent.handoff.request",
-    "agent.worker.mention.request",
-    "agent.worker.spawn.request",
-    "agent.worker.read.request",
-    "agent.worker.wait.request",
-    "agent.worker.diff.request",
-    "agent.worker.artifacts.request",
-    "agent.worker.send.request",
-    "agent.worker.apply.request",
-    "agent.worker.cleanup.request",
-    "agent.worker.reconcile.request",
-    "agent.worker.cleanup_settled.request",
-];
-
 pub(super) enum RequestOutcome {
     Reply(Value),
     Handled,
@@ -298,7 +282,7 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
             let (s, r) = (ctx.shared.clone(), request.clone());
             ctx.spawn_opt(req_id, async move { host::slow(&s, &r).await })
         }
-        kind if ORCHESTRATION_RPCS.contains(&kind) => {
+        kind if orchestration::handles_async(kind) => {
             let (s, r) = (ctx.shared.clone(), request.clone());
             ctx.spawn_opt(
                 req_id,
