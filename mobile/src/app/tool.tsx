@@ -5,6 +5,7 @@ import { toolVerb } from '@aries/core/tools'
 import { ToolBody } from '@/features/chat/ToolBody'
 import { ToolGlyph } from '@/features/chat/Rows'
 import { useChat } from '@/features/chat/store'
+import { toolSubagentIds } from '@/features/chat/timelineRows'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
 
@@ -16,8 +17,10 @@ export default function ToolSheet() {
   const subs = useChat((s) => s.subagents[agentId])
   const item = subId ? subItem : mainItem
   if (item?.kind !== 'tool') return null
-  const prefix = `${item.callId}:`
-  const matched = !subId && subs ? subs.filter((x) => x.id === item.callId || x.id.startsWith(prefix)) : []
+  const ids = !subId ? toolSubagentIds(item) : []
+  const subById = subs?.length ? new Map(subs.map((x) => [x.id, x])) : undefined
+  const matched =
+    ids.length && subById ? ids.map((id) => subById.get(id)).filter((x): x is NonNullable<typeof x> => !!x) : []
   return (
     <ScrollView
       className="flex-1 bg-background"

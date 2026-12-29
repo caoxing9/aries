@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { readingPadding } from '@/lib/layout'
 import { placeName } from '@aries/core/attention'
 import { clearLiveTurnStart, foldAs } from '@aries/core/fold'
-import { type Agent, isBusyOrWaiting, isRunning, isWaitingOnWorkers } from '@aries/core/model'
+import { type Agent, isBusyOrWaiting, isRunning } from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import type { Item } from '@aries/core/timeline'
 import { EdgeFade, Glass, GLASS } from '@/components/Glass'
@@ -24,6 +24,7 @@ import { Composer, restingBottom } from '@/features/chat/Composer'
 import { promptName } from '@/components/NamePrompt'
 import { PermissionCard } from '@/features/chat/Permission'
 import { choose, RowView } from '@/features/chat/Rows'
+import { LiveSubagentBanner } from '@/features/chat/SubagentBatch'
 import { TaskDock } from '@/features/chat/TaskDock'
 import { rowEntryKey, stabilizeTimelineRows, type TimelineRowEntry } from '@/features/chat/timelineRows'
 import { CollabHeaderBar } from '@/features/orchestration/CollabHeaderBar'
@@ -367,9 +368,10 @@ const ChatTimeline = memo(function ChatTimeline({
   const agentId = agent.id
   const timeline = useApp((s) => s.timelines[agentId])
   const items = timeline?.items ?? NO_ITEMS
+  const turnSubagents = timeline?.turnSubagents
+  const leadingTurnKey = timeline?.leadingTurnKey
+  const liveSubagents = turnSubagents?.live.suppressLastTurnSettled ?? false
   const running = isRunning(agent)
-  const waiting = isWaitingOnWorkers(agent)
-  const waitingCount = agent.waitingOnWorkers ?? 1
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const display = useToolDisplay()
   const turnDuration = useTurnDuration()
@@ -378,10 +380,17 @@ const ChatTimeline = memo(function ChatTimeline({
   }, [running, agentId])
 
   const rows = useMemo(() => {
-    const folded = foldAs(items, running, open, display, { dockedTodos: true, turnDuration })
+    const folded = foldAs(items, running, open, display, {
+      dockedTodos: true,
+      dockedSubagents: true,
+      turnSubagents,
+      leadingTurnKey,
+      liveSubagents,
+      turnDuration,
+    })
     if (running) folded.push({ kind: 'live' })
     return folded.reverse()
-  }, [items, running, open, display, turnDuration])
+  }, [items, running, open, display, turnSubagents, leadingTurnKey, liveSubagents, turnDuration])
 
   const pendingFirst = agent.pending[0]
   const liveRevision = `${agent.pending.length}:${pendingFirst?.id ?? ''}:${pendingFirst?.kind ?? ''}:${pendingFirst?.title ?? ''}:${agent.lastUserMessageAt}`
@@ -444,22 +453,11 @@ const ChatTimeline = memo(function ChatTimeline({
             <WorkingMark size={22} />
           </View>
         )}
-        {waiting && !running && (
-          <Pressable
-            onPress={() => router.push({ pathname: '/collab', params: { agentId } })}
-            className="my-1.5 flex-row items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2.5 active:bg-accent"
-          >
-            <WorkingMark size={14} />
-            <Text className="flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
-              {tf(waitingCount === 1 ? 'Waiting on {} sub-agent' : 'Waiting on {} sub-agents', waitingCount)}
-            </Text>
-            <Icon sf="chevron.right" md="chevron-right" size={12} color="faint" />
-          </Pressable>
-        )}
+        <LiveSubagentBanner agentId={agentId} live={turnSubagents?.live} />
         <BackgroundWorkLine agentId={agentId} />
       </>
     ),
-    [timeline?.refreshing, running, waiting, waitingCount, agentId],
+    [timeline?.refreshing, running, agentId, turnSubagents?.live],
   )
 
   if (timeline?.loading && items.length === 0) {
