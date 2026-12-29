@@ -401,3 +401,430 @@ async fn bridged_sessions_cannot_invoke_pictures_or_history_stamps_rpcs_while_lo
         })
         .await;
 }
+
+#[tokio::test]
+async fn bridged_usage_access_and_monthly_space_cap_enforcement() {
+    use super::serve_connection;
+    use crate::{
+        host::{Host, Shared},
+        state::State,
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::Value;
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use tokio::{net::TcpListener, time::timeout};
+    use tokio_tungstenite::connect_async;
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join("service");
+            let claude_dir = dir.path().join("claude");
+            let codex_dir = dir.path().join("codex");
+            let session_id = "33333333-3333-4333-8333-333333333333";
+            let claude_file = claude_dir
+                .join("projects")
+                .join("-tmp-ws")
+                .join(format!("{session_id}.jsonl"));
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::create_dir_all(claude_file.parent().unwrap()).unwrap();
+            let ts = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+            let usage_line = json!({
+                "type": "assistant",
+                "timestamp": ts,
+                "requestId": "req-cap-1",
+                "message": {
+                    "id": "msg-cap-1",
+                    "model": "claude-opus-5-5",
+                    "usage": {
+                        "input_tokens": 500_000,
+                        "output_tokens": 50_000,
+                        "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0
+                    }
+                }
+            });
+            std::fs::write(&claude_file, format!("{usage_line}\n")).unwrap();
+            crate::config::update(
+                &home,
+                &json!({
+                    "providers": {
+                        "claude": { "env": { "CLAUDE_CONFIG_DIR": claude_dir } },
+                        "codex": { "env": { "CODEX_HOME": codex_dir } }
+                    }
+                }),
+            )
+            .unwrap();
+
+            let mut state = State::default();
+            state.agents.insert(
+                "agent-capped".into(),
+                json!({
+                    "id": "agent-capped",
+                    "provider": "claude",
+                    "cwd": "/tmp/ws",
+                    "status": "idle",
+                    "persistence": { "sessionId": session_id }
+                }),
+            );
+            state.save(&home).unwrap();
+
+            let home_str = home.to_string_lossy().into_owned();
+            let host = Host::new(home, state).unwrap();
+            let shared: Shared = Rc::new(RefCell::new(host));
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let token = Rc::new("secret-cred".to_owned());
+
+            let accept_shared = shared.clone();
+            let accept_token = token.clone();
+            let server_task = tokio::task::spawn_local(async move {
+                for _ in 0..2 {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let s = accept_shared.clone();
+                    let t = accept_token.clone();
+                    tokio::task::spawn_local(async move {
+                        let _ = serve_connection(stream, s, t).await;
+                    });
+                }
+            });
+
+            let url = format!("ws://{addr}");
+            let (mut bridged_ws, _) = connect_async(&url).await.unwrap();
+            bridged_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                        "bridged": true,
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = bridged_ws.next().await.unwrap().unwrap();
+
+            let (mut local_ws, _) = connect_async(&url).await.unwrap();
+            local_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = local_ws.next().await.unwrap().unwrap();
+
+            bridged_ws
+                .send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": { "type": "usage.local.request", "requestId": "bu1" }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let local_report: Value = serde_json::from_str(
+                timeout(Duration::from_secs(5), bridged_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(local_report["message"]["type"], "usage.local.response");
+            assert_eq!(local_report["message"]["payload"]["requestId"], "bu1");
+            assert_eq!(
+                local_report["message"]["payload"]["report"]["month"]["totals"]["r"],
+                1
+            );
+            assert!(
+                (local_report["message"]["payload"]["report"]["month"]["totals"]["c"]
+                    .as_f64()
+                    .unwrap()
+                    - 3.0)
+                    .abs()
+                    < 1e-6
+            );
+
+            for (req_id, kind, extra) in [
+                ("bu2", "usage.space_limits.request", json!({})),
+                (
+                    "bu3",
+                    "usage.space_cap.set.request",
+                    json!({ "home": &home_str, "cap": 10 }),
+                ),
+            ] {
+                let mut msg = extra;
+                msg["type"] = json!(kind);
+                msg["requestId"] = json!(req_id);
+                bridged_ws
+                    .send(Message::text(
+                        json!({ "type": "session", "message": msg }).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                let resp: Value = serde_json::from_str(
+                    timeout(Duration::from_secs(2), bridged_ws.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                        .to_text()
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(resp["message"]["type"], "rpc_error", "for {kind}");
+                assert_eq!(resp["message"]["payload"]["requestId"], req_id);
+            }
+
+            local_ws
+                .send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": {
+                            "type": "usage.space_cap.set.request",
+                            "requestId": "lu-bad",
+                            "home": "/tmp/../etc",
+                            "cap": 1.0
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let bad_resp: Value = serde_json::from_str(
+                timeout(Duration::from_secs(2), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(bad_resp["message"]["type"], "rpc_error");
+
+            local_ws
+                .send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": {
+                            "type": "usage.space_cap.set.request",
+                            "requestId": "lu1",
+                            "home": &home_str,
+                            "cap": 1.0
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let set_resp: Value = serde_json::from_str(
+                timeout(Duration::from_secs(5), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(set_resp["message"]["type"], "usage.space_cap.set.response");
+            assert_eq!(
+                set_resp["message"]["payload"]["caps"][&home_str],
+                json!(1.0)
+            );
+            assert!(
+                (set_resp["message"]["payload"]["spends"][&home_str]["spent"]
+                    .as_f64()
+                    .unwrap()
+                    - 3.0)
+                    .abs()
+                    < 1e-6
+            );
+
+            local_ws
+                .send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": {
+                            "type": "usage.space_limits.request",
+                            "requestId": "lu-get"
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let get_resp: Value = serde_json::from_str(
+                timeout(Duration::from_secs(5), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(get_resp["message"]["type"], "usage.space_limits.response");
+            assert_eq!(
+                get_resp["message"]["payload"]["caps"][&home_str],
+                json!(1.0)
+            );
+
+            for (req_id, kind, extra) in [
+                (
+                    "bc1",
+                    "send_agent_message_request",
+                    json!({ "agentId": "missing", "text": "hi" }),
+                ),
+                (
+                    "bc2",
+                    "create_agent_request",
+                    json!({ "workspaceId": "missing" }),
+                ),
+            ] {
+                let mut msg = extra;
+                msg["type"] = json!(kind);
+                msg["requestId"] = json!(req_id);
+                bridged_ws
+                    .send(Message::text(
+                        json!({ "type": "session", "message": msg }).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                let resp: Value = serde_json::from_str(
+                    timeout(Duration::from_secs(2), bridged_ws.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                        .to_text()
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(resp["message"]["type"], "rpc_error", "for {kind}");
+                assert_eq!(
+                    resp["message"]["payload"]["error"],
+                    "This space has used its monthly limit ($3.00 of $1.00). Ask its owner to raise it, or wait for next month."
+                );
+            }
+
+            for (req_id, kind, extra) in [
+                (
+                    "lc1",
+                    "send_agent_message_request",
+                    json!({ "agentId": "missing", "text": "hi" }),
+                ),
+                (
+                    "lc2",
+                    "create_agent_request",
+                    json!({ "workspaceId": "missing" }),
+                ),
+            ] {
+                let mut msg = extra;
+                msg["type"] = json!(kind);
+                msg["requestId"] = json!(req_id);
+                local_ws
+                    .send(Message::text(
+                        json!({ "type": "session", "message": msg }).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                let resp: Value = serde_json::from_str(
+                    timeout(Duration::from_secs(2), local_ws.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                        .to_text()
+                        .unwrap(),
+                )
+                .unwrap();
+                let err = resp["message"]["payload"]["error"]
+                    .as_str()
+                    .unwrap_or_default();
+                assert!(
+                    !err.contains("monthly limit"),
+                    "local connection should not be refused by space cap: {resp}"
+                );
+            }
+
+            local_ws
+                .send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": {
+                            "type": "usage.space_cap.set.request",
+                            "requestId": "lu2",
+                            "home": &home_str,
+                            "cap": null
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let clear_resp: Value = serde_json::from_str(
+                timeout(Duration::from_secs(5), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(
+                clear_resp["message"]["type"],
+                "usage.space_cap.set.response"
+            );
+            assert_eq!(clear_resp["message"]["payload"]["caps"], json!({}));
+
+            bridged_ws
+                .send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": {
+                            "type": "send_agent_message_request",
+                            "requestId": "bc3",
+                            "agentId": "missing",
+                            "text": "hi"
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let unblocked: Value = serde_json::from_str(
+                timeout(Duration::from_secs(2), bridged_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(
+                !unblocked["message"]["payload"]["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("monthly limit")
+            );
+
+            let _ = bridged_ws.close(None).await;
+            let _ = local_ws.close(None).await;
+            server_task.await.unwrap();
+        })
+        .await;
+}

@@ -179,6 +179,7 @@ pub(crate) async fn serve(home: PathBuf) -> Result<(), crate::Error> {
     let mut inboxes = interval(Duration::from_secs(2));
     inboxes.set_missed_tick_behavior(MissedTickBehavior::Delay);
     worktree_gc::spawn_periodic_sweep(&host);
+    crate::usage_scan::spawn_periodic_measure(home.clone());
     let mut worktree_gc_tick = interval(Duration::from_secs(600));
     worktree_gc_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     #[cfg(unix)]

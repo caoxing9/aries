@@ -147,12 +147,20 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                 | "pictures.clear.request"
                 | "agent.pictures.find_legacy.request"
                 | "agent.history.stamps.request"
+                | "usage.space_limits.request"
+                | "usage.space_cap.set.request"
         )
     {
         return RequestOutcome::Reply(rpc_error(
             req_id,
             "This RPC is not available over bridged connections",
         ));
+    }
+    if (ctx.bridged || ctx.who.lent().is_some())
+        && matches!(kind, "send_agent_message_request" | "create_agent_request")
+        && let Some(error) = crate::usage_scan::space_cap_refusal(&ctx.home())
+    {
+        return RequestOutcome::Reply(rpc_error(req_id, error));
     }
     match kind {
         "agent.timeline.set_subscription.request" => {
@@ -325,6 +333,42 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                 account::handle(&req, &home).await.map(|p| {
                     response_envelope(&kind.replace("request", "response"), &req["requestId"], p)
                 })
+            })
+        }
+        "usage.local.request" => {
+            let (home, id) = (ctx.home(), req_id.clone());
+            ctx.spawn_reply(req_id, async move {
+                crate::usage_scan::local_usage(home)
+                    .await
+                    .map(|p| response_envelope("usage.local.response", &id, p))
+            })
+        }
+        "usage.space_limits.request" => {
+            let (home, id) = (ctx.home(), req_id.clone());
+            ctx.spawn_reply(req_id, async move {
+                crate::usage_scan::space_limits(home)
+                    .await
+                    .map(|p| response_envelope("usage.space_limits.response", &id, p))
+            })
+        }
+        "usage.space_cap.set.request" => {
+            let Some(target_home) = request["home"].as_str().map(str::to_owned) else {
+                return RequestOutcome::Reply(rpc_error(req_id, "Missing space home"));
+            };
+            let cap = match &request["cap"] {
+                Value::Null => None,
+                value => match value.as_f64() {
+                    Some(v) => Some(v),
+                    None => {
+                        return RequestOutcome::Reply(rpc_error(req_id, "Invalid space cap"));
+                    }
+                },
+            };
+            let (home, id) = (ctx.home(), req_id.clone());
+            ctx.spawn_reply(req_id, async move {
+                crate::usage_scan::set_space_cap(home, target_home, cap)
+                    .await
+                    .map(|p| response_envelope("usage.space_cap.set.response", &id, p))
             })
         }
         "subscribe_terminal_request" => workspace::subscribe_terminal(ctx, request).await,

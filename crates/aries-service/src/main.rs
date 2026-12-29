@@ -50,6 +50,7 @@ mod terminal;
 mod timeline;
 mod todo;
 mod transfer;
+mod usage_scan;
 mod vars;
 mod worktree_gc;
 
