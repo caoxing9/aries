@@ -16,7 +16,6 @@ import { DEFAULT_P2P_RELAY, hostedRelay, idOf, newSecret, P2pHost } from './p2p'
 import { HIGH_WATER_BYTES, Socket, TimeoutError } from './socket'
 import type { GithubOp } from '../../shared/github'
 import { runGithub } from '../github'
-import { localUsage, spaceOver, spaceSpend } from '../usageScan'
 
 export interface Device {
   id: string
@@ -716,6 +715,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     socket: Socket,
     type: string,
     body: Record<string, unknown>,
+    timeoutMs = SPACE_RPC_TIMEOUT_MS,
   ): Promise<Record<string, unknown>> {
     return new Promise((resolve, reject) => {
       if (socket.isClosed) return reject(new Error('Service closed'))
@@ -723,7 +723,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       const timer = setTimeout(() => {
         link.pending.delete(requestId)
         reject(new TimeoutError(`Service request ${type} timed out`))
-      }, SPACE_RPC_TIMEOUT_MS)
+      }, timeoutMs)
       link.pending.set(requestId, { resolve, reject, timer })
       socket.send(JSON.stringify({ type: 'session', message: { ...body, type, requestId } }))
     })
@@ -733,13 +733,14 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     space: string | null,
     type: string,
     body: Record<string, unknown>,
+    timeoutMs = SPACE_RPC_TIMEOUT_MS,
   ): Promise<Record<string, unknown>> {
     const link = this.ensureSpaceLink(space)
     const socket = link.socket && !link.socket.isClosed ? link.socket : await this.connectLink(link)
     if (!socket || socket.isClosed) throw new Error('Service unavailable')
     if (link.synced) await link.synced
     if (link.socket !== socket || socket.isClosed) throw new Error('Service disconnected')
-    return this.requestOnSocket(link, socket, type, body)
+    return this.requestOnSocket(link, socket, type, body, timeoutMs)
   }
 
   private async sendSyncAuth(link: SpaceLink): Promise<void> {
@@ -1190,9 +1191,7 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
       }
       if (plain === null) return
       if (gate) {
-        const capped = typeof plain === 'string' ? cappedRefusal(plain, space) : null
-        if (capped) toPhone(capped)
-        else for (const passed of gate.fromDevice(plain)) service.send(passed)
+        for (const passed of gate.fromDevice(plain)) service.send(passed)
         return
       }
       if (typeof plain === 'string') {
@@ -1230,11 +1229,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     space: string | null,
     folder: string | null,
   ): 'answered' | 'pass' {
-    const capped = cappedRefusal(text, space)
-    if (capped) {
-      toPhone(capped)
-      return 'answered'
-    }
     if (folder) {
       const refusal = folderScope.refuse(text, folder)
       if (refusal) {
@@ -1259,9 +1253,17 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
     const field = (k: string) => str(v[k]) ?? ''
     switch (v.type) {
       case 'aries_usage_request':
-        void localUsage().then(
-          (report) => toPhone(JSON.stringify({ type: 'aries_usage', report })),
-          () => toPhone(JSON.stringify({ type: 'aries_usage' })),
+        void this.requestSpace(space, 'usage.local.request', {}, 60_000).then(
+          (res) => {
+            try {
+              toPhone(JSON.stringify({ type: 'aries_usage', report: res.report }))
+            } catch {}
+          },
+          () => {
+            try {
+              toPhone(JSON.stringify({ type: 'aries_usage' }))
+            } catch {}
+          },
         )
         return 'answered'
       case 'aries_github_request': {
@@ -1300,28 +1302,6 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return 'pass'
     }
   }
-}
-
-export function cappedRefusal(text: string, home: string | null): string | null {
-  if (!(text.includes('send_agent_message_request') || text.includes('create_agent_request')) || !spaceOver(home))
-    return null
-  let v: unknown
-  try {
-    v = JSON.parse(text)
-  } catch {
-    return null
-  }
-  const message = isObject(v) && isObject(v.message) ? v.message : null
-  if (!message || (message.type !== 'send_agent_message_request' && message.type !== 'create_agent_request'))
-    return null
-  const s = home ? spaceSpend(home) : undefined
-  const error = s
-    ? `This space has used its monthly limit ($${s.spent.toFixed(2)} of $${s.cap.toFixed(2)}). Ask its owner to raise it, or wait for next month.`
-    : 'This space has used its monthly limit.'
-  return JSON.stringify({
-    type: 'session',
-    message: { type: 'rpc_error', payload: { requestId: message.requestId ?? null, error } },
-  })
 }
 
 export { TimeoutError }

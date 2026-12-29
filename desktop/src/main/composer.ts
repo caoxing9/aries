@@ -268,6 +268,9 @@ export function registerComposer(): void {
     runInTerminal(terminalCommand(dir, command))
     return true
   })
+  ipcMain.handle('shell:runInTerminal', (_event, command: unknown) => {
+    if (process.platform === 'darwin' && typeof command === 'string' && command.trim()) runInTerminal(command)
+  })
   ipcMain.handle('composer:mcpStatus', (_e, cwd: unknown) =>
     typeof cwd === 'string' ? mcpStatus(cwd) : { error: 'No folder' },
   )

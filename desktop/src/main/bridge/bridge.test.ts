@@ -23,6 +23,8 @@ interface MockService {
   forgotten: { device: string; pairing: string }[]
   legacyPictures: string[]
   legacyPicturesError: string | null
+  usageReport: Record<string, unknown>
+  usageError: string | null
   nextId: string
   gateway: string
   tls: boolean
@@ -51,6 +53,14 @@ async function startMockService(
     forgotten: [],
     legacyPictures: [],
     legacyPicturesError: null,
+    usageReport: {
+      today: { totals: { t: [1, 2, 3, 4], c: 0.5, u: 0, r: 1 }, models: [], days: [] },
+      week: { totals: { t: [1, 2, 3, 4], c: 0.5, u: 0, r: 1 }, models: [], days: [] },
+      month: { totals: { t: [1, 2, 3, 4], c: 0.5, u: 0, r: 1 }, models: [], days: [] },
+      lastDay: 20_767,
+      files: 2,
+    },
+    usageError: null,
     nextId: options.id ?? 'svc-id-1',
     gateway: options.relay?.endpoint ?? '',
     tls: options.relay?.useTls ?? false,
@@ -100,7 +110,9 @@ async function startMockService(
         bridged &&
         (type === 'push.sync_auth.request' ||
           type === 'push.register.request' ||
-          type === 'agent.pictures.find_legacy.request')
+          type === 'agent.pictures.find_legacy.request' ||
+          type === 'usage.space_limits.request' ||
+          type === 'usage.space_cap.set.request')
       ) {
         ws.send(
           JSON.stringify({
@@ -111,6 +123,30 @@ async function startMockService(
             },
           }),
         )
+        return
+      }
+      if (type === 'usage.local.request') {
+        if (state.usageError) {
+          ws.send(
+            JSON.stringify({
+              type: 'session',
+              message: {
+                type: 'rpc_error',
+                payload: { requestId, error: state.usageError },
+              },
+            }),
+          )
+        } else {
+          ws.send(
+            JSON.stringify({
+              type: 'session',
+              message: {
+                type: 'usage.local.response',
+                payload: { requestId, report: state.usageReport },
+              },
+            }),
+          )
+        }
         return
       }
       if (type === 'agent.pictures.find_legacy.request') {
@@ -632,6 +668,76 @@ describe('bridge push SSOT cutover', () => {
       const picErr = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
       expect(picErr.message.type).toBe('rpc_error')
       expect(picErr.message.payload.requestId).toBe('evil-pic')
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'session',
+            message: { type: 'usage.space_limits.request', requestId: 'evil-limits' },
+          }),
+        ),
+      )
+      const limitsErr = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(limitsErr.message.type).toBe('rpc_error')
+      expect(limitsErr.message.payload.requestId).toBe('evil-limits')
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'session',
+            message: { type: 'usage.space_cap.set.request', requestId: 'evil-cap', home: '/tmp', cap: 10 },
+          }),
+        ),
+      )
+      const capErr = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(capErr.message.type).toBe('rpc_error')
+      expect(capErr.message.payload.requestId).toBe('evil-cap')
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'session',
+            message: { type: 'usage.local.request', requestId: 'ok-usage' },
+          }),
+        ),
+      )
+      const usageOk = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(usageOk.message.type).toBe('usage.local.response')
+      expect(usageOk.message.payload.requestId).toBe('ok-usage')
+      expect(usageOk.message.payload.report).toEqual(svc.usageReport)
+    } finally {
+      phone.close()
+    }
+  })
+
+  it('proxies aries_usage_request to usage.local.request via SpaceLink and returns aries_usage', async () => {
+    const { serviceHome } = setupDirs()
+    const svc = await startMockService(serviceHome)
+    services.push(svc)
+
+    const bridge = new Bridge({ host: '127.0.0.1', bonjour: false })
+    bridges.push(bridge)
+    await bridge.start()
+
+    const info = (await bridge.info())!
+    const { socket: phone, sender, receiver } = await connectPhone(bridge.port, bridge.publicKey)
+    try {
+      phone.send(sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: info.token, device: 'Phone' })))
+      phone.send(sender.seal(JSON.stringify({ type: 'hello', protocolVersion: 1 })))
+      expect(JSON.parse(String(receiver.open((await phone.recv(3_000))!))).message.payload.status).toBe('server_info')
+
+      phone.send(sender.seal(JSON.stringify({ type: 'aries_usage_request' })))
+      const ok = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(ok).toEqual({
+        type: 'aries_usage',
+        report: svc.usageReport,
+      })
+      expect(svc.rpcs.some((r) => r.type === 'usage.local.request')).toBe(true)
+
+      svc.usageError = 'scan unavailable'
+      phone.send(sender.seal(JSON.stringify({ type: 'aries_usage_request' })))
+      const fallback = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(fallback).toEqual({ type: 'aries_usage' })
     } finally {
       phone.close()
     }

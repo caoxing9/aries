@@ -4,26 +4,54 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
+import { client, notify, useApp } from '@/store/app'
 
 interface SpaceLimits {
   caps: Record<string, number>
   spends: Record<string, { spent: number; cap: number }>
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+export function parseSpaceLimits(raw: unknown): SpaceLimits | null {
+  if (!isRecord(raw) || !isRecord(raw.caps) || !isRecord(raw.spends)) return null
+  const caps: Record<string, number> = {}
+  for (const [k, v] of Object.entries(raw.caps)) {
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) caps[k] = v
+  }
+  const spends: Record<string, { spent: number; cap: number }> = {}
+  for (const [k, v] of Object.entries(raw.spends)) {
+    if (
+      isRecord(v) &&
+      typeof v.spent === 'number' &&
+      Number.isFinite(v.spent) &&
+      typeof v.cap === 'number' &&
+      Number.isFinite(v.cap)
+    ) {
+      spends[k] = { spent: v.spent, cap: v.cap }
+    }
+  }
+  return { caps, spends }
+}
+
 export const useSpaceLimits = create<SpaceLimits>(() => ({ caps: {}, spends: {} }))
 
 export async function refreshSpaceLimits(): Promise<void> {
+  if (useApp.getState().conn.status !== 'open') return
   try {
-    useSpaceLimits.setState(await window.aries.usage.spaceLimits())
+    const parsed = parseSpaceLimits(await client.request('usage.space_limits.request', {}))
+    if (parsed) useSpaceLimits.setState(parsed)
   } catch {}
 }
 
 export function useSpaceLimitsLive(): SpaceLimits {
+  const conn = useApp((s) => s.conn)
   useEffect(() => {
+    if (conn.status !== 'open') return
     void refreshSpaceLimits()
     const timer = setInterval(() => void refreshSpaceLimits(), 60_000)
     return () => clearInterval(timer)
-  }, [])
+  }, [conn])
   return useSpaceLimits()
 }
 
@@ -47,7 +75,16 @@ export function SpaceCapDialog({ home, name, onClose }: { home: string; name: st
   const [error, setError] = useState<string | null>(null)
   const apply = (cap: number | null) => {
     onClose()
-    void window.aries.usage.setSpaceCap(home, cap).then(refreshSpaceLimits)
+    void client
+      .request('usage.space_cap.set.request', { home, cap })
+      .then((res) => {
+        const parsed = parseSpaceLimits(res)
+        if (parsed) useSpaceLimits.setState(parsed)
+        else void refreshSpaceLimits()
+      })
+      .catch((err) => {
+        notify((err as Error).message || String(err), 'error')
+      })
   }
   const save = () => {
     const c = Number.parseFloat(value.trim().replace(/^\$/, ''))

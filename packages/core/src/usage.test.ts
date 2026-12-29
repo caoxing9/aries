@@ -1,12 +1,26 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   accountQuotaSummary,
   accountSummaryLeft,
+  cacheHitRate,
+  civil,
+  compact,
   compactWindowParts,
+  currentWindow,
+  dayLabel,
+  dollars,
+  forecast,
   groupUsageByFamily,
+  type LimitHistory,
   limitWindow,
+  localDay,
+  localOffset,
+  recordLimit,
+  rfc3339,
   sortUsageWindows,
+  timeLabel,
   usageOf,
+  windowLength,
   windowMatchesModel,
 } from './usage'
 
@@ -342,5 +356,60 @@ describe('multi-provider usage model and family grouping', () => {
       ],
     })
     expect(accountQuotaSummary(grok, now)).toEqual({ h5: null, d7: null, d30: 58, effective: 58 })
+  })
+})
+
+describe('usage formatting and limit history', () => {
+  const DAY = 86_400
+  const H = 3600
+
+  it('says numbers short', () => {
+    expect(compact(950)).toBe('950')
+    expect(compact(12_345)).toBe('12.3K')
+    expect(compact(4_560_000)).toBe('4.56M')
+    expect(dollars(3.456)).toBe('$3.46')
+    expect(dollars(12_345.6)).toBe('$12,346')
+    expect(cacheHitRate({ input: 10, output: 5, cacheRead: 80, cacheWrite: 10 })).toBe(0.8)
+    expect(civil(0)).toEqual([1970, 1, 1])
+    expect(dayLabel(Math.floor(1_794_035_289 / DAY))).toBe('11-07')
+    expect(rfc3339('2026-11-10T02:34:55.325+08:00')).toBe(rfc3339('2026-11-09T18:34:55Z'))
+  })
+
+  it('keeps limit readings and forecasts the end', () => {
+    const h: LimitHistory = {}
+    expect(recordLimit(h, 'claude/five_hour', 1_000_000, 10, 1_010_000)).toBe(true)
+    expect(recordLimit(h, 'claude/five_hour', 1_000_060, 10, 1_010_003)).toBe(false)
+    expect(recordLimit(h, 'claude/five_hour', 1_000_120, 12, 1_010_000)).toBe(true)
+    const p = (at: number, pct: number, resets: number) => ({ at, pct, resets })
+    expect(
+      currentWindow([p(0, 80, 100), p(10, 90, 100), p(20, 5, 5000), p(30, 9, 5000), p(40, 15, 5004)], 5000).length,
+    ).toBe(3)
+    const now = 100 * H
+    expect(forecast([], now, 60, now + 3 * H, 5 * H)).toBe(now + 80 * 60)
+    expect(forecast([], now, 20, now + 3 * H, 5 * H)).toBeNull()
+    expect(windowLength('five_hour', 'Session')).toBe(5 * H)
+    expect(windowLength('weekly_model_fable', 'Weekly · Fable')).toBe(7 * 24 * H)
+    expect(windowLength('unknown_primary', 'Primary limit')).toBeNull()
+  })
+
+  it('formats local days and time labels for today and other days', () => {
+    vi.useFakeTimers()
+    try {
+      const base = Date.UTC(2026, 10, 10, 12, 0, 0)
+      vi.setSystemTime(base)
+      const utc = () => 0
+      const utc8 = () => 8 * H
+      const now = Math.floor(base / 1000)
+
+      expect(civil(localDay(now, utc))).toEqual([2026, 11, 10])
+      expect(civil(localDay(now + 10 * H, utc8))).toEqual([2026, 11, 11])
+      expect(timeLabel(now + 2 * H + 5 * 60, utc)).toBe('14:05')
+      expect(timeLabel(now + 2 * H + 5 * 60, utc8)).toBe('22:05')
+      expect(timeLabel(now + 10 * H + 5 * 60, utc8)).toBe('11-11 06:05')
+      expect(timeLabel(now - DAY + 3 * H + 9 * 60, utc)).toBe('11-09 15:09')
+      expect(localOffset(now) % 60).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

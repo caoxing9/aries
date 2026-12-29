@@ -1,7 +1,4 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { history, invertedEffects, redo, undo } from '@codemirror/commands'
 import { EditorState } from '@codemirror/state'
 import { describe, expect, it, vi } from 'vitest'
@@ -20,7 +17,6 @@ import { parseFeed, zipFor } from './main/newId'
 import { changesOf, compareVersions } from './main/releaseNotes'
 import { installOf } from './main/settings'
 import { failWhenStalled, type StallableRequest } from './main/stall'
-import { readLines } from './main/usageScan'
 import {
   addChips,
   type ChipData,
@@ -65,7 +61,7 @@ function makeRng(seed: number) {
   }
 }
 
-describe('PBT history: desktop composer, main & shared (P43–P64 + S15)', () => {
+describe('PBT history: desktop composer, main & shared (P43–P64)', () => {
   it('P43: triggerOf slash rules allow start/space/CJK and reject ASCII file paths', () => {
     const rng = makeRng(4300)
     const cjkChars = ['帮', '看', '写', '，', '。', '：']
@@ -354,27 +350,6 @@ describe('PBT history: desktop composer, main & shared (P43–P64 + S15)', () =>
     }
     for (const bad of ['root ALL=(ALL)', 'a\nb', 'user;id', '', '../etc']) {
       expect(() => sudoersRule(bad)).toThrow()
-    }
-  })
-
-  it('S15: usageScan readLines is invariant to chunk sizes across random multi-byte UTF-8 boundaries', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'aries-pbt-lines-'))
-    try {
-      const rng = makeRng(1500)
-      const expected = Array.from({ length: 40 }, (_, i) => `{"i":${i},"txt":"hello-中文-🚀-${rng.str('abc', 1, 20)}"}`)
-      const content = `${expected.join('\n')}\n`
-      const file = join(dir, 'session.jsonl')
-      writeFileSync(file, content, 'utf8')
-      const totalBytes = Buffer.byteLength(content, 'utf8')
-
-      for (const chunk of [3, 7, 17, 64, 256, 4096]) {
-        const got: string[] = []
-        const consumed = await readLines(file, 0, totalBytes, (l) => got.push(l), chunk)
-        expect(consumed).toBe(totalBytes)
-        expect(got).toEqual(expected)
-      }
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
     }
   })
 })
