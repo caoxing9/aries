@@ -25,8 +25,12 @@ const CONTEXT: usize = 3;
 /// region before falling back to replacing that region wholesale.
 const MYERS_MAX_D: usize = 2000;
 
+pub(crate) fn needs_clip(text: &str) -> bool {
+    text.len() > KEPT && !(text.ends_with('…') && text.len() <= KEPT + '…'.len_utf8())
+}
+
 pub(crate) fn clip(text: &str) -> String {
-    if text.len() <= KEPT {
+    if !needs_clip(text) {
         return text.to_owned();
     }
     format!("{}…", &text[..text.floor_char_boundary(KEPT)])
@@ -662,7 +666,7 @@ pub(crate) fn normalize_tool_detail(mut detail: Value) -> Value {
                     obj.insert("addedLines".into(), json!(added));
                     obj.insert("removedLines".into(), json!(removed));
                 }
-                if diff.len() > KEPT {
+                if needs_clip(&diff) {
                     obj.insert("unifiedDiff".into(), json!(clip(&diff)));
                 }
                 obj.remove("oldString");
@@ -701,7 +705,7 @@ pub(crate) fn normalize_tool_detail(mut detail: Value) -> Value {
                     obj.insert("addedLines".into(), json!(added));
                     obj.insert("removedLines".into(), json!(removed));
                 }
-                if diff.len() > KEPT {
+                if needs_clip(&diff) {
                     obj.insert("unifiedDiff".into(), json!(clip(&diff)));
                 }
             } else if let Some(content) = obj
@@ -713,7 +717,7 @@ pub(crate) fn normalize_tool_detail(mut detail: Value) -> Value {
                     obj.insert("addedLines".into(), json!(line_count(&content)));
                     obj.insert("removedLines".into(), json!(0));
                 }
-                if content.len() > KEPT {
+                if needs_clip(&content) {
                     obj.insert("content".into(), json!(clip(&content)));
                 }
             }
@@ -1281,5 +1285,18 @@ diff --git a/b.ts b/b.ts
         assert_eq!(noop_edit["removedLines"], 0);
         assert!(noop_edit.get("oldString").is_none());
         assert!(noop_edit.get("newString").is_none());
+
+        let already_clipped = format!("{}…", "a".repeat(KEPT));
+        assert_eq!(already_clipped.len(), KEPT + '…'.len_utf8());
+        assert!(!needs_clip(&already_clipped));
+        assert_eq!(clip(&already_clipped), already_clipped);
+        let canonical = json!({
+            "type": "edit",
+            "filePath": "/w/big.ts",
+            "unifiedDiff": already_clipped,
+            "addedLines": 1000,
+            "removedLines": 500,
+        });
+        assert_eq!(normalize_tool_detail(canonical.clone()), canonical);
     }
 }

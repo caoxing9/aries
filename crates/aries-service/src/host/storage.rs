@@ -414,7 +414,7 @@ impl Host {
         {
             item["at"] = now();
         }
-        crate::orchestration::brief::normalize_timeline_item(&mut item);
+        crate::timeline::normalize_item(&mut item);
         let item_kind = item["type"].as_str().unwrap_or_default().to_owned();
         let bg = self.storage.io_background_active.get();
         let seq = self.timeline(agent)?.push(&item);

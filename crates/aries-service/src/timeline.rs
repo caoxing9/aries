@@ -81,7 +81,7 @@ fn normalize_legacy_diff_detail(item: &mut Value) {
                 !has_counts
                     || detail.contains_key("oldString")
                     || detail.contains_key("newString")
-                    || diff.len() > crate::provider::diff::KEPT
+                    || crate::provider::diff::needs_clip(diff)
             } else {
                 detail.get("oldString").and_then(Value::as_str).is_some()
                     || detail.get("newString").and_then(Value::as_str).is_some()
@@ -89,9 +89,9 @@ fn normalize_legacy_diff_detail(item: &mut Value) {
         }
         Some("write") => {
             if let Some(diff) = detail.get("unifiedDiff").and_then(Value::as_str) {
-                !has_counts || diff.len() > crate::provider::diff::KEPT
+                !has_counts || crate::provider::diff::needs_clip(diff)
             } else if let Some(content) = detail.get("content").and_then(Value::as_str) {
-                !has_counts || content.len() > crate::provider::diff::KEPT
+                !has_counts || crate::provider::diff::needs_clip(content)
             } else {
                 false
             }
@@ -104,9 +104,13 @@ fn normalize_legacy_diff_detail(item: &mut Value) {
     }
 }
 
-fn normalize_item_on_read(item: &mut Value) {
+pub(crate) fn normalize_item(item: &mut Value) {
     crate::orchestration::brief::normalize_timeline_item(item);
     normalize_legacy_diff_detail(item);
+}
+
+fn normalize_item_on_read(item: &mut Value) {
+    normalize_item(item);
 }
 
 /// `item` as a brief page has it: the long output of a call by its two ends,

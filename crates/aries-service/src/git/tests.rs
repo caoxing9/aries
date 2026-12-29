@@ -677,4 +677,24 @@ fn parse_patch_handles_multi_file_modes_renames_binary_quoted_paths_and_hunk_bou
     assert!(batched.contains_key("中文.txt"));
     assert!(batched.contains_key("dir/quote\"name.txt"));
     assert!(batched.contains_key("dir b/file.rs"));
+
+    let empty_modes = [
+        "diff --git a/empty_new.txt b/empty_new.txt",
+        "new file mode 100644",
+        "index 0000000..e69de29",
+        "diff --git a/empty_gone.txt b/empty_gone.txt",
+        "deleted file mode 100644",
+        "index e69de29..0000000",
+    ]
+    .join("\n");
+    let parsed_empty = parse_patch(&empty_modes);
+    assert_eq!(parsed_empty.len(), 2);
+    assert_eq!(parsed_empty[0]["path"], "empty_new.txt");
+    assert_eq!(parsed_empty[0]["isNew"], true);
+    assert_eq!(parsed_empty[0]["isDeleted"], false);
+    assert_eq!(parsed_empty[0]["hunks"], json!([]));
+    assert_eq!(parsed_empty[1]["path"], "empty_gone.txt");
+    assert_eq!(parsed_empty[1]["isNew"], false);
+    assert_eq!(parsed_empty[1]["isDeleted"], true);
+    assert_eq!(parsed_empty[1]["hunks"], json!([]));
 }

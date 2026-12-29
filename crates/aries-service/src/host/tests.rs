@@ -2270,3 +2270,70 @@ fn asked_permission_normalizes_edit_and_write_diff_details_before_storing_and_pu
         );
     }));
 }
+
+#[test]
+fn append_publishes_normalized_edit_and_write_diffs_on_live_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let mut state = State::default();
+    state.agents.insert(
+        "a1".into(),
+        json!({"id": "a1", "workspaceId": "w1", "provider": "antigravity", "cwd": "/repo", "status": "running"}),
+    );
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    let mut rx = host.events.subscribe();
+
+    host.append(
+        "a1",
+        json!({
+            "type": "tool_call",
+            "callId": "edit-1",
+            "name": "Edit",
+            "status": "completed",
+            "detail": {
+                "type": "edit",
+                "filePath": "/repo/a.rs",
+                "oldString": "alpha\nbeta\n",
+                "newString": "alpha\ngamma\ndelta\n"
+            }
+        }),
+    )
+    .unwrap();
+    host.append(
+        "a1",
+        json!({
+            "type": "tool_call",
+            "callId": "write-1",
+            "name": "Write",
+            "status": "completed",
+            "detail": {
+                "type": "write",
+                "filePath": "/repo/b.rs",
+                "content": "one\ntwo\n"
+            }
+        }),
+    )
+    .unwrap();
+
+    let mut streamed = Vec::new();
+    while let Ok(frame) = rx.try_recv() {
+        let ev: Value = serde_json::from_str(frame.text.as_str()).unwrap();
+        if ev["message"]["type"] == "agent_stream" {
+            streamed.push(ev["message"]["payload"]["event"]["item"].clone());
+        }
+    }
+    assert_eq!(streamed.len(), 2);
+    assert_eq!(streamed[0]["detail"]["addedLines"], 2);
+    assert_eq!(streamed[0]["detail"]["removedLines"], 1);
+    assert!(streamed[0]["detail"].get("oldString").is_none());
+    assert!(streamed[0]["detail"].get("newString").is_none());
+    assert!(
+        streamed[0]["detail"]["unifiedDiff"]
+            .as_str()
+            .unwrap()
+            .contains("-beta\n+gamma\n+delta\n")
+    );
+    assert_eq!(streamed[1]["detail"]["addedLines"], 2);
+    assert_eq!(streamed[1]["detail"]["removedLines"], 0);
+}
