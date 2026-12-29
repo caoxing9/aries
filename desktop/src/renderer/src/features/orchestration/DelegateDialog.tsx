@@ -183,7 +183,9 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const singleMode = !autoRoute && selectedProviders.length === 1 && !!primaryProvider
   const singleModels = singleMode ? primaryProvider.models : []
   const singleFam = primaryProvider ? providerFamily(primaryProvider.id, providers) : ''
-  const singleWorktreeModes = singleMode ? primaryProvider.modes.filter((m) => modeRank(singleFam, m.id) >= 1) : []
+  const singleWorktreeModes = singleMode
+    ? primaryProvider.modes.filter((m) => modeRank(singleFam, m.id, primaryProvider) >= 1)
+    : []
   const rootBoardId = state.agent.lineage?.rootAgentId || state.agent.id
   const board = boards[rootBoardId]
 

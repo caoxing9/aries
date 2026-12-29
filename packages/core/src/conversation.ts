@@ -1,6 +1,6 @@
 import type { ServiceClient } from './client'
 import { plural, t, tf } from './i18n'
-import { str } from './model'
+import { type Provider, providerFamily, str } from './model'
 import { type Item, itemOf } from './timeline'
 
 type Json = Record<string, unknown>
@@ -332,10 +332,20 @@ export function fileSize(bytes: number): string {
 
 export type RewindMode = 'conversation' | 'files' | 'both'
 
-export function rewindModes(provider: string): RewindMode[] {
-  const p = provider.toLowerCase()
-  if (p.startsWith('claude')) return ['conversation', 'files', 'both']
-  if (p.startsWith('codex')) return ['conversation']
+export function rewindModes(provider: string, providers?: readonly Provider[]): RewindMode[] {
+  const caps = providers?.find((p) => p.id === provider)?.capabilities
+  if (caps && (caps.canRewindConversation !== undefined || caps.canRewindFiles !== undefined)) {
+    const conv = caps.canRewindConversation === true
+    const files = caps.canRewindFiles === true
+    return [
+      ...(conv ? (['conversation'] as const) : []),
+      ...(files ? (['files'] as const) : []),
+      ...(conv && files ? (['both'] as const) : []),
+    ]
+  }
+  const family = (providers ? providerFamily(provider, providers) : provider).toLowerCase()
+  if (family.startsWith('claude')) return ['conversation', 'files', 'both']
+  if (family.startsWith('codex')) return ['conversation']
   return []
 }
 

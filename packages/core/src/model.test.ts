@@ -101,6 +101,38 @@ describe('providerOf and providerFamily', () => {
     })
     expect('catalogClientVersion' in (emptyCatalog ?? {})).toBe(false)
   })
+
+  it('parses capabilities.experiments when present and omits it when absent', () => {
+    const withExp = providerOf({
+      provider: 'codex',
+      family: 'codex',
+      status: 'ready',
+      capabilities: {
+        canRewindConversation: true,
+        canRewindFiles: false,
+        experiments: {
+          supportsPromptSuggestions: true,
+          defaultPromptSuggestions: false,
+          supportsBackgroundCompaction: true,
+          supportsHabits: true,
+        },
+      },
+    })
+    expect(withExp?.capabilities?.experiments).toEqual({
+      supportsPromptSuggestions: true,
+      defaultPromptSuggestions: false,
+      supportsBackgroundCompaction: true,
+      supportsHabits: true,
+    })
+
+    const withoutExp = providerOf({
+      provider: 'legacy',
+      family: 'claude',
+      status: 'ready',
+      capabilities: { canRewindConversation: true },
+    })
+    expect(withoutExp?.capabilities?.experiments).toBeUndefined()
+  })
 })
 
 describe('permissionOf', () => {
@@ -399,6 +431,18 @@ describe('agentOf', () => {
     expect(workerOutcome(worker!)).toBe('interrupted')
     expect(workerExecutionReason(worker!)).toBe('Use permitted read tools')
     expect(isWorkerActionableForApply(worker!)).toBe(true)
+
+    const fallbackToExecution = agentOf({
+      id: 'w-exec',
+      provider: 'codex',
+      cwd: '/tmp/wt',
+      status: 'idle',
+      workerState: { phase: 'unknown' },
+      execution: { phase: 'recovering' },
+    })!
+    expect(workerOutcome(fallbackToExecution)).toBe('running')
+    expect(workerOutcome({ ...fallbackToExecution, execution: { phase: 'canceled' } })).toBe('canceled')
+    expect(workerOutcome({ ...fallbackToExecution, execution: { phase: 'waiting' } })).toBe('waiting')
   })
 
   it('parses worker projection activity, lastFailure, and queuedFollowups cleanly', () => {

@@ -145,6 +145,13 @@ export interface Model {
   contextWindow?: number
 }
 
+export interface ProviderExperimentCapabilities {
+  supportsPromptSuggestions?: boolean
+  defaultPromptSuggestions?: boolean
+  supportsBackgroundCompaction?: boolean
+  supportsHabits?: boolean
+}
+
 export interface ProviderCapabilities {
   readOnlyMode?: string
   enforcesReadOnly?: boolean
@@ -159,6 +166,7 @@ export interface ProviderCapabilities {
   supportsNativeFork?: boolean
   hasReadOnlySandbox?: boolean
   hasNativeToolRestriction?: boolean
+  experiments?: ProviderExperimentCapabilities
 }
 
 export interface Provider {
@@ -200,9 +208,21 @@ function planOf(v: unknown): ProviderPlan | undefined {
   }
 }
 
+function experimentCapabilitiesOf(v: unknown): ProviderExperimentCapabilities | undefined {
+  const e = obj(v, 'experiments')
+  if (!e) return undefined
+  return {
+    supportsPromptSuggestions: bool(e, 'supportsPromptSuggestions'),
+    defaultPromptSuggestions: bool(e, 'defaultPromptSuggestions'),
+    supportsBackgroundCompaction: bool(e, 'supportsBackgroundCompaction'),
+    supportsHabits: bool(e, 'supportsHabits'),
+  }
+}
+
 function capabilitiesOf(v: unknown): ProviderCapabilities | undefined {
   const c = obj(v, 'capabilities')
   if (!c) return undefined
+  const experiments = experimentCapabilitiesOf(c)
   return {
     readOnlyMode: str(c, 'readOnlyMode'),
     enforcesReadOnly: bool(c, 'enforcesReadOnly'),
@@ -223,6 +243,7 @@ function capabilitiesOf(v: unknown): ProviderCapabilities | undefined {
     supportsNativeFork: bool(c, 'supportsNativeFork'),
     hasReadOnlySandbox: bool(c, 'hasReadOnlySandbox'),
     hasNativeToolRestriction: bool(c, 'hasNativeToolRestriction'),
+    ...(experiments ? { experiments } : {}),
   }
 }
 
@@ -1022,45 +1043,32 @@ export const isBusyOrWaiting = (a: Agent): boolean => isRunning(a) || isWaitingO
 
 export type WorkerOutcome = 'running' | 'waiting' | 'interrupted' | 'failed' | 'canceled' | 'completed'
 
+function phaseOutcome(phase: string | undefined): WorkerOutcome | undefined {
+  switch (phase) {
+    case 'failed':
+      return 'failed'
+    case 'interrupted':
+      return 'interrupted'
+    case 'canceled':
+      return 'canceled'
+    case 'completed':
+      return 'completed'
+    case 'recovering':
+    case 'starting':
+    case 'running':
+      return 'running'
+    case 'waiting':
+      return 'waiting'
+    default:
+      return undefined
+  }
+}
+
 export function workerOutcome(a: Agent): WorkerOutcome {
   if (a.pending.length > 0) return 'waiting'
   if (isRunning(a)) return 'running'
-  switch (a.workerState?.phase) {
-    case 'failed':
-      return 'failed'
-    case 'interrupted':
-      return 'interrupted'
-    case 'canceled':
-      return 'canceled'
-    case 'completed':
-      return 'completed'
-    case 'recovering':
-    case 'starting':
-    case 'running':
-      return 'running'
-    case 'waiting':
-      return 'waiting'
-    default:
-      break
-  }
-  switch (a.execution?.phase) {
-    case 'failed':
-      return 'failed'
-    case 'interrupted':
-      return 'interrupted'
-    case 'canceled':
-      return 'canceled'
-    case 'completed':
-      return 'completed'
-    case 'recovering':
-    case 'starting':
-    case 'running':
-      return 'running'
-    case 'waiting':
-      return 'waiting'
-    default:
-      break
-  }
+  const fromPhase = phaseOutcome(a.workerState?.phase) ?? phaseOutcome(a.execution?.phase)
+  if (fromPhase) return fromPhase
   if (a.status === 'error' || a.lineage?.outcome === 'failed') return 'failed'
   if (a.lineage?.outcome === 'interrupted' || a.attentionReason === 'interrupted') return 'interrupted'
   if (a.lineage?.outcome === 'canceled') return 'canceled'

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { setZh } from './i18n'
+import { providerOf } from './model'
 import {
   isImageName,
   sentSegments,
@@ -320,6 +321,43 @@ describe('rewind and find', () => {
     expect(rewindModes('claude')).toEqual(['conversation', 'files', 'both'])
     expect(rewindModes('codex')).toEqual(['conversation'])
     expect(rewindModes('gemini')).toEqual([])
+  })
+
+  it('uses declared rewind capabilities and resolves aliased providers by family', () => {
+    const providers = [
+      providerOf({ provider: 'work-cc', family: 'claude', status: 'ready' })!,
+      providerOf({ provider: 'work-cx', family: 'codex', status: 'ready' })!,
+      providerOf({
+        provider: 'custom-both',
+        family: 'custom',
+        status: 'ready',
+        capabilities: { canRewindConversation: true, canRewindFiles: true },
+      })!,
+      providerOf({
+        provider: 'custom-files',
+        family: 'custom',
+        status: 'ready',
+        capabilities: { canRewindConversation: false, canRewindFiles: true },
+      })!,
+      providerOf({
+        provider: 'custom-conv',
+        family: 'custom',
+        status: 'ready',
+        capabilities: { canRewindConversation: true },
+      })!,
+      providerOf({
+        provider: 'claude-locked',
+        family: 'claude',
+        status: 'ready',
+        capabilities: { canRewindConversation: false, canRewindFiles: false },
+      })!,
+    ]
+    expect(rewindModes('work-cc', providers)).toEqual(['conversation', 'files', 'both'])
+    expect(rewindModes('work-cx', providers)).toEqual(['conversation'])
+    expect(rewindModes('custom-both', providers)).toEqual(['conversation', 'files', 'both'])
+    expect(rewindModes('custom-files', providers)).toEqual(['files'])
+    expect(rewindModes('custom-conv', providers)).toEqual(['conversation'])
+    expect(rewindModes('claude-locked', providers)).toEqual([])
   })
 
   it('finds every match in any case and cycles through them', () => {

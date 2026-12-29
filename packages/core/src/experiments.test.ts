@@ -4,6 +4,7 @@ import {
   experimentRows,
   experimentSettings,
   habitListStore,
+  habitRows,
   visibleHabitSuggestions,
 } from './experiments'
 import type { EventListener, ServiceClient } from './client'
@@ -136,5 +137,109 @@ describe('Experimental features', () => {
     })
     expect(habits.store.getState().habits.map((h) => h.id)).toEqual(['h2'])
     close()
+  })
+
+  it('drives experimentRows and habitRows from capabilities.experiments and overrides legacy defaults', () => {
+    const providers = [
+      providerOf({
+        provider: 'acme',
+        family: 'acme',
+        label: 'Acme Agent',
+        status: 'ready',
+        capabilities: {
+          experiments: {
+            supportsPromptSuggestions: true,
+            defaultPromptSuggestions: true,
+            supportsBackgroundCompaction: true,
+            supportsHabits: true,
+          },
+        },
+      })!,
+      providerOf({
+        provider: 'claude',
+        family: 'claude',
+        status: 'ready',
+        capabilities: {
+          experiments: {
+            supportsPromptSuggestions: false,
+            defaultPromptSuggestions: false,
+            supportsBackgroundCompaction: true,
+            supportsHabits: false,
+          },
+        },
+      })!,
+      providerOf({
+        provider: 'grok',
+        family: 'grok',
+        label: 'Grok Build',
+        status: 'ready',
+        capabilities: {
+          experiments: {
+            supportsPromptSuggestions: false,
+            defaultPromptSuggestions: false,
+            supportsBackgroundCompaction: false,
+            supportsHabits: true,
+          },
+        },
+      })!,
+      providerOf({
+        provider: 'gemini',
+        family: 'gemini',
+        status: 'ready',
+        capabilities: {
+          experiments: {
+            supportsPromptSuggestions: true,
+            defaultPromptSuggestions: false,
+            supportsBackgroundCompaction: false,
+            supportsHabits: false,
+          },
+        },
+      })!,
+    ]
+
+    const rows = experimentRows(providers, {
+      backgroundCompaction: { acme: true, claude: false },
+    })
+    expect(rows.suggestions).toEqual([
+      { family: 'acme', label: 'Acme Agent', enabled: true },
+      { family: 'gemini', label: 'Gemini CLI', enabled: false },
+    ])
+    expect(rows.compaction).toEqual([
+      { family: 'acme', label: 'Acme Agent', choice: 'on' },
+      { family: 'claude', label: 'Claude Code', choice: 'off' },
+    ])
+    expect(rows.habits.groups.map((g) => g.providerId)).toEqual(['acme', 'grok'])
+    expect(habitRows(providers, {}).groups.map((g) => g.providerId)).toEqual(['acme', 'grok'])
+
+    const overridden = experimentRows(providers, { promptSuggestions: { acme: false, gemini: true } })
+    expect(overridden.suggestions.map((r) => [r.family, r.enabled])).toEqual([
+      ['acme', false],
+      ['gemini', true],
+    ])
+  })
+
+  it('falls back to legacy family defaults when capabilities.experiments is absent', () => {
+    const providers = [
+      providerOf({
+        provider: 'claude',
+        family: 'claude',
+        status: 'ready',
+        capabilities: { canRewindConversation: true },
+      })!,
+      providerOf({ provider: 'codex', family: 'codex', status: 'ready' })!,
+      providerOf({ provider: 'grok', family: 'grok', label: 'Grok Build', status: 'ready' })!,
+      providerOf({ provider: 'dsh', family: 'dsh', label: 'DeepSeek', status: 'ready' })!,
+    ]
+    const rows = experimentRows(providers, {})
+    expect(rows.suggestions).toEqual([
+      { family: 'claude', label: 'Claude Code', enabled: true },
+      { family: 'codex', label: 'Codex', enabled: false },
+      { family: 'grok', label: 'Grok Build', enabled: false },
+    ])
+    expect(rows.compaction).toEqual([
+      { family: 'codex', label: 'Codex', choice: 'inherit' },
+      { family: 'grok', label: 'Grok Build', choice: 'inherit' },
+    ])
+    expect(rows.habits.groups.map((g) => g.providerId)).toEqual(['claude', 'codex'])
   })
 })

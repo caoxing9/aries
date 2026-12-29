@@ -215,8 +215,9 @@ function Action({
 export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   const ctx = useContext(TimelineActionsContext)
   const agent = useApp((s) => (ctx ? s.agents[ctx.agentId] : undefined))
+  const providers = useApp((s) => s.providers)
   const [menu, setMenu] = useState(false)
-  const modes = agent ? rewindModes(agent.provider) : []
+  const modes = agent ? rewindModes(agent.provider, providers) : []
   const canRewind = !!ctx && !ctx.readOnly && !!agent && !!item.messageId && modes.length > 0
   const words = messageWords(item.text)
   const at = sentAt(item.at)

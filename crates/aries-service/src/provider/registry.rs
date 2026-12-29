@@ -222,6 +222,7 @@ static CLAUDE_SPEC: ProviderSpec = ProviderSpec {
         supports_prompt_suggestions: true,
         default_prompt_suggestions: true,
         supports_background_compaction: false,
+        supports_habits: true,
         restarts_on_suggestions_change: true,
     },
 };
@@ -258,6 +259,7 @@ static CODEX_SPEC: ProviderSpec = ProviderSpec {
         supports_prompt_suggestions: true,
         default_prompt_suggestions: false,
         supports_background_compaction: true,
+        supports_habits: true,
         restarts_on_suggestions_change: false,
     },
 };
@@ -294,6 +296,7 @@ static GEMINI_SPEC: ProviderSpec = ProviderSpec {
         supports_prompt_suggestions: false,
         default_prompt_suggestions: false,
         supports_background_compaction: false,
+        supports_habits: true,
         restarts_on_suggestions_change: false,
     },
 };
@@ -330,6 +333,7 @@ static GROK_SPEC: ProviderSpec = ProviderSpec {
         supports_prompt_suggestions: true,
         default_prompt_suggestions: false,
         supports_background_compaction: true,
+        supports_habits: false,
         restarts_on_suggestions_change: false,
     },
 };
@@ -366,6 +370,7 @@ static DSH_SPEC: ProviderSpec = ProviderSpec {
         supports_prompt_suggestions: false,
         default_prompt_suggestions: false,
         supports_background_compaction: false,
+        supports_habits: false,
         restarts_on_suggestions_change: false,
     },
 };
@@ -402,6 +407,7 @@ static ANTIGRAVITY_SPEC: ProviderSpec = ProviderSpec {
         supports_prompt_suggestions: false,
         default_prompt_suggestions: false,
         supports_background_compaction: false,
+        supports_habits: true,
         restarts_on_suggestions_change: false,
     },
 };
@@ -515,7 +521,7 @@ pub fn inherit_handoff_mode(
 
 pub fn capabilities(family: &str) -> Value {
     if let Some(spec) = spec_by_name(family) {
-        return spec.capabilities.to_json(spec.modes);
+        return spec.capabilities.to_json(spec.modes, spec.experiments);
     }
     let mode_ranks = CLAUDE_SPEC
         .modes
@@ -536,6 +542,12 @@ pub fn capabilities(family: &str) -> Value {
         "supportsNativeFork": false,
         "hasReadOnlySandbox": false,
         "hasNativeToolRestriction": false,
+        "experiments": {
+            "supportsPromptSuggestions": false,
+            "defaultPromptSuggestions": false,
+            "supportsBackgroundCompaction": false,
+            "supportsHabits": false,
+        },
     })
 }
 
@@ -919,6 +931,12 @@ mod tests {
                 "supportsNativeFork": true,
                 "hasReadOnlySandbox": false,
                 "hasNativeToolRestriction": true,
+                "experiments": {
+                    "supportsPromptSuggestions": true,
+                    "defaultPromptSuggestions": true,
+                    "supportsBackgroundCompaction": false,
+                    "supportsHabits": true,
+                },
             })
         );
         assert_eq!(capabilities("dsh")["readOnlyEnforcement"], json!("sandbox"));
@@ -944,8 +962,27 @@ mod tests {
                 "supportsNativeFork": false,
                 "hasReadOnlySandbox": false,
                 "hasNativeToolRestriction": false,
+                "experiments": {
+                    "supportsPromptSuggestions": false,
+                    "defaultPromptSuggestions": false,
+                    "supportsBackgroundCompaction": false,
+                    "supportsHabits": false,
+                },
             })
         );
+        for family in ProviderFamily::ALL {
+            let entry = spec(family);
+            assert_eq!(
+                capabilities(family.as_str())["experiments"],
+                json!({
+                    "supportsPromptSuggestions": entry.experiments.supports_prompt_suggestions,
+                    "defaultPromptSuggestions": entry.experiments.default_prompt_suggestions,
+                    "supportsBackgroundCompaction": entry.experiments.supports_background_compaction,
+                    "supportsHabits": entry.experiments.supports_habits,
+                }),
+                "{family:?}"
+            );
+        }
         assert!(supports_steer("claude"));
         assert!(supports_steer("codex"));
         assert!(supports_steer("antigravity"));
@@ -969,26 +1006,42 @@ mod tests {
 
     #[test]
     fn experiment_support_and_default_names_match_expected_families() {
+        for family in ProviderFamily::ALL {
+            let entry = spec(family);
+            assert_eq!(
+                entry.experiments.supports_habits,
+                super::super::complete::FAMILIES.contains(&entry.family.as_str()),
+                "{family:?}"
+            );
+        }
+
         let claude = experiment_support("claude").unwrap();
         assert!(claude.supports_prompt_suggestions);
         assert!(claude.default_prompt_suggestions);
         assert!(!claude.supports_background_compaction);
+        assert!(claude.supports_habits);
         assert!(claude.restarts_on_suggestions_change);
 
         let codex = experiment_support("codex").unwrap();
         assert!(codex.supports_prompt_suggestions);
         assert!(!codex.default_prompt_suggestions);
         assert!(codex.supports_background_compaction);
+        assert!(codex.supports_habits);
         assert!(!codex.restarts_on_suggestions_change);
 
         let grok = experiment_support("grok").unwrap();
-        assert_eq!(grok, codex);
+        assert!(grok.supports_prompt_suggestions);
+        assert!(!grok.default_prompt_suggestions);
+        assert!(grok.supports_background_compaction);
+        assert!(!grok.supports_habits);
+        assert!(!grok.restarts_on_suggestions_change);
 
-        for family in ["gemini", "dsh", "antigravity"] {
+        for (family, habits) in [("gemini", true), ("dsh", false), ("antigravity", true)] {
             let support = experiment_support(family).unwrap();
             assert!(!support.supports_prompt_suggestions);
             assert!(!support.default_prompt_suggestions);
             assert!(!support.supports_background_compaction);
+            assert_eq!(support.supports_habits, habits, "{family}");
             assert!(!support.restarts_on_suggestions_change);
         }
         assert!(experiment_support("unknown").is_none());

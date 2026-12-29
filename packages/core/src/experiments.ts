@@ -16,10 +16,41 @@ export const compactionOptions = [
   { id: 'off', label: 'Off' },
 ] as const
 type Compaction = (typeof compactionOptions)[number]['id']
-const labels = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' }
-type Family = keyof typeof labels
-type CompactionFamily = 'codex' | 'grok'
-const HABIT_FAMILIES = new Set(['claude', 'codex', 'antigravity', 'gemini'])
+
+const FAMILY_LABELS: Record<string, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  grok: 'Grok Build',
+  gemini: 'Gemini CLI',
+  antigravity: 'Antigravity',
+}
+
+const LEGACY_HABIT_FAMILIES = new Set(['claude', 'codex', 'antigravity', 'gemini'])
+
+interface ResolvedExperiments {
+  supportsPromptSuggestions: boolean
+  defaultPromptSuggestions: boolean
+  supportsBackgroundCompaction: boolean
+  supportsHabits: boolean
+}
+
+function resolvedExperiments(p: Provider, family: string): ResolvedExperiments {
+  const exp = p.capabilities?.experiments
+  if (exp) {
+    return {
+      supportsPromptSuggestions: exp.supportsPromptSuggestions === true,
+      defaultPromptSuggestions: exp.defaultPromptSuggestions === true,
+      supportsBackgroundCompaction: exp.supportsBackgroundCompaction === true,
+      supportsHabits: exp.supportsHabits === true,
+    }
+  }
+  return {
+    supportsPromptSuggestions: family === 'claude' || family === 'codex' || family === 'grok',
+    defaultPromptSuggestions: family === 'claude',
+    supportsBackgroundCompaction: family === 'codex' || family === 'grok',
+    supportsHabits: LEGACY_HABIT_FAMILIES.has(family),
+  }
+}
 
 export interface HabitSettingsValue {
   enabled?: boolean
@@ -28,14 +59,14 @@ export interface HabitSettingsValue {
 }
 
 export interface Values {
-  promptSuggestions?: Partial<Record<Family, boolean>>
-  backgroundCompaction?: Partial<Record<CompactionFamily, boolean | null>>
+  promptSuggestions?: Partial<Record<string, boolean>>
+  backgroundCompaction?: Partial<Record<string, boolean | null>>
   habitSuggestions?: HabitSettingsValue
 }
 
 export type Change =
-  | { experiment: 'promptSuggestions'; family: Family; value: boolean }
-  | { experiment: 'backgroundCompaction'; family: CompactionFamily; value: boolean | null }
+  | { experiment: 'promptSuggestions'; family: string; value: boolean }
+  | { experiment: 'backgroundCompaction'; family: string; value: boolean | null }
   | { experiment: 'habitSuggestions'; field: 'enabled'; value: boolean }
   | { experiment: 'habitSuggestions'; field: 'model'; value: { provider: string; model?: string } | null }
 
@@ -48,7 +79,7 @@ export interface HabitModelGroup {
 
 export function habitRows(providers: readonly Provider[], values: Values) {
   const groups: HabitModelGroup[] = providers
-    .filter((p) => providerAvailable(p) && HABIT_FAMILIES.has(providerFamily(p.id, providers)))
+    .filter((p) => providerAvailable(p) && resolvedExperiments(p, providerFamily(p.id, providers)).supportsHabits)
     .map((p) => ({
       providerId: p.id,
       providerLabel: p.label,
@@ -67,21 +98,49 @@ export function habitRows(providers: readonly Provider[], values: Values) {
   }
 }
 
+function familyEntries(providers: readonly Provider[]): {
+  family: string
+  label: string
+  experiments: ResolvedExperiments
+}[] {
+  const grouped = new Map<string, Provider[]>()
+  for (const p of providers) {
+    if (!providerAvailable(p)) continue
+    const family = providerFamily(p.id, providers)
+    const list = grouped.get(family)
+    if (list) list.push(p)
+    else grouped.set(family, [p])
+  }
+  return [...grouped.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([family, members]) => {
+      const canonical = members.find((p) => p.id === family) ?? members[0]
+      const declared =
+        (canonical.capabilities?.experiments ? canonical : undefined) ??
+        members.find((p) => p.capabilities?.experiments)
+      return {
+        family,
+        label: FAMILY_LABELS[family] ?? canonical.label,
+        experiments: resolvedExperiments(declared ?? canonical, family),
+      }
+    })
+}
+
 export function experimentRows(providers: readonly Provider[], values: Values) {
-  const available = new Set(providers.filter(providerAvailable).map((p) => providerFamily(p.id, providers)))
-  const suggestions = (['claude', 'codex', 'grok'] as const)
-    .filter((family) => available.has(family))
-    .map((family) => ({
-      family,
-      label: labels[family],
-      enabled: values.promptSuggestions?.[family] ?? family === 'claude',
+  const families = familyEntries(providers)
+  const suggestions = families
+    .filter((entry) => entry.experiments.supportsPromptSuggestions)
+    .map((entry) => ({
+      family: entry.family,
+      label: entry.label,
+      enabled: values.promptSuggestions?.[entry.family] ?? entry.experiments.defaultPromptSuggestions,
     }))
-  const compaction = (['codex', 'grok'] as const)
-    .filter((family) => available.has(family))
-    .map((family) => {
-      const override = values.backgroundCompaction?.[family]
+  const compaction = families
+    .filter((entry) => entry.experiments.supportsBackgroundCompaction)
+    .map((entry) => {
+      const override = values.backgroundCompaction?.[entry.family]
       const choice: Compaction = override == null ? 'inherit' : override ? 'on' : 'off'
-      return { family, label: labels[family], choice }
+      return { family: entry.family, label: entry.label, choice }
     })
   const habits = habitRows(providers, values)
   return { suggestions, compaction, habits }

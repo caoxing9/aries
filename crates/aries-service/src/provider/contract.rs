@@ -108,7 +108,7 @@ pub struct Capabilities {
 }
 
 impl Capabilities {
-    pub fn to_json(self, modes: &[ModeSpec]) -> Value {
+    pub fn to_json(self, modes: &[ModeSpec], experiments: ExperimentSupport) -> Value {
         let mode_ranks = modes
             .iter()
             .map(|mode| (mode.id.to_owned(), json!(mode.rank)))
@@ -127,6 +127,12 @@ impl Capabilities {
             "supportsNativeFork": self.supports_native_fork,
             "hasReadOnlySandbox": self.has_read_only_sandbox,
             "hasNativeToolRestriction": self.has_native_tool_restriction,
+            "experiments": {
+                "supportsPromptSuggestions": experiments.supports_prompt_suggestions,
+                "defaultPromptSuggestions": experiments.default_prompt_suggestions,
+                "supportsBackgroundCompaction": experiments.supports_background_compaction,
+                "supportsHabits": experiments.supports_habits,
+            },
         })
     }
 }
@@ -136,6 +142,7 @@ pub struct ExperimentSupport {
     pub supports_prompt_suggestions: bool,
     pub default_prompt_suggestions: bool,
     pub supports_background_compaction: bool,
+    pub supports_habits: bool,
     pub restarts_on_suggestions_change: bool,
 }
 

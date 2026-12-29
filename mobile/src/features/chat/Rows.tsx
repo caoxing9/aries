@@ -365,6 +365,7 @@ function UserBubble({
   agent: Agent
   onAttach: (text: string) => void
 }) {
+  const providers = useApp((s) => s.providers)
   const pictures = useMessagePictures(agent.id, item.messageId, item.images?.length ?? 0)
   const [shown, setShown] = useState<string | null>(null)
   const [notes, afterNotes] = splitNotes(item.text)
@@ -382,7 +383,7 @@ function UserBubble({
     copy: () => void Clipboard.setStringAsync(item.text).then(() => notify('Copied')),
     attach: () => onAttach(item.text),
   }
-  const modes = item.messageId ? rewindModes(agent.provider) : []
+  const modes = item.messageId ? rewindModes(agent.provider, providers) : []
   for (const mode of modes) actions[`rewind:${mode}`] = () => void rewind(agent.id, item.messageId!, mode)
   const menuActions = [
     { id: 'copy', title: t('Copy'), image: 'doc.on.doc' },
