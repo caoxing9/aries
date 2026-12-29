@@ -63,6 +63,44 @@ describe('providerOf and providerFamily', () => {
     expect(on({ id: 'free-tier' })).toBeUndefined()
     expect(on(undefined)).toBeUndefined()
   })
+
+  it('parses optional Model.isMain and Provider.catalogClientVersion from snapshot', () => {
+    const claude = providerOf({
+      provider: 'claude',
+      family: 'claude',
+      status: 'ready',
+      models: [
+        { id: 'claude-opus-4-6', label: 'Opus 4.6', isDefault: true, isMain: true },
+        { id: 'claude-sonnet-4-0', label: 'Sonnet 4.0', isDefault: false, isMain: false },
+        { id: 'custom-model', label: 'Custom', isMain: 'yes' },
+      ],
+      modes: [],
+    })
+    expect(claude?.models[0]?.isMain).toBe(true)
+    expect(claude?.models[1]?.isMain).toBe(false)
+    expect('isMain' in (claude?.models[2] ?? {})).toBe(false)
+    expect('catalogClientVersion' in (claude ?? {})).toBe(false)
+
+    const codex = providerOf({
+      provider: 'codex',
+      family: 'codex',
+      status: 'ready',
+      catalogClientVersion: '0.171.0',
+      models: [],
+      modes: [],
+    })
+    expect(codex?.catalogClientVersion).toBe('0.171.0')
+
+    const emptyCatalog = providerOf({
+      provider: 'codex-2',
+      family: 'codex',
+      status: 'ready',
+      catalogClientVersion: '',
+      models: [],
+      modes: [],
+    })
+    expect('catalogClientVersion' in (emptyCatalog ?? {})).toBe(false)
+  })
 })
 
 describe('permissionOf', () => {

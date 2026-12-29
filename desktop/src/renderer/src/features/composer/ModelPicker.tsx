@@ -28,7 +28,6 @@ import { cn } from '@/lib/utils'
 import { useProviders } from './providers'
 import { useSettings } from '@/store/settings'
 import { loadDiagnostic, usePages } from '../pages/store'
-import { onThisMac } from './attach'
 import {
   type ControlTarget,
   defaultThinking,
@@ -38,11 +37,9 @@ import {
   speedFor,
   speedOptions,
   freshenModels,
-  localModels,
   modelLabel,
   thinkingOptions,
   toggleFavoriteModel,
-  useLocal,
 } from './controls'
 import { Mark } from './marks'
 
@@ -56,76 +53,40 @@ interface Row {
   name: string
   gateway: boolean
   subscription: boolean
+  isMain?: boolean
 }
 
 const keyOf = (r: Row) => `${r.provider}:${r.model}`
 const ALIASES = ['opus', 'sonnet', 'haiku', 'fable', 'default']
 const SUBS = ['claude', 'codex', 'copilot', 'devin', 'grok', 'cursor', 'gemini', 'antigravity', 'qoder']
 
-function rowsOf(p: Provider, local: ReturnType<typeof useLocal.getState>['models']): Row[] {
-  const row = (id: string, name: string, description = ''): Row => {
-    const prefix = id.includes('/') ? id.slice(0, id.indexOf('/')) : null
-    return {
-      provider: p.id,
-      agent: p.label,
-      model: id,
-      name,
-      gateway: !!prefix || description.includes('via magpie'),
-      subscription: !!prefix && SUBS.includes(prefix),
-    }
-  }
-  const own = localModels(p.id, local)
-  let rows: Row[]
-  if (own) {
-    rows = own.map((m) => row(m.id, m.name))
-    for (const m of p.models)
-      if (!ALIASES.includes(m.id) && !rows.some((r) => r.model === m.id)) rows.push(row(m.id, m.label))
-  } else rows = p.models.map((m) => row(m.id, m.label, m.description))
-  return rows.filter((r) => (p.id !== 'claude' || !r.model.includes('/')) && !forbiddenModel(r.model, r.name))
-}
-
-function familyVersion(label: string): [string, number[]] | null {
-  const [first, second] = label.split(/\s+/)
-  const f = first?.toLowerCase()
-  if (!f || !['opus', 'sonnet', 'haiku', 'fable'].includes(f) || !second) return null
-  const v = second.split('.').map(Number)
-  return v.some(Number.isNaN) ? null : [f, v]
-}
-
-const older = (a: number[], b: number[]) => {
-  for (let i = 0; i < Math.max(a.length, b.length); i++)
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) < (b[i] ?? 0)
-  return false
-}
-
-function olderRows(rows: Row[], selected: string): Set<string> {
-  const newest = new Map<string, number[]>()
-  for (const r of rows) {
-    const fv = familyVersion(r.name)
-    if (fv && (!newest.has(fv[0]) || older(newest.get(fv[0]) ?? [], fv[1]))) newest.set(fv[0], fv[1])
-  }
-  return new Set(
-    rows
-      .filter((r) => r.model !== selected)
-      .filter((r) => {
-        const fv = familyVersion(r.name)
-        return !!fv && older(fv[1], newest.get(fv[0]) ?? [])
-      })
-      .map(keyOf),
-  )
+function rowsOf(p: Provider): Row[] {
+  return p.models
+    .map((m): Row => {
+      const prefix = m.id.includes('/') ? m.id.slice(0, m.id.indexOf('/')) : null
+      return {
+        provider: p.id,
+        agent: p.label,
+        model: m.id,
+        name: m.label,
+        gateway: !!prefix || m.description.includes('via magpie'),
+        subscription: !!prefix && SUBS.includes(prefix),
+        isMain: m.isMain,
+      }
+    })
+    .filter((r) => (p.id !== 'claude' || !r.model.includes('/')) && !forbiddenModel(r.model, r.name))
 }
 
 export function ModelPicker({ target }: { target: ControlTarget }) {
   const c = target.controls
   const [open, setOpen] = useState(false)
   const providers = useProviders()
-  const local = useLocal((s) => s.models)
   useZh()
   const provider = providers.find((p) => p.id === c.provider)
-  const name = modelLabel(c, provider, local)
-  const levels = thinkingOptions(provider, c.model, local)
+  const name = modelLabel(c, provider)
+  const levels = thinkingOptions(provider, c.model)
   const thinking = levels.find((o) => o.id === c.thinking)?.label
-  const speeds = speedOptions(provider, c.model, local)
+  const speeds = speedOptions(provider, c.model)
   const fast = c.features.some(
     (f) => isSpeed(f.id) && (f.value === true || (f.type === 'select' && speedFor(f.value, speeds) !== 'default')),
   )
@@ -282,7 +243,6 @@ function List({
   const favs = useSettings((s) => s.favoriteModels ?? [])
   const hiddenAll = useSettings((s) => s.hiddenModels ?? {})
   const orderAll = useSettings((s) => s.modelOrder ?? {})
-  const local = useLocal((s) => s.models)
   const [showOlder, setShowOlder] = useState(false)
   const needle = query.trim().toLowerCase()
 
@@ -309,13 +269,13 @@ function List({
     let hadModels = false
     let rows: Row[] = []
     for (const p of providers.filter(providerAvailable)) {
-      let own = rowsOf(p, local)
+      let own = rowsOf(p)
       if (p.id === c.provider && c.model && !own.some((r) => r.model === c.model))
         own.push({
           provider: p.id,
           agent: p.label,
           model: c.model,
-          name: modelLabel(c, p, local),
+          name: modelLabel(c, p),
           gateway: false,
           subscription: false,
         })
@@ -361,12 +321,9 @@ function List({
     rows = [...rows].sort((a, b) => Number(a.gateway) - Number(b.gateway))
     if (needle) rows = [...rows].sort((a, b) => Number(!favs.includes(keyOf(a))) - Number(!favs.includes(keyOf(b))))
     let older_ = new Set<string>()
-    if (tab.kind === 'agent' && tab.id === 'claude' && !needle && !(orderAll.claude ?? []).length) {
+    if (tab.kind === 'agent' && !needle && !(orderAll[tab.id] ?? []).length) {
       const selected = c.model ?? ''
-      const own = localModels('claude', local)
-      older_ = own
-        ? new Set(rows.filter((r) => r.model !== selected && !own.some((m) => m.main && m.id === r.model)).map(keyOf))
-        : olderRows(rows, selected)
+      older_ = new Set(rows.filter((r) => r.model !== selected && r.isMain === false).map(keyOf))
       for (const f of favs) older_.delete(f)
     }
     const earlier = rows.filter((r) => older_.has(keyOf(r)))
@@ -374,7 +331,7 @@ function List({
       .filter((r) => !older_.has(keyOf(r)))
       .filter((r) => r.provider !== 'claude' || !ALIASES.includes(r.model) || c.model === r.model || !!needle)
     return { note: null, rows, earlier, intro }
-  }, [tab, needle, providers, local, favs, hiddenAll, orderAll, c.live, c.provider, c.model])
+  }, [tab, needle, providers, favs, hiddenAll, orderAll, c.live, c.provider, c.model])
 
   const shown = showOlder ? [...view.rows, ...view.earlier] : view.rows
   const numbered = shown.slice(0, 9)
@@ -514,12 +471,11 @@ function ModelRow({
 function Reasoning({ target }: { target: ControlTarget }) {
   const c = target.controls
   const providers = useProviders()
-  const local = useLocal((s) => s.models)
   const provider = providers.find((p) => p.id === c.provider)
-  const opts = thinkingOptions(provider, c.model, local)
-  const def = defaultThinking(provider, c.model, local)
+  const opts = thinkingOptions(provider, c.model)
+  const def = defaultThinking(provider, c.model)
   const current = c.thinking ?? def ?? opts[0]?.id
-  const model = c.model ? modelLabel(c, provider, local) : ''
+  const model = c.model ? modelLabel(c, provider) : ''
   return (
     <div className="flex w-48 shrink-0 flex-col border-l border-border/70 bg-foreground/[0.025]">
       <div className="px-4 pt-2.5">
@@ -585,11 +541,10 @@ function Segments({
 function Footer({ target }: { target: ControlTarget }) {
   const c = target.controls
   const provider = useProviders().find((p) => p.id === c.provider)
-  const local = useLocal((s) => s.models)
-  const speeds = speedOptions(provider, c.model, local)
+  const speeds = speedOptions(provider, c.model)
   return (
     <div className="flex min-h-[45px] flex-wrap items-center gap-2 border-t border-border/70 bg-foreground/[0.025] px-3 py-2">
-      {c.provider === 'codex' && <CodexBehind />}
+      {provider?.catalogClientVersion && <CodexBehind provider={provider} />}
       {c.features.map((f) =>
         f.type === 'toggle' && isSpeed(f.id) ? (
           <Segments
@@ -667,14 +622,14 @@ export function newerVersion(a: string, b: string): boolean {
   return false
 }
 
-function CodexBehind() {
-  const catalog = versionOf(useLocal((s) => s.codexCatalog) ?? undefined)
-  const diagnostic = usePages((s) => s.diagnostics.codex)
+function CodexBehind({ provider }: { provider: Provider }) {
+  const catalog = versionOf(provider.catalogClientVersion)
+  const diagnostic = usePages((s) => s.diagnostics[provider.id])
   useEffect(() => {
-    if (!diagnostic && onThisMac()) void loadDiagnostic('codex')
-  }, [diagnostic])
+    if (!diagnostic) void loadDiagnostic(provider.id)
+  }, [diagnostic, provider.id])
   const installed = diagnostic && diagnostic !== 'loading' ? versionOf(diagnostic.version) : null
-  if (!onThisMac() || !catalog || !installed || !newerVersion(catalog, installed)) return null
+  if (!catalog || !installed || !newerVersion(catalog, installed)) return null
   return (
     <div className="flex w-full items-start gap-1.5 text-[12px] text-warning">
       <TriangleAlert className="mt-0.5 size-3 shrink-0" />

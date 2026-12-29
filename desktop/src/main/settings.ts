@@ -463,15 +463,6 @@ const isFile = (p: string): boolean => {
   }
 }
 
-function places(provider: string, home: string): string[] {
-  if (provider === 'claude') return [join(home, 'Library/Application Support/Claude/claude-code')]
-  if (provider === 'codex')
-    return ['/Applications', join(home, 'Applications')].flatMap((apps) =>
-      ['ChatGPT.app', 'Codex.app'].map((app) => join(apps, app, 'Contents/Resources')),
-    )
-  return []
-}
-
 function installDirs(home: string): string[] {
   const dirs = [
     '.local/bin',
@@ -500,67 +491,6 @@ function installDirs(home: string): string[] {
       .forEach((n) => dirs.push(join(versions, n, 'bin'), join(versions, n, 'installation/bin')))
   }
   return dirs
-}
-
-export function findCli(provider: string, home = homedir()): string | null {
-  if (process.platform !== 'darwin' || (provider !== 'claude' && provider !== 'codex' && provider !== 'antigravity'))
-    return null
-  const binName = provider === 'antigravity' ? 'agy' : provider
-  const installed = installDirs(home)
-    .map((d) => join(d, binName))
-    .find(isFile)
-  if (installed) return installed
-  if (provider === 'antigravity') return null
-  const at = places(provider, home)
-  if (provider === 'claude') {
-    let names: string[] = []
-    try {
-      names = readdirSync(at[0])
-    } catch {
-      return null
-    }
-    const found = names
-      .map((n) => ({
-        key: versionKey(n),
-        bin: [join(at[0], n, 'claude.app/Contents/MacOS/claude'), join(at[0], n, 'claude')].find(isFile),
-      }))
-      .filter((v): v is { key: number[]; bin: string } => !!v.bin)
-      .sort((a, b) => byVersion(a.key, b.key))
-    return found.pop()?.bin ?? null
-  }
-  return at.flatMap((r) => [join(r, 'codex-cli/bin/codex'), join(r, 'codex')]).find(isFile) ?? null
-}
-
-const inAnApp = (provider: string, bin: string, home = homedir()): boolean =>
-  places(provider, home).some((p) => bin.startsWith(`${p}/`))
-
-export function cliPatch(
-  provider: string,
-  unavailable: boolean,
-  command: unknown,
-): { patch: Record<string, unknown>; bin: string | null; inApp: boolean } | null {
-  const home = homedir()
-  const binName = provider === 'antigravity' ? 'agy' : provider
-  const first =
-    Array.isArray(command) && typeof command[0] === 'string' && command[0].startsWith('/')
-      ? (command[0] as string)
-      : null
-  const use = (bin: string) => ({
-    patch: { providers: { [provider]: { command: [bin] } } },
-    bin,
-    inApp: inAnApp(provider, bin, home),
-  })
-  if (first) {
-    const ours =
-      places(provider, home).some((p) => first.startsWith(`${p}/`)) ||
-      installDirs(home).some((d) => join(d, binName) === first)
-    if (!ours || isFile(first)) return null
-    const bin = findCli(provider, home)
-    return bin ? use(bin) : { patch: { providers: { [provider]: { command: [binName] } } }, bin: null, inApp: false }
-  }
-  if (!unavailable) return null
-  const bin = findCli(provider, home)
-  return bin ? use(bin) : null
 }
 
 const FONTS_SCRIPT =
@@ -634,8 +564,5 @@ export function registerSettings(): void {
   ipcMain.handle('settings:updateAgent', (_event, path: unknown) => updateAgent(path))
   ipcMain.handle('settings:endpointModels', (_event, base: unknown, endpoint: unknown, key: unknown) =>
     endpointModels(base, endpoint, key),
-  )
-  ipcMain.handle('settings:cliPatch', (_event, provider: unknown, unavailable: unknown, command: unknown) =>
-    typeof provider === 'string' ? cliPatch(provider, unavailable === true, command) : null,
   )
 }

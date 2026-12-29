@@ -28,11 +28,8 @@ vi.mock('@/store/app', () => ({
   onServiceEvent: () => () => {},
   useApp: Object.assign(() => ({}), {
     getState: () => ({ conn: { status: 'open' }, providers: [] }),
-    subscribe: () => () => {},
   }),
 }))
-
-vi.mock('@/lib/window', () => ({ isMainWindow: true }))
 
 const flush = () => new Promise<void>((r) => setTimeout(r, 0))
 

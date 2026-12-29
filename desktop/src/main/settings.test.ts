@@ -50,7 +50,6 @@ import {
   ANTIGRAVITY_MANIFEST_BASE,
   antigravityManifestTarget,
   commandLine,
-  findCli,
   installOf,
   latest,
   npmFor,
@@ -153,18 +152,10 @@ describe('settings CLI install detection', () => {
     expect(commandLine({ kind: 'brew-cask', name: 'antigravity-cli' })).toBe('brew upgrade --cask antigravity-cli')
   })
 
-  it('extracts semantic versions including Homebrew cask version,build strings and finds native agy on macOS', () => {
+  it('extracts semantic versions including Homebrew cask version,build strings', () => {
     expect(versionOf('agy 1.5.21')).toBe('1.5.21')
     expect(versionOf('1.5.25,4542227695927296')).toBe('1.5.25')
     expect(versionOf('2.1.321 (Claude Code)')).toBe('2.1.321')
-    if (process.platform === 'darwin') {
-      const home = mkdtempSync(join(tmpdir(), 'aries-find-cli-'))
-      roots.push(home)
-      const bin = join(home, '.local/bin/agy')
-      mkdirSync(join(home, '.local/bin'), { recursive: true })
-      writeFileSync(bin, '#!/bin/sh\n')
-      expect(findCli('antigravity', home)).toBe(bin)
-    }
   })
 
   it('maps platforms to Antigravity manifest targets', () => {

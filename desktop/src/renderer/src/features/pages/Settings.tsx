@@ -106,7 +106,6 @@ import {
   orchestrationTargetPatch,
   sortProviderModels,
 } from './agentsLib'
-import { localModels, useLocal } from '../composer/controls'
 import {
   SAdvanced,
   SBlock,
@@ -666,12 +665,10 @@ function SideChatTargetSelect() {
   const providers = useApp((s) => s.providers)
   const config = usePages((s) => s.config)
   const s = useSettings()
-  const local = useLocal((st) => st.models)
   const current = orchestrationTargetOf(config, 'sideChatDefault')
   const available = providers.filter(providerAvailable)
   const p = current ? providers.find((x) => x.id === current.provider) : undefined
-  const m =
-    p && current?.model ? offeredModels(p, localModels(p.id, local)).find((mm) => mm.id === current.model) : undefined
+  const m = p && current?.model ? offeredModels(p).find((mm) => mm.id === current.model) : undefined
   const label = !current
     ? autoLabel
     : m && p
@@ -696,13 +693,7 @@ function SideChatTargetSelect() {
     ...available
       .map((x) => {
         const isFav = (id: string) => s.favoriteModels.includes(`${x.id}:${id}`)
-        const list = sortProviderModels(
-          offeredModels(x, localModels(x.id, local)),
-          (mm) => mm.id,
-          isFav,
-          s.modelOrder[x.id] ?? [],
-          true,
-        )
+        const list = sortProviderModels(offeredModels(x), (mm) => mm.id, isFav, s.modelOrder[x.id] ?? [], true)
         return {
           heading: x.label,
           items: list.map((mm) => ({

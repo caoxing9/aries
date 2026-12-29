@@ -1,5 +1,4 @@
 import type { Provider } from '@aries/core/model'
-import type { LocalModel } from '../../../../shared/models'
 
 type Json = Record<string, unknown>
 
@@ -444,29 +443,15 @@ export interface OfferedModel {
   defaultLevel?: string
 }
 
-export function offeredModels(p: Provider, local?: LocalModel[] | null): OfferedModel[] {
-  const service = (m: Provider['models'][number]): OfferedModel => ({
-    id: m.id,
-    name: m.label,
-    levels: m.thinking.map((t) => [t.id, t.label] as [string, string]),
-    defaultLevel: m.defaultThinking,
-  })
-  let list: OfferedModel[]
-  if (local) {
-    list = local.map((m) => {
-      const known = p.models.find((x) => x.id === m.id)
-      return {
-        id: m.id,
-        name: m.name,
-        levels: m.thinking.length ? m.thinking : known ? service(known).levels : [],
-        defaultLevel: m.defaultThinking ?? known?.defaultThinking,
-      }
-    })
-    for (const m of p.models)
-      if (!['opus', 'sonnet', 'haiku', 'fable', 'default'].includes(m.id) && !list.some((o) => o.id === m.id))
-        list.push(service(m))
-  } else list = p.models.map(service)
-  return list.filter((m) => (p.id !== 'claude' || !m.id.includes('/')) && !forbiddenModel(m.id, m.name))
+export function offeredModels(p: Provider): OfferedModel[] {
+  return p.models
+    .map((m): OfferedModel => ({
+      id: m.id,
+      name: m.label,
+      levels: m.thinking.map((t) => [t.id, t.label] as [string, string]),
+      defaultLevel: m.defaultThinking,
+    }))
+    .filter((m) => (p.id !== 'claude' || !m.id.includes('/')) && !forbiddenModel(m.id, m.name))
 }
 
 export function sortProviderModels<T>(

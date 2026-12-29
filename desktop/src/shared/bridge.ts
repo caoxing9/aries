@@ -5,11 +5,8 @@ import type { IslandAsk, IslandState, MenuBarSide } from './island'
 import type { GithubAnswer, GithubOp } from './github'
 import type { McpServer } from './mcp'
 import type { EndpointModels } from './endpointModels'
-import type { LocalModel } from './models'
 
 export interface ComposerBridge {
-  localModels(provider: string): Promise<LocalModel[] | null>
-  codexCatalogClient(): Promise<string | null>
   dictate(stop?: boolean): Promise<boolean>
   runInTerminal(dir: string, command: string): Promise<boolean>
   mcpStatus(cwd: string): Promise<{ servers: McpServer[]; signIn: 'browser' | 'terminal' } | { error: string }>
@@ -87,11 +84,6 @@ export interface SettingsBridge {
   agentCli(path: string): Promise<{ install: CliInstall | null; command: string | null; latest: string | null }>
   updateAgent(path: string): Promise<{ ok: true } | { ok: false; error: string }>
   endpointModels(base: 'claude' | 'codex', endpoint: string, key: string): Promise<EndpointModels>
-  cliPatch(
-    provider: string,
-    unavailable: boolean,
-    command: unknown,
-  ): Promise<{ patch: Record<string, unknown>; bin: string | null; inApp: boolean } | null>
 }
 
 export interface AriesBridge {

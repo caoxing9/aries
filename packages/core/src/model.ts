@@ -138,6 +138,7 @@ export interface Model {
   label: string
   description: string
   isDefault: boolean
+  isMain?: boolean
   thinking: Opt[]
   defaultThinking?: string
   speeds?: Opt[]
@@ -175,6 +176,7 @@ export interface Provider {
   defaultThinking?: string
   allowAutoRoute?: boolean
   orchestrationNote?: string
+  catalogClientVersion?: string
   capabilities?: ProviderCapabilities
   plan?: ProviderPlan
 }
@@ -232,11 +234,13 @@ export function providerOf(v: unknown): Provider | null {
     .map((m): Model | null => {
       const mid = str(m, 'id')
       if (!mid) return null
+      const isMain = bool(m, 'isMain')
       return {
         id: mid,
         label: str(m, 'label') || mid,
         description: str(m, 'description') ?? '',
         isDefault: bool(m, 'isDefault') ?? false,
+        ...(isMain !== undefined ? { isMain } : {}),
         thinking: opts(m, 'thinkingOptions'),
         defaultThinking: str(m, 'defaultThinkingOptionId'),
         speeds: opts(m, 'speedOptions'),
@@ -249,6 +253,7 @@ export function providerOf(v: unknown): Provider | null {
   const defaultThinking = str(v, 'defaultThinking')
   const allowAutoRoute = bool(v, 'allowAutoRoute')
   const orchestrationNote = str(v, 'orchestrationNote')
+  const catalogClientVersion = str(v, 'catalogClientVersion')
   const plan = planOf(v)
   return {
     id,
@@ -265,6 +270,7 @@ export function providerOf(v: unknown): Provider | null {
     ...(defaultThinking ? { defaultThinking } : {}),
     ...(allowAutoRoute !== undefined ? { allowAutoRoute } : {}),
     ...(orchestrationNote ? { orchestrationNote } : {}),
+    ...(catalogClientVersion ? { catalogClientVersion } : {}),
     ...(capabilities ? { capabilities } : {}),
     ...(plan ? { plan } : {}),
   }

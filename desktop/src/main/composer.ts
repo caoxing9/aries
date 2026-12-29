@@ -1,19 +1,9 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { app, ipcMain, Menu, shell } from 'electron'
-import {
-  claudeConfigured,
-  codexCatalogClient,
-  codexCatalogPath,
-  codexConfigured,
-  type LocalModel,
-  parseClaude,
-  parseCodex,
-  withConfigured,
-} from '../shared/models'
 import { mcpServers, type McpServer } from '../shared/mcp'
 import { serviceEnvAsync } from './service'
 
@@ -44,53 +34,6 @@ function trackChild(child: ChildProcess): void {
   const drop = () => activeChildren.delete(child)
   child.once('close', drop)
   child.once('error', drop)
-}
-
-const read = (path: string): string => {
-  try {
-    return readFileSync(path, 'utf8')
-  } catch {
-    return ''
-  }
-}
-
-function claudeDir(): string {
-  return process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
-}
-
-function codexDir(): string {
-  return process.env.CODEX_HOME || join(homedir(), '.codex')
-}
-
-export function localModels(provider: string): LocalModel[] | null {
-  if (provider === 'claude') {
-    const dir = claudeDir()
-    const [configured, another] = claudeConfigured(read(join(dir, 'settings.json')))
-    let newest: [number, string] | null = null
-    try {
-      const catalogDir = join(dir, 'cache', 'model-catalog')
-      for (const name of readdirSync(catalogDir)) {
-        if (!name.endsWith('-cc.json')) continue
-        const text = read(join(catalogDir, name))
-        let at = 0
-        try {
-          at = Number((JSON.parse(text) as { fetchedAt?: number }).fetchedAt ?? 0)
-        } catch {
-          continue
-        }
-        if (!newest || at > newest[0]) newest = [at, text]
-      }
-    } catch {}
-    return withConfigured(configured, newest ? parseClaude(newest[1]) : null, another)
-  }
-  if (provider === 'codex') {
-    const dir = codexDir()
-    const config = read(join(dir, 'config.toml'))
-    const catalog = parseCodex(read(codexCatalogPath(config, dir, homedir())))
-    const own = codexConfigured(config)
-    return withConfigured(own ? [own] : [], catalog, false)
-  }
-  return null
 }
 
 function claudeProgram(): string | null {
@@ -313,13 +256,6 @@ export function registerComposer(): void {
     for (const child of [...activeChildren]) killChild(child)
     activeChildren.clear()
     activeSignIns.clear()
-  })
-  ipcMain.handle('composer:localModels', (_e, provider: unknown) =>
-    typeof provider === 'string' ? localModels(provider) : null,
-  )
-  ipcMain.handle('composer:codexCatalogClient', () => {
-    const dir = codexDir()
-    return codexCatalogClient(read(codexCatalogPath(read(join(dir, 'config.toml')), dir, homedir())))
   })
   ipcMain.handle('composer:dictate', (_e, stop: unknown) => {
     if (process.platform !== 'darwin') return false

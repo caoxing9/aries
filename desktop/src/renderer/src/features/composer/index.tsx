@@ -1,18 +1,10 @@
 import './composer.css'
 import { registerCommands } from '@/lib/registry'
-import { onConnected, onServiceEvent } from '@/store/app'
-import { useHosts } from '../hosts/store'
 import { installWindowDrop, useComposerUi } from './attach'
 import { focusShown } from './actions'
-import { loadLocalModels } from './controls'
 import { dictate } from './dictation'
 
 installWindowDrop()
-onConnected(loadLocalModels)
-onServiceEvent('providers_snapshot_update', loadLocalModels)
-useHosts.subscribe((next, previous) => {
-  if (next.state?.via !== previous.state?.via) loadLocalModels()
-})
 
 registerCommands([
   {

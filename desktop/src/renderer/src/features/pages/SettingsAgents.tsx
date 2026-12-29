@@ -92,7 +92,6 @@ import {
   fullVersionOf,
 } from './agentsLib'
 import { SCard, Select, SResetButton, SRow, Seg } from './settingsKit'
-import { localModels, useLocal } from '../composer/controls'
 import {
   type AgentUpdate,
   cancelSignIn,
@@ -208,7 +207,6 @@ function AgentRow({
   open: boolean
   onToggle: () => void
 }) {
-  const local = useLocal((st) => st.models)
   const family = familyOf(config, p.id)
   const on = enabledOf(config, p)
   const gateway = throughGateway(p, family)
@@ -224,7 +222,7 @@ function AgentRow({
   const latest = update?.latest && weighed && newer(weighed, update.latest) ? update.latest : null
   const accent = accentOf(config, p.id)
   const manualOnly = !allowAutoRouteOf(config, p.id)
-  const models = offeredModels(p, localModels(p.id, local)).length
+  const models = offeredModels(p).length
 
   const summary: string[] = []
   if (standing === 'missing')
@@ -381,8 +379,6 @@ function Details({
   latest: string | null
   update?: AgentUpdate
 }) {
-  const local = useLocal((st) => st.models)
-  const codexCatalog = useLocal((st) => st.codexCatalog)
   const removable = createdByAries(config, p.id)
   const on = enabledOf(config, p)
   const [removing, setRemoving] = useState(false)
@@ -394,7 +390,7 @@ function Details({
     ((family === 'antigravity' && !!d.login.method?.startsWith('oauth')) ||
       (family === 'grok' && d.login.method === 'grok.com'))
   const hasFavorites = settings.favoriteModels.some((k) => k.startsWith(`${p.id}:`))
-  const hasModels = offeredModels(p, localModels(p.id, local)).length > 0
+  const hasModels = offeredModels(p).length > 0
   const hasRuntime = !!(d?.path || d?.files)
   const installableHere = on && p.status === 'unavailable' && installable(family)
   return (
@@ -407,8 +403,8 @@ function Details({
         </WarningLine>
       )}
       {(() => {
-        const installed = p.id === 'codex' && isThisMac() && d?.version ? versionOf(d.version) : null
-        const catalog = codexCatalog ? versionOf(codexCatalog) : null
+        const installed = p.catalogClientVersion && d?.version ? versionOf(d.version) : null
+        const catalog = p.catalogClientVersion ? versionOf(p.catalogClientVersion) : null
         return installed && catalog && newer(installed, catalog) ? (
           <WarningLine>
             {tf(
@@ -649,10 +645,9 @@ function NameField({ id, label }: { id: string; label: string }) {
 }
 
 function ProviderDefaultModelField({ provider: p, config }: { provider: Provider; config: Json | null }) {
-  const local = useLocal((st) => st.models)
   const s = useSettings()
   const list = sortProviderModels(
-    offeredModels(p, localModels(p.id, local)),
+    offeredModels(p),
     (m) => m.id,
     (id) => s.favoriteModels.includes(`${p.id}:${id}`),
     s.modelOrder[p.id] ?? [],
@@ -830,11 +825,10 @@ function PlanNote({ plan }: { plan: ProviderPlan }) {
 
 function ModelsSection({ provider: p, family }: { provider: Provider; family: string }) {
   const s = useSettings()
-  const local = useLocal((st) => st.models)
   const [filter, setFilter] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [held, setHeld] = useState<Record<string, boolean>>({})
-  const raw = offeredModels(p, localModels(p.id, local))
+  const raw = offeredModels(p)
   const prefix = `${p.id}:`
   const favs = s.favoriteModels
   const order = s.modelOrder[p.id] ?? []
@@ -1963,11 +1957,10 @@ const PERMISSION_CHOICES: {
 export function DefaultModelCard() {
   const providers = useApp((s) => s.providers)
   const s = useSettings()
-  const local = useLocal((st) => st.models)
   const d = s.defaultModel
   const available = providers.filter(providerAvailable)
   const p = d ? providers.find((x) => x.id === d.provider) : undefined
-  const model = p && d ? offeredModels(p, localModels(p.id, local)).find((m) => m.id === d.model) : undefined
+  const model = p && d ? offeredModels(p).find((m) => m.id === d.model) : undefined
   const label = !d ? t('Last used') : model && p ? `${model.name} · ${p.label}` : d.model
   const groups = [
     {
@@ -1984,13 +1977,7 @@ export function DefaultModelCard() {
     ...available
       .map((x) => {
         const isFav = (id: string) => s.favoriteModels.includes(`${x.id}:${id}`)
-        const list = sortProviderModels(
-          offeredModels(x, localModels(x.id, local)),
-          (m) => m.id,
-          isFav,
-          s.modelOrder[x.id] ?? [],
-          true,
-        )
+        const list = sortProviderModels(offeredModels(x), (m) => m.id, isFav, s.modelOrder[x.id] ?? [], true)
         return {
           heading: x.label,
           items: list.map((m) => ({

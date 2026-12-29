@@ -2,14 +2,7 @@ import { useMemo } from 'react'
 import { type Agent, type Provider, providerAvailable } from '@aries/core/model'
 import { type NewAgentChoice, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
-import {
-  choiceFor,
-  draftTarget,
-  liveTarget,
-  localModels,
-  resolveDefaultMode,
-  useDraftFeatureList,
-} from '../composer/controls'
+import { choiceFor, draftTarget, liveTarget, resolveDefaultMode, useDraftFeatureList } from '../composer/controls'
 import { offeredModels } from '../pages/agentsLib'
 import { AccessMode, ModelPicker } from '../composer/ModelPicker'
 import { continueIn } from '../composer/handoff'
@@ -71,7 +64,7 @@ export const trustedAgents = (providers: Provider[]): Provider[] =>
 function settingsChoice(provider: Provider): NewAgentChoice | null {
   const { defaultModel: d, defaultPermission } = useSettings.getState()
   if (d?.provider !== provider.id) return null
-  const dm = offeredModels(provider, localModels(provider.id)).find((m) => m.id === d.model)
+  const dm = offeredModels(provider).find((m) => m.id === d.model)
   if (!dm) return null
   const thinking =
     d.thinking && dm.levels.some(([id]) => id === d.thinking) ? d.thinking : (dm.defaultLevel ?? dm.levels[0]?.[0])
@@ -88,13 +81,12 @@ export function importChoice(provider: Provider | undefined): NewAgentChoice {
 }
 
 export function ownAgent(usable: Provider[], choice: NewAgentChoice): NewAgentChoice {
-  const offers = (p: Provider) =>
-    !!choice.model && offeredModels(p, localModels(p.id)).some((m) => m.id === choice.model)
+  const offers = (p: Provider) => !!choice.model && offeredModels(p).some((m) => m.id === choice.model)
   const own = usable.find((p) => p.id === choice.provider)
   if (!own || !choice.model || offers(own)) return choice
   const other = usable.find((p) => p.id !== own.id && offers(p))
   if (!other) return choice
-  const m = offeredModels(other, localModels(other.id)).find((x) => x.id === choice.model)!
+  const m = offeredModels(other).find((x) => x.id === choice.model)!
   return {
     provider: other.id,
     model: m.id,

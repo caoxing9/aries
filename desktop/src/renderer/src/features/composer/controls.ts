@@ -5,8 +5,6 @@ import { type Agent, type Feature, featuresOf, type Opt, type Provider } from '@
 import { modelName } from '@aries/core/models'
 import { client, type NewAgentChoice, notify, upsertAgent, useApp } from '@/store/app'
 import { type DefaultPermission, updateSettings, useSettings } from '@/store/settings'
-import type { LocalModel } from '../../../../shared/models'
-import { onThisMac } from './attach'
 
 export interface Controls {
   live: boolean
@@ -28,52 +26,11 @@ export interface ControlTarget {
   continueIn?(provider: string, model: string): void
 }
 
-interface LocalState {
-  models: Record<string, LocalModel[] | null>
-  codexCatalog: string | null
-}
-
-export const useLocal = create<LocalState>(() => ({ models: {}, codexCatalog: null }))
-let modelRead = 0
-
-export function loadLocalModels(): void {
-  const read = ++modelRead
-  const api = window.aries?.composer
-  if (!api || !onThisMac()) return
-  for (const provider of ['claude', 'codex']) {
-    api
-      .localModels(provider)
-      .then((list) => {
-        if (read === modelRead) useLocal.setState((state) => ({ models: { ...state.models, [provider]: list } }))
-      })
-      .catch(() => {})
-  }
-  api
-    .codexCatalogClient()
-    .then((version) => {
-      if (read === modelRead) useLocal.setState({ codexCatalog: version })
-    })
-    .catch(() => {})
-}
-
 export function freshenModels(): void {
-  loadLocalModels()
   client.request('provider.models.freshen.request').catch(() => {})
 }
 
-export function localModels(provider: string, local = useLocal.getState().models): LocalModel[] | null {
-  if (!onThisMac()) return null
-  return local[provider] ?? null
-}
-
-export function thinkingOptions(
-  provider: Provider | undefined,
-  model: string | undefined,
-  local = useLocal.getState().models,
-): Opt[] {
-  const own = model ? localModels(provider?.id ?? '', local)?.find((m) => m.id === model) : undefined
-  if (own?.thinking.length)
-    return own.thinking.map(([id, label]) => ({ id, label, description: own.thinkingNotes?.[id] ?? '' }))
+export function thinkingOptions(provider: Provider | undefined, model: string | undefined): Opt[] {
   const m =
     (model && provider?.models.find((x) => x.id === model)) ||
     provider?.models.find((x) => x.isDefault) ||
@@ -81,13 +38,7 @@ export function thinkingOptions(
   return m?.thinking ?? []
 }
 
-export function speedOptions(
-  provider: Provider | undefined,
-  model: string | undefined,
-  local = useLocal.getState().models,
-): Opt[] {
-  const own = model ? localModels(provider?.id ?? '', local)?.find((m) => m.id === model) : undefined
-  if (own) return (own.speeds ?? []).map(([id, label, description]) => ({ id, label, description }))
+export function speedOptions(provider: Provider | undefined, model: string | undefined): Opt[] {
   const m =
     (model && provider?.models.find((x) => x.id === model)) ||
     provider?.models.find((x) => x.isDefault) ||
@@ -101,26 +52,16 @@ export function speedFor(chosen: unknown, speeds: Opt[]): string {
   return speeds.some((s) => s.id === 'priority') ? 'priority' : 'default'
 }
 
-export function defaultThinking(
-  provider: Provider | undefined,
-  model: string | undefined,
-  local = useLocal.getState().models,
-): string | undefined {
+export function defaultThinking(provider: Provider | undefined, model: string | undefined): string | undefined {
   if (!model) return undefined
-  const own = localModels(provider?.id ?? '', local)?.find((m) => m.id === model)
-  if (own?.defaultThinking) return own.defaultThinking
   return provider?.models.find((m) => m.id === model)?.defaultThinking
 }
 
 export { modelName }
 
-export function modelLabel(c: Controls, provider: Provider | undefined, local = useLocal.getState().models): string {
+export function modelLabel(c: Controls, provider: Provider | undefined): string {
   if (!c.model) return provider?.label ?? ''
-  return (
-    localModels(c.provider, local)?.find((m) => m.id === c.model)?.name ??
-    provider?.models.find((m) => m.id === c.model)?.label ??
-    modelName(c.model)
-  )
+  return provider?.models.find((m) => m.id === c.model)?.label ?? modelName(c.model)
 }
 
 export const SUBSCRIPTION_PREFIXES = [
@@ -249,12 +190,10 @@ export function resolveDefaultMode(
 
 export function choiceFor(provider: Provider | undefined): NewAgentChoice {
   if (!provider) return { provider: '' }
-  const local = localModels(provider.id)
   const configured = provider.defaultModel
   if (configured) {
-    const localMatch = local?.find((m) => m.id === configured && !forbiddenModel(m.id, m.name))
-    const serviceMatch = provider.models.find((m) => m.id === configured && !forbiddenModel(m.id, m.label))
-    if (localMatch || serviceMatch) {
+    const match = provider.models.find((m) => m.id === configured && !forbiddenModel(m.id, m.label))
+    if (match) {
       const levels = thinkingOptions(provider, configured)
       const think =
         provider.defaultThinking && (!levels.length || levels.some((l) => l.id === provider.defaultThinking))

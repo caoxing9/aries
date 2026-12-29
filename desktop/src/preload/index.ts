@@ -80,7 +80,6 @@ const settings = {
   agentCli: call('settings:agentCli'),
   updateAgent: call('settings:updateAgent'),
   endpointModels: call('settings:endpointModels'),
-  cliPatch: call('settings:cliPatch'),
 } as SettingsBridge
 
 const borrow = {
@@ -173,8 +172,6 @@ const bridge: AriesBridge = {
   },
   runInTerminal: (command) => ipcRenderer.invoke('shell:runInTerminal', command),
   composer: {
-    localModels: (provider) => ipcRenderer.invoke('composer:localModels', provider),
-    codexCatalogClient: () => ipcRenderer.invoke('composer:codexCatalogClient'),
     dictate: (stop) => ipcRenderer.invoke('composer:dictate', stop === true),
     runInTerminal: (dir, command) => ipcRenderer.invoke('composer:runInTerminal', dir, command),
     mcpStatus: (cwd) => ipcRenderer.invoke('composer:mcpStatus', cwd),

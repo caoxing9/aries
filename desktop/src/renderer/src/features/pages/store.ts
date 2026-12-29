@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import type { Project } from '@aries/core/model'
 import { t, tf } from '@/i18n'
-import { isMainWindow } from '@/lib/window'
 import { client, failed, notify, onConnected, onServiceEvent, useApp } from '@/store/app'
 import { type Installs, installsListed, installTold } from '@aries/core/installs'
 import { type Diagnostic, parseDiagnostic } from './records'
@@ -342,38 +341,8 @@ onConnected(() => {
   )
 })
 
-const bundledSent = new Set<string>()
-
-async function useBundledClis(): Promise<void> {
-  if (!onThisMac()) return
-  const { providers } = useApp.getState()
-  const config = usePages.getState().config
-  if (!config || !isMainWindow) return
-  for (const id of ['claude', 'codex']) {
-    const p = providers.find((x) => x.id === id)
-    if (!p) continue
-    const unavailable = p.enabled && p.status === 'unavailable'
-    const command = configAt(config, `/providers/${id}/command`)
-    const found = await window.aries.settings.cliPatch(id, unavailable, command).catch(() => null)
-    if (!found) continue
-    const key = JSON.stringify(found.patch)
-    if (bundledSent.has(key)) continue
-    bundledSent.add(key)
-    if (found.bin)
-      notify(
-        found.inApp
-          ? tf('{} runs from its desktop app: it is not installed on its own', p.label)
-          : tf("{} was not on the service's PATH: Aries found it and pointed the service at it", p.label),
-      )
-    await patchConfig(found.patch)
-  }
-}
-
 onConnected(() => {
-  void loadConfig().then(() => useBundledClis())
-})
-useApp.subscribe((st, before) => {
-  if (st.providers !== before.providers && usePages.getState().config) void useBundledClis()
+  void loadConfig()
 })
 onServiceEvent('providers_snapshot_update', () => {
   if (usePages.getState().config) void loadConfig()
