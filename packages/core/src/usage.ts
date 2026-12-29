@@ -693,7 +693,10 @@ export function dayLabel(day: number): string {
   return `${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
-export const localOffset = (at: number): number => -new Date(at * 1000).getTimezoneOffset() * 60
+export const localOffset = (at: number): number => {
+  const mins = new Date(at * 1000).getTimezoneOffset()
+  return mins === 0 ? 0 : -mins * 60
+}
 
 export const localDay = (at: number, offset: (at: number) => number = localOffset): number =>
   Math.floor((at + offset(at)) / 86_400)
