@@ -41,6 +41,7 @@ process.env.HOME = home
 process.env.ARIES_DATA_DIR = join(home, '.aries')
 process.env.ARIES_SERVICE_HOME = serviceHome
 
+const { randomBytes } = await import('@aries/bridge/bytes')
 const { b64 } = await import('@aries/bridge/channel')
 const { Bridge } = await import('../../src/main/bridge/bridge')
 const { discoverIn } = await import('../../src/main/bridge/config')
@@ -50,10 +51,9 @@ const { connectHost: connectHostShared } = await import('@aries/bridge/host')
 const { withP2p } = await import('@aries/bridge/links')
 type HostEnv = import('@aries/bridge/host').HostEnv
 type WebSocketLike = import('@aries/bridge/socket').WebSocketLike
-const { open, seal } = await import('@aries/bridge/seal')
+const { boxKeyPair, open, seal } = await import('@aries/bridge/seal')
 const { connectHost, handshake, RemoteProxy, requestPair } = await import('../../src/main/bridge/remote')
 const { Socket } = await import('../../src/main/bridge/socket')
-const nacl = (await import('tweetnacl')).default
 
 type Line = Record<string, unknown> & { event: string }
 
@@ -632,7 +632,7 @@ describe('this app (TypeScript) reaching a Mac (Rust)', () => {
 
 describe('what both sides read the same', () => {
   it('pairing links, written here and read there, and back', async () => {
-    const key = nacl.randomBytes(32)
+    const key = randomBytes(32)
     const relay = formatRelayOffer('srv_aries_x', key, 'relay.example.com:443', true)
     const ours = formatPairingLink(
       { addrs: '192.168.1.5:47000,100.70.1.2:47000', key, token: 'tok-1' },
@@ -662,10 +662,10 @@ describe('what both sides read the same', () => {
   })
 
   it('push’s sealed values open on the other side', async () => {
-    const mine = nacl.box.keyPair()
+    const mine = boxKeyPair()
     const sealedThere = (await interop('push-seal', b64(mine.publicKey), 'from rust').next('sealed')).sealed as string
     expect(Buffer.from(open(mine.secretKey, sealedThere)!).toString()).toBe('from rust')
-    const theirs = nacl.box.keyPair()
+    const theirs = boxKeyPair()
     const opened = await interop(
       'push-open',
       b64(theirs.secretKey),
