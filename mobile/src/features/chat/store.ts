@@ -1,118 +1,159 @@
 import { create } from 'zustand'
 import {
-  type BackgroundItem,
-  backgroundOf,
-  commandsOf,
-  enqueue,
-  fileFrames,
-  type ImageInput,
+  bracketName,
+  imagesJson,
+  mergeSubTimelineItems,
   type Queued,
-  type RewindMode,
-  removeQueued,
-  removeSubagents,
-  type SlashCommand,
-  type Subagent,
-  type Suggestion,
-  subagentOf,
-  suggestionsOf,
-  takeNext,
-  textToSend,
-  UPLOAD_LIMIT,
-  uniqueBy,
   readableName,
-  upsertSubagent,
+  type SendBehavior,
+  type SubTimeline,
+  subTimelineKey,
+  textToSend,
 } from '@aries/core/conversation'
+import {
+  type ChatAttachment,
+  type ConversationCoreState,
+  createConversationStore,
+  emptyConversationCore,
+} from '@aries/core/conversationStore'
 import { spaced } from '@aries/core/dictation'
-import { type Agent, isBusyOrWaiting, isRunning } from '@aries/core/model'
-import type { Session } from '@aries/core/session'
-import { uuid } from '@aries/core/session'
+import { type Agent, isRunning } from '@aries/core/model'
+import { type Session, uuid } from '@aries/core/session'
 import { CONTEXT_MARK, conversationContext } from '@aries/core/text'
-import { type Item, itemOf, settled } from '@aries/core/timeline'
-import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { keepPictures } from '@/lib/pictures'
 
 type Json = Record<string, unknown>
 
-export type SendBehavior = 'steer' | 'interrupt' | 'queue'
+export { bracketName, imagesJson, mergeSubTimelineItems, subTimelineKey, type SendBehavior, type SubTimeline }
 
-export type Attachment =
-  | { id: string; kind: 'image'; name: string; mime: string; data: string; uri: string }
-  | {
-      id: string
-      kind: 'file'
-      name: string
-      mime: string
-      size: number
-      status: 'uploading' | 'ready' | 'failed'
-      file?: Json
-      context?: boolean
-    }
+export type Attachment = ChatAttachment<{ uri: string }>
 
-export interface SubTimeline {
-  items: Item[]
-  loading: boolean
-  error?: string
-}
-
-interface ChatState {
-  attachments: Record<string, Attachment[]>
+interface ChatState extends ConversationCoreState<{ uri: string }> {
   drafts: Record<string, string>
   chips: Record<string, string[]>
   carets: Record<string, number>
-  queues: Record<string, Queued[]>
-  sendNextAs: SendBehavior | null
-  commands: Record<string, SlashCommand[] | 'loading'>
-  suggestions: { cwd: string; query: string; entries: Suggestion[] } | null
-  subagents: Record<string, Subagent[]>
-  subTimelines: Record<string, SubTimeline>
-  background: Record<string, BackgroundItem[]>
 }
 
+export const MAX_SUB_TIMELINES = 10
+export const MAX_AGENT_CHAT_CACHE = 40
+export const MAX_KEPT_ATTACHMENTS = 20
+
+const MAX_CARETS = 64
+const READ_WAIT = 5_000
+
+export const NEW_DRAFT = 'new'
+export const OBJECT = '\uFFFC'
+
 export const useChat = create<ChatState>(() => ({
-  attachments: {},
+  ...emptyConversationCore<{ uri: string }>(),
   drafts: {},
   chips: {},
   carets: {},
-  queues: {},
-  sendNextAs: null,
-  commands: {},
-  suggestions: null,
-  subagents: {},
-  subTimelines: {},
-  background: {},
 }))
 
 const set = useChat.setState
 const get = useChat.getState
 
-let session: Session | null = null
 let defaultBehavior: () => SendBehavior = () => 'steer'
 export const setDefaultBehavior = (fn: () => SendBehavior) => {
   defaultBehavior = fn
 }
 
-const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')
+const kept = new Map<string, Attachment>()
+const lastCarets = new Map<string, number>()
+const reads = new Map<string, { done: boolean; promise: Promise<void> }>()
 
-export const attachmentsOf = (key: string): Attachment[] => get().attachments[key] ?? []
-
-function patchAttachments(key: string, patch: (list: Attachment[]) => Attachment[]): void {
-  set((s) => ({ attachments: { ...s.attachments, [key]: patch(s.attachments[key] ?? []) } }))
+function keepAttachment(a: Attachment): void {
+  kept.delete(a.id)
+  kept.set(a.id, a)
+  while (kept.size > MAX_KEPT_ATTACHMENTS) {
+    const oldest = kept.keys().next().value
+    if (oldest === undefined) break
+    kept.delete(oldest)
+  }
 }
 
-export const removeAttachment = (key: string, id: string) =>
-  patchAttachments(key, (list) => list.filter((a) => a.id !== id))
-export const clearAttachments = (key: string) => set((s) => ({ attachments: { ...s.attachments, [key]: [] } }))
+function dropKeys<T>(record: Record<string, T>, removed: ReadonlySet<string>): [Record<string, T>, boolean] {
+  let changed = false
+  for (const id of removed) {
+    if (id in record) {
+      changed = true
+      break
+    }
+  }
+  if (!changed) return [record, false]
+  const next = { ...record }
+  for (const id of removed) delete next[id]
+  return [next, true]
+}
 
-export const NEW_DRAFT = 'new'
+const conv = createConversationStore<{ uri: string }>({
+  store: useChat,
+  notify,
+  defaultBehavior: () => defaultBehavior(),
+  maxSubTimelines: MAX_SUB_TIMELINES,
+  maxAgentCache: MAX_AGENT_CHAT_CACHE,
+  pruneArchived: true,
+  onDeliver: ({ messageId, images }) => {
+    void keepPictures(messageId, images)
+  },
+  onUploadSettled: ({ id, result }) => {
+    const was = kept.get(id)
+    if (was?.kind === 'file') {
+      keepAttachment({ ...was, ...(result.file ? { status: 'ready', file: result.file } : { status: 'failed' }) })
+    }
+  },
+  onAgentsPruned: (removed) => {
+    const cur = get()
+    for (const id of removed) {
+      lastCarets.delete(id)
+      reads.delete(id)
+      for (const a of cur.attachments[id] ?? []) kept.delete(a.id)
+    }
+    set((s) => {
+      const [drafts, dChanged] = dropKeys(s.drafts, removed)
+      const [chips, cChanged] = dropKeys(s.chips, removed)
+      const [carets, kChanged] = dropKeys(s.carets, removed)
+      if (!dChanged && !cChanged && !kChanged) return s
+      return {
+        ...(dChanged ? { drafts } : {}),
+        ...(cChanged ? { chips } : {}),
+        ...(kChanged ? { carets } : {}),
+      }
+    })
+  },
+})
 
-export const OBJECT = '\uFFFC'
+export const {
+  attachmentsOf,
+  removeAttachment,
+  uploading,
+  payloadOf,
+  deliver,
+  setSendNextAs,
+  removeFromQueue,
+  suggestFiles,
+  rewind,
+  fork,
+  loadAgentWork,
+  stopBackground,
+  deleteSubagent,
+  cleanupSettledSubagents,
+  loadSubTimeline,
+  onSessionBind,
+} = conv
+
+export const clearAttachments = (key: string): void => conv.clearAttachments(key, 'empty')
+export const loadCommands = (agentId: string): void => conv.loadCommands(agentId)
+export const watchSubTimeline = (parentId: string, id: string): (() => void) => conv.watchSubTimeline(parentId, id)
 
 const objects = (text: string): number => text.split(OBJECT).length - 1
 
 export const attachmentChip = (id: string) => `a:${id}`
 export const mentionChip = (path: string, dir: boolean) => `m:${dir ? 'd' : 'f'}:${path}`
 export const conversationChip = (agentId: string) => `c:${agentId}`
+
 export function chipOf(
   key: string,
 ):
@@ -133,26 +174,8 @@ export function mentionPath(cwd: string | undefined, path: string): string {
   return inside.replace(/\/+$/, '') || '.'
 }
 
-export const bracketName = (name: string): string => name.replace(/[[\]\n]/g, ' ').trim()
-
 const chipped = (a: Attachment): boolean => !(a.kind === 'file' && a.context)
 
-export const MAX_KEPT_ATTACHMENTS = 20
-
-const kept = new Map<string, Attachment>()
-
-function keepAttachment(a: Attachment): void {
-  kept.delete(a.id)
-  kept.set(a.id, a)
-  while (kept.size > MAX_KEPT_ATTACHMENTS) {
-    const oldest = kept.keys().next().value
-    if (oldest === undefined) break
-    kept.delete(oldest)
-  }
-}
-
-const MAX_CARETS = 64
-const lastCarets = new Map<string, number>()
 export const noteCaret = (key: string, at: number) => {
   lastCarets.delete(key)
   lastCarets.set(key, at)
@@ -249,6 +272,8 @@ export function pickConversation(key: string, from: number, to: number, agentId:
   readConversation(agentId)
 }
 
+const agentNamed = (id: string): Agent | undefined => conv.getSession()?.store.getState().agents[id]
+
 export function messageOf(key: string): string {
   const text = get().drafts[key] ?? ''
   const keys = get().chips[key] ?? []
@@ -302,7 +327,7 @@ export function chipsFromNames(
 
 export function addImage(key: string, image: { name: string; mime: string; data: string; uri: string }): void {
   const id = uuid()
-  patchAttachments(key, (list) => [
+  conv.patchAttachments(key, (list) => [
     ...list,
     {
       id,
@@ -318,77 +343,14 @@ export function addImage(key: string, image: { name: string; mime: string; data:
   insertChips(key, [attachmentChip(id)])
 }
 
-const uploads = new Map<string, (result: { file?: Json; error?: string }) => void>()
-
 export async function addFile(key: string, file: { name: string; mime: string; bytes: Uint8Array }): Promise<void> {
-  const id = uuid()
-  const name = readableName(
-    file.name,
-    'file',
-    attachmentsOf(key).map((a) => a.name),
-  )
-  const mark = (patch: Partial<Extract<Attachment, { kind: 'file' }>>) => {
-    const was = kept.get(id)
-    if (was?.kind === 'file') keepAttachment({ ...was, ...patch })
-    patchAttachments(key, (list) => list.map((a) => (a.id === id && a.kind === 'file' ? { ...a, ...patch } : a)))
-  }
-  if (file.bytes.length > UPLOAD_LIMIT) {
-    notify(tf('“{}” is too large to attach', name), 'error')
-    return
-  }
-  patchAttachments(key, (list) => [
-    ...list,
-    { id, kind: 'file', name, mime: file.mime, size: file.bytes.length, status: 'uploading' },
-  ])
-  insertChips(key, [attachmentChip(id)])
-  const client = session?.client
-  if (!client || client.state.status !== 'open') {
-    mark({ status: 'failed' })
-    notify(tf('Could not upload “{}”: {}', name, t('Not connected')), 'error')
-    return
-  }
-  const modifiedAt = new Date().toISOString()
-  const result = await new Promise<{ file?: Json; error?: string }>((resolve) => {
-    uploads.set(id, resolve)
-    setTimeout(() => {
-      if (uploads.delete(id)) resolve({ error: 'The upload timed out' })
-    }, 120_000)
-    client.send('file.upload.request', {
-      requestId: id,
-      fileName: name,
-      mimeType: file.mime,
-      size: file.bytes.length,
-      modifiedAt,
-    })
-    for (const frame of fileFrames(id, name, file.mime, modifiedAt, file.bytes)) client.sendBinary(frame)
+  await conv.uploadFileBytes(key, {
+    name: file.name,
+    mime: file.mime,
+    bytes: file.bytes,
+    onStart: (id) => insertChips(key, [attachmentChip(id)]),
   })
-  if (!attachmentsOf(key).some((a) => a.id === id)) {
-    const was = kept.get(id)
-    if (was?.kind === 'file')
-      keepAttachment({ ...was, ...(result.file ? { status: 'ready', file: result.file } : { status: 'failed' }) })
-    return
-  }
-  if (result.file) mark({ status: 'ready', file: result.file })
-  else {
-    mark({ status: 'failed' })
-    notify(tf('Could not upload “{}”: {}', name, result.error ?? ''), 'error')
-  }
 }
-
-export const uploading = (key: string): boolean =>
-  attachmentsOf(key).some((a) => a.kind === 'file' && a.status === 'uploading')
-
-export function payloadOf(list: Attachment[]): { images: ImageInput[]; attachments: Json[] } {
-  return {
-    images: list.flatMap((a) => (a.kind === 'image' ? [{ name: a.name, mime: a.mime, data: a.data }] : [])),
-    attachments: list.flatMap((a) => (a.kind === 'file' && a.status === 'ready' && a.file ? [a.file] : [])),
-  }
-}
-
-export const imagesJson = (images: ImageInput[]): Json[] =>
-  images.map((i) => ({ data: i.data, mimeType: i.mime, name: bracketName(i.name) }))
-
-const agentNamed = (id: string): Agent | undefined => session?.store.getState().agents[id]
 
 export function conversationsOf(key: string): { id: string; name: string }[] {
   const ids = new Set((get().chips[key] ?? []).flatMap((k) => (k.startsWith('c:') ? [k.slice(2)] : [])))
@@ -398,15 +360,11 @@ export function conversationsOf(key: string): { id: string; name: string }[] {
   })
 }
 
-const READ_WAIT = 5_000
-
-const reads = new Map<string, { done: boolean; promise: Promise<void> }>()
-
 function readConversation(id: string): { done: boolean; promise: Promise<void> } {
   const known = reads.get(id)
   if (known) return known
   const read = { done: false, promise: Promise.resolve() }
-  read.promise = (session?.loadTimeline(id, { quiet: true }) ?? Promise.resolve())
+  read.promise = (conv.getSession()?.loadTimeline(id, { quiet: true }) ?? Promise.resolve())
     .catch(() => {})
     .then(() => {
       read.done = true
@@ -430,33 +388,15 @@ export function conversationsComing(key: string): Promise<void> | null {
 }
 
 export function withConversations(key: string, text: string): string {
-  const state = session?.store.getState()
+  const state = conv.getSession()?.store.getState()
+  if (!state) return text.trimEnd()
   const contexts = conversationsOf(key).map((c) =>
-    conversationContext(state!.agents[c.id], state!.timelines[c.id]?.items ?? []),
+    conversationContext(state.agents[c.id], state.timelines[c.id]?.items ?? []),
   )
   return [text.trimEnd(), ...contexts].filter(Boolean).join('\n\n')
 }
 
-export function deliver(
-  agentId: string,
-  text: string,
-  images: ImageInput[],
-  attachments: Json[],
-  behavior?: 'steer' | 'interrupt',
-): Promise<boolean> {
-  const messageId = uuid()
-  void keepPictures(messageId, images)
-  return (
-    session?.sendMessage(agentId, textToSend(text, images), {
-      messageId,
-      images: imagesJson(images),
-      attachments,
-      activeTurnBehavior: behavior,
-    }) ?? Promise.resolve(false)
-  )
-}
-
-export const nextSendBehavior = () => get().sendNextAs ?? defaultBehavior()
+export const nextSendBehavior = (): SendBehavior => get().sendNextAs ?? defaultBehavior()
 
 export function sendFromComposer(agent: Agent): boolean {
   const key = agent.id
@@ -470,29 +410,10 @@ export function sendFromComposer(agent: Agent): boolean {
   const { images, attachments } = payloadOf(list)
   const conversations = conversationsOf(key)
   const text = conversations.length ? withConversations(key, words) : words
-  const behavior = nextSendBehavior()
-  set({ sendNextAs: null })
   for (const a of list) kept.delete(a.id)
   clearAttachments(key)
   setDraft(key, '', 0)
-  const running = isRunning(agent)
-  const busy = isBusyOrWaiting(agent)
-  if (busy && behavior === 'queue' && agent.pending.length === 0) {
-    set((s) => ({
-      queues: {
-        ...s.queues,
-        [key]: enqueue(s.queues[key], { id: uuid(), text: text.trim(), images, attachments, conversations }),
-      },
-    }))
-    return true
-  }
-  void deliver(
-    agent.id,
-    text,
-    images,
-    attachments,
-    running ? (behavior === 'steer' ? 'steer' : 'interrupt') : undefined,
-  )
+  conv.sendOrQueue(agent, { text, images, attachments, conversations })
   return true
 }
 
@@ -513,11 +434,6 @@ export function firstMessage(
     (attachments.length ? 'Read the attached file first, then wait for what I ask next.' : '')
   return { prompt, images: imagesJson(images), attachments }
 }
-
-export const setSendNextAs = (behavior: SendBehavior | null) => set({ sendNextAs: behavior })
-
-export const removeFromQueue = (agentId: string, id: string) =>
-  set((s) => ({ queues: { ...s.queues, [agentId]: removeQueued(s.queues[agentId], id) } }))
 
 export function queuedWords(item: Queued): string {
   const at = item.conversations?.length ? item.text.indexOf(CONTEXT_MARK) : -1
@@ -547,7 +463,7 @@ export function editQueued(agentId: string, id: string): string | undefined {
       file: f,
     })),
   ]
-  patchAttachments(agentId, (list) => [...list, ...back])
+  conv.putAttachments(agentId, back)
   const draft = chipsFromNames(queuedWords(item), back, item.conversations)
   const typed = get().drafts[agentId] ?? ''
   const text = typed ? `${draft.text}\n\n${typed}` : draft.text
@@ -567,480 +483,19 @@ export function steerNow(agent: Agent, id: string): void {
   void deliver(agent.id, item.text, item.images, item.attachments, isRunning(agent) ? 'steer' : undefined)
 }
 
-const flushing = new Set<string>()
-
-function flushQueues(): void {
-  const { queues } = get()
-  const agents = session?.store.getState().agents ?? {}
-  for (const [agentId, list] of Object.entries(queues)) {
-    const agent = agents[agentId]
-    if (!list.length || !agent || flushing.has(agentId)) continue
-    if (isBusyOrWaiting(agent) || agent.pending.length > 0) continue
-    const [next, rest] = takeNext(list)
-    if (!next) continue
-    flushing.add(agentId)
-    set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
-    void deliver(agentId, next.text, next.images, next.attachments).finally(() => flushing.delete(agentId))
-  }
-}
-
-useChat.subscribe((s, prev) => {
-  if (s.queues !== prev.queues) flushQueues()
-})
-
-const askingCommands = new Set<string>()
-
-export function loadCommands(agentId: string): void {
-  if (askingCommands.has(agentId) || !session) return
-  askingCommands.add(agentId)
-  if (!Array.isArray(get().commands[agentId]))
-    set((s) => ({ commands: capRecord({ ...s.commands, [agentId]: 'loading' }, MAX_AGENT_CHAT_CACHE, agentId) }))
-  session.client
-    .request('list_commands_request', { agentId }, 60_000)
-    .then((p) =>
-      set((s) => ({ commands: capRecord({ ...s.commands, [agentId]: commandsOf(p) }, MAX_AGENT_CHAT_CACHE, agentId) })),
-    )
-    .catch(() =>
-      set((s) => {
-        const known = s.commands[agentId]
-        return {
-          commands: capRecord(
-            { ...s.commands, [agentId]: Array.isArray(known) ? known : [] },
-            MAX_AGENT_CHAT_CACHE,
-            agentId,
-          ),
-        }
-      }),
-    )
-    .finally(() => askingCommands.delete(agentId))
-}
-
-let asked = 0
-
-export function suggestFiles(cwd: string, query: string): void {
-  const seq = ++asked
-  session?.client
-    .request('directory_suggestions_request', { query, cwd, includeFiles: true, includeDirectories: true, limit: 12 })
-    .then((p) => {
-      if (seq === asked) set({ suggestions: { cwd, query, entries: suggestionsOf(p) } })
-    })
-    .catch(() => {
-      if (seq === asked) set({ suggestions: { cwd, query, entries: [] } })
-    })
-}
-
-export async function rewind(agentId: string, messageId: string, mode: RewindMode): Promise<boolean> {
-  try {
-    await session?.client.request('agent.rewind.request', { agentId, messageId, mode }, 120_000)
-    if (mode !== 'files') session?.cutTimeline(agentId, messageId)
-    notify(mode === 'files' ? 'Files rewound' : 'Rewound')
-    return true
-  } catch (error) {
-    failed('Rewind failed')(error)
-    return false
-  }
-}
-
-export async function fork(agent: Agent): Promise<string | null> {
-  if (!agent.workspaceId || !session) return null
-  try {
-    const payload = await session.client.request('agent.fork_context.request', { agentId: agent.id })
-    const file = payload.attachment
-    if (!file || typeof file !== 'object') {
-      notify('Nothing to fork yet')
-      return null
-    }
-    const key = `new:${agent.workspaceId}`
-    patchAttachments(key, (list) => [
-      ...list.filter((a) => !(a.kind === 'file' && a.context)),
-      {
-        id: uuid(),
-        kind: 'file',
-        name: agent.title,
-        mime: 'text/markdown',
-        size: Number((file as Json).size ?? 0),
-        status: 'ready',
-        file: file as Json,
-        context: true,
-      },
-    ])
-    return key
-  } catch (error) {
-    failed('Fork failed')(error)
-    return null
-  }
-}
-
-export function loadAgentWork(agentId: string): void {
-  session?.client
-    .request('agent.provider_subagents.list.request', { parentAgentId: agentId })
-    .then((p) => {
-      const list = uniqueBy(
-        Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [],
-        (s) => s.id,
-      )
-      set((s) => ({ subagents: { ...s.subagents, [agentId]: list } }))
-    })
-    .catch(() => {})
-  session?.client
-    .request('agent.background_work.list.request', { agentId })
-    .then((p) => set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(p) } })))
-    .catch(() => {})
-}
-
-export function stopBackground(agentId: string, itemId: string, stopToken: string): void {
-  session?.client
-    .request('agent.background_work.stop.request', { agentId, itemId, stopToken })
-    .then(() => notify('Asked to stop'))
-    .catch(failed('Could not stop it'))
-}
-
-function applySubagentRemovals(parentId: string, ids: readonly string[]): void {
-  if (!parentId || !ids.length) return
-  const gone = new Set(ids)
-  set((s) => {
-    const nextSubs = removeSubagents(s.subagents[parentId], ids)
-    const nextTimelines = { ...s.subTimelines }
-    for (const id of gone) {
-      delete nextTimelines[id]
-      subTimelineOrder.delete(id)
-    }
-    return {
-      subagents: { ...s.subagents, [parentId]: nextSubs },
-      subTimelines: nextTimelines,
-    }
-  })
-}
-
-export async function deleteSubagent(parentId: string, subagentId: string, force = false): Promise<boolean> {
-  if (!session) return false
-  try {
-    const res = await session.client.request('agent.provider_subagents.delete.request', {
-      parentAgentId: parentId,
-      subagentId,
-      force,
-    })
-    const deleted = Array.isArray(res.deletedIds)
-      ? res.deletedIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : [subagentId]
-    applySubagentRemovals(parentId, deleted)
-    notify(t('Sub-agent removed'))
-    return true
-  } catch (error) {
-    failed(t('Could not remove sub-agent'))(error)
-    return false
-  }
-}
-
-export async function cleanupSettledSubagents(parentId: string): Promise<number> {
-  if (!session) return 0
-  try {
-    const res = await session.client.request('agent.provider_subagents.delete.request', {
-      parentAgentId: parentId,
-      all: true,
-    })
-    const deleted = Array.isArray(res.deletedIds)
-      ? res.deletedIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : []
-    if (deleted.length > 0) {
-      applySubagentRemovals(parentId, deleted)
-      notify(tf(deleted.length === 1 ? 'Removed {} sub-agent' : 'Removed {} sub-agents', deleted.length))
-    }
-    return deleted.length
-  } catch (error) {
-    failed(t('Could not remove sub-agent'))(error)
-    return 0
-  }
-}
-
-export const MAX_SUB_TIMELINES = 10
-export const MAX_AGENT_CHAT_CACHE = 40
-
-const subWatchCounts = new Map<string, number>()
-const subTimelineOrder = new Set<string>()
-const loadingSubTimelines = new Set<string>()
-
-export function mergeSubTimelineItems(items: readonly Item[]): Item[] {
-  const out: Item[] = []
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    const last = out[out.length - 1]
-    if (item.kind === 'assistant') {
-      if (last?.kind === 'assistant') {
-        out[out.length - 1] = { ...last, text: last.text + item.text, at: item.at ?? last.at }
-      } else if (item.text.trim()) {
-        out.push(item)
-      }
-    } else if (item.kind === 'reasoning') {
-      if (last?.kind === 'reasoning') {
-        out[out.length - 1] = { ...last, text: last.text + item.text }
-      } else {
-        out.push(item)
-      }
-    } else {
-      out.push(item)
-    }
-  }
-  return out
-}
-
-function capRecord<T>(map: Record<string, T>, max: number, keepKey?: string): Record<string, T> {
-  const keys = Object.keys(map)
-  if (keys.length <= max) return map
-  const next = { ...map }
-  let remaining = keys.length
-  for (const key of keys) {
-    if (remaining <= max) break
-    if (key === keepKey) continue
-    delete next[key]
-    remaining -= 1
-  }
-  return next
-}
-
 export function pruneAgentChatState(agentId: string): void {
-  lastCarets.delete(agentId)
-  reads.delete(agentId)
-  set((s) => {
-    const hasDraft = agentId in s.drafts
-    const hasChips = agentId in s.chips
-    const hasCarets = agentId in s.carets
-    const hasAttach = agentId in s.attachments
-    const hasQueues = agentId in s.queues
-    const hasCommands = agentId in s.commands
-    const hasSubs = agentId in s.subagents
-    const hasBg = agentId in s.background
-    if (!hasDraft && !hasChips && !hasCarets && !hasAttach && !hasQueues && !hasCommands && !hasSubs && !hasBg) {
-      return s
-    }
-    const patch: Partial<ChatState> = {}
-    if (hasDraft) {
-      const { [agentId]: _d, ...rest } = s.drafts
-      patch.drafts = rest
-    }
-    if (hasChips) {
-      const { [agentId]: _c, ...rest } = s.chips
-      patch.chips = rest
-    }
-    if (hasCarets) {
-      const { [agentId]: _ca, ...rest } = s.carets
-      patch.carets = rest
-    }
-    if (hasAttach) {
-      for (const a of s.attachments[agentId] ?? []) kept.delete(a.id)
-      const { [agentId]: _a, ...rest } = s.attachments
-      patch.attachments = rest
-    }
-    if (hasQueues) {
-      const { [agentId]: _q, ...rest } = s.queues
-      patch.queues = rest
-    }
-    if (hasCommands) {
-      const { [agentId]: _cm, ...rest } = s.commands
-      patch.commands = rest
-    }
-    if (hasSubs) {
-      const { [agentId]: _sb, ...rest } = s.subagents
-      patch.subagents = rest
-    }
-    if (hasBg) {
-      const { [agentId]: _bg, ...rest } = s.background
-      patch.background = rest
-    }
-    return patch
-  })
+  conv.pruneAgents([agentId])
 }
-
-const touchSubTimeline = (id: string): void => {
-  subTimelineOrder.delete(id)
-  subTimelineOrder.add(id)
-}
-
-function pruneSubTimelines(map: Record<string, SubTimeline>): Record<string, SubTimeline> {
-  const keys = Object.keys(map)
-  if (keys.length <= MAX_SUB_TIMELINES) return map
-  for (const id of keys) {
-    if (!subTimelineOrder.has(id)) subTimelineOrder.add(id)
-  }
-  let next: Record<string, SubTimeline> | null = null
-  let remaining = keys.length
-  for (const id of [...subTimelineOrder]) {
-    if (remaining <= MAX_SUB_TIMELINES) break
-    if (!(id in map)) {
-      subTimelineOrder.delete(id)
-      continue
-    }
-    if (subWatchCounts.has(id)) continue
-    if (!next) next = { ...map }
-    delete next[id]
-    subTimelineOrder.delete(id)
-    remaining -= 1
-  }
-  return next ?? map
-}
-
-function evictSubTimelines(): void {
-  const cur = get().subTimelines
-  const pruned = pruneSubTimelines(cur)
-  if (pruned !== cur) set({ subTimelines: pruned })
-}
-
-export function watchSubTimeline(id: string): () => void {
-  const prev = subWatchCounts.get(id) ?? 0
-  subWatchCounts.set(id, prev + 1)
-  touchSubTimeline(id)
-  let released = false
-  return () => {
-    if (released) return
-    released = true
-    const cur = subWatchCounts.get(id) ?? 0
-    if (cur <= 1) {
-      subWatchCounts.delete(id)
-      evictSubTimelines()
-    } else {
-      subWatchCounts.set(id, cur - 1)
-    }
-  }
-}
-
-export async function loadSubTimeline(parentId: string, id: string, quiet = false): Promise<void> {
-  if (quiet && loadingSubTimelines.has(id)) return
-  loadingSubTimelines.add(id)
-  touchSubTimeline(id)
-  if (!quiet)
-    set((s) => ({
-      subTimelines: pruneSubTimelines({
-        ...s.subTimelines,
-        [id]: { items: s.subTimelines[id]?.items ?? [], loading: true },
-      }),
-    }))
-  try {
-    const p =
-      (await session?.client.request('agent.provider_subagents.timeline.get.request', {
-        parentAgentId: parentId,
-        subagentId: id,
-        direction: 'tail',
-        limit: 300,
-      })) ?? {}
-    const rows = (Array.isArray(p.rows) ? p.rows : Array.isArray(p.entries) ? p.entries : []) as Json[]
-    const items = mergeSubTimelineItems(settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i)))
-    touchSubTimeline(id)
-    set((s) => ({ subTimelines: pruneSubTimelines({ ...s.subTimelines, [id]: { items, loading: false } }) }))
-  } catch (error) {
-    touchSubTimeline(id)
-    set((s) => ({
-      subTimelines: pruneSubTimelines({
-        ...s.subTimelines,
-        [id]: { items: s.subTimelines[id]?.items ?? [], loading: false, error: (error as Error).message },
-      }),
-    }))
-  } finally {
-    loadingSubTimelines.delete(id)
-  }
-}
-
-const sessionBindListeners = new Set<() => void>()
-
-export function onSessionBind(fn: () => void): () => void {
-  sessionBindListeners.add(fn)
-  return () => {
-    sessionBindListeners.delete(fn)
-  }
-}
-
-let unbindSession: (() => void) | null = null
 
 export function bindSession(next: Session | null): void {
-  unbindSession?.()
-  unbindSession = null
-  session = next
   kept.clear()
   reads.clear()
   lastCarets.clear()
-  subWatchCounts.clear()
-  subTimelineOrder.clear()
-  loadingSubTimelines.clear()
-  for (const fn of sessionBindListeners) {
-    try {
-      fn()
-    } catch {}
-  }
-  set({ commands: {}, suggestions: null, subagents: {}, subTimelines: {}, background: {} })
-  if (!next) return
-  const offs: (() => void)[] = []
-  offs.push(
-    next.onServiceEvent('file.upload.response', (payload) => {
-      const id = typeof payload.requestId === 'string' ? payload.requestId : ''
-      const done = uploads.get(id)
-      if (!done) return
-      uploads.delete(id)
-      const file = payload.file
-      done(
-        file && typeof file === 'object' ? { file: file as Json } : { error: String(payload.error ?? 'Upload failed') },
-      )
-    }),
-  )
-  offs.push(
-    next.onServiceEvent('rpc_error', (payload) => {
-      const id = typeof payload.requestId === 'string' ? payload.requestId : ''
-      const done = uploads.get(id)
-      if (!done) return
-      uploads.delete(id)
-      done({ error: String(payload.error ?? 'Upload failed') })
-    }),
-  )
-  offs.push(
-    next.onServiceEvent('agent.provider_subagents.update', (payload) => {
-      if (payload.kind === 'remove') {
-        const parentId = typeof payload.parentAgentId === 'string' ? payload.parentAgentId : ''
-        const ids = Array.isArray(payload.subagentIds)
-          ? payload.subagentIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-          : []
-        applySubagentRemovals(parentId, ids)
-        return
-      }
-      if (payload.kind !== 'upsert') return
-      const sub = subagentOf(payload.subagent)
-      if (!sub?.parentId) return
-      set((s) => ({
-        subagents: capRecord(
-          { ...s.subagents, [sub.parentId]: upsertSubagent(s.subagents[sub.parentId], sub) },
-          MAX_AGENT_CHAT_CACHE,
-          sub.parentId,
-        ),
-      }))
-      if (subWatchCounts.has(sub.id)) void loadSubTimeline(sub.parentId, sub.id, true)
-    }),
-  )
-  offs.push(
-    next.onServiceEvent('agent.background_work.update', (payload) => {
-      const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
-      if (agentId)
-        set((s) => ({
-          background: capRecord({ ...s.background, [agentId]: backgroundOf(payload) }, MAX_AGENT_CHAT_CACHE, agentId),
-        }))
-    }),
-  )
-  offs.push(
-    next.store.subscribe((s, prev) => {
-      if (s.agents !== prev.agents) {
-        flushQueues()
-        if (s.loaded) {
-          for (const [id, before] of Object.entries(prev.agents)) {
-            const after = s.agents[id]
-            if (!after || (after.archived && !before.archived)) pruneAgentChatState(id)
-          }
-        }
-      }
-    }),
-  )
-  unbindSession = () => {
-    for (const off of offs) off()
-  }
+  conv.bindSession(next)
 }
 
 export async function archiveWithUndo(agentId: string, on?: Session | null): Promise<boolean> {
-  const s = on ?? session
+  const s = on ?? conv.getSession()
   if (!s) return false
   const ok = await s.archiveAgent(agentId)
   if (ok) {
@@ -1050,7 +505,9 @@ export async function archiveWithUndo(agentId: string, on?: Session | null): Pro
       run: () =>
         void s.client
           .request('refresh_agent_request', { agentId, restore: true })
-          .catch((error: unknown) => failed('Could not restore the conversation')(error)),
+          .catch((error: unknown) =>
+            notify(`Could not restore the conversation: ${(error as Error).message}`, 'error'),
+          ),
     })
   }
   return ok

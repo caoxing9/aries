@@ -4,7 +4,7 @@ import { targetShown } from '@aries/core/fold'
 import { toolVerb } from '@aries/core/tools'
 import { ToolBody } from '@/features/chat/ToolBody'
 import { ToolGlyph } from '@/features/chat/Rows'
-import { useChat } from '@/features/chat/store'
+import { subTimelineKey, useChat } from '@/features/chat/store'
 import { toolSubagentIds } from '@/features/chat/timelineRows'
 import { useApp } from '@/lib/app'
 import { t, useZh } from '@/lib/i18n'
@@ -13,7 +13,8 @@ export default function ToolSheet() {
   useZh()
   const { agentId, index, subId } = useLocalSearchParams<{ agentId: string; index: string; subId?: string }>()
   const mainItem = useApp((s) => s.timelines[agentId]?.items[Number(index)])
-  const subItem = useChat((s) => (subId ? s.subTimelines[subId]?.items[Number(index)] : undefined))
+  const tlKey = agentId && subId ? subTimelineKey(agentId, subId) : ''
+  const subItem = useChat((s) => (tlKey ? s.subTimelines[tlKey]?.items[Number(index)] : undefined))
   const subs = useChat((s) => s.subagents[agentId])
   const item = subId ? subItem : mainItem
   if (item?.kind !== 'tool') return null
