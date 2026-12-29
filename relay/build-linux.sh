@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p dist
 docker run --rm --platform linux/amd64 \
-  -v "$PWD":/src -w /src \
+  -v "$PWD/..":/repo -w /repo/relay \
   -v aries-relay-cargo:/usr/local/cargo/registry \
   rust:1-alpine sh -c 'apk add --no-cache build-base>/dev/null && cargo build --release --locked --target-dir /tmp/target && cp /tmp/target/release/aries-relay dist/'
 ls -la dist/aries-relay

@@ -15,7 +15,7 @@ use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use crypto_box::{PublicKey, SalsaBox, SecretKey, aead::Aead};
+use crypto_box::SecretKey;
 use futures_util::{SinkExt, StreamExt};
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
 use serde_json::{Value, json};
@@ -95,21 +95,6 @@ pub async fn socket_config(stream: &TcpStream) -> Option<WebSocketConfig> {
             .max_message_size(Some(4 * MAX_FRAME))
             .max_frame_size(Some(4 * MAX_FRAME))
     })
-}
-
-// ---------------------------------------------------------------- sealing
-
-/// Opens `base64(ephemeral public key (32) ‖ nonce (24) ‖ box)`.
-fn open(secret: &SecretKey, sealed: &str) -> Option<Vec<u8>> {
-    let raw = STANDARD.decode(sealed).ok()?;
-    if raw.len() < 32 + 24 + 16 {
-        return None;
-    }
-    let public = PublicKey::from(<[u8; 32]>::try_from(&raw[..32]).ok()?);
-    let nonce = <[u8; 24]>::try_from(&raw[32..56]).ok()?;
-    SalsaBox::new(&public, secret)
-        .decrypt(&nonce.into(), &raw[56..])
-        .ok()
 }
 
 /// The gateway's secret key: `<dir>/push.key` (32 bytes), made on the first
@@ -679,7 +664,7 @@ impl Gateway {
         let opened = v
             .get("sealed")
             .and_then(Value::as_str)
-            .and_then(|s| open(&self.secret, s));
+            .and_then(|s| aries_push::open(&self.secret.to_bytes(), s));
         let Some(notification) = opened.and_then(|bytes| Notification::parse(&bytes)) else {
             return refuse("BadRequest");
         };

@@ -9,15 +9,33 @@ license = "Apache-2.0"
 # registration, its actions) and the service (what it sends, and the
 # actions it takes): sealing, who wants what, the words, the gateway's socket.
 
+[features]
+default = ["gateway"]
+gateway = [
+    "dep:futures-util",
+    "dep:log",
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+    "dep:uuid",
+]
+
+[[example]]
+name = "fake_gateway"
+required-features = ["gateway"]
+
+[[example]]
+name = "press"
+required-features = ["gateway"]
+
 [dependencies]
 base64 = "0.23"
 crypto_box = { version = "0.9", features = ["std"] }
-futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
-log = "0.4"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"], optional = true }
+log = { version = "0.4", optional = true }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net"] }
-tokio-tungstenite = "0.30"
-uuid = { version = "1", features = ["v4"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "net"], optional = true }
+tokio-tungstenite = { version = "0.30", optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net"] }

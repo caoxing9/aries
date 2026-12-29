@@ -10,6 +10,7 @@ description = "A relay for Aries: forwards end-to-end encrypted sessions between
 [workspace]
 
 [dependencies]
+aries-push = { path = "../crates/aries-push", default-features = false }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "signal", "io-util", "fs"] }
 tokio-tungstenite = "0.30"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }

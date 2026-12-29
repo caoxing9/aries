@@ -4,6 +4,7 @@
 
 use std::os::unix::fs::PermissionsExt;
 
+use crypto_box::PublicKey;
 use p256::{
     ecdsa::{VerifyingKey, signature::Verifier},
     pkcs8::{EncodePrivateKey, LineEnding},
@@ -161,17 +162,8 @@ fn check_jwt(jwt: &str, public: &VerifyingKey) {
         .expect("the signature verifies");
 }
 
-/// Seals as the app does: a keypair for the one message.
 fn seal(to: &PublicKey, plain: &[u8]) -> String {
-    let ephemeral = SecretKey::from(rand::random::<[u8; 32]>());
-    let nonce: [u8; 24] = rand::random();
-    let boxed = SalsaBox::new(to, &ephemeral)
-        .encrypt(&nonce.into(), plain)
-        .unwrap();
-    let mut raw = ephemeral.public_key().as_bytes().to_vec();
-    raw.extend_from_slice(&nonce);
-    raw.extend_from_slice(&boxed);
-    STANDARD.encode(raw)
+    aries_push::seal(to.as_bytes(), plain)
 }
 
 /// A socket past its `hello`, and the key the hello gave.

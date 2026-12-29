@@ -11,6 +11,7 @@
 //! This file is the part free of sockets: sealing, the words, the records,
 //! and checking an action.
 
+#[cfg(feature = "gateway")]
 pub mod gateway;
 
 use std::path::{Path, PathBuf};
@@ -287,6 +288,7 @@ impl Record {
     }
 
     /// The record at `path`, with an id made now when it has none.
+    #[cfg(feature = "gateway")]
     pub fn load(path: &Path) -> Self {
         let mut r = read_json(path)
             .map(|v| Self::from_json(&v))
@@ -1510,6 +1512,7 @@ impl ActDeduper {
         Self::write_store(&path, data)
     }
 
+    #[cfg(feature = "gateway")]
     async fn persist_async(&self) -> Result<(), &'static str> {
         let Some((path, data)) = self.serialize_store() else {
             return Ok(());
@@ -1562,6 +1565,7 @@ impl ActDeduper {
         Ok((token, act))
     }
 
+    #[cfg(feature = "gateway")]
     pub async fn check_fresh_async(
         &mut self,
         secret: &[u8; 32],
@@ -1619,6 +1623,7 @@ pub fn gateway_url(endpoint: &str, tls: bool, query: &str) -> Option<String> {
     ))
 }
 
+#[cfg(feature = "gateway")]
 pub(crate) fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
