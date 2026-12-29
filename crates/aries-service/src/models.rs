@@ -80,12 +80,13 @@ fn claude(catalog: &Value, settings: &Value) -> Vec<Value> {
             .unwrap_or(model)
     });
     let effort = settings["effortLevel"].as_str();
-    let mut models: Vec<Value> = config["models"]
+    let catalog_models: Vec<Value> = config["models"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|model| {
-            let id = model["id"].as_str()?;
+            let id = model["id"].as_str().filter(|id| !id.is_empty())?;
+            let label = model["name"].as_str().filter(|name| !name.is_empty())?;
             let options = model
                 .pointer("/thinking/effort_options")
                 .and_then(Value::as_array);
@@ -94,8 +95,6 @@ fn claude(catalog: &Value, settings: &Value) -> Vec<Value> {
                 .flatten()
                 .filter_map(|option| option["id"].as_str())
                 .collect();
-            // The host's own choice where this model takes it, else
-            // the one Claude Code recommends.
             let level = effort.filter(|effort| levels.contains(effort)).or_else(|| {
                 options
                     .into_iter()
@@ -107,24 +106,94 @@ fn claude(catalog: &Value, settings: &Value) -> Vec<Value> {
                 .into_iter()
                 .flatten()
                 .filter_map(|option| {
-                    Some(json!({"id":option["id"].as_str()?,"label":option["name"]}))
+                    let oid = option["id"].as_str().filter(|id| !id.is_empty())?;
+                    let label = option["name"].as_str().filter(|name| !name.is_empty())?;
+                    Some(json!({"id": oid, "label": label}))
                 })
                 .collect();
-            Some(
-                json!({"id":id,"label":model["name"],"description":model["description"],
-                "isDefault":chosen == Some(id),"isSelectable":true,
-                "thinkingOptions":options,"defaultThinkingOptionId":level}),
-            )
+            Some(json!({
+                "id": id,
+                "label": label,
+                "description": model["description"],
+                "isDefault": chosen == Some(id),
+                "isSelectable": true,
+                "isMain": model["section"].as_str() == Some("main"),
+                "thinkingOptions": options,
+                "defaultThinkingOptionId": level,
+            }))
         })
         .collect();
-    // Nothing chosen (or something the catalog lacks): the first of the
-    // list is what a picker would show first.
+    let (configured, another_endpoint) = claude_configured(settings);
+    let mut models = apply_claude_configured(configured, catalog_models, another_endpoint, chosen);
     if !models.iter().any(|model| model["isDefault"] == true)
         && let Some(first) = models.first_mut()
     {
         first["isDefault"] = json!(true);
     }
     models
+}
+
+const CLAUDE_CONFIGURED_ENV_KEYS: [&str; 5] = [
+    "ANTHROPIC_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_SMALL_FAST_MODEL",
+];
+
+fn claude_configured(settings: &Value) -> (Vec<String>, bool) {
+    let env = &settings["env"];
+    let at = |key: &str| {
+        env[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    let mut configured = Vec::new();
+    for key in CLAUDE_CONFIGURED_ENV_KEYS {
+        if let Some(id) = at(key)
+            && !configured.iter().any(|existing| existing == id)
+        {
+            configured.push(id.to_owned());
+        }
+    }
+    (configured, at("ANTHROPIC_BASE_URL").is_some())
+}
+
+fn apply_claude_configured(
+    configured: Vec<String>,
+    mut catalog_models: Vec<Value>,
+    another_endpoint: bool,
+    chosen: Option<&str>,
+) -> Vec<Value> {
+    if configured.is_empty() {
+        return catalog_models;
+    }
+    let mut list = Vec::with_capacity(configured.len() + catalog_models.len());
+    for id in configured {
+        if let Some(index) = catalog_models.iter().position(|model| model["id"] == id) {
+            let mut existing = catalog_models.remove(index);
+            existing["isMain"] = json!(true);
+            list.push(existing);
+        } else {
+            list.push(json!({
+                "id": id,
+                "label": id,
+                "description": Value::Null,
+                "isDefault": chosen == Some(id.as_str()),
+                "isSelectable": true,
+                "isMain": true,
+                "thinkingOptions": [],
+                "defaultThinkingOptionId": Value::Null,
+            }));
+        }
+    }
+    for mut model in catalog_models {
+        let is_main = model["isMain"] == true && !another_endpoint;
+        model["isMain"] = json!(is_main);
+        list.push(model);
+    }
+    list
 }
 
 /// The value of a top-level `key` of a `config.toml` (those before its
@@ -165,7 +234,7 @@ fn codex(catalog: &Value, config: &str) -> Vec<Value> {
                 .is_none_or(|shown| shown == "list")
         })
         .filter_map(|model| {
-            let id = model["slug"].as_str()?;
+            let id = model["slug"].as_str().filter(|slug| !slug.is_empty())?;
             let listed: Vec<&Value> = model["supported_reasoning_levels"]
                 .as_array()
                 .into_iter()
@@ -241,13 +310,17 @@ fn codex(catalog: &Value, config: &str) -> Vec<Value> {
 
 /// The catalog Codex reads: the one its config names (from its home
 /// when not a whole path), else its own cache.
-fn codex_catalog(config: &str, home_dir: &Path) -> PathBuf {
+fn codex_catalog_with_home(config: &str, home_dir: &Path, user_home: &Path) -> PathBuf {
     match top(config, "model_catalog_json") {
         Some(path) if path.starts_with('/') => path.into(),
-        Some(path) if path.starts_with("~/") => home().join(&path[2..]),
+        Some(path) if path.starts_with("~/") => user_home.join(&path[2..]),
         Some(path) => home_dir.join(path),
         None => home_dir.join("models_cache.json"),
     }
+}
+
+fn codex_catalog(config: &str, home_dir: &Path) -> PathBuf {
+    codex_catalog_with_home(config, home_dir, &home())
 }
 
 fn claude_catalogs(dir: &Path) -> impl Iterator<Item = PathBuf> {
@@ -346,7 +419,7 @@ pub(crate) fn keep_claude(settings: &Value, said: &Value) -> Result<(), String> 
             .map(|level| json!({"id":level,"name":title(level)}))
             .collect();
         models.push(json!({"id":id,"name":label,"description":description,
-            "thinking":{"effort_options":efforts}}));
+            "section":"main","thinking":{"effort_options":efforts}}));
     }
     if models.is_empty() {
         return Err("Claude Code named no models".to_owned());
@@ -417,6 +490,15 @@ struct CachedCodex {
     catalog: Value,
     config: String,
     speeds: Option<(Vec<Value>, String)>,
+    catalog_client_version: Option<String>,
+}
+
+fn codex_catalog_client_in(catalog: &Value) -> Option<String> {
+    catalog["client_version"]
+        .as_str()
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+        .map(str::to_owned)
 }
 
 static CODEX_CACHE: Mutex<Option<HashMap<PathBuf, Arc<CachedCodex>>>> = Mutex::new(None);
@@ -444,6 +526,7 @@ fn codex_here_cached(settings: &Value) -> Arc<CachedCodex> {
     let catalog_rev = Revision::read(catalog_path.clone());
     let catalog = read(catalog_path.clone());
     let speeds = codex_speeds_in(&catalog, &config);
+    let catalog_client_version = codex_catalog_client_in(&catalog);
     let entry = Arc::new(CachedCodex {
         config_rev,
         catalog_path,
@@ -451,6 +534,7 @@ fn codex_here_cached(settings: &Value) -> Arc<CachedCodex> {
         catalog,
         config,
         speeds,
+        catalog_client_version,
     });
     let mut guard = CODEX_CACHE
         .lock()
@@ -461,6 +545,10 @@ fn codex_here_cached(settings: &Value) -> Arc<CachedCodex> {
     }
     map.insert(dir, Arc::clone(&entry));
     entry
+}
+
+pub(crate) fn codex_catalog_client_version(settings: &Value) -> Option<String> {
+    codex_here_cached(settings).catalog_client_version.clone()
 }
 
 /// Returns Codex's `(config.toml, catalog)` paths using the mtime-keyed cache
@@ -550,9 +638,12 @@ pub fn list(family: &str, settings: &Value) -> Vec<Value> {
     let dir = kept(settings, "CLAUDE_CONFIG_DIR", ".claude");
     let own = read(dir.join("settings.json"));
     if claude_token(settings).is_some() {
-        let said = claude(&read(dir.join("cache").join(CLAUDE_SAID)), &own);
-        if !said.is_empty() {
-            return said;
+        let said_catalog = read(dir.join("cache").join(CLAUDE_SAID));
+        if !said_catalog.is_null() {
+            let said = claude(&said_catalog, &own);
+            if !said.is_empty() {
+                return said;
+            }
         }
     }
     claude(&claude_catalog(&dir), &own)
