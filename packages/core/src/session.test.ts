@@ -1,10 +1,22 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { createStore } from 'zustand/vanilla'
 import { type Link, type Opened, ServiceClient } from './client'
-import { createSession, MAX_CACHED_TIMELINES, type Timeline } from './session'
+import type { Agent, CollabBoard, Project, Workspace } from './model'
+import {
+  agentsOfWorkspace,
+  createSession,
+  emptySession,
+  evictTimelines,
+  MAX_CACHED_TIMELINES,
+  type SessionState,
+  type StreamScheduler,
+  type Timeline,
+} from './session'
+import { itemOf, stableItemId } from './timeline'
 
-type Message = { type: string; requestId: string; agentIds?: unknown }
+type Message = { type: string; requestId: string; agentIds?: unknown; events?: unknown; [key: string]: unknown }
 
-function fakeLink() {
+function fakeLink(options: { failRequestTypes?: Record<string, string>; agentsOnFetch?: unknown[] } = {}) {
   let listener: (frame: string | Uint8Array) => void = () => {}
   let end: () => void = () => {}
   const closed = new Promise<void>((resolve) => (end = resolve))
@@ -12,17 +24,32 @@ function fakeLink() {
     void Promise.resolve().then(() => listener(JSON.stringify({ type: 'session', message })))
   const timelineAsks: Message[] = []
   const subscriptionUpdates: string[][] = []
+  const requests: Message[] = []
   const link: Link = {
     send(frame) {
       const parsed = JSON.parse(frame as string) as { type: string; message?: Message }
       if (parsed.type === 'hello') say({ type: 'status', payload: { status: 'server_info', hostname: 'mac' } })
-      else if (parsed.message?.type === 'fetch_agent_timeline_request') timelineAsks.push(parsed.message)
-      else if (parsed.message?.type === 'agent.timeline.set_subscription.request') {
-        const ids = Array.isArray(parsed.message.agentIds) ? (parsed.message.agentIds as string[]) : []
-        subscriptionUpdates.push([...ids].sort())
-        say({ type: `${parsed.message.type}_response`, payload: { requestId: parsed.message.requestId, ok: true } })
-      } else if (parsed.message?.requestId)
-        say({ type: `${parsed.message.type}_response`, payload: { requestId: parsed.message.requestId, ok: true } })
+      else if (parsed.message) {
+        requests.push(parsed.message)
+        const failErr = options.failRequestTypes?.[parsed.message.type]
+        if (failErr && parsed.message.requestId) {
+          say({ type: 'rpc_error', payload: { requestId: parsed.message.requestId, error: failErr } })
+          return
+        }
+        if (parsed.message.type === 'fetch_agent_timeline_request') timelineAsks.push(parsed.message)
+        else if (parsed.message.type === 'agent.timeline.set_subscription.request') {
+          const ids = Array.isArray(parsed.message.agentIds) ? (parsed.message.agentIds as string[]) : []
+          subscriptionUpdates.push([...ids].sort())
+          say({ type: `${parsed.message.type}_response`, payload: { requestId: parsed.message.requestId, ok: true } })
+        } else if (parsed.message.type === 'fetch_agents_request') {
+          say({
+            type: 'fetch_agents_response',
+            payload: { requestId: parsed.message.requestId, entries: options.agentsOnFetch ?? [] },
+          })
+        } else if (parsed.message.requestId) {
+          say({ type: `${parsed.message.type}_response`, payload: { requestId: parsed.message.requestId, ok: true } })
+        }
+      }
     },
     onFrame: (l) => (listener = l),
     close: () => end(),
@@ -32,6 +59,7 @@ function fakeLink() {
     link,
     timelineAsks,
     subscriptionUpdates,
+    requests,
     answerTimelines() {
       for (const ask of timelineAsks.splice(0))
         say({ type: 'fetch_agent_timeline_response', payload: { requestId: ask.requestId, entries: [] } })
@@ -63,14 +91,65 @@ const settle = async () => {
 
 const kept: Timeline = { items: [], hasOlder: false, loading: false, loadingOlder: false }
 
+const mkTimeline = (): Timeline => ({ items: [], hasOlder: false, loading: false, loadingOlder: false })
+
+const mkAgent = (id: string, over: Partial<Agent> = {}): Agent => ({
+  id,
+  workspaceId: 'w1',
+  title: id,
+  provider: 'claude',
+  cwd: '/repo',
+  modes: [],
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  status: 'idle',
+  requiresAttention: false,
+  archived: false,
+  pinned: false,
+  pending: [],
+  lastUserMessageAt: '',
+  ...over,
+})
+
+const mkProject = (id: string): Project => ({
+  id,
+  name: id,
+  rootPath: `/repo/${id}`,
+  kind: 'git',
+})
+
+const mkWorkspace = (id: string): Workspace => ({
+  id,
+  projectId: 'p1',
+  projectName: 'p1',
+  projectRoot: '/repo/p1',
+  name: id,
+  directory: `/repo/p1/${id}`,
+  kind: 'worktree',
+  status: '',
+  additions: 0,
+  deletions: 0,
+  activityAt: '2026-01-01T00:00:00Z',
+  pinned: false,
+  archiving: false,
+  scripts: [],
+})
+
+const mkBoard = (id: string): CollabBoard => ({
+  id,
+  workspaceDir: '/repo',
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  items: [],
+})
+
+const clientFor = (fake: ReturnType<typeof fakeLink>) =>
+  new ServiceClient(async (): Promise<Opened> => ({ link: fake.link, hello: { type: 'hello' }, url: 'x' }))
+
 describe('a conversation opened', () => {
   it('with rows kept from before says it is refreshing until the latest ones come', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(client, { notify: () => {}, watching: () => false }, { timelines: { a: kept } })
     session.start()
     await settle()
@@ -89,11 +168,7 @@ describe('a conversation opened', () => {
 
   it('with nothing kept loads, and is not refreshing', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(client, { notify: () => {}, watching: () => false })
     session.start()
     await settle()
@@ -111,11 +186,7 @@ describe('a conversation opened', () => {
 
   it('keeps the failure of a load that never came, and drops it once a later one gets through', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(client, { notify: () => {}, watching: () => false })
     session.start()
     await settle()
@@ -141,11 +212,7 @@ describe('a conversation opened', () => {
 
   it('does not let an older refresh overwrite the newest page', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(client, { notify: () => {}, watching: () => false })
     session.start()
     await settle()
@@ -169,11 +236,7 @@ describe('a conversation opened', () => {
 
   it('replays streamed rows after the page cursor without dropping the page history', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(client, { notify: () => {}, watching: () => false })
     session.start()
     await settle()
@@ -202,11 +265,7 @@ describe('a conversation opened', () => {
 
   it('keeps older pages already loaded when refreshing the tail', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(
       client,
       { notify: () => {}, watching: () => false },
@@ -255,11 +314,7 @@ describe('a conversation opened', () => {
 describe('timeline watch ref-counting and LRU eviction', () => {
   it('ref-counts stacked watchers, ignores duplicate releases, and unsubscribes on unmount', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(client, { notify: () => {}, watching: () => false })
     session.start()
     await settle()
@@ -294,11 +349,7 @@ describe('timeline watch ref-counting and LRU eviction', () => {
 
   it('keeps an overlapping peek and watch subscribed until both release', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(client, { notify: () => {}, watching: () => false })
     session.start()
     await settle()
@@ -323,11 +374,7 @@ describe('timeline watch ref-counting and LRU eviction', () => {
 
   it('evicts least-recently-used unwatched timelines past MAX_CACHED_TIMELINES while protecting watched ones', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(client, { notify: () => {}, watching: () => false })
     session.start()
     await settle()
@@ -369,11 +416,7 @@ describe('timeline watch ref-counting and LRU eviction', () => {
 
   it('evicts previously protected timelines when watchers release past the cache cap', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(client, { notify: () => {}, watching: () => false })
     session.start()
     await settle()
@@ -395,13 +438,70 @@ describe('timeline watch ref-counting and LRU eviction', () => {
     client.stop()
   })
 
+  it('evictTimelines evicts oldest idle timelines beyond max while keeping protected and running timelines', () => {
+    const timelines: Record<string, Timeline> = {}
+    const agents: Record<string, Agent> = {}
+    const order = new Set<string>()
+    for (let i = 0; i < 35; i++) {
+      const id = `a${i}`
+      timelines[id] = mkTimeline()
+      agents[id] = mkAgent(id, { status: i === 1 ? 'running' : 'idle' })
+      order.add(id)
+    }
+
+    const result = evictTimelines(timelines, agents, order, new Set(['a0']), 30)
+    expect(Object.keys(result)).toHaveLength(30)
+    expect('a0' in result).toBe(true)
+    expect('a1' in result).toBe(true)
+    expect('a2' in result).toBe(false)
+    expect('a6' in result).toBe(false)
+    expect('a7' in result).toBe(true)
+    expect('a34' in result).toBe(true)
+  })
+
+  it('honors custom maxCachedTimelines and protectRunningTimelines for running agents and pending streams', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      {
+        maxCachedTimelines: 3,
+        protectRunningTimelines: true,
+        initial: {
+          agents: {
+            r1: mkAgent('r1', { status: 'running' }),
+            p1: mkAgent('p1'),
+            i1: mkAgent('i1'),
+            i2: mkAgent('i2'),
+            i3: mkAgent('i3'),
+          },
+          timelines: {
+            r1: mkTimeline(),
+            p1: { ...mkTimeline(), endCursor: { epoch: 'e1', seq: 1 } },
+            i1: mkTimeline(),
+          },
+        },
+      },
+    )
+
+    session.bufferStreamItem('p1', { kind: 'assistant', text: 'pending' }, { epoch: 'e1', seq: 2 })
+    session.seedFirstMessage('i2', { prompt: 'hello' })
+    session.seedFirstMessage('i3', { prompt: 'world' })
+
+    const keys = Object.keys(session.store.getState().timelines)
+    expect(keys).toContain('r1')
+    expect(keys).toContain('p1')
+    expect(keys).not.toContain('i1')
+    expect(keys).toContain('i3')
+    session.stop()
+  })
+})
+
+describe('stream coalescing, whitespace, stableItemId, and gap handling', () => {
   it('coalesces rapid streaming deltas in an unshared draft without mutating published snapshots', async () => {
     const fake = fakeLink()
-    const client = new ServiceClient(async (): Promise<Opened> => ({
-      link: fake.link,
-      hello: { type: 'hello' },
-      url: 'x',
-    }))
+    const client = clientFor(fake)
     const session = createSession(
       client,
       { notify: () => {}, watching: () => true },
@@ -453,5 +553,578 @@ describe('timeline watch ref-counting and LRU eviction', () => {
     })
     expect(flushed.endCursor).toEqual({ epoch: 'e', seq: 17 })
     client.stop()
+  })
+
+  it('coalesces buffered assistant and reasoning deltas into a single flush preserving cursor and whitespace rules', () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const agentId = 'stream-1'
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      {
+        timelines: {
+          [agentId]: {
+            items: [{ kind: 'user', text: 'hello' }],
+            hasOlder: false,
+            endCursor: { epoch: 'e1', seq: 1 },
+            loading: false,
+            loadingOlder: false,
+          },
+        },
+      },
+    )
+
+    let notifications = 0
+    const unsub = session.store.subscribe(() => {
+      notifications += 1
+    })
+
+    expect(session.bufferStreamItem(agentId, { kind: 'assistant', text: '   ' }, { epoch: 'e1', seq: 2 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, { kind: 'assistant', text: 'Hello' }, { epoch: 'e1', seq: 3 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, { kind: 'assistant', text: ' world' }, { epoch: 'e1', seq: 4 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, { kind: 'assistant', text: ' duplicate' }, { epoch: 'e1', seq: 4 })).toBe(
+      false,
+    )
+    expect(session.bufferStreamItem(agentId, { kind: 'assistant', text: '!' }, { epoch: 'e1', seq: 5 })).toBe(true)
+    expect(notifications).toBe(0)
+
+    session.flushStream(agentId)
+    unsub()
+
+    expect(notifications).toBe(1)
+    const tl = session.store.getState().timelines[agentId]
+    expect(tl.items).toEqual([
+      { kind: 'user', text: 'hello' },
+      { kind: 'assistant', text: 'Hello world!', at: undefined },
+    ])
+    expect(tl.endCursor).toEqual({ epoch: 'e1', seq: 5 })
+    expect(tl.gap).toBeUndefined()
+  })
+
+  it('preserves stableItemId across multi-item batches for updated and newly started items', () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const agentId = 'stream-stable-id'
+    const user = itemOf({ type: 'user_message', text: 'run', messageId: 'm1' })!
+    const toolRunning = itemOf({
+      type: 'tool_call',
+      callId: 'c1',
+      name: 'Bash',
+      status: 'running',
+      detail: { type: 'shell', command: 'ls' },
+    })!
+    const existingAssistant = itemOf({ type: 'assistant_message', text: 'Working' })!
+    const toolId = stableItemId(toolRunning)
+    const assistantId = stableItemId(existingAssistant)
+    expect(toolId).toBeDefined()
+    expect(assistantId).toBeDefined()
+
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      {
+        timelines: {
+          [agentId]: {
+            items: [user, toolRunning, existingAssistant],
+            hasOlder: false,
+            endCursor: { epoch: 'e1', seq: 3 },
+            loading: false,
+            loadingOlder: false,
+          },
+        },
+      },
+    )
+
+    const toolDone = itemOf({
+      type: 'tool_call',
+      callId: 'c1',
+      name: 'Bash',
+      status: 'completed',
+      detail: { type: 'shell', command: 'ls' },
+    })!
+    const spaceDelta = itemOf({ type: 'assistant_message', text: ' ' })!
+    const tailDelta = itemOf({ type: 'assistant_message', text: 'done' })!
+    const firstReasoning = itemOf({ type: 'reasoning', text: 'step 1 ' })!
+    const secondReasoning = itemOf({ type: 'reasoning', text: 'step 2' })!
+    const reasoningId = stableItemId(firstReasoning)
+    const freshAssistantFirst = itemOf({ type: 'assistant_message', text: 'Final' })!
+    const freshAssistantSecond = itemOf({ type: 'assistant_message', text: ' answer' })!
+    const freshAssistantId = stableItemId(freshAssistantFirst)
+
+    expect(session.bufferStreamItem(agentId, toolDone, { epoch: 'e1', seq: 4 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, spaceDelta, { epoch: 'e1', seq: 5 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, tailDelta, { epoch: 'e1', seq: 6 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, firstReasoning, { epoch: 'e1', seq: 7 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, secondReasoning, { epoch: 'e1', seq: 8 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, freshAssistantFirst, { epoch: 'e1', seq: 9 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, freshAssistantSecond, { epoch: 'e1', seq: 10 })).toBe(true)
+
+    session.flushStream(agentId)
+
+    const items = session.store.getState().timelines[agentId].items
+    expect(items).toHaveLength(5)
+    expect(items[1]).toMatchObject({ kind: 'tool', callId: 'c1', status: 'completed' })
+    expect(stableItemId(items[1])).toBe(toolId)
+    expect(items[2]).toMatchObject({ kind: 'assistant', text: 'Working done' })
+    expect(stableItemId(items[2])).toBe(assistantId)
+    expect(items[3]).toMatchObject({ kind: 'reasoning', text: 'step 1 step 2' })
+    expect(stableItemId(items[3])).toBe(reasoningId)
+    expect(items[4]).toMatchObject({ kind: 'assistant', text: 'Final answer' })
+    expect(stableItemId(items[4])).toBe(freshAssistantId)
+  })
+
+  it('keeps whitespace-only assistant deltas after an in-place earlier tool update in the same batch', () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const agentId = 'stream-ws-after-tool'
+    const toolRunning = itemOf({
+      type: 'tool_call',
+      callId: 'c1',
+      name: 'Bash',
+      status: 'running',
+      detail: { type: 'shell', command: 'echo' },
+    })!
+    const assistant = itemOf({ type: 'assistant_message', text: 'Hello' })!
+    const assistantId = stableItemId(assistant)
+
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      {
+        timelines: {
+          [agentId]: {
+            items: [toolRunning, assistant],
+            hasOlder: false,
+            endCursor: { epoch: 'e1', seq: 2 },
+            loading: false,
+            loadingOlder: false,
+          },
+        },
+      },
+    )
+
+    const toolDone = itemOf({
+      type: 'tool_call',
+      callId: 'c1',
+      name: 'Bash',
+      status: 'completed',
+      detail: { type: 'shell', command: 'echo' },
+    })!
+    expect(session.bufferStreamItem(agentId, toolDone, { epoch: 'e1', seq: 3 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, { kind: 'assistant', text: ' ' }, { epoch: 'e1', seq: 4 })).toBe(true)
+    session.flushStream(agentId)
+
+    expect(session.bufferStreamItem(agentId, { kind: 'assistant', text: 'world' }, { epoch: 'e1', seq: 5 })).toBe(true)
+    session.flushStream(agentId)
+
+    const items = session.store.getState().timelines[agentId].items
+    expect(items[1]).toMatchObject({ kind: 'assistant', text: 'Hello world' })
+    expect(stableItemId(items[1])).toBe(assistantId)
+  })
+
+  it('drops leading whitespace assistant deltas after a newly appended non-assistant item while keeping the first content ID', () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const agentId = 'stream-ws-after-new-tool'
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      {
+        timelines: {
+          [agentId]: {
+            items: [{ kind: 'user', text: 'go' }],
+            hasOlder: false,
+            endCursor: { epoch: 'e1', seq: 1 },
+            loading: false,
+            loadingOlder: false,
+          },
+        },
+      },
+    )
+    const newTool = itemOf({
+      type: 'tool_call',
+      callId: 'c-new',
+      name: 'Bash',
+      status: 'running',
+      detail: { type: 'shell', command: 'pwd' },
+    })!
+    const firstText = itemOf({ type: 'assistant_message', text: 'Hi' })!
+    const firstTextId = stableItemId(firstText)
+
+    expect(session.bufferStreamItem(agentId, newTool, { epoch: 'e1', seq: 2 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, { kind: 'assistant', text: '   ' }, { epoch: 'e1', seq: 3 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, firstText, { epoch: 'e1', seq: 4 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, { kind: 'assistant', text: '!' }, { epoch: 'e1', seq: 5 })).toBe(true)
+    session.flushStream(agentId)
+
+    const items = session.store.getState().timelines[agentId].items
+    expect(items).toHaveLength(3)
+    expect(items[2]).toMatchObject({ kind: 'assistant', text: 'Hi!' })
+    expect(stableItemId(items[2])).toBe(firstTextId)
+  })
+
+  it('marks gap when buffered sequence numbers skip', () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const agentId = 'stream-gap'
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      {
+        timelines: {
+          [agentId]: {
+            items: [],
+            hasOlder: false,
+            endCursor: { epoch: 'e1', seq: 1 },
+            loading: false,
+            loadingOlder: false,
+          },
+        },
+      },
+    )
+    expect(session.bufferStreamItem(agentId, { kind: 'reasoning', text: 'think ' }, { epoch: 'e1', seq: 4 })).toBe(true)
+    expect(session.bufferStreamItem(agentId, { kind: 'reasoning', text: 'more' }, { epoch: 'e1', seq: 5 })).toBe(true)
+    session.flushStream(agentId)
+    const tl = session.store.getState().timelines[agentId]
+    expect(tl.items).toEqual([{ kind: 'reasoning', text: 'think more' }])
+    expect(tl.endCursor).toEqual({ epoch: 'e1', seq: 5 })
+    expect(tl.gap).toBe(true)
+  })
+})
+
+describe('Session lifecycle, auto-watching, resetState, and adapter composition', () => {
+  it('cleans up agents, boards, timelines, pending streams, and invokes onAgentRemoved on removeAgent', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const removed: string[] = []
+    const session = createSession(client, {
+      notify: () => {},
+      watching: () => false,
+      onAgentRemoved: (id) => removed.push(id),
+    })
+    session.start()
+    await settle()
+
+    session.upsertAgent(mkAgent('a1'))
+    session.upsertBoard(mkBoard('a1'))
+    session.seedFirstMessage('a1', { prompt: 'hello' })
+    session.bufferStreamItem('a1', { kind: 'assistant', text: 'pending' }, { epoch: 'e1', seq: 1 })
+
+    session.removeAgent('a1')
+    session.flushStream()
+
+    expect(session.store.getState().agents.a1).toBeUndefined()
+    expect(session.store.getState().boards.a1).toBeUndefined()
+    expect(session.store.getState().timelines.a1).toBeUndefined()
+    expect(removed).toEqual(['a1'])
+    client.stop()
+  })
+
+  it('auto-watches running supervised workers, reloads without clearing attention, and evicts archived ones', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      { autoWatchSupervisedWorkers: true, extraSessionEvents: ['todo_update'] },
+    )
+    session.start()
+    await settle()
+
+    const eventSub = fake.requests.find((r) => r.type === 'session.events.set_subscription.request')
+    expect(eventSub?.events).toContain('todo_update')
+    expect(eventSub?.events).toContain('project.update')
+
+    fake.subscriptionUpdates.length = 0
+    fake.timelineAsks.length = 0
+
+    const worker = mkAgent('w1', {
+      parentId: 'p1',
+      status: 'running',
+      lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised' },
+    })
+    session.upsertAgent(worker)
+    await settle()
+
+    expect(fake.subscriptionUpdates.at(-1)).toEqual(['w1'])
+    expect(fake.timelineAsks).toHaveLength(1)
+    fake.answerTimelines()
+    await settle()
+
+    fake.requests.length = 0
+    fake.emitEvent('agent_stream', { agentId: 'w1', event: { type: 'turn_completed' } })
+    await settle()
+
+    expect(fake.timelineAsks).toHaveLength(1)
+    expect(fake.requests.some((r) => r.type === 'clear_agent_attention')).toBe(false)
+    fake.answerTimelines()
+    await settle()
+
+    session.upsertAgent({ ...worker, status: 'idle', archived: true })
+    await settle()
+
+    expect(fake.subscriptionUpdates.at(-1)).toEqual([])
+    expect(session.store.getState().timelines.w1).toBeUndefined()
+    client.stop()
+  })
+
+  it('auto-watches running supervised workers loaded during initial sync and flushes on replacement', async () => {
+    const fake = fakeLink({
+      agentsOnFetch: [
+        {
+          agent: {
+            id: 'w-init',
+            workspaceId: 'w1',
+            title: 'worker',
+            provider: 'codex',
+            cwd: '/repo',
+            status: 'running',
+            parentAgentId: 'p1',
+            lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised' },
+          },
+        },
+      ],
+    })
+    const client = clientFor(fake)
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      { autoWatchSupervisedWorkers: true },
+    )
+    session.start()
+    await settle()
+
+    expect(fake.subscriptionUpdates.at(-1)).toEqual(['w-init'])
+    expect(fake.timelineAsks).toHaveLength(1)
+    fake.answerTimeline(0, {
+      epoch: 'e1',
+      entries: [{ seqStart: 1, seqEnd: 1, item: { type: 'user_message', text: 'go' } }],
+    })
+    await settle()
+
+    session.bufferStreamItem('w-init', { kind: 'assistant', text: 'partial' }, { epoch: 'e1', seq: 2 })
+    fake.emitEvent('agent.timeline.replacement', { agentId: 'w-init' })
+    await settle()
+    expect(session.store.getState().timelines['w-init']?.items[1]).toMatchObject({ kind: 'assistant', text: 'partial' })
+    expect(fake.timelineAsks).toHaveLength(1)
+    fake.answerTimelines()
+    client.stop()
+  })
+
+  it('reloads watched agent on turn_completed but clears attention only when hooks.watching is true', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    let focused = false
+    const session = createSession(client, { notify: () => {}, watching: (id) => focused && id === 'a1' })
+    session.start()
+    await settle()
+
+    const unwatch = session.watchTimeline('a1')
+    await settle()
+    fake.requests.length = 0
+    fake.timelineAsks.length = 0
+
+    fake.emitEvent('agent_stream', { agentId: 'a1', event: { type: 'turn_completed' } })
+    await settle()
+    expect(fake.timelineAsks).toHaveLength(1)
+    expect(fake.requests.some((r) => r.type === 'clear_agent_attention')).toBe(false)
+    fake.answerTimelines()
+    await settle()
+
+    focused = true
+    fake.requests.length = 0
+    fake.emitEvent('agent_stream', { agentId: 'a1', event: { type: 'turn_completed' } })
+    await settle()
+    expect(fake.timelineAsks).toHaveLength(1)
+    expect(fake.requests.some((r) => r.type === 'clear_agent_attention')).toBe(true)
+    fake.answerTimelines()
+    unwatch()
+    client.stop()
+  })
+
+  it('agentsOfWorkspace includes promoted workers while excluding supervised workers and archived agents', () => {
+    const top = mkAgent('top', { createdAt: '2026-01-01T00:00:00Z' })
+    const promoted = mkAgent('promoted', {
+      parentId: 'top',
+      createdAt: '2026-01-02T00:00:00Z',
+      lineage: { parentAgentId: 'top', role: 'worker', visibility: 'promoted' },
+    })
+    const supervised = mkAgent('supervised', {
+      parentId: 'top',
+      createdAt: '2026-01-03T00:00:00Z',
+      lineage: { parentAgentId: 'top', role: 'worker', visibility: 'supervised' },
+    })
+    const archived = mkAgent('archived', { archived: true, createdAt: '2026-01-04T00:00:00Z' })
+    const result = agentsOfWorkspace({ top, promoted, supervised, archived }, 'w1')
+    expect(result.map((a) => a.id)).toEqual(['top', 'promoted'])
+  })
+
+  it('sendMessage restores an archived agent before sending and aborts if restore fails', async () => {
+    const okFake = fakeLink()
+    const okClient = clientFor(okFake)
+    const okSession = createSession(okClient, { notify: () => {}, watching: () => false })
+    okSession.start()
+    await settle()
+    okSession.upsertAgent(mkAgent('a1', { archived: true }))
+    okFake.requests.length = 0
+
+    const sent = await okSession.sendMessage('a1', 'hello again', { messageId: 'm1' })
+    expect(sent).toBe(true)
+    expect(okFake.requests.map((r) => r.type)).toEqual(['refresh_agent_request', 'send_agent_message_request'])
+    expect(okFake.requests[0]).toMatchObject({ agentId: 'a1', restore: true })
+    expect(okSession.store.getState().agents.a1.archived).toBe(false)
+    okClient.stop()
+
+    const failFake = fakeLink({ failRequestTypes: { refresh_agent_request: 'boom' } })
+    const failClient = clientFor(failFake)
+    const notices: string[] = []
+    const failSession = createSession(failClient, { notify: (m) => notices.push(m), watching: () => false })
+    failSession.start()
+    await settle()
+    failSession.upsertAgent(mkAgent('a1', { archived: true }))
+    failFake.requests.length = 0
+
+    const failedSend = await failSession.sendMessage('a1', 'will fail', { messageId: 'm2' })
+    expect(failedSend).toBe(false)
+    expect(failFake.requests.map((r) => r.type)).toEqual(['refresh_agent_request'])
+    expect(failSession.store.getState().agents.a1.archived).toBe(true)
+    expect(notices[0]).toContain('Could not restore the conversation')
+    failClient.stop()
+  })
+
+  it('resetState cancels scheduled streams, drops in-flight tails, and replaces the session slice', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const cancelSpy = vi.fn()
+    let pendingRun: (() => void) | null = null
+    const scheduler: StreamScheduler = {
+      schedule(flush) {
+        pendingRun = flush
+        return () => {
+          pendingRun = null
+          cancelSpy()
+        }
+      },
+    }
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      { streamScheduler: scheduler, initial: { agents: { a1: mkAgent('a1') }, timelines: { a1: mkTimeline() } } },
+    )
+    session.start()
+    await settle()
+
+    const inflight = session.loadTimeline('a1')
+    await settle()
+    session.bufferStreamItem('a1', { kind: 'assistant', text: 'buffered' }, { epoch: 'e1', seq: 1 })
+    session.scheduleStreamFlush()
+    expect(pendingRun).not.toBeNull()
+
+    const nextAgent = mkAgent('b1')
+    session.resetState({ agents: { b1: nextAgent } })
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
+    expect(session.store.getState().agents).toEqual({ b1: nextAgent })
+    expect(session.store.getState().timelines).toEqual({})
+
+    fake.answerTimelines()
+    await inflight
+    expect(session.store.getState().timelines.a1).toBeUndefined()
+    client.stop()
+  })
+
+  it('composes cleanly into an external SessionStoreAdapter while preserving extra UI fields and firing hooks', async () => {
+    interface AppState extends SessionState {
+      view: string
+      drafts: Record<string, string>
+    }
+    const external = createStore<AppState>(() => ({
+      ...emptySession(),
+      view: 'workspace:w1',
+      drafts: { a1: 'unsent' },
+    }))
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const session = createSession(
+      client,
+      {
+        notify: () => {},
+        watching: () => false,
+        onAgentRemoved: (id) =>
+          external.setState((s) => {
+            const { [id]: _gone, ...drafts } = s.drafts
+            return { drafts }
+          }),
+        onWorkspaceRemoved: (id) => external.setState((s) => (s.view === `workspace:${id}` ? { view: 'home' } : s)),
+      },
+      { store: external },
+    )
+    session.start()
+    await settle()
+
+    session.upsertProject(mkProject('p1'))
+    expect(external.getState().projects.p1?.name).toBe('p1')
+    expect(external.getState().view).toBe('workspace:w1')
+
+    session.removeProject('p1')
+    expect(external.getState().projects.p1).toBeUndefined()
+
+    session.upsertWorkspace(mkWorkspace('w1'))
+    session.upsertAgent(mkAgent('a1'))
+    fake.emitEvent('agent_update', { kind: 'remove', agentId: 'a1' })
+    fake.emitEvent('workspace_update', { kind: 'remove', id: 'w1' })
+    await settle()
+
+    expect(external.getState().agents.a1).toBeUndefined()
+    expect(external.getState().drafts.a1).toBeUndefined()
+    expect(external.getState().workspaces.w1).toBeUndefined()
+    expect(external.getState().view).toBe('home')
+
+    session.resetState({ projects: { p2: mkProject('p2') } })
+    expect(external.getState().projects.p2?.id).toBe('p2')
+    expect(external.getState().view).toBe('home')
+    client.stop()
+  })
+
+  it('switches createWatchSlot atomically with one subscription RPC and no eviction of the target timeline', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const disposeSpy = vi.fn()
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      {
+        maxCachedTimelines: 2,
+        streamScheduler: {
+          schedule: (flush) => {
+            flush()
+            return () => {}
+          },
+          dispose: disposeSpy,
+        },
+        initial: {
+          agents: { a1: mkAgent('a1'), a2: mkAgent('a2'), a3: mkAgent('a3') },
+          timelines: { a1: mkTimeline(), a2: mkTimeline(), a3: mkTimeline() },
+        },
+      },
+    )
+    session.start()
+    await settle()
+
+    const slot = session.createWatchSlot()
+    slot('a2')
+    await settle()
+    const beforeSwitch = fake.subscriptionUpdates.length
+
+    slot('a1')
+    await settle()
+    expect(fake.subscriptionUpdates).toHaveLength(beforeSwitch + 1)
+    expect(fake.subscriptionUpdates.at(-1)).toEqual(['a1'])
+    expect(session.store.getState().timelines.a1).toBeDefined()
+    expect(session.store.getState().timelines.a2).toBeDefined()
+    expect(session.store.getState().timelines.a3).toBeUndefined()
+
+    session.stop()
+    expect(disposeSpy).toHaveBeenCalledTimes(1)
   })
 })

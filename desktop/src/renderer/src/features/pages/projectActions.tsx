@@ -10,12 +10,12 @@ import {
 import { t } from '@/i18n'
 import { type Project, projectOf } from '@aries/core/model'
 import { cn } from '@/lib/utils'
-import { client, failed, showNewWorkspace, useApp } from '@/store/app'
+import { client, failed, session, showNewWorkspace } from '@/store/app'
 import { openDialog } from './dialogStore'
 import { openProjectSettings } from './store'
 
 export function rememberProject(project: Project): void {
-  useApp.setState((s) => ({ projects: { ...s.projects, [project.id]: project } }))
+  session.upsertProject(project)
 }
 
 export function renameProject(projectId: string, name: string): void {
@@ -29,10 +29,7 @@ export function renameProject(projectId: string, name: string): void {
 }
 
 export function removeProject(projectId: string): void {
-  useApp.setState((s) => {
-    const { [projectId]: _gone, ...projects } = s.projects
-    return { projects }
-  })
+  session.removeProject(projectId)
   client.request('project.remove.request', { projectId }).catch(failed(t('Could not remove the project')))
 }
 

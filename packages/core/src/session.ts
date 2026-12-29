@@ -6,6 +6,8 @@ import {
   agentsOf,
   type CollabBoard,
   boardOf,
+  isRunning,
+  isSupervisedWorker,
   type Project,
   projectOf,
   type Provider,
@@ -15,13 +17,12 @@ import {
 } from './model'
 import {
   applyLive,
+  applyLiveBatch,
   type Cursor,
   cutBefore,
+  type Earlier,
   type Item,
   itemOf,
-  joinLive,
-  joinLiveInPlace,
-  type Earlier,
   olderAsk,
   refreshTail,
   type TimelineTailEvent,
@@ -33,6 +34,18 @@ import { type UserGroup, userGroupsOf } from './sidebar'
 type Json = Record<string, unknown>
 
 export const MAX_CACHED_TIMELINES = 20
+
+const STREAM_COALESCE_MS = 32
+
+const BASE_SESSION_EVENTS = [
+  'project.update',
+  'agent_permission_request',
+  'agent_permission_resolved',
+  'agent_attention_required',
+  'providers_snapshot_update',
+  'board_update',
+  'sidebar_groups_update',
+] as const
 
 export interface Timeline {
   items: Item[]
@@ -60,9 +73,33 @@ export interface SessionState {
   sidebarGroups: UserGroup[]
 }
 
+export interface SessionStoreAdapter {
+  getState: () => SessionState
+  getInitialState?: () => SessionState
+  setState: (partial: Partial<SessionState> | ((state: SessionState) => Partial<SessionState>)) => void
+  subscribe: (listener: (state: SessionState, prevState: SessionState) => void) => () => void
+}
+
+export interface StreamScheduler {
+  schedule(flush: () => void): () => void
+  dispose?(): void
+}
+
 export interface SessionHooks {
   notify(message: string, tone?: 'info' | 'error'): void
   watching(agentId: string): boolean
+  onAgentRemoved?(agentId: string): void
+  onWorkspaceRemoved?(workspaceId: string): void
+}
+
+export interface SessionOptions {
+  initial?: Partial<SessionState>
+  store?: SessionStoreAdapter
+  maxCachedTimelines?: number
+  protectRunningTimelines?: boolean
+  autoWatchSupervisedWorkers?: boolean
+  extraSessionEvents?: readonly string[]
+  streamScheduler?: StreamScheduler
 }
 
 export interface NewAgentChoice {
@@ -81,6 +118,13 @@ export interface NewAgent extends NewAgentChoice {
   messageId?: string
 }
 
+export interface NewWorkspace extends NewAgent {
+  project: Project
+  worktree: boolean
+  branchName?: string
+  baseBranch?: string
+}
+
 export interface SendExtra {
   images?: Json[]
   attachments?: Json[]
@@ -90,14 +134,144 @@ export interface SendExtra {
 
 type EventHandler = (payload: Json, type: string) => void
 
+interface PendingStreamBuffer {
+  endCursor?: Cursor
+  gap?: true
+  items: Item[]
+  assistantWs: string[] | null
+  assistantWsAt?: string
+  assistantFirst: Extract<Item, { kind: 'assistant' }> | null
+  assistantRest: string[] | null
+  assistantAt?: string
+  reasoningFirst: Extract<Item, { kind: 'reasoning' }> | null
+  reasoningRest: string[] | null
+}
+
+const SESSION_OPTION_KEYS = [
+  'initial',
+  'store',
+  'maxCachedTimelines',
+  'protectRunningTimelines',
+  'autoWatchSupervisedWorkers',
+  'extraSessionEvents',
+  'streamScheduler',
+] as const
+
+const isSessionOptions = (value: Partial<SessionState> | SessionOptions): value is SessionOptions =>
+  SESSION_OPTION_KEYS.some((key) => key in value)
+
 const byId = <T extends { id: string }>(list: T[]): Record<string, T> => Object.fromEntries(list.map((x) => [x.id, x]))
+
+function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (!(key in record)) return record
+  const { [key]: _gone, ...rest } = record
+  return rest
+}
+
+const emptyTimeline = (): Timeline => ({ items: [], hasOlder: false, loading: false, loadingOlder: false })
+
+function createDefaultStreamScheduler(): StreamScheduler {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let lastFlushAt = 0
+  return {
+    schedule(flush: () => void): () => void {
+      const now = Date.now()
+      if (timer === null && now - lastFlushAt >= STREAM_COALESCE_MS) {
+        lastFlushAt = now
+        flush()
+        return () => {}
+      }
+      if (timer === null) {
+        const wait = Math.max(4, STREAM_COALESCE_MS - (now - lastFlushAt))
+        timer = setTimeout(() => {
+          timer = null
+          lastFlushAt = Date.now()
+          flush()
+        }, wait)
+      }
+      return () => {
+        if (timer !== null) {
+          clearTimeout(timer)
+          timer = null
+        }
+      }
+    },
+  }
+}
+
+function flushBufferText(buf: PendingStreamBuffer): void {
+  if (buf.assistantWs) {
+    buf.items.push({ kind: 'assistant', text: buf.assistantWs.join(''), at: buf.assistantWsAt })
+    buf.assistantWs = null
+    buf.assistantWsAt = undefined
+  }
+  if (buf.assistantFirst) {
+    buf.items.push(buf.assistantFirst)
+    if (buf.assistantRest) {
+      buf.items.push({ kind: 'assistant', text: buf.assistantRest.join(''), at: buf.assistantAt })
+      buf.assistantRest = null
+    }
+    buf.assistantFirst = null
+    buf.assistantAt = undefined
+  }
+  if (buf.reasoningFirst) {
+    buf.items.push(buf.reasoningFirst)
+    if (buf.reasoningRest) {
+      buf.items.push({ kind: 'reasoning', text: buf.reasoningRest.join('') })
+      buf.reasoningRest = null
+    }
+    buf.reasoningFirst = null
+  }
+}
+
+function materializeTimeline(base: Timeline, buf: PendingStreamBuffer): Timeline {
+  flushBufferText(buf)
+  const items = applyLiveBatch(base.items, buf.items)
+  return {
+    ...base,
+    items,
+    endCursor: buf.endCursor ?? base.endCursor,
+    ...(buf.gap ? { gap: true as const } : {}),
+  }
+}
 
 export { uuid }
 
 export function agentsOfWorkspace(agents: Record<string, Agent>, workspaceId: string): Agent[] {
   return Object.values(agents)
-    .filter((a) => a.workspaceId === workspaceId && !a.archived && !a.parentId)
+    .filter((a) => a.workspaceId === workspaceId && !a.archived && !isSupervisedWorker(a))
     .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
+}
+
+export function evictTimelines(
+  timelines: Record<string, Timeline>,
+  agents: Record<string, Agent>,
+  order: Set<string>,
+  protectedIds: Set<string>,
+  max = MAX_CACHED_TIMELINES,
+  protectRunning = true,
+): Record<string, Timeline> {
+  const keys = Object.keys(timelines)
+  if (keys.length <= max) return timelines
+  for (const id of keys) {
+    if (!order.has(id)) order.add(id)
+  }
+  let remaining = keys.length
+  let next: Record<string, Timeline> | null = null
+  for (const id of [...order]) {
+    if (remaining <= max) break
+    if (!(id in timelines)) {
+      order.delete(id)
+      continue
+    }
+    if (protectedIds.has(id)) continue
+    if (protectRunning && agents[id] && isRunning(agents[id])) continue
+    if (!next) next = { ...timelines }
+    delete next[id]
+    order.delete(id)
+    remaining -= 1
+  }
+  return next ?? timelines
 }
 
 export function keepUnconfirmed(shown: Item[], record: Item[]): Item[] {
@@ -145,79 +319,114 @@ export function agentInput(input: NewAgent, cwd: string): Json {
   return agent
 }
 
-export function createSession(client: ServiceClient, hooks: SessionHooks, initial: Partial<SessionState> = {}) {
-  const store: StoreApi<SessionState> = createStore<SessionState>(() => ({ ...emptySession(), ...initial }))
+export function createSession(
+  client: ServiceClient,
+  hooks: SessionHooks,
+  initialOrOptions: Partial<SessionState> | SessionOptions = {},
+) {
+  const options: SessionOptions = isSessionOptions(initialOrOptions) ? initialOrOptions : { initial: initialOrOptions }
+  const initial = options.initial ?? {}
+  const maxCachedTimelines = options.maxCachedTimelines ?? MAX_CACHED_TIMELINES
+  const protectRunningTimelines = options.protectRunningTimelines ?? false
+  const autoWatchSupervisedWorkers = options.autoWatchSupervisedWorkers ?? false
+  const streamScheduler = options.streamScheduler ?? createDefaultStreamScheduler()
+  const sessionEvents = options.extraSessionEvents?.length
+    ? [...new Set([...BASE_SESSION_EVENTS, ...options.extraSessionEvents])]
+    : [...BASE_SESSION_EVENTS]
+
+  const store: StoreApi<SessionState> = options.store
+    ? (() => {
+        if (options.initial) options.store.setState(options.initial)
+        const initialSnapshot = options.store.getState()
+        return {
+          getState: options.store.getState,
+          getInitialState: options.store.getInitialState ?? (() => initialSnapshot),
+          setState: options.store.setState as StoreApi<SessionState>['setState'],
+          subscribe: options.store.subscribe,
+        }
+      })()
+    : createStore<SessionState>(() => ({ ...emptySession(), ...initial }))
+
   const set = store.setState
   const get = store.getState
   const failed = (what: string) => (error: unknown) => hooks.notify(`${what}: ${(error as Error).message}`, 'error')
+  const requestBool = (type: string, body: Json, label: string): Promise<boolean> =>
+    client
+      .request(type, body)
+      .then(() => true)
+      .catch((error) => {
+        failed(label)(error)
+        return false
+      })
 
-  const upsertAgent = (agent: Agent) => set((s) => ({ agents: { ...s.agents, [agent.id]: agent } }))
-  const removeAgent = (id: string) =>
-    set((s) => {
-      const { [id]: _gone, ...agents } = s.agents
-      return { agents }
-    })
-  const upsertBoard = (board: CollabBoard) => set((s) => ({ boards: { ...s.boards, [board.id]: board } }))
-  const removeBoard = (id: string) =>
-    set((s) => {
-      if (!(id in s.boards)) return s
-      const { [id]: _gone, ...boards } = s.boards
-      return { boards }
-    })
-  const STREAM_COALESCE_MS = 32
-  const pendingStream = new Map<string, { timeline: Timeline; shared: boolean }>()
-  let streamTimer: ReturnType<typeof setTimeout> | null = null
-  let lastStreamFlushAt = 0
-
+  const pendingStream = new Map<string, PendingStreamBuffer>()
   const watchCounts = new Map<string, number>()
   const peekCounts = new Map<string, number>()
-  const timelineOrder = new Set<string>(Object.keys(initial.timelines ?? {}))
+  const timelineOrder = new Set<string>(Object.keys(get().timelines))
   const timelineTailRequests = new Map<string, number>()
   const timelineTailEvents = new Map<string, { request: number; events: TimelineTailEvent[] }>()
   let nextTimelineTailRequest = 0
   let lastSubscribedKey: string | null = null
+  let cancelScheduledFlush: (() => void) | null = null
+
+  const isAutoWatched = (agentId: string): boolean => {
+    if (!autoWatchSupervisedWorkers) return false
+    const agent = get().agents[agentId]
+    return !!agent && !agent.archived && isSupervisedWorker(agent) && isRunning(agent)
+  }
 
   const isActiveTimeline = (agentId: string): boolean =>
     watchCounts.has(agentId) || peekCounts.has(agentId) || hooks.watching(agentId)
+
+  const isSubscribedTimeline = (agentId: string): boolean => isActiveTimeline(agentId) || isAutoWatched(agentId)
 
   const touchTimeline = (agentId: string): void => {
     timelineOrder.delete(agentId)
     timelineOrder.add(agentId)
   }
 
-  function pruneTimelines(timelines: Record<string, Timeline>): Record<string, Timeline> {
-    const keys = Object.keys(timelines)
-    if (keys.length <= MAX_CACHED_TIMELINES) return timelines
-    for (const id of keys) {
-      if (!timelineOrder.has(id)) timelineOrder.add(id)
-    }
-    let next: Record<string, Timeline> | null = null
-    let remaining = keys.length
-    for (const id of [...timelineOrder]) {
-      if (remaining <= MAX_CACHED_TIMELINES) break
-      if (!(id in timelines)) {
-        timelineOrder.delete(id)
-        continue
-      }
-      if (isActiveTimeline(id)) continue
-      if (!next) next = { ...timelines }
-      delete next[id]
-      timelineOrder.delete(id)
-      pendingStream.delete(id)
-      remaining -= 1
-    }
-    return next ?? timelines
+  function cancelStreamFlush(): void {
+    const cancel = cancelScheduledFlush
+    cancelScheduledFlush = null
+    cancel?.()
   }
 
-  function evictTimelines(): void {
-    const current = get().timelines
-    const pruned = pruneTimelines(current)
-    if (pruned !== current) set({ timelines: pruned })
+  function pruneTimelines(
+    timelines: Record<string, Timeline>,
+    agents: Record<string, Agent>,
+  ): Record<string, Timeline> {
+    const keys = Object.keys(timelines)
+    if (keys.length <= maxCachedTimelines) return timelines
+    const keep = new Set<string>([...watchCounts.keys(), ...peekCounts.keys()])
+    for (const id of keys) {
+      if (hooks.watching(id)) keep.add(id)
+    }
+    if (protectRunningTimelines) {
+      for (const id of pendingStream.keys()) keep.add(id)
+    }
+    const next = evictTimelines(timelines, agents, timelineOrder, keep, maxCachedTimelines, protectRunningTimelines)
+    if (next !== timelines) {
+      for (const id of keys) {
+        if (!(id in next)) pendingStream.delete(id)
+      }
+    }
+    return next
+  }
+
+  function evictCachedTimelines(): void {
+    const { timelines, agents } = get()
+    const pruned = pruneTimelines(timelines, agents)
+    if (pruned !== timelines) set({ timelines: pruned })
   }
 
   const subscribedIds = (extra?: string): string[] => {
     const ids = new Set<string>([...watchCounts.keys(), ...peekCounts.keys()])
     if (extra && hooks.watching(extra)) ids.add(extra)
+    if (autoWatchSupervisedWorkers) {
+      for (const agent of Object.values(get().agents)) {
+        if (!agent.archived && isSupervisedWorker(agent) && isRunning(agent)) ids.add(agent.id)
+      }
+    }
     return [...ids]
   }
 
@@ -238,80 +447,181 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       })
   }
 
-  function flushStream(): void {
-    if (streamTimer) {
-      clearTimeout(streamTimer)
-      streamTimer = null
+  function currentTimeline(agentId: string): Timeline | undefined {
+    const base = get().timelines[agentId]
+    const buf = pendingStream.get(agentId)
+    return buf ? materializeTimeline(base ?? emptyTimeline(), buf) : base
+  }
+
+  function bufferStreamItem(agentId: string, item: Item, payload: Json): boolean {
+    const existing = get().timelines[agentId]
+    let buf = pendingStream.get(agentId)
+    if (!buf) {
+      if (!existing && !isSubscribedTimeline(agentId)) return false
+      buf = {
+        endCursor: existing?.endCursor,
+        gap: existing?.gap ? true : undefined,
+        items: [],
+        assistantWs: null,
+        assistantFirst: null,
+        assistantRest: null,
+        reasoningFirst: null,
+        reasoningRest: null,
+      }
+    }
+    const epoch = typeof payload.epoch === 'string' && payload.epoch ? payload.epoch : undefined
+    const at = epoch && typeof payload.seq === 'number' ? { epoch, seq: payload.seq } : undefined
+    const end = buf.endCursor
+    if (at && end?.epoch === at.epoch && at.seq <= end.seq) return false
+    const next = !!at && end?.epoch === at.epoch && at.seq === end.seq + 1
+    buf.endCursor = at ?? end
+    if (!next) buf.gap = true
+
+    if (item.kind === 'assistant') {
+      if (buf.reasoningFirst) flushBufferText(buf)
+      if (buf.assistantFirst) {
+        ;(buf.assistantRest ??= []).push(item.text)
+        if (item.at !== undefined) buf.assistantAt = item.at
+      } else if (item.text.trim()) {
+        buf.assistantFirst = item
+      } else if (buf.items.length > 0 || existing?.items.at(-1)?.kind === 'assistant') {
+        ;(buf.assistantWs ??= []).push(item.text)
+        if (item.at !== undefined) buf.assistantWsAt = item.at
+      }
+    } else if (item.kind === 'reasoning') {
+      if (buf.assistantWs || buf.assistantFirst) flushBufferText(buf)
+      if (buf.reasoningFirst) (buf.reasoningRest ??= []).push(item.text)
+      else buf.reasoningFirst = item
+    } else {
+      flushBufferText(buf)
+      buf.items.push(item)
+    }
+
+    pendingStream.set(agentId, buf)
+    return true
+  }
+
+  function flushStream(onlyAgentId?: string): void {
+    if (onlyAgentId !== undefined) {
+      const queued = pendingStream.get(onlyAgentId)
+      if (!queued) return
+      pendingStream.delete(onlyAgentId)
+      if (pendingStream.size === 0) cancelStreamFlush()
+      touchTimeline(onlyAgentId)
+      set((s) => {
+        const base = s.timelines[onlyAgentId] ?? emptyTimeline()
+        const next = materializeTimeline(base, queued)
+        return { timelines: pruneTimelines({ ...s.timelines, [onlyAgentId]: next }, s.agents) }
+      })
+      return
     }
     if (pendingStream.size === 0) return
-    lastStreamFlushAt = Date.now()
-    const batch: Record<string, Timeline> = {}
-    for (const [id, entry] of pendingStream) {
-      touchTimeline(id)
-      entry.shared = true
-      batch[id] = entry.timeline
-    }
+    cancelStreamFlush()
+    const batch = [...pendingStream.entries()]
     pendingStream.clear()
-    set((s) => ({ timelines: pruneTimelines({ ...s.timelines, ...batch }) }))
+    set((s) => {
+      const next = { ...s.timelines }
+      for (const [id, queued] of batch) {
+        touchTimeline(id)
+        next[id] = materializeTimeline(s.timelines[id] ?? emptyTimeline(), queued)
+      }
+      return { timelines: pruneTimelines(next, s.agents) }
+    })
   }
 
-  function applyStreamDelta(agentId: string, item: Item, payload: Json): void {
-    const existing = pendingStream.get(agentId)
-    if (existing) {
-      if (existing.shared) {
-        existing.timeline = { ...existing.timeline, items: existing.timeline.items.slice() }
-        existing.shared = false
-      }
-      const res = joinLiveInPlace(existing.timeline.items, existing.timeline.endCursor, item, payload)
-      if (!res) return
-      existing.timeline.endCursor = res.endCursor
-      if (res.gap) existing.timeline.gap = true
-      touchTimeline(agentId)
-      return
-    }
-    const base = get().timelines[agentId]
-    if (!base) return
-    const now = Date.now()
-    if (pendingStream.size === 0 && now - lastStreamFlushAt >= STREAM_COALESCE_MS) {
-      const next = joinLive(base, item, payload)
-      if (!next) return
-      touchTimeline(agentId)
-      lastStreamFlushAt = now
-      set((s) => ({ timelines: pruneTimelines({ ...s.timelines, [agentId]: { ...base, ...next } }) }))
-      return
-    }
-    const epoch = typeof payload.epoch === 'string' ? payload.epoch : undefined
-    const seq = typeof payload.seq === 'number' ? payload.seq : undefined
-    if (epoch && seq !== undefined && base.endCursor?.epoch === epoch && seq <= base.endCursor.seq) return
-    const draftItems = base.items.slice()
-    const res = joinLiveInPlace(draftItems, base.endCursor, item, payload)
-    if (!res) return
-    const draft: Timeline = {
-      ...base,
-      items: res.changed ? draftItems : base.items,
-      endCursor: res.endCursor,
-      ...(res.gap ? { gap: true } : {}),
+  function scheduleStreamFlush(): void {
+    if (cancelScheduledFlush || pendingStream.size === 0) return
+    let settled = false
+    const cancel = streamScheduler.schedule(() => {
+      settled = true
+      cancelScheduledFlush = null
+      flushStream()
+    })
+    if (!settled) cancelScheduledFlush = cancel
+  }
+
+  function patchTimeline(agentId: string, patch: (t: Timeline) => Partial<Timeline>): void {
+    const queued = pendingStream.get(agentId)
+    if (queued) {
+      pendingStream.delete(agentId)
+      if (pendingStream.size === 0) cancelStreamFlush()
     }
     touchTimeline(agentId)
-    pendingStream.set(agentId, { timeline: draft, shared: !res.changed })
-    if (!streamTimer) {
-      const wait = Math.max(4, STREAM_COALESCE_MS - (now - lastStreamFlushAt))
-      streamTimer = setTimeout(flushStream, wait)
+    set((s) => {
+      const base = s.timelines[agentId] ?? emptyTimeline()
+      const current = queued ? materializeTimeline(base, queued) : base
+      const updated = { ...s.timelines, [agentId]: { ...current, ...patch(current) } }
+      return { timelines: pruneTimelines(updated, s.agents) }
+    })
+  }
+
+  function seedFirstMessage(agentId: string, input: Pick<NewAgent, 'prompt' | 'messageId'>): void {
+    if (get().timelines[agentId]?.items.length || !input.prompt.trim()) return
+    patchTimeline(agentId, () => ({
+      items: [{ kind: 'user', text: input.prompt, messageId: input.messageId, at: new Date().toISOString() }],
+    }))
+  }
+
+  const upsertProject = (project: Project): void => set((s) => ({ projects: { ...s.projects, [project.id]: project } }))
+  const removeProject = (projectId: string): void =>
+    set((s) => (projectId in s.projects ? { projects: withoutKey(s.projects, projectId) } : s))
+  const upsertWorkspace = (workspace: Workspace): void =>
+    set((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: workspace } }))
+  const removeWorkspace = (workspaceId: string): void => {
+    set((s) => (workspaceId in s.workspaces ? { workspaces: withoutKey(s.workspaces, workspaceId) } : s))
+    hooks.onWorkspaceRemoved?.(workspaceId)
+  }
+  const upsertBoard = (board: CollabBoard): void => set((s) => ({ boards: { ...s.boards, [board.id]: board } }))
+  const removeBoard = (id: string): void => set((s) => (id in s.boards ? { boards: withoutKey(s.boards, id) } : s))
+
+  function upsertAgent(agent: Agent): void {
+    const prev = get().agents[agent.id]
+    if (!prev || prev.status !== agent.status) flushStream(agent.id)
+    set((s) => {
+      const agents = { ...s.agents, [agent.id]: agent }
+      if (agent.archived && isSupervisedWorker(agent) && !isActiveTimeline(agent.id) && s.timelines[agent.id]) {
+        timelineOrder.delete(agent.id)
+        pendingStream.delete(agent.id)
+        return { agents, timelines: withoutKey(s.timelines, agent.id) }
+      }
+      return { agents }
+    })
+    if (autoWatchSupervisedWorkers && isSupervisedWorker(agent)) {
+      const runningChanged = !prev || isRunning(prev) !== isRunning(agent) || prev.archived !== agent.archived
+      if (runningChanged) {
+        void syncSubscription()
+        if (!agent.archived && isRunning(agent) && !get().timelines[agent.id]) {
+          void loadTimeline(agent.id, { quiet: true })
+        }
+      }
     }
   }
 
-  const patchTimeline = (agentId: string, patch: (t: Timeline) => Partial<Timeline>) =>
-    set((s) => {
-      const buffered = pendingStream.get(agentId)
-      if (buffered) {
-        buffered.shared = true
-        pendingStream.delete(agentId)
-      }
-      const current = buffered?.timeline ??
-        s.timelines[agentId] ?? { items: [], hasOlder: false, loading: false, loadingOlder: false }
-      touchTimeline(agentId)
-      return { timelines: pruneTimelines({ ...s.timelines, [agentId]: { ...current, ...patch(current) } }) }
-    })
+  function removeAgent(id: string): void {
+    pendingStream.delete(id)
+    if (pendingStream.size === 0) cancelStreamFlush()
+    timelineOrder.delete(id)
+    timelineTailRequests.delete(id)
+    timelineTailEvents.delete(id)
+    set((s) => ({
+      agents: withoutKey(s.agents, id),
+      boards: withoutKey(s.boards, id),
+      timelines: withoutKey(s.timelines, id),
+    }))
+    void syncSubscription()
+    hooks.onAgentRemoved?.(id)
+  }
+
+  function resetState(nextInitial: Partial<SessionState> = {}): void {
+    cancelStreamFlush()
+    pendingStream.clear()
+    timelineOrder.clear()
+    for (const id of Object.keys(nextInitial.timelines ?? {})) timelineOrder.add(id)
+    timelineTailRequests.clear()
+    timelineTailEvents.clear()
+    lastSubscribedKey = null
+    set({ ...emptySession(), ...nextInitial })
+  }
 
   const eventHandlers = new Map<string, Set<EventHandler>>()
   const connectedHandlers = new Set<() => void>()
@@ -362,6 +672,18 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     client.start()
   }
 
+  const setBoards = (payload: Json): void => {
+    const list = Array.isArray(payload.boards) ? payload.boards : []
+    set({ boards: byId(list.map(boardOf).filter((b): b is CollabBoard => !!b)) })
+  }
+
+  const loadBoards = (): void => {
+    client
+      .request('agent.board.list.request', {})
+      .then(setBoards)
+      .catch(() => {})
+  }
+
   async function sync(): Promise<void> {
     lastSubscribedKey = null
     for (const handler of connectedHandlers) {
@@ -384,24 +706,14 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       })
     }
     for (const agentId of refreshIds) {
-      void fetchTimelineTail(agentId, { quiet: true, refreshing: !!get().timelines[agentId] })
+      const existing = get().timelines[agentId]
+      const kept = !!existing
+      void loadTimeline(agentId, { quiet: kept, refreshing: kept && !existing.loading })
     }
     for (const agentId of peekCounts.keys()) {
-      if (!refreshIds.has(agentId)) void fetchTimelineTail(agentId, { quiet: true })
+      if (!refreshIds.has(agentId)) void loadTimeline(agentId, { quiet: true })
     }
-    client
-      .request('session.events.set_subscription.request', {
-        events: [
-          'project.update',
-          'agent_permission_request',
-          'agent_permission_resolved',
-          'agent_attention_required',
-          'providers_snapshot_update',
-          'board_update',
-          'sidebar_groups_update',
-        ],
-      })
-      .catch(() => {})
+    client.request('session.events.set_subscription.request', { events: sessionEvents }).catch(() => {})
     await Promise.all([
       client.request('project.list.request').then((p) => {
         const list = Array.isArray(p.projects) ? p.projects : []
@@ -412,15 +724,21 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         set({ workspaces: byId(list.map(workspaceOf).filter((x): x is Workspace => !!x)) })
       }),
       client.request('fetch_agents_request', { page: { limit: 500 }, subscribe: {} }).then((p) => {
-        set({ agents: byId(agentsOf(p)) })
+        const loaded = agentsOf(p)
+        set({ agents: byId(loaded) })
+        if (autoWatchSupervisedWorkers) {
+          void syncSubscription()
+          for (const a of loaded) {
+            if (!a.archived && isSupervisedWorker(a) && isRunning(a) && !get().timelines[a.id]) {
+              void loadTimeline(a.id, { quiet: true })
+            }
+          }
+        }
       }),
       client.request('get_providers_snapshot_request').then(setProviders),
       client
         .request('agent.board.list.request')
-        .then((p) => {
-          const list = Array.isArray(p.boards) ? p.boards : []
-          set({ boards: byId(list.map(boardOf).filter((b): b is CollabBoard => !!b)) })
-        })
+        .then(setBoards)
         .catch(() => {}),
     ])
       .catch(failed('Could not load'))
@@ -503,26 +821,18 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       case 'project.update': {
         if (payload.kind === 'upsert') {
           const project = projectOf(payload.project)
-          if (project) set((s) => ({ projects: { ...s.projects, [project.id]: project } }))
+          if (project) upsertProject(project)
         } else if (payload.kind === 'remove' && typeof payload.projectId === 'string') {
-          const id = payload.projectId
-          set((s) => {
-            const { [id]: _gone, ...projects } = s.projects
-            return { projects }
-          })
+          removeProject(payload.projectId)
         }
         return
       }
       case 'workspace_update': {
         if (payload.kind === 'upsert') {
           const workspace = workspaceOf(payload.workspace)
-          if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspace.id]: workspace } }))
+          if (workspace) upsertWorkspace(workspace)
         } else if (payload.kind === 'remove' && typeof payload.id === 'string') {
-          const id = payload.id
-          set((s) => {
-            const { [id]: _gone, ...workspaces } = s.workspaces
-            return { workspaces }
-          })
+          removeWorkspace(payload.id)
         }
         return
       }
@@ -556,22 +866,23 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         switch (event.type) {
           case 'timeline': {
             const item = itemOf(event.item)
+            if (!item) return
             const tail = timelineTailEvents.get(agentId)
-            if (item && tail && tail.request === timelineTailRequests.get(agentId)) {
+            if (tail && tail.request === timelineTailRequests.get(agentId)) {
               const epoch = typeof payload.epoch === 'string' ? payload.epoch : ''
               const seq = typeof payload.seq === 'number' ? payload.seq : undefined
               if (epoch && seq !== undefined) tail.events.push({ epoch, seq, item })
             }
-            if (item) applyStreamDelta(agentId, item, payload)
+            if (bufferStreamItem(agentId, item, payload)) scheduleStreamFlush()
             return
           }
           case 'turn_completed':
           case 'turn_failed':
           case 'turn_canceled':
-            if (pendingStream.has(agentId)) flushStream()
-            if (hooks.watching(agentId)) {
+            flushStream(agentId)
+            if (hooks.watching(agentId) || watchCounts.has(agentId) || isAutoWatched(agentId)) {
               void loadTimeline(agentId, { quiet: true })
-              clearAttention(agentId)
+              if (hooks.watching(agentId)) clearAttention(agentId)
             }
             refetchAgent(agentId)
             return
@@ -584,8 +895,12 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         return
       }
       case 'agent.timeline.replacement':
-        if (agentId && (hooks.watching(agentId) || watchCounts.has(agentId)))
-          void loadTimeline(agentId, { quiet: true })
+        if (agentId) {
+          flushStream(agentId)
+          if (hooks.watching(agentId) || watchCounts.has(agentId) || isAutoWatched(agentId)) {
+            void loadTimeline(agentId, { quiet: true })
+          }
+        }
         return
       case 'agent_permission_request':
       case 'agent_permission_resolved':
@@ -595,14 +910,13 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
   }
 
-  function cutTimeline(agentId: string, messageId: string): void {
+  const cutTimeline = (agentId: string, messageId: string): void =>
     patchTimeline(agentId, (t) => ({ items: cutBefore(t.items, messageId) }))
-  }
 
   const askTimeline = (agentId: string, body: Json) =>
     client.request('fetch_agent_timeline_request', { agentId, ...body, brief: true, projection: 'projected' })
 
-  async function fetchTimelineTail(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
+  async function loadTimeline(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
     const request = ++nextTimelineTailRequest
     timelineTailRequests.set(agentId, request)
     timelineTailEvents.set(agentId, { request, events: [] })
@@ -613,14 +927,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       const [fresh] = await Promise.all([
         refreshTail({
           ask: (body) => askTimeline(agentId, body),
-          current: () => {
-            const pending = pendingStream.get(agentId)
-            if (pending) {
-              pending.shared = true
-              return pending.timeline
-            }
-            return get().timelines[agentId]
-          },
+          current: () => currentTimeline(agentId),
           events: () => timelineTailEvents.get(agentId)?.events ?? [],
           stale: () => timelineTailRequests.get(agentId) !== request,
           keepUnconfirmed,
@@ -636,8 +943,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
         refreshing: false,
         error: undefined,
       }))
-      const { payload } = fresh
-      const agent = agentOf(payload.agent)
+      const agent = agentOf(fresh.payload.agent)
       if (agent) upsertAgent(agent)
     } catch (error) {
       if (timelineTailRequests.get(agentId) !== request) return
@@ -650,9 +956,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     const prev = watchCounts.get(agentId) ?? 0
     watchCounts.set(agentId, prev + 1)
     touchTimeline(agentId)
-    if (prev === 0 && !peekCounts.has(agentId)) {
-      void syncSubscription()
-    }
+    if (prev === 0 && !peekCounts.has(agentId)) void syncSubscription()
     let released = false
     return () => {
       if (released) return
@@ -666,17 +970,40 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     if (cur <= 0) return
     if (cur === 1) {
       watchCounts.delete(agentId)
-      if (!peekCounts.has(agentId)) {
-        void syncSubscription()
-      }
-      evictTimelines()
+      if (!peekCounts.has(agentId)) void syncSubscription()
+      evictCachedTimelines()
     } else {
       watchCounts.set(agentId, cur - 1)
     }
   }
 
-  async function loadTimeline(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
-    await fetchTimelineTail(agentId, { quiet, refreshing })
+  function createWatchSlot(): (agentId: string | null) => void {
+    let current: string | null = null
+    return (next) => {
+      if (next === current) return
+      const prev = current
+      current = next
+      let subscriptionChanged = false
+      let shouldEvict = false
+      if (next) {
+        const count = watchCounts.get(next) ?? 0
+        watchCounts.set(next, count + 1)
+        touchTimeline(next)
+        if (count === 0 && !peekCounts.has(next)) subscriptionChanged = true
+      }
+      if (prev) {
+        const count = watchCounts.get(prev) ?? 0
+        if (count === 1) {
+          watchCounts.delete(prev)
+          if (!peekCounts.has(prev)) subscriptionChanged = true
+          shouldEvict = true
+        } else if (count > 1) {
+          watchCounts.set(prev, count - 1)
+        }
+      }
+      if (subscriptionChanged) void syncSubscription()
+      if (shouldEvict) evictCachedTimelines()
+    }
   }
 
   function peekTimeline(agentId: string): () => void {
@@ -684,7 +1011,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     peekCounts.set(agentId, prev + 1)
     touchTimeline(agentId)
     if (prev === 0 && (!watchCounts.has(agentId) || !get().timelines[agentId])) {
-      void fetchTimelineTail(agentId, { quiet: true })
+      void loadTimeline(agentId, { quiet: true })
     }
     let released = false
     return () => {
@@ -693,10 +1020,8 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
       const cur = peekCounts.get(agentId) ?? 0
       if (cur <= 1) {
         peekCounts.delete(agentId)
-        if (!watchCounts.has(agentId)) {
-          void syncSubscription()
-        }
-        evictTimelines()
+        if (!watchCounts.has(agentId)) void syncSubscription()
+        evictCachedTimelines()
       } else {
         peekCounts.set(agentId, cur - 1)
       }
@@ -716,11 +1041,14 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
   }
 
+  const clearWorkspaceAttention = (workspaceId: string): void => {
+    client.request('workspace.clear_attention.request', { workspaceId }).catch(() => {})
+  }
+
   function clearAttention(agentId: string): void {
     const agent = get().agents[agentId]
     client.request('clear_agent_attention', { agentId }).catch(() => {})
-    if (agent?.workspaceId)
-      client.request('workspace.clear_attention.request', { workspaceId: agent.workspaceId }).catch(() => {})
+    if (agent?.workspaceId) clearWorkspaceAttention(agent.workspaceId)
   }
 
   function openAgent(agentId: string): void {
@@ -733,6 +1061,16 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
 
   async function sendMessage(agentId: string, text: string, extra: SendExtra = {}): Promise<boolean> {
     const messageId = extra.messageId ?? uuid()
+    const archived = get().agents[agentId]
+    if (archived?.archived) {
+      try {
+        await client.request('refresh_agent_request', { agentId, restore: true })
+      } catch (error) {
+        failed('Could not restore the conversation')(error)
+        return false
+      }
+      upsertAgent({ ...archived, archived: false })
+    }
     patchTimeline(agentId, (t) => ({
       items: applyLive(t.items, { kind: 'user', text, messageId, at: new Date().toISOString() }),
     }))
@@ -754,12 +1092,21 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
   }
 
-  function stopAgent(agentId: string): void {
+  const stopAgent = (agentId: string): void => {
     client.request('cancel_agent_request', { agentId }).catch(failed('Could not stop'))
   }
 
-  function cancelContinue(agentId: string): void {
+  const cancelContinue = (agentId: string): void => {
     client.request('agent.continue.cancel.request', { agentId }).catch(failed('Could not turn it off'))
+  }
+
+  async function retryRecovery(agentId: string): Promise<boolean> {
+    try {
+      const res = (await client.request('retry_agent_request', { agentId })) as { woken?: boolean } | null
+      return res?.woken === true
+    } catch {
+      return false
+    }
   }
 
   function answerPermission(
@@ -796,6 +1143,15 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     client
       .request('set_agent_thinking_request', { agentId, thinkingOptionId })
       .catch(failed('Could not change the thinking level'))
+
+  function setAgentAdditionalDirectories(agentId: string, additionalDirectories: string[]): void {
+    const agent = get().agents[agentId]
+    const clean = [...new Set(additionalDirectories.map((d) => d.trim()).filter(Boolean))]
+    if (agent) upsertAgent({ ...agent, additionalDirectories: clean.length ? clean : undefined })
+    client
+      .request('set_agent_additional_directories_request', { agentId, additionalDirectories: clean })
+      .catch(failed('Could not update additional folders'))
+  }
 
   const freshenModels = (): void => {
     client.request('provider.models.freshen.request').catch(() => {})
@@ -837,13 +1193,7 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
   }
 
   const archiveAgent = (agentId: string): Promise<boolean> =>
-    client
-      .request('archive_agent_request', { agentId })
-      .then(() => true)
-      .catch((error) => {
-        failed('Could not archive')(error)
-        return false
-      })
+    requestBool('archive_agent_request', { agentId }, 'Could not archive')
 
   async function createAgent(workspaceId: string, input: NewAgent): Promise<string | null> {
     const workspace = get().workspaces[workspaceId]
@@ -864,11 +1214,39 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
   }
 
+  async function createWorkspace(input: NewWorkspace): Promise<Json | null> {
+    const path = input.project.rootPath
+    const source: Json = input.worktree
+      ? {
+          kind: 'worktree',
+          cwd: path,
+          action: 'branch-off',
+          ...(input.baseBranch ? { baseBranch: input.baseBranch } : {}),
+          ...(input.branchName?.trim() ? { branchName: input.branchName.trim() } : {}),
+        }
+      : { kind: 'directory', path }
+    try {
+      const payload = await client.request(
+        'workspace.create.request',
+        { idempotencyKey: uuid(), source, agent: agentInput(input, path) },
+        120_000,
+      )
+      const workspace = workspaceOf(payload.workspace)
+      if (workspace) upsertWorkspace(workspace)
+      const agent = agentOf(payload.agent)
+      if (agent) upsertAgent(agent)
+      return payload
+    } catch (error) {
+      failed('Could not create the workspace')(error)
+      return null
+    }
+  }
+
   async function addProject(cwd: string): Promise<Project | null> {
     try {
       const payload = await client.request('project.add.request', { cwd })
       const project = projectOf(payload.project)
-      if (project) set((s) => ({ projects: { ...s.projects, [project.id]: project } }))
+      if (project) upsertProject(project)
       return project ?? null
     } catch (error) {
       failed('Could not add the project')(error)
@@ -876,10 +1254,51 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     }
   }
 
+  const renameWorkspace = (workspaceId: string, title: string): void => {
+    client.request('workspace.title.set.request', { workspaceId, title }).catch(failed('Could not rename'))
+  }
+
   function pinWorkspace(workspaceId: string, pinned: boolean): void {
     const workspace = get().workspaces[workspaceId]
-    if (workspace) set((s) => ({ workspaces: { ...s.workspaces, [workspaceId]: { ...workspace, pinned } } }))
+    if (workspace) upsertWorkspace({ ...workspace, pinned })
     client.request('workspace.pin.set.request', { workspaceId, pinned }).catch(failed('Could not pin'))
+  }
+
+  const archiveWorkspace = (workspaceId: string): Promise<boolean> =>
+    requestBool('archive_workspace_request', { workspaceId }, 'Could not archive')
+
+  const undoArchiveWorkspace = (workspaceId: string): Promise<boolean> =>
+    requestBool('workspace.archive.undo.request', { workspaceId }, 'Could not undo')
+
+  const markUnread = (workspaceId: string): void => {
+    client.request('workspace.mark_unread.request', { workspaceId }).catch(failed('Could not mark it unread'))
+  }
+
+  function recoverWorkspace(workspaceId: string): void {
+    client
+      .request('workspace.recovery.restore.request', { workspaceId }, 120_000)
+      .then((p) => {
+        if (typeof p.error === 'string' && p.error) hooks.notify(`Could not recover: ${p.error}`, 'error')
+        else hooks.notify('Workspace recovered')
+      })
+      .catch(failed('Could not recover'))
+  }
+
+  function setLabel(workspaceId: string, name: string, color: string, assigned: boolean): void {
+    set((s) => {
+      const w = s.workspaces[workspaceId]
+      if (!w) return s
+      const labels = (w.labels ?? []).filter((l) => l !== name)
+      if (assigned) labels.push(name)
+      return {
+        workspaces: { ...s.workspaces, [workspaceId]: { ...w, labels } },
+        labelColors: s.labelColors[name] ? s.labelColors : { ...s.labelColors, [name]: color },
+      }
+    })
+    client
+      .request('workspace.label.assignment.set.request', { workspaceId, label: { name, color }, assigned })
+      .then(loadLabels)
+      .catch(failed('Could not label the workspace'))
   }
 
   return {
@@ -889,8 +1308,13 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     wholeTool: (agentId: string, tool: Extract<Item, { kind: 'tool' }>) => wholeTool(client, agentId, tool),
     start,
     flushStream,
+    bufferStreamItem,
+    scheduleStreamFlush,
+    resetState,
     stop: () => {
       flushStream()
+      cancelStreamFlush()
+      streamScheduler.dispose?.()
       lastSubscribedKey = null
       client.stop()
     },
@@ -898,22 +1322,34 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     onConnected,
     watchTimeline,
     unwatchTimeline,
+    createWatchSlot,
     loadTimeline,
     peekTimeline,
     cutTimeline,
     loadOlder,
     openAgent,
     clearAttention,
+    clearWorkspaceAttention,
+    upsertProject,
+    removeProject,
+    upsertWorkspace,
     upsertAgent,
+    removeAgent,
     upsertBoard,
+    loadBoards,
+    loadLabels,
+    loadSidebarGroups,
+    seedFirstMessage,
     sendMessage,
     stopAgent,
     cancelContinue,
+    retryRecovery,
     answerPermission,
     snoozePermission,
     setAgentModel,
     setAgentMode,
     setAgentThinking,
+    setAgentAdditionalDirectories,
     freshenModels,
     handoffAgent,
     renameAgent,
@@ -924,7 +1360,14 @@ export function createSession(client: ServiceClient, hooks: SessionHooks, initia
     addGroupWith,
     archiveAgent,
     createAgent,
+    createWorkspace,
     addProject,
+    renameWorkspace,
     pinWorkspace,
+    archiveWorkspace,
+    undoArchiveWorkspace,
+    markUnread,
+    recoverWorkspace,
+    setLabel,
   }
 }

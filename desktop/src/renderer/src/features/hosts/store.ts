@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { clearAttention, client, notify, openAgentId, useApp } from '@/store/app'
+import { clearAttention, client, notify, openAgentId, session, useApp } from '@/store/app'
 import type { DevicesState, HostsEvent, HostsState, PairingProgress, PairRequest } from '../../../../shared/hosts'
 import { followedOf, followOthers, knownLists, ownLists, takeOpening } from './others'
 
@@ -28,27 +28,21 @@ export async function refreshDevices(): Promise<void> {
   useHosts.setState({ devices: await api().devices() })
 }
 
-const NO_LISTS = {
-  projects: {},
-  workspaces: {},
-  agents: {},
-  boards: {},
-  providers: [],
-  labelColors: {},
-  sidebarGroups: [],
-}
-
 let following = false
 
 function startOver(current: string | null): void {
   const before = useHosts.getState().state
   const left = { id: before?.current ?? null, lists: ownLists() }
   const open = takeOpening(current)
-  useApp.setState((s) => ({
-    ...(knownLists(current) ?? NO_LISTS),
+  const known = knownLists(current)
+  client.reconnect()
+  session.resetState({
+    ...known,
     timelines: open?.agentId
       ? { [open.agentId]: { items: [], hasOlder: false, loading: true, loadingOlder: false } }
       : {},
+  })
+  useApp.setState((s) => ({
     drafting: open && !open.agentId ? open.workspaceId : null,
     view: open
       ? { kind: 'workspace', workspaceId: open.workspaceId, ...(open.agentId ? { agentId: open.agentId } : {}) }
@@ -62,7 +56,6 @@ function startOver(current: string | null): void {
     if (following) followOthers(followedOf(state), left)
     useHosts.setState({ state })
   }
-  client.reconnect()
   if (open?.agentId) seenOnceOpen(open.agentId)
 }
 

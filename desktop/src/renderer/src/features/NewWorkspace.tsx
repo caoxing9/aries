@@ -39,6 +39,7 @@ import {
   notify,
   type NewAgentChoice,
   rememberChoice,
+  session,
   setDraft,
   showPage,
   useApp,
@@ -84,7 +85,7 @@ async function chooseFolder(): Promise<Project | null> {
   try {
     const payload = await client.request('project.add.request', { cwd })
     const project = projectOf(payload.project)
-    if (project) useApp.setState((s) => ({ projects: { ...s.projects, [project.id]: project } }))
+    if (project) session.upsertProject(project)
     return project
   } catch (error) {
     failed('Could not add the project')(error)
@@ -244,7 +245,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
         return false
       }
       const made = target
-      useApp.setState((s) => ({ projects: { ...s.projects, [made.id]: made } }))
+      session.upsertProject(made)
       setProject(made.id)
     }
     rememberChoice(activeChoice)
