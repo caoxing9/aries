@@ -3,14 +3,14 @@ import NetInfo from '@react-native-community/netinfo'
 import { create } from 'zustand'
 import { useStore } from 'zustand'
 import { ServiceClient } from '@aries/core/client'
+import { createServiceGithubTransport } from '@aries/core/githubStore'
 import { createSession, emptySession, type Session, type SessionState } from '@aries/core/session'
 import { type HydrateTouched, mergeHydratedCache, readCache, writeCache } from './cache'
 import { opener, p2pAgain } from './connection'
 import { allShown, type Host, learnHostDictates, learnHostName, useHosts } from './hosts'
 import { bindSession } from '@/features/chat/store'
-import { clearChangesCache } from '@/features/changes/store'
-import { setGithubTransport } from '@/features/github/api'
-import { clearGitHubCache } from '@/features/github/store'
+import { bindChangesSession } from '@/features/changes/store'
+import { clearGitHubCache, setGithubTransport } from '@/features/github/store'
 import { clearOrchestrationSelectorCaches } from '@aries/core/orchestrationSelectors'
 import { noteConn, noteLatency, resetLink, setOnline } from './link'
 import { notify } from './notice'
@@ -163,17 +163,13 @@ useActive.subscribe((a, before) => {
 })
 
 export function startApp(): Promise<void> {
-  setGithubTransport(async (op, _key, timeoutMs) => {
-    const s = useActive.getState().session
-    if (!s) throw new Error('Not connected')
-    return s.client.request('github.run.request', op, timeoutMs)
-  })
+  setGithubTransport(createServiceGithubTransport(() => useActive.getState().session?.client ?? null))
   let unlisten: (() => void)[] = []
   const use = (session: Session | null) => {
     for (const off of unlisten) off()
     clearOrchestrationSelectorCaches()
     clearGitHubCache()
-    clearChangesCache()
+    bindChangesSession(session)
     useActive.setState({ session })
     resetLink()
     unlisten = session ? [session.client.onState(noteConn), session.client.onLatency(noteLatency)] : []

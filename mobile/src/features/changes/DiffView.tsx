@@ -12,7 +12,14 @@ import {
 } from 'react-native'
 import { t, tf, useZh } from '@/lib/i18n'
 import { type ThemeColors, useColors } from '@/lib/theme'
-import { badgeOf, clampDiffWidth, type DiffFile, type DiffRow, MAX_DIFF_LINE_CHARS, unifiedRows } from './diff'
+import {
+  badgeOf,
+  clampDiffWidth,
+  type DiffFile,
+  type DiffRow,
+  MAX_DIFF_LINE_CHARS,
+  unifiedFilesRows,
+} from '@aries/core/diffRows'
 
 export const MONO = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 const SIZE = 12
@@ -190,7 +197,7 @@ export function DiffView({
   const scale = Platform.OS === 'android' ? Math.max(1, fontScale) : 1
   const binary = t('Binary file')
   const tooLarge = t('This diff is too large to show')
-  const rows = useMemo(() => unifiedRows(files, heads, { binary, tooLarge }), [files, heads, binary, tooLarge])
+  const rows = useMemo(() => unifiedFilesRows(files, heads, { binary, tooLarge }), [files, heads, binary, tooLarge])
   const { gutter, width } = useMemo(() => {
     let last = 0
     let widest = 0
