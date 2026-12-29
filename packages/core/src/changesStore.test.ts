@@ -465,4 +465,25 @@ describe('createChangesStore', () => {
     expect(mock.eventListeners.size).toBe(0)
     expect(mock.stateListeners.size).toBe(0)
   })
+
+  it('unsubscribes active checkout diff on the previous session when bindSession switches hosts', () => {
+    const mock1 = createMockSession()
+    const mock2 = createMockSession()
+    const ctrl = createChangesStore()
+    ctrl.bindSession(mock1.session)
+
+    const stop = ctrl.watchChanges('/repo-a')
+    expect(mock1.request).toHaveBeenCalledWith(
+      'subscribe_checkout_diff_request',
+      { cwd: '/repo-a', compare: { mode: 'uncommitted' } },
+      120_000,
+    )
+
+    ctrl.bindSession(mock2.session)
+    expect(mock1.request).toHaveBeenCalledWith('unsubscribe_checkout_diff_request', { subscriptionId: '/repo-a' })
+    expect(ctrl.store.getState().watching).toBeNull()
+
+    stop()
+    expect(mock2.request).not.toHaveBeenCalled()
+  })
 })

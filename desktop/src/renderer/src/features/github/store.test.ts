@@ -5,6 +5,7 @@ import { useLayout } from '@/store/layout'
 import { usePanes } from '../tabs/store'
 import { PR_FOLD_LINES, shouldFoldPrDiff } from './PullRequestView'
 import {
+  act,
   type Answer,
   diffKey,
   dockPrToPanel,
@@ -424,5 +425,31 @@ describe('github PR navigation and store', () => {
     expect(useInbox.getState().selected).toBeNull()
     expect(useInbox.getState().panelPr).toBeNull()
     expect(useInbox.getState().panelHistory).toEqual([])
+  })
+
+  it('does not fan out repo list refreshes on act() for cached repo:* entries', async () => {
+    useApp.setState({ conn: { status: 'open', hostname: 'local', version: '1' } })
+    useInbox.setState({
+      data: {
+        'inbox:open': { ok: true, value: { items: [] } },
+        [repoKey('/Users/me/repo-a', 'open', false)]: { ok: true, value: { items: [] } },
+        [repoKey('/Users/me/repo-b', 'merged', true)]: { ok: true, value: { items: [] } },
+      },
+    })
+    const ops: Record<string, unknown>[] = []
+    const req = vi.spyOn(client, 'request').mockImplementation(async (_type, body) => {
+      ops.push((body ?? {}) as Record<string, unknown>)
+      return { ok: true, items: [] }
+    })
+    try {
+      act('caoxing9/aries', 198, 'ready')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(ops.some((op) => op.op === 'act')).toBe(true)
+      expect(ops.some((op) => op.op === 'checks')).toBe(true)
+      expect(ops.some((op) => op.op === 'inbox')).toBe(true)
+      expect(ops.some((op) => op.op === 'repo')).toBe(false)
+    } finally {
+      req.mockRestore()
+    }
   })
 })

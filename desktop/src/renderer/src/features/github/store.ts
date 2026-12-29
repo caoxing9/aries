@@ -128,6 +128,7 @@ const gh = createGithubStore({
   notify,
   protectedKeys: () => protectedPrKeys(get()),
   activeInboxStates: () => statesOf(get().filters),
+  shouldRefreshRepoKey: () => false,
   cachePolicy: { kind: 'bucketed' },
   storage: {
     loadInitial: () => ({

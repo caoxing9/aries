@@ -211,6 +211,7 @@ export function createChangesStore(options: ChangesStoreOptions = {}) {
   }
 
   function bindSession(next: Session | null): void {
+    if (watched) unsubscribe(watched)
     unbindSession?.()
     unbindSession = null
     session = next
