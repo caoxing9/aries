@@ -1,64 +1,38 @@
 import { create } from 'zustand'
 import { t, tf } from '@/i18n'
-import { type Agent, isBusyOrWaiting, isRunning } from '@aries/core/model'
-import { type Item, settled, itemOf } from '@aries/core/timeline'
-import { type SendBehavior, useSettings } from '@/store/settings'
+import { type Agent, isRunning } from '@aries/core/model'
+import type { Item } from '@aries/core/timeline'
+import { useSettings } from '@/store/settings'
 import { clearEmptyPictures, notesOf, quotesOf, takeNotes, takeQuotes } from '../timeline/store'
 import { withNotes, withQuotes } from '@aries/core/text'
-import {
-  client,
-  cutTimeline,
-  draftAgent,
-  failed,
-  isNewComposer,
-  notify,
-  onServiceEvent,
-  sendMessage,
-  useApp,
-} from '@/store/app'
+import { client, draftAgent, isNewComposer, notify, session, useApp } from '@/store/app'
 import { isMainWindow } from '@/lib/window'
 import { share } from '@/store/share'
 import { onAnotherComputer, useHosts } from '../hosts/store'
 import {
-  backgroundOf,
-  type BackgroundItem,
-  commandsOf,
-  enqueue,
-  fileFrames,
+  capRecord,
   type ImageInput,
+  imagesJson,
   isImageMime,
+  mergeSubTimelineItems,
   messagePictures,
-  type Queued,
-  removeQueued,
-  removeSubagents,
-  type RewindMode,
-  type SlashCommand,
-  type Subagent,
-  subagentOf,
-  type Suggestion,
-  suggestionsOf,
-  takeNext,
+  readableName,
+  type SubTimeline,
+  subTimelineKey,
   textToSend,
   UPLOAD_LIMIT,
-  readableName,
-  uniqueBy,
-  upsertSubagent,
 } from '@aries/core/conversation'
+import {
+  type ChatAttachment,
+  commandsKey,
+  type ConversationCoreState,
+  createConversationStore,
+  emptyConversationCore,
+} from '@aries/core/conversationStore'
 
 type Json = Record<string, unknown>
 
-export type Attachment =
-  | { id: string; kind: 'image'; name: string; mime: string; data: string; url: string }
-  | {
-      id: string
-      kind: 'file'
-      name: string
-      mime: string
-      size: number
-      status: 'uploading' | 'ready' | 'failed'
-      file?: Json
-      context?: boolean
-    }
+export type Attachment = ChatAttachment<{ url: string }>
 
 export interface Sent {
   thumbs: string[]
@@ -67,23 +41,11 @@ export interface Sent {
   files: string[]
 }
 
-export interface SubTimeline {
-  items: Item[]
-  loading: boolean
-  error?: string
-}
+export type { SubTimeline }
+export { capRecord, commandsKey, imagesJson, mergeSubTimelineItems, subTimelineKey }
 
-interface ConversationState {
-  attachments: Record<string, Attachment[]>
-  queues: Record<string, Queued[]>
-  held: Record<string, boolean>
-  sendNextAs: SendBehavior | null
-  commands: Record<string, SlashCommand[] | 'loading'>
-  suggestions: { cwd: string; query: string; entries: Suggestion[] } | null
-  subagents: Record<string, Subagent[]>
-  subTimelines: Record<string, SubTimeline>
+interface ConversationState extends ConversationCoreState<{ url: string }> {
   openSub: { parentId: string; id: string } | null
-  background: Record<string, BackgroundItem[]>
   sent: Record<string, Sent>
   sentByText: Record<string, Sent>
   elsewhere: string[]
@@ -93,20 +55,7 @@ const SENT_KEY = 'aries.sentPictures'
 const SENT_KEPT = 80
 const SENT_FULL_KEPT = 6
 const MAX_SUB_TIMELINES = 20
-
-export function capRecord<T>(record: Record<string, T>, max: number, keepKey?: string): Record<string, T> {
-  const keys = Object.keys(record)
-  if (keys.length <= max) return record
-  let excess = keys.length - max
-  const next = { ...record }
-  for (const k of keys) {
-    if (excess <= 0) break
-    if (keepKey !== undefined && k === keepKey) continue
-    delete next[k]
-    excess -= 1
-  }
-  return next
-}
+const IMAGE_INLINE_MAX = 5 * 1024 * 1024
 
 export function pruneSentCache(
   sent: Record<string, Sent>,
@@ -121,29 +70,6 @@ export function pruneSentCache(
     if (kept.has(entry)) filteredByText[text] = entry
   }
   return { sent: nextSent, sentByText: capRecord(filteredByText, max) }
-}
-
-export function mergeSubTimelineItems(items: Item[]): Item[] {
-  const out: Item[] = []
-  for (const item of items) {
-    const last = out[out.length - 1]
-    if (item.kind === 'assistant') {
-      if (last?.kind === 'assistant') {
-        out[out.length - 1] = { ...last, text: last.text + item.text, at: item.at ?? last.at }
-      } else if (item.text.trim()) {
-        out.push(item)
-      }
-    } else if (item.kind === 'reasoning') {
-      if (last?.kind === 'reasoning') {
-        out[out.length - 1] = { ...last, text: last.text + item.text }
-      } else {
-        out.push(item)
-      }
-    } else {
-      out.push(item)
-    }
-  }
-  return out
 }
 
 function loadSent(): Pick<ConversationState, 'sent' | 'sentByText'> {
@@ -163,16 +89,8 @@ function loadSent(): Pick<ConversationState, 'sent' | 'sentByText'> {
 }
 
 export const useConversation = create<ConversationState>(() => ({
-  attachments: {},
-  queues: {},
-  held: {},
-  sendNextAs: null,
-  commands: {},
-  suggestions: null,
-  subagents: {},
-  subTimelines: {},
+  ...emptyConversationCore<{ url: string }>(),
   openSub: null,
-  background: {},
   elsewhere: [],
   ...loadSent(),
 }))
@@ -180,150 +98,9 @@ export const useConversation = create<ConversationState>(() => ({
 const set = useConversation.setState
 const get = useConversation.getState
 
-share('composers', useConversation, { keys: ['attachments', 'queues', 'held'], own: isNewComposer })
-share('sent', useConversation, { keys: ['sent', 'sentByText'], late: true })
-
-export function attachmentsOf(key: string): Attachment[] {
-  return get().attachments[key] ?? []
-}
-
-function patchAttachments(key: string, patch: (list: Attachment[]) => Attachment[]): void {
-  set((s) => ({ attachments: { ...s.attachments, [key]: patch(s.attachments[key] ?? []) } }))
-}
-
-export function removeAttachment(key: string, id: string): void {
-  patchAttachments(key, (list) => list.filter((a) => a.id !== id))
-}
-
-export function clearAttachments(key: string): void {
-  set((s) => {
-    const { [key]: _gone, ...attachments } = s.attachments
-    return { attachments }
-  })
-}
-
-export function putAttachments(key: string, list: Attachment[]): void {
-  patchAttachments(key, (now) => [...now, ...list])
-}
-
-const IMAGE_INLINE_MAX = 5 * 1024 * 1024
-
-function readAsDataUrl(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(reader.error ?? new Error('Could not read the file'))
-    reader.readAsDataURL(file)
-  })
-}
-
-const namesIn = (key: string): string[] => (useConversation.getState().attachments[key] ?? []).map((a) => a.name)
-
-export async function addFiles(key: string, files: File[]): Promise<void> {
-  for (const file of files) {
-    const mime = file.type || 'application/octet-stream'
-    if (isImageMime(mime) && file.size <= IMAGE_INLINE_MAX) {
-      let url: string
-      try {
-        url = await readAsDataUrl(file)
-      } catch (error) {
-        notify(tf('Could not upload “{}”: {}', file.name, (error as Error).message), 'error')
-        continue
-      }
-      const ext = mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png'
-      const name = readableName(file.name || `.${ext}`, 'image', namesIn(key))
-      patchAttachments(key, (list) => [
-        ...list,
-        { id: crypto.randomUUID(), kind: 'image', name, mime, data: url.slice(url.indexOf(',') + 1), url },
-      ])
-      continue
-    }
-    void upload(key, file)
-  }
-}
-
-const uploads = new Map<string, (result: { file?: Json; error?: string }) => void>()
-
-onServiceEvent('file.upload.response', (payload) => {
-  const id = typeof payload.requestId === 'string' ? payload.requestId : ''
-  const done = uploads.get(id)
-  if (!done) return
-  uploads.delete(id)
-  const file = payload.file
-  done(file && typeof file === 'object' ? { file: file as Json } : { error: String(payload.error ?? 'Upload failed') })
-})
-onServiceEvent('rpc_error', (payload) => {
-  const id = typeof payload.requestId === 'string' ? payload.requestId : ''
-  const done = uploads.get(id)
-  if (!done) return
-  uploads.delete(id)
-  done({ error: String(payload.error ?? 'Upload failed') })
-})
-
-async function upload(key: string, file: File): Promise<void> {
-  const id = crypto.randomUUID()
-  const name = readableName(file.name, 'file', namesIn(key))
-  const mime = file.type || 'application/octet-stream'
-  const chip: Attachment = { id, kind: 'file', name, mime, size: file.size, status: 'uploading' }
-  patchAttachments(key, (list) => [...list, chip])
-  const mark = (patch: Partial<Extract<Attachment, { kind: 'file' }>>) =>
-    patchAttachments(key, (list) => list.map((a) => (a.id === id && a.kind === 'file' ? { ...a, ...patch } : a)))
-  if (file.size > UPLOAD_LIMIT) {
-    removeAttachment(key, id)
-    notify(tf('“{}” is too large to attach', name), 'error')
-    return
-  }
-  if (client.state.status !== 'open') {
-    mark({ status: 'failed' })
-    notify(tf('Could not upload “{}”: {}', name, t('Not connected')), 'error')
-    return
-  }
-  try {
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    const modifiedAt = new Date(file.lastModified || Date.now()).toISOString()
-    const result = await new Promise<{ file?: Json; error?: string }>((resolve) => {
-      uploads.set(id, resolve)
-      setTimeout(() => {
-        if (uploads.delete(id)) resolve({ error: 'The upload timed out' })
-      }, 120_000)
-      client.send('file.upload.request', {
-        requestId: id,
-        fileName: name,
-        mimeType: mime,
-        size: bytes.length,
-        modifiedAt,
-      })
-      for (const frame of fileFrames(id, name, mime, modifiedAt, bytes)) client.sendBinary(frame)
-    })
-    if (result.file) mark({ status: 'ready', file: result.file })
-    else throw new Error(result.error)
-  } catch (error) {
-    if (!attachmentsOf(key).some((a) => a.id === id)) return
-    mark({ status: 'failed' })
-    notify(tf('Could not upload “{}”: {}', name, (error as Error).message), 'error')
-  }
-}
-
-if (typeof window !== 'undefined' && isMainWindow)
-  window.aries?.onWindowClosed?.(() => {
-    const lost = (a: Attachment) => a.kind === 'file' && a.status === 'uploading' && !uploads.has(a.id)
-    for (const [key, list] of Object.entries(get().attachments))
-      if (!isNewComposer(key) && list.some(lost))
-        patchAttachments(key, (now) => now.map((a) => (a.kind === 'file' && lost(a) ? { ...a, status: 'failed' } : a)))
-  })
-
-export const uploading = (key: string): boolean =>
-  attachmentsOf(key).some((a) => a.kind === 'file' && a.status === 'uploading')
-
-export function payloadOf(list: Attachment[]): { images: ImageInput[]; attachments: Json[] } {
-  return {
-    images: list.flatMap((a) => (a.kind === 'image' ? [{ name: a.name, mime: a.mime, data: a.data }] : [])),
-    attachments: list.flatMap((a) => (a.kind === 'file' && a.status === 'ready' && a.file ? [a.file] : [])),
-  }
-}
-
-export const imagesJson = (images: ImageInput[]): Json[] =>
-  images.map((i) => ({ data: i.data, mimeType: i.mime, name: i.name.replace(/[[\]\n]/g, ' ').trim() }))
+const sentOwner = new Map<string, string>()
+const sentPersisted = new Set<string>()
+const fullImageLru = new Set<string>()
 
 function thumbnail(url: string, max = 360): Promise<string> {
   if (typeof Image === 'undefined' || typeof document === 'undefined') return Promise.resolve(url)
@@ -341,10 +118,6 @@ function thumbnail(url: string, max = 360): Promise<string> {
     img.src = url
   })
 }
-
-const sentOwner = new Map<string, string>()
-const sentPersisted = new Set<string>()
-const fullImageLru = new Set<string>()
 
 function replaceSentEntry(
   s: ConversationState,
@@ -496,30 +269,159 @@ export function sentOf(item: Extract<Item, { kind: 'user' }>): Sent | undefined 
   return (item.messageId && sent[item.messageId]) || sentByText[item.text.trim()]
 }
 
-export async function deliver(
-  agentId: string,
-  text: string,
-  images: ImageInput[],
-  attachments: Json[],
-  behavior?: 'steer' | 'interrupt',
-): Promise<boolean> {
-  const messageId = crypto.randomUUID()
-  const said = textToSend(text, images)
-  void keepSent(
-    messageId,
-    said,
-    images,
-    attachments.map((a) => String(a.fileName ?? 'file')),
-    agentId,
-  )
-  const ok = await sendMessage(agentId, said, {
-    messageId,
-    images: imagesJson(images),
-    attachments,
-    activeTurnBehavior: behavior,
+const conv = createConversationStore<{ url: string }>({
+  store: useConversation,
+  notify,
+  defaultBehavior: () => useSettings.getState().sendBehavior,
+  canFlushQueues: () => isMainWindow,
+  maxSubTimelines: MAX_SUB_TIMELINES,
+  keepSubTimelineKey: () => {
+    const open = useConversation.getState().openSub
+    return open ? subTimelineKey(open.parentId, open.id) : undefined
+  },
+  onDeliver: ({ agentId, messageId, text, images, fileNames }) => {
+    void keepSent(messageId, text, images, fileNames, agentId)
+  },
+  onDelivered: ({ messageId, text, ok }) => {
+    if (ok) markSentPersisted(messageId, text)
+  },
+  onSubagentsRemoved: (parentId, ids) => {
+    set((s) => (s.openSub && s.openSub.parentId === parentId && ids.has(s.openSub.id) ? { openSub: null } : s))
+  },
+  onAgentsPruned: (removed) => {
+    const removedSentIds: string[] = []
+    for (const [msgId, owner] of sentOwner) {
+      if (removed.has(owner)) removedSentIds.push(msgId)
+    }
+    for (const msgId of removedSentIds) {
+      sentOwner.delete(msgId)
+      sentPersisted.delete(msgId)
+      fullImageLru.delete(msgId)
+    }
+    let sentChanged = false
+    set((s) => {
+      const dropOpenSub = !!s.openSub && removed.has(s.openSub.parentId)
+      let sent = s.sent
+      let sentByText = s.sentByText
+      if (removedSentIds.length > 0) {
+        const goneEntries = new Set<Sent>()
+        for (const msgId of removedSentIds) {
+          if (msgId in sent) {
+            if (!sentChanged) {
+              sent = { ...sent }
+              sentChanged = true
+            }
+            goneEntries.add(sent[msgId])
+            delete sent[msgId]
+          }
+        }
+        if (sentChanged && goneEntries.size > 0) {
+          const nextByText: Record<string, Sent> = {}
+          for (const [k, v] of Object.entries(sentByText)) {
+            if (!goneEntries.has(v)) nextByText[k] = v
+          }
+          sentByText = nextByText
+        }
+      }
+      if (!dropOpenSub && !sentChanged) return s
+      return {
+        ...(dropOpenSub ? { openSub: null } : {}),
+        ...(sentChanged ? { sent, sentByText } : {}),
+      }
+    })
+    if (sentChanged) saveSent()
+  },
+})
+
+conv.bindSession(session)
+
+share('composers', useConversation, { keys: ['attachments', 'queues', 'held'], own: isNewComposer })
+share('sent', useConversation, { keys: ['sent', 'sentByText'], late: true })
+
+if (typeof window !== 'undefined' && isMainWindow)
+  window.aries?.onWindowClosed?.(() => conv.markOrphanedUploadsFailed(isNewComposer))
+
+export const {
+  attachmentsOf,
+  removeAttachment,
+  clearAttachments,
+  putAttachments,
+  uploading,
+  payloadOf,
+  deliver,
+  setSendNextAs,
+  removeFromQueue,
+  holdQueue,
+  loadCommands,
+  suggestFiles,
+  rewind,
+  loadAgentWork,
+  deleteSubagent,
+  cleanupSettledSubagents,
+  stopBackground,
+  loadSubTimeline,
+} = conv
+
+function readAsDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(reader.error ?? new Error('Could not read the file'))
+    reader.readAsDataURL(file)
   })
-  if (ok) markSentPersisted(messageId, said)
-  return ok
+}
+
+const namesIn = (key: string): string[] => attachmentsOf(key).map((a) => a.name)
+
+async function uploadFile(key: string, file: File): Promise<void> {
+  const id = crypto.randomUUID()
+  const name = readableName(file.name, 'file', namesIn(key))
+  const mime = file.type || 'application/octet-stream'
+  if (file.size > UPLOAD_LIMIT) {
+    notify(tf('“{}” is too large to attach', name), 'error')
+    return
+  }
+  conv.patchAttachments(key, (list) => [
+    ...list,
+    { id, kind: 'file', name, mime, size: file.size, status: 'uploading' },
+  ])
+  let bytes: Uint8Array
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer())
+  } catch (error) {
+    if (!attachmentsOf(key).some((a) => a.id === id)) return
+    conv.patchAttachments(key, (list) =>
+      list.map((a) => (a.id === id && a.kind === 'file' ? { ...a, status: 'failed' } : a)),
+    )
+    notify(tf('Could not upload “{}”: {}', name, (error as Error).message), 'error')
+    return
+  }
+  if (!attachmentsOf(key).some((a) => a.id === id)) return
+  const modifiedAt = new Date(file.lastModified || Date.now()).toISOString()
+  await conv.uploadFileBytes(key, { id, name, mime, bytes, modifiedAt, insert: 'skip' })
+}
+
+export async function addFiles(key: string, files: File[]): Promise<void> {
+  for (const file of files) {
+    const mime = file.type || 'application/octet-stream'
+    if (isImageMime(mime) && file.size <= IMAGE_INLINE_MAX) {
+      let url: string
+      try {
+        url = await readAsDataUrl(file)
+      } catch (error) {
+        notify(tf('Could not upload “{}”: {}', file.name, (error as Error).message), 'error')
+        continue
+      }
+      const ext = mime.split('/')[1]?.replace('jpeg', 'jpg') ?? 'png'
+      const name = readableName(file.name || `.${ext}`, 'image', namesIn(key))
+      conv.patchAttachments(key, (list) => [
+        ...list,
+        { id: crypto.randomUUID(), kind: 'image', name, mime, data: url.slice(url.indexOf(',') + 1), url },
+      ])
+      continue
+    }
+    void uploadFile(key, file)
+  }
 }
 
 export async function firstMessage(
@@ -571,240 +473,9 @@ export function sendFromComposer(agent: Agent, text: string): boolean {
   const notes = takeNotes(agent.id)
   if (notes.length) text = withNotes(notes, text)
   const { images, attachments } = payloadOf(list)
-  const behavior = get().sendNextAs ?? useSettings.getState().sendBehavior
-  set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
   clearAttachments(key)
-  const running = isRunning(agent)
-  const busy = isBusyOrWaiting(agent)
-  if (busy && behavior === 'queue' && agent.pending.length === 0) {
-    set((s) => ({
-      queues: {
-        ...s.queues,
-        [key]: enqueue(s.queues[key], { id: crypto.randomUUID(), text: text.trim(), images, attachments }),
-      },
-    }))
-    return true
-  }
-  void deliver(
-    agent.id,
-    text,
-    images,
-    attachments,
-    running ? (behavior === 'steer' ? 'steer' : 'interrupt') : undefined,
-  )
+  conv.sendOrQueue(agent, { text, images, attachments })
   return true
-}
-
-export function setSendNextAs(behavior: SendBehavior | null): void {
-  set({ sendNextAs: behavior })
-}
-
-export function removeFromQueue(agentId: string, id: string): void {
-  set((s) => ({ queues: { ...s.queues, [agentId]: removeQueued(s.queues[agentId], id) } }))
-}
-
-export function holdQueue(agentId: string, held: boolean): void {
-  set((s) => ({ held: { ...s.held, [agentId]: held } }))
-}
-
-const flushing = new Set<string>()
-
-function flushQueues(): void {
-  if (!isMainWindow) return
-  const { queues, held } = get()
-  const agents = useApp.getState().agents
-  for (const [agentId, list] of Object.entries(queues)) {
-    const agent = agents[agentId]
-    if (!list.length || !agent || held[agentId] || flushing.has(agentId)) continue
-    if (isBusyOrWaiting(agent) || agent.pending.length > 0) continue
-    const [next, rest] = takeNext(list)
-    if (!next) continue
-    flushing.add(agentId)
-    set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
-    void deliver(agentId, next.text, next.images, next.attachments).finally(() => flushing.delete(agentId))
-  }
-}
-
-function pruneRemovedAgents(agents: Record<string, Agent>, prevAgents: Record<string, Agent>): void {
-  const removed = new Set<string>()
-  for (const id of Object.keys(prevAgents)) {
-    if (!(id in agents)) removed.add(id)
-  }
-  if (removed.size === 0) return
-  const state = get()
-  const dropRecord = <T>(record: Record<string, T>): [Record<string, T>, boolean] => {
-    let changed = false
-    for (const id of removed) {
-      if (id in record) {
-        changed = true
-        break
-      }
-    }
-    if (!changed) return [record, false]
-    const next = { ...record }
-    for (const id of removed) delete next[id]
-    return [next, true]
-  }
-  const [subagents, subChanged] = dropRecord(state.subagents)
-  const [background, bgChanged] = dropRecord(state.background)
-  const [commands, cmdChanged] = dropRecord(state.commands)
-  const [queues, qChanged] = dropRecord(state.queues)
-  const [held, heldChanged] = dropRecord(state.held)
-  const [attachments, attChanged] = dropRecord(state.attachments)
-  let subTimelines = state.subTimelines
-  let subTlChanged = false
-  const removedSubs = new Set<string>()
-  for (const id of removed) {
-    subagentLoadGen.delete(id)
-    subagentPendingUpserts.delete(id)
-    backgroundLoadGen.delete(id)
-    for (const sub of state.subagents[id] ?? []) {
-      removedSubs.add(sub.id)
-      removedSubs.add(subTimelineKey(id, sub.id))
-    }
-  }
-  for (const key of Array.from(subTimelineLoadGen.keys())) {
-    const sep = key.indexOf(':')
-    const prefix = sep > 0 ? key.slice(0, sep) : ''
-    if (removedSubs.has(key) || (prefix && removed.has(prefix))) {
-      subTimelineLoadGen.delete(key)
-      subTimelineInFlight.delete(key)
-    }
-  }
-  for (const key of Object.keys(subTimelines)) {
-    const sep = key.indexOf(':')
-    const prefix = sep > 0 ? key.slice(0, sep) : ''
-    if (removedSubs.has(key) || (prefix && removed.has(prefix))) {
-      if (!subTlChanged) {
-        subTimelines = { ...subTimelines }
-        subTlChanged = true
-      }
-      delete subTimelines[key]
-    }
-  }
-  const dropOpenSub = !!state.openSub && removed.has(state.openSub.parentId)
-  let sent = state.sent
-  let sentByText = state.sentByText
-  let sentChanged = false
-  const removedSentIds: string[] = []
-  for (const [msgId, owner] of sentOwner) {
-    if (removed.has(owner)) removedSentIds.push(msgId)
-  }
-  if (removedSentIds.length > 0) {
-    const goneEntries = new Set<Sent>()
-    for (const msgId of removedSentIds) {
-      sentOwner.delete(msgId)
-      sentPersisted.delete(msgId)
-      fullImageLru.delete(msgId)
-      if (msgId in sent) {
-        if (!sentChanged) {
-          sent = { ...sent }
-          sentChanged = true
-        }
-        goneEntries.add(sent[msgId])
-        delete sent[msgId]
-      }
-    }
-    if (sentChanged && goneEntries.size > 0) {
-      const nextByText: Record<string, Sent> = {}
-      for (const [k, v] of Object.entries(sentByText)) {
-        if (!goneEntries.has(v)) nextByText[k] = v
-      }
-      sentByText = nextByText
-    }
-  }
-  if (
-    !subChanged &&
-    !bgChanged &&
-    !cmdChanged &&
-    !qChanged &&
-    !heldChanged &&
-    !attChanged &&
-    !subTlChanged &&
-    !dropOpenSub &&
-    !sentChanged
-  ) {
-    return
-  }
-  set({
-    ...(subChanged ? { subagents } : {}),
-    ...(bgChanged ? { background } : {}),
-    ...(cmdChanged ? { commands } : {}),
-    ...(qChanged ? { queues } : {}),
-    ...(heldChanged ? { held } : {}),
-    ...(attChanged ? { attachments } : {}),
-    ...(subTlChanged ? { subTimelines } : {}),
-    ...(dropOpenSub ? { openSub: null } : {}),
-    ...(sentChanged ? { sent, sentByText } : {}),
-  })
-  if (sentChanged) saveSent()
-}
-
-useApp.subscribe((s, prev) => {
-  if (s.agents !== prev.agents) {
-    pruneRemovedAgents(s.agents, prev.agents)
-    flushQueues()
-  }
-})
-useConversation.subscribe((s, prev) => {
-  if (s.queues !== prev.queues || s.held !== prev.held) flushQueues()
-})
-
-export function commandsKey(agentId?: string, provider?: string, cwd?: string): string {
-  return agentId ?? `${provider ?? ''}|${cwd ?? ''}`
-}
-
-const askingCommands = new Set<string>()
-
-export function loadCommands(agentId?: string, provider?: string, cwd?: string): void {
-  const key = commandsKey(agentId, provider, cwd)
-  if (askingCommands.has(key)) return
-  if (!agentId && (!provider || !cwd)) return
-  askingCommands.add(key)
-  if (!Array.isArray(get().commands[key])) set((s) => ({ commands: { ...s.commands, [key]: 'loading' } }))
-  const body: Json = agentId ? { agentId } : { agentId: key, provider, cwd }
-  client
-    .request('list_commands_request', body, 60_000)
-    .then((p) => set((s) => ({ commands: { ...s.commands, [key]: commandsOf(p) } })))
-    .catch(() =>
-      set((s) => {
-        const known = s.commands[key]
-        return { commands: { ...s.commands, [key]: Array.isArray(known) ? known : [] } }
-      }),
-    )
-    .finally(() => askingCommands.delete(key))
-}
-
-let asked = 0
-
-export function suggestFiles(cwd: string, query: string): void {
-  const seq = ++asked
-  client
-    .request('directory_suggestions_request', {
-      query,
-      cwd,
-      includeFiles: true,
-      includeDirectories: true,
-      limit: 12,
-    })
-    .then((p) => {
-      if (seq === asked) set({ suggestions: { cwd, query, entries: suggestionsOf(p) } })
-    })
-    .catch(() => {
-      if (seq === asked) set({ suggestions: { cwd, query, entries: [] } })
-    })
-}
-
-export async function rewind(agentId: string, messageId: string, mode: RewindMode): Promise<boolean> {
-  try {
-    await client.request('agent.rewind.request', { agentId, messageId, mode }, 120_000)
-    if (mode !== 'files') cutTimeline(agentId, messageId)
-    notify(mode === 'files' ? t('Files rewound') : t('Rewound'))
-    return true
-  } catch (error) {
-    failed(t('Rewind failed'))(error)
-    return false
-  }
 }
 
 export async function editFrom(
@@ -817,7 +488,7 @@ export async function editFrom(
     notify(t('The agent is working: stop it first'))
     return
   }
-  if (!(await rewind(agent.id, item.messageId, 'conversation'))) return
+  if (!(await conv.rewind(agent.id, item.messageId, 'conversation'))) return
   const sent = sentOf(item)
   const names = sent?.imageNames ?? []
   const whole = sent?.images.length
@@ -833,239 +504,17 @@ export async function editFrom(
 }
 
 export async function fork(agent: Agent): Promise<void> {
-  if (!agent.workspaceId) return
-  try {
-    const payload = await client.request('agent.fork_context.request', { agentId: agent.id })
-    const file = payload.attachment
-    if (!file || typeof file !== 'object') {
-      notify(t('Nothing to fork yet'))
-      return
-    }
-    const key = `new:${agent.workspaceId}`
-    patchAttachments(key, (list) => [
-      ...list.filter((a) => !(a.kind === 'file' && a.context)),
-      {
-        id: crypto.randomUUID(),
-        kind: 'file',
-        name: agent.title,
-        mime: 'text/markdown',
-        size: Number((file as Json).size ?? 0),
-        status: 'ready',
-        file: file as Json,
-        context: true,
-      },
-    ])
-    draftAgent(agent.workspaceId)
-  } catch (error) {
-    failed(t('Fork failed'))(error)
-  }
-}
-
-export const subTimelineKey = (parentId: string, id: string): string => `${parentId}:${id}`
-
-const subagentLoadGen = new Map<string, number>()
-const subagentPendingUpserts = new Map<string, Map<string, Subagent>>()
-const subagentPendingRemovals = new Map<string, Set<string>>()
-const backgroundLoadGen = new Map<string, number>()
-const subTimelineLoadGen = new Map<string, number>()
-const subTimelineInFlight = new Set<string>()
-
-export function loadAgentWork(agentId: string): void {
-  const gen = (subagentLoadGen.get(agentId) ?? 0) + 1
-  subagentLoadGen.set(agentId, gen)
-  const pending = new Map<string, Subagent>()
-  const pendingRemovals = new Set<string>()
-  subagentPendingUpserts.set(agentId, pending)
-  subagentPendingRemovals.set(agentId, pendingRemovals)
-  client
-    .request('agent.provider_subagents.list.request', { parentAgentId: agentId })
-    .then((p) => {
-      if (subagentLoadGen.get(agentId) !== gen) return
-      subagentPendingUpserts.delete(agentId)
-      subagentPendingRemovals.delete(agentId)
-      let list = uniqueBy(
-        Array.isArray(p.subagents) ? p.subagents.map(subagentOf).filter((s): s is Subagent => !!s) : [],
-        (s) => s.id,
-      )
-      if (pendingRemovals.size > 0) list = removeSubagents(list, [...pendingRemovals])
-      for (const liveSub of pending.values()) {
-        list = upsertSubagent(list, liveSub)
-      }
-      set((s) => ({ subagents: { ...s.subagents, [agentId]: list } }))
-    })
-    .catch(() => {
-      if (subagentLoadGen.get(agentId) === gen) {
-        subagentPendingUpserts.delete(agentId)
-        subagentPendingRemovals.delete(agentId)
-      }
-    })
-  const bgGen = (backgroundLoadGen.get(agentId) ?? 0) + 1
-  backgroundLoadGen.set(agentId, bgGen)
-  client
-    .request('agent.background_work.list.request', { agentId })
-    .then((p) => {
-      if (backgroundLoadGen.get(agentId) !== bgGen) return
-      set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(p) } }))
-    })
-    .catch(() => {})
-}
-
-function applySubagentRemovals(parentId: string, ids: readonly string[]): void {
-  if (!parentId || !ids.length) return
-  const gone = new Set(ids)
-  const upserts = subagentPendingUpserts.get(parentId)
-  const removals = subagentPendingRemovals.get(parentId)
-  for (const id of gone) {
-    upserts?.delete(id)
-    removals?.add(id)
-  }
-  set((s) => {
-    const nextSubs = removeSubagents(s.subagents[parentId], ids)
-    const nextTimelines = { ...s.subTimelines }
-    for (const id of gone) delete nextTimelines[subTimelineKey(parentId, id)]
-    const openSub = s.openSub && s.openSub.parentId === parentId && gone.has(s.openSub.id) ? null : s.openSub
-    return {
-      subagents: { ...s.subagents, [parentId]: nextSubs },
-      subTimelines: nextTimelines,
-      openSub,
-    }
-  })
-}
-
-onServiceEvent('agent.provider_subagents.update', (payload) => {
-  if (payload.kind === 'remove') {
-    const parentId = typeof payload.parentAgentId === 'string' ? payload.parentAgentId : ''
-    const ids = Array.isArray(payload.subagentIds)
-      ? payload.subagentIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : []
-    applySubagentRemovals(parentId, ids)
-    return
-  }
-  if (payload.kind !== 'upsert') return
-  const sub = subagentOf(payload.subagent)
-  if (!sub?.parentId) return
-  subagentPendingRemovals.get(sub.parentId)?.delete(sub.id)
-  subagentPendingUpserts.get(sub.parentId)?.set(sub.id, sub)
-  set((s) => ({ subagents: { ...s.subagents, [sub.parentId]: upsertSubagent(s.subagents[sub.parentId], sub) } }))
-  const open = get().openSub
-  if (open?.parentId === sub.parentId && open.id === sub.id) void loadSubTimeline(sub.parentId, sub.id, true)
-})
-
-export async function deleteSubagent(parentId: string, subagentId: string, force = false): Promise<boolean> {
-  try {
-    const res = await client.request('agent.provider_subagents.delete.request', {
-      parentAgentId: parentId,
-      subagentId,
-      force,
-    })
-    const deleted = Array.isArray(res.deletedIds)
-      ? res.deletedIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : [subagentId]
-    applySubagentRemovals(parentId, deleted)
-    notify(t('Sub-agent removed'))
-    return true
-  } catch (error) {
-    failed(t('Could not remove sub-agent'))(error)
-    return false
-  }
-}
-
-export async function cleanupSettledSubagents(parentId: string): Promise<number> {
-  try {
-    const res = await client.request('agent.provider_subagents.delete.request', {
-      parentAgentId: parentId,
-      all: true,
-    })
-    const deleted = Array.isArray(res.deletedIds)
-      ? res.deletedIds.filter((id): id is string => typeof id === 'string' && id.length > 0)
-      : []
-    if (deleted.length > 0) {
-      applySubagentRemovals(parentId, deleted)
-      notify(tf(deleted.length === 1 ? 'Removed {} sub-agent' : 'Removed {} sub-agents', deleted.length))
-    }
-    return deleted.length
-  } catch (error) {
-    failed(t('Could not remove sub-agent'))(error)
-    return 0
-  }
-}
-
-onServiceEvent('agent.background_work.update', (payload) => {
-  const agentId = typeof payload.agentId === 'string' ? payload.agentId : ''
-  if (!agentId) return
-  backgroundLoadGen.set(agentId, (backgroundLoadGen.get(agentId) ?? 0) + 1)
-  set((s) => ({ background: { ...s.background, [agentId]: backgroundOf(payload) } }))
-})
-
-export function stopBackground(agentId: string, itemId: string, stopToken: string): void {
-  client
-    .request('agent.background_work.stop.request', { agentId, itemId, stopToken })
-    .then(() => notify(t('Asked to stop')))
-    .catch(failed(t('Could not stop it')))
+  const key = await conv.fork(agent)
+  if (key && agent.workspaceId) draftAgent(agent.workspaceId)
 }
 
 export function openSubagent(parentId: string, id: string): void {
   set({ openSub: { parentId, id } })
-  void loadSubTimeline(parentId, id)
+  void conv.loadSubTimeline(parentId, id)
 }
 
 export function closeSubagent(): void {
   set({ openSub: null })
-}
-
-export async function loadSubTimeline(parentId: string, id: string, quiet = false): Promise<void> {
-  const key = subTimelineKey(parentId, id)
-  if (quiet && subTimelineInFlight.has(key)) return
-  const gen = (subTimelineLoadGen.get(key) ?? 0) + 1
-  subTimelineLoadGen.set(key, gen)
-  subTimelineInFlight.add(key)
-  const keepKeyOf = (open: { parentId: string; id: string } | null) =>
-    open ? subTimelineKey(open.parentId, open.id) : undefined
-  if (!quiet)
-    set((s) => {
-      const { [key]: existing, ...rest } = s.subTimelines
-      return {
-        subTimelines: capRecord(
-          { ...rest, [key]: { items: existing?.items ?? [], loading: true } },
-          MAX_SUB_TIMELINES,
-          keepKeyOf(s.openSub),
-        ),
-      }
-    })
-  try {
-    const p = await client.request('agent.provider_subagents.timeline.get.request', {
-      parentAgentId: parentId,
-      subagentId: id,
-      direction: 'tail',
-      limit: 300,
-    })
-    if (subTimelineLoadGen.get(key) !== gen) return
-    const rows = (Array.isArray(p.rows) ? p.rows : Array.isArray(p.entries) ? p.entries : []) as Json[]
-    const items = mergeSubTimelineItems(settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i)))
-    set((s) => {
-      const { [key]: _old, ...rest } = s.subTimelines
-      return {
-        subTimelines: capRecord({ ...rest, [key]: { items, loading: false } }, MAX_SUB_TIMELINES, keepKeyOf(s.openSub)),
-      }
-    })
-  } catch (error) {
-    if (subTimelineLoadGen.get(key) !== gen) return
-    set((s) => {
-      const { [key]: existing, ...rest } = s.subTimelines
-      return {
-        subTimelines: capRecord(
-          {
-            ...rest,
-            [key]: { items: existing?.items ?? [], loading: false, error: (error as Error).message },
-          },
-          MAX_SUB_TIMELINES,
-          keepKeyOf(s.openSub),
-        ),
-      }
-    })
-  } finally {
-    if (subTimelineLoadGen.get(key) === gen) subTimelineInFlight.delete(key)
-  }
 }
 
 let looking: ReturnType<typeof setInterval> | null = null
@@ -1132,10 +581,10 @@ export function watchElsewhere(): () => void {
   }
 }
 
-export async function closeElsewhere(session: string): Promise<void> {
+export async function closeElsewhere(sessionId: string): Promise<void> {
   let result: { ok: true } | { ok: false; error: string }
   try {
-    const res = await client.request('provider.claude.background.stop.request', { session })
+    const res = await client.request('provider.claude.background.stop.request', { session: sessionId })
     result =
       res.ok === true
         ? { ok: true }
@@ -1144,7 +593,7 @@ export async function closeElsewhere(session: string): Promise<void> {
     result = { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
   if (result.ok) {
-    set((s) => ({ elsewhere: s.elsewhere.filter((x) => x !== session) }))
+    set((s) => ({ elsewhere: s.elsewhere.filter((x) => x !== sessionId) }))
     notify(t('Closed there: the conversation goes on here'))
   } else {
     notify(tf('Could not close it there: {}', result.error), 'error')

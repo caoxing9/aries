@@ -6,18 +6,25 @@ import { findPictures, picturesKey, startFollowing, stopFollowing, useTimelineUi
 import { scrollFindRangeIntoView } from './Find'
 import { selectedTextIn, subscribeSelectionChange } from './MessageActions'
 import {
+  addFiles,
+  attachmentsOf,
   capRecord,
   cleanupSettledSubagents,
+  clearAttachments,
   closeElsewhere,
+  closeSubagent,
   commandsKey,
   deleteSubagent,
   deliver,
+  editFrom,
+  fork,
   keepSent,
   loadAgentWork,
   loadCommands,
   loadSubTimeline,
   markSentPersisted,
   mergeSubTimelineItems,
+  openSubagent,
   pruneSentCache,
   sendFromComposer,
   subTimelineKey,
@@ -25,6 +32,7 @@ import {
   useConversation,
   watchElsewhere,
 } from './store'
+import { UPLOAD_LIMIT } from '@aries/core/conversation'
 import type { Item } from '@aries/core/timeline'
 
 type Answer = { resolve: (value: unknown) => void; reject: (error: unknown) => void }
@@ -940,5 +948,80 @@ describe('waiting on workers queueing', () => {
       parentAgentId: 'p1',
       all: true,
     })
+  })
+
+  it('wires fork, editFrom, openSubagent pruning, and addFiles upload through the core conversation store', async () => {
+    const prevView = useApp.getState().view
+    const prevDrafting = useApp.getState().drafting
+    const agent = makeAgent({ id: 'a-fork', workspaceId: 'ws-1', title: 'Source chat' })
+    const req = vi.spyOn(client, 'request').mockImplementation(async (type) => {
+      if (type === 'agent.fork_context.request') {
+        return { attachment: { fileName: 'context.md', size: 128 } }
+      }
+      if (type === 'agent.rewind.request') return {}
+      if (type === 'agent.provider_subagents.timeline.get.request') {
+        return { rows: [{ item: { type: 'assistant_message', text: 'sub reply' } }] }
+      }
+      return {}
+    })
+
+    useApp.setState({ agents: { [agent.id]: agent } })
+    try {
+      await fork(agent)
+      expect(req).toHaveBeenCalledWith('agent.fork_context.request', { agentId: agent.id })
+      expect(useApp.getState().view).toEqual({ kind: 'workspace', workspaceId: 'ws-1' })
+      expect(useApp.getState().drafting).toBe('ws-1')
+      const forkAtts = attachmentsOf('new:ws-1')
+      expect(forkAtts).toHaveLength(1)
+      expect(forkAtts[0]).toMatchObject({ kind: 'file', name: 'Source chat', status: 'ready', context: true })
+
+      await keepSent('m-edit', 'edit me', [{ name: 'shot.png', mime: 'image/png', data: 'QUJD' }], [], agent.id)
+      const putBack = vi.fn()
+      await editFrom(agent, { kind: 'user', messageId: 'm-edit', text: 'edit me' }, putBack)
+      expect(req).toHaveBeenCalledWith(
+        'agent.rewind.request',
+        { agentId: agent.id, messageId: 'm-edit', mode: 'conversation' },
+        120_000,
+      )
+      expect(putBack).toHaveBeenCalledWith({
+        text: 'edit me',
+        images: [{ name: 'shot.png', mime: 'image/png', data: 'QUJD' }],
+        attachments: [],
+      })
+
+      openSubagent(agent.id, 'sub-open')
+      expect(useConversation.getState().openSub).toEqual({ parentId: agent.id, id: 'sub-open' })
+      await vi.waitFor(() =>
+        expect(useConversation.getState().subTimelines[subTimelineKey(agent.id, 'sub-open')]?.items).toHaveLength(1),
+      )
+      useApp.setState({ agents: {} })
+      expect(useConversation.getState().openSub).toBeNull()
+
+      const readHuge = vi.fn(async () => new ArrayBuffer(0))
+      const huge = {
+        name: 'huge.bin',
+        type: 'application/octet-stream',
+        size: UPLOAD_LIMIT + 1,
+        lastModified: Date.now(),
+        arrayBuffer: readHuge,
+      } as unknown as File
+      await addFiles('up-key', [huge])
+      expect(readHuge).not.toHaveBeenCalled()
+      expect(attachmentsOf('up-key')).toEqual([])
+
+      const small = new File([new Uint8Array([1, 2, 3])], 'notes.txt', { type: 'text/plain' })
+      await addFiles('up-key', [small])
+      await vi.waitFor(() =>
+        expect(attachmentsOf('up-key')).toEqual([
+          expect.objectContaining({ kind: 'file', name: 'notes.txt', status: 'failed' }),
+        ]),
+      )
+    } finally {
+      closeSubagent()
+      clearAttachments('new:ws-1')
+      clearAttachments('up-key')
+      useApp.setState({ view: prevView, drafting: prevDrafting, agents: {} })
+      useConversation.setState({ sent: {}, sentByText: {}, subTimelines: {} })
+    }
   })
 })
