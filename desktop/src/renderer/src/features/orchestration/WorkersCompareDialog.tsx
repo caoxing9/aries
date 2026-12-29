@@ -89,7 +89,7 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
   const diff = lineage?.diffStat
   const artifacts = lineage?.artifacts ?? []
   const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0 || diff.files.length > 0)
-  const actionable = isWorkerActionableForApply(worker, parent)
+  const actionable = isWorkerActionableForApply(worker)
   const outcome = workerOutcome(worker)
   const canPreviewDiff = isWorktree && !lineage?.worktreeRemoved && hasDiff
   const canApplyDiff = isWorktree && actionable

@@ -97,6 +97,9 @@ describe('subagents unified child model', () => {
         managedBy: 'user',
         diffStat: { additions: 12, deletions: 2, files: ['a.ts'] },
       },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: true },
+      },
     })
     const swarmSub = mkSub('s1', { title: '@rev-1', status: 'running', swarm: true })
     const summary = summarizeUnifiedChildren('p1', parent, [wtWorker], [swarmSub])

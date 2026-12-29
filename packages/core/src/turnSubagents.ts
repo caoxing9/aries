@@ -9,15 +9,7 @@ import {
   workerOutcome,
 } from './model'
 import { cleanModelId } from './mentions'
-import {
-  type ExtractedToolWorker,
-  extractOrchestrationOutputObject,
-  extractOrchestrationToolWorkers,
-  isOrchestrationToolErrorOutput,
-  isPeerOrchestrationOutput,
-  orchestrationToolAction,
-  orchestrationToolActions,
-} from './orchTool'
+import { type ExtractedToolWorker, extractOrchestrationToolWorkers, orchBriefOf } from './orchTool'
 import {
   type ChildNameFormatContext,
   type ChildOrigin,
@@ -55,93 +47,20 @@ export function isChildActive(child: UnifiedChild): boolean {
   return childLifecycle(child) !== 'terminal'
 }
 
-const ARIES_ORCH_MCP_NAME_RE = /^(?:mcp tool\s+)?(?:[\w.:/-]+(?:__|[./:]))?aries[_-]orch$/i
-const LEGACY_AGY_ORCH_MCP_NAME_RE = /^mcp tool\s+(?:[\w.:/-]+(?:__|[./:]))?aries[_-]orch$/i
-const ORCH_QUIET_ACTIONS = new Set([
-  'targets',
-  'route',
-  'status',
-  'list',
-  'read',
-  'diff',
-  'artifacts',
-  'cleanup',
-  'cancel',
-  'board',
-  'board_list',
-  'board_read',
-  'board_publish',
-  'board_update',
-  'board_delete',
-])
-const ORCH_ACTIVE_SHELL_ACTIONS = new Set(['delegate', 'spawn', 'wait'])
-const ORCH_EVIDENCE_ACTIONS = new Set(['delegate', 'spawn', 'wait', 'send', 'read', 'apply'])
-const ORCH_SETTLE_ACTIONS = new Set(['apply', 'cleanup'])
-
-function isAriesOrchMcpTool(item: Tool): boolean {
-  const name = item.name.trim()
-  if (item.detailType === 'shell' || item.detail.type === 'shell') {
-    return LEGACY_AGY_ORCH_MCP_NAME_RE.test(name)
-  }
-  if (item.detailType !== 'unknown' && item.detailType !== '' && item.detailType !== 'mcp') return false
-  return ARIES_ORCH_MCP_NAME_RE.test(name)
-}
-
 export function isOrchToolCall(item: Item): boolean {
-  if (item.kind !== 'tool') return false
-  if (isAriesOrchMcpTool(item)) {
-    const actions = orchestrationToolActions(item)
-    const action = actions[0] ?? orchestrationToolAction(item.detail)
-    if (action === 'send' && isPeerOrchestrationOutput(item.detail)) return false
-    return action === undefined || !ORCH_QUIET_ACTIONS.has(action)
-  }
-  if (item.detailType === 'shell' || item.detail.type === 'shell') {
-    return orchestrationToolActions(item).some((a) => ORCH_ACTIVE_SHELL_ACTIONS.has(a))
-  }
-  return false
+  return item.kind === 'tool' && orchBriefOf(item)?.docked === true
 }
 
 export function isOrchEvidenceTool(item: Item): boolean {
-  if (item.kind !== 'tool') return false
-  if (isAriesOrchMcpTool(item)) {
-    const actions = orchestrationToolActions(item)
-    const action = actions[0] ?? orchestrationToolAction(item.detail)
-    if (action === 'send' && isPeerOrchestrationOutput(item.detail)) return false
-    return action !== undefined && ORCH_EVIDENCE_ACTIONS.has(action)
-  }
-  if (item.detailType === 'shell' || item.detail.type === 'shell') {
-    return orchestrationToolActions(item).some((a) => ORCH_EVIDENCE_ACTIONS.has(a))
-  }
-  return false
+  return item.kind === 'tool' && orchBriefOf(item)?.isEvidence === true
 }
 
 export function isCompletedOrchSettleTool(item: Item): boolean {
-  if (item.kind !== 'tool' || item.status !== 'completed') return false
-  if (isAriesOrchMcpTool(item) || item.detailType === 'shell' || item.detail.type === 'shell') {
-    return orchestrationToolActions(item).some((a) => ORCH_SETTLE_ACTIONS.has(a))
-  }
-  return false
+  return item.kind === 'tool' && item.status === 'completed' && orchBriefOf(item)?.isSettle === true
 }
 
 export function isOrchToolFailed(item: Tool): boolean {
-  if (item.status === 'failed') return true
-  const isShell = item.detailType === 'shell' || item.detail.type === 'shell'
-  const isOrchMcp = isAriesOrchMcpTool(item)
-  if (!isOrchMcp && isShell) return false
-  if (item.detail.outputIsError === true) return true
-  const rawOut = item.detail.output
-  if (
-    rawOut &&
-    typeof rawOut === 'object' &&
-    !Array.isArray(rawOut) &&
-    (rawOut as Record<string, unknown>).isError === true
-  ) {
-    return true
-  }
-  if (!isOrchMcp) return false
-  if (isOrchestrationToolErrorOutput(rawOut)) return true
-  const out = extractOrchestrationOutputObject(rawOut)
-  return out?.isError === true
+  return item.status === 'failed' || orchBriefOf(item)?.isError === true || item.detail.outputIsError === true
 }
 
 export function isDockedSubagentToolItem(item: Item | undefined): boolean {

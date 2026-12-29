@@ -542,8 +542,7 @@ const modalTop = (top: number): number => (Platform.OS === 'android' ? top : 0)
 function WorkerDiffModal({ worker, onClose }: { worker: Agent; onClose: () => void }) {
   useZh()
   const insets = useSafeAreaInsets()
-  const parent = useApp((s) => (worker.parentId ? s.agents[worker.parentId] : undefined))
-  const canApply = isWorkerActionableForApply(worker, parent)
+  const canApply = isWorkerActionableForApply(worker)
   const settledLabel = worker.lineage?.appliedAt
     ? t('Applied')
     : worker.lineage?.settledReason === 'merged'
@@ -723,8 +722,7 @@ function WorkerArtifactsModal({ worker, onClose }: { worker: Agent; onClose: () 
   useZh()
   const c = useColors()
   const insets = useSafeAreaInsets()
-  const parent = useApp((s) => (worker.parentId ? s.agents[worker.parentId] : undefined))
-  const canCopy = isWorkerActionableForApply(worker, parent)
+  const canCopy = isWorkerActionableForApply(worker)
   const settledLabel = worker.lineage?.appliedAt ? t('Applied') : worker.lineage?.settledAt ? t('Settled') : null
   const [data, setData] = useState<WorkerArtifactsPayload | null>(null)
   const [loading, setLoading] = useState(true)

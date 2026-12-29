@@ -709,7 +709,17 @@ describe('fold', () => {
   it('folds multi-wave orchestration callbacks and interim narrations into one human turn', () => {
     const items: Item[] = [
       { kind: 'user', messageId: 'm-human', text: 'Run stage 1 and stage 2 in parallel, review, and merge.' },
-      tool('d1', 'shell', 'completed', 'aries delegate', { orchActions: ['delegate'] }),
+      tool('d1', 'shell', 'completed', 'aries delegate', {
+        orch: {
+          actions: ['delegate'],
+          primaryAction: 'delegate',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+        },
+      }),
       { kind: 'assistant', text: 'Dispatched 4 workers across stage 1 and stage 2.' },
       {
         kind: 'user',
@@ -843,23 +853,33 @@ describe('fold', () => {
     expect(stillBroken.problemCount).toBe(1)
   })
 
-  it('parses legacy orchestration delivery strings without losing parenthesized labels or leaking gateway prefixes', () => {
-    const single = parseOrchestrationDelivery({
-      text: 'Worker result: Stage 2 Review (B3 WorkingMark + B1.1 DiffView) (parker, completed)',
-    })
-    expect(single).toEqual([
-      {
-        workerId: '',
-        label: 'Stage 2 Review (B3 WorkingMark + B1.1 DiffView)',
-        provider: 'parker',
-        status: 'completed',
-      },
-    ])
-
-    const batch = parseOrchestrationDelivery({
-      text: 'Coalesced results from 2 workers\n- Stage 1A: foldAs (codex/teable-ai-gateway/gpt-6.2-astra) · completed\n- Stage 1B: Mobile (antigravity/claude-opus-5-5) · interrupted',
-    })
-    expect(batch).toEqual([
+  it('reads canonical orchestration.workers from parseOrchestrationDelivery without legacy text scraping', () => {
+    expect(
+      parseOrchestrationDelivery({
+        orchestration: undefined,
+      }),
+    ).toEqual([])
+    expect(
+      parseOrchestrationDelivery({
+        orchestration: { kind: 'execution_recovery', workers: [] },
+      }),
+    ).toEqual([])
+    expect(
+      parseOrchestrationDelivery({
+        orchestration: {
+          workers: [
+            { workerId: '', label: 'Stage 1A: foldAs', provider: 'codex', model: 'gpt-6.2-astra', status: 'completed' },
+            {
+              workerId: '',
+              label: 'Stage 1B: Mobile',
+              provider: 'antigravity',
+              model: 'claude-opus-5-5',
+              status: 'interrupted',
+            },
+          ],
+        },
+      }),
+    ).toEqual([
       { workerId: '', label: 'Stage 1A: foldAs', provider: 'codex', model: 'gpt-6.2-astra', status: 'completed' },
       {
         workerId: '',
@@ -873,7 +893,6 @@ describe('fold', () => {
 
   it('preserves execution, deliverable, and capability projections in historical deliveries', () => {
     const parsed = parseOrchestrationDelivery({
-      text: 'Worker result: Reviewer (codex, completed)',
       orchestration: {
         workers: [
           {
@@ -1102,7 +1121,19 @@ describe('fold', () => {
     expect(Date.now() - t0).toBeLessThan(100)
   })
 
-  it('identifies orchestration tool calls and surfaces them in quiet mode without swallowing notices or splitting peer/limit messages', () => {
+  it('identifies orchestration tool calls from canonical detail.orch and surfaces them in quiet mode without swallowing notices or splitting peer/limit messages', () => {
+    const brief = (
+      actions: string[],
+      flags: Partial<{ docked: boolean; isEvidence: boolean; isSettle: boolean; isError: boolean; peer: boolean }> = {},
+    ) => ({
+      actions,
+      primaryAction: actions[0],
+      docked: flags.docked ?? false,
+      isEvidence: flags.isEvidence ?? false,
+      isSettle: flags.isSettle ?? false,
+      isError: flags.isError ?? false,
+      peer: flags.peer ?? false,
+    })
     const mcp = (id: string, name: string, detail: Record<string, unknown>, status = 'completed'): Item => ({
       kind: 'tool',
       callId: id,
@@ -1113,59 +1144,70 @@ describe('fold', () => {
       detail,
     })
 
-    expect(isOrchestrationTool(mcp('1', 'aries_orch', { type: 'unknown', input: { action: 'delegate' } }))).toBe(true)
-    expect(
-      isOrchestrationTool(mcp('2', 'mcp__aries_orch__aries_orch', { type: 'unknown', input: { action: 'spawn' } })),
-    ).toBe(true)
-    expect(isOrchestrationTool(mcp('3', 'aries_orch.aries_orch', { type: 'unknown', input: { action: 'wait' } }))).toBe(
-      true,
-    )
-    expect(
-      isOrchestrationTool(mcp('4', 'aries-orch.aries_orch', { type: 'unknown', input: '{"action":"send"}' })),
-    ).toBe(true)
-    expect(isOrchestrationTool(mcp('5', 'aries_orch', { type: 'unknown', arguments: { action: 'apply' } }))).toBe(true)
-    expect(isOrchestrationTool(mcp('6', 'aries_orch', { type: 'unknown' }))).toBe(true)
-    expect(isOrchestrationTool(mcp('7', 'aries_orch', { type: 'unknown', input: '{"to":"codex"' }))).toBe(true)
-    expect(isOrchestrationTool(mcp('8', 'aries_orch', { type: 'unknown', input: { action: 'status' } }))).toBe(false)
-    expect(isOrchestrationTool(mcp('9', 'aries_orch', { type: 'unknown', input: { action: 'targets' } }))).toBe(false)
-    expect(isOrchestrationTool(mcp('10', 'aries_orch', { type: 'unknown', input: { action: 'read' } }))).toBe(false)
-    expect(isOrchestrationTool(mcp('11', 'aries_orch', { type: 'unknown', input: { action: 'cleanup' } }))).toBe(false)
-    expect(
-      isOrchestrationTool(mcp('12', 'MCP Tool aries_orch', { type: 'unknown', input: { action: 'targets' } })),
-    ).toBe(false)
-    expect(
-      isOrchestrationTool(mcp('13', 'MCP Tool aries_orch', { type: 'unknown', input: { action: 'delegate' } })),
-    ).toBe(true)
     expect(
       isOrchestrationTool(
-        mcp('13b', 'MCP Tool aries_orch/aries_orch', { type: 'unknown', input: { action: 'delegate' } }),
+        mcp('1', 'aries_orch', { type: 'unknown', orch: brief(['delegate'], { docked: true, isEvidence: true }) }),
       ),
     ).toBe(true)
     expect(
       isOrchestrationTool(
-        mcp('14', 'MCP Tool aries_orch', {
+        mcp('2', 'mcp__aries_orch__aries_orch', {
           type: 'unknown',
-          input: { ServerName: 'aries_orch', ToolName: 'aries_orch', Arguments: '{"action":"targets"}' },
+          orch: brief(['spawn'], { docked: true, isEvidence: true }),
         }),
       ),
+    ).toBe(true)
+    expect(
+      isOrchestrationTool(
+        mcp('3', 'aries_orch.aries_orch', {
+          type: 'unknown',
+          orch: brief(['wait'], { docked: true, isEvidence: true }),
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      isOrchestrationTool(
+        mcp('4', 'aries-orch.aries_orch', {
+          type: 'unknown',
+          orch: brief(['send'], { docked: true, isEvidence: true }),
+        }),
+      ),
+    ).toBe(true)
+    expect(
+      isOrchestrationTool(
+        mcp('5', 'aries_orch', {
+          type: 'unknown',
+          orch: brief(['apply'], { docked: true, isEvidence: true, isSettle: true }),
+        }),
+      ),
+    ).toBe(true)
+    expect(isOrchestrationTool(mcp('6', 'aries_orch', { type: 'unknown', orch: brief([], { docked: true }) }))).toBe(
+      true,
+    )
+    expect(isOrchestrationTool(mcp('8', 'aries_orch', { type: 'unknown', orch: brief(['status']) }))).toBe(false)
+    expect(isOrchestrationTool(mcp('9', 'aries_orch', { type: 'unknown', orch: brief(['targets']) }))).toBe(false)
+    expect(
+      isOrchestrationTool(mcp('10', 'aries_orch', { type: 'unknown', orch: brief(['read'], { isEvidence: true }) })),
     ).toBe(false)
+    expect(
+      isOrchestrationTool(mcp('11', 'aries_orch', { type: 'unknown', orch: brief(['cleanup'], { isSettle: true }) })),
+    ).toBe(false)
+    expect(isOrchestrationTool(mcp('12', 'aries_orch', { type: 'unknown', orch: brief(['subagents_list']) }))).toBe(
+      false,
+    )
+    expect(isOrchestrationTool(mcp('13', 'aries_orch', { type: 'unknown', orch: brief(['subagents_delete']) }))).toBe(
+      false,
+    )
+    expect(
+      isOrchestrationTool(mcp('14', 'aries_orch', { type: 'unknown', orch: brief(['send'], { peer: true }) })),
+    ).toBe(false)
+    expect(isOrchestrationTool(mcp('15', 'aries_orch', { type: 'unknown', input: { action: 'delegate' } }))).toBe(false)
     expect(
       isOrchestrationTool(
         tool('r1', 'read', 'completed', '/home/.aries/service/skills/aries-orchestration/SKILL.md', {
           filePath: '/home/.aries/service/skills/aries-orchestration/SKILL.md',
         }),
       ),
-    ).toBe(false)
-    expect(
-      isOrchestrationTool({
-        kind: 'tool',
-        callId: 'r2',
-        name: 'File ../../../../.aries/service/skills/aries-orchestration/SKILL.md',
-        detailType: 'read',
-        status: 'completed',
-        summary: '/home/.aries/service/skills/aries-orchestration/SKILL.md',
-        detail: { type: 'read', filePath: '/home/.aries/service/skills/aries-orchestration/SKILL.md' },
-      }),
     ).toBe(false)
     expect(
       isOrchestrationTool({
@@ -1179,67 +1221,10 @@ describe('fold', () => {
       }),
     ).toBe(false)
     expect(
-      isOrchestrationTool({
-        kind: 'tool',
-        callId: 's-cat-orch',
-        name: 'cat skills/aries-orch',
-        detailType: 'shell',
-        status: 'completed',
-        summary: 'cat skills/aries-orch',
-        detail: { type: 'shell', command: 'cat skills/aries-orch' },
-      }),
-    ).toBe(false)
-    for (const [id, output] of [
-      ['legacy-targets', '{"providers":[]}'],
-      ['legacy-cleanup', '{"workerId":"w1","cleaned":true}'],
-      ['legacy-diff', '{"workerId":"w1","fromDirty":true,"baseSha":"abc","files":[],"diffTooLarge":false}'],
-      ['legacy-route', '{"provider":"codex","family":"codex","candidates":[]}'],
-      ['legacy-board-list', '{"boardId":"root","sharedDir":"/b","items":[]}'],
-      ['legacy-board-read', '{"boardId":"root","item":{"id":"n1"},"content":"hello"}'],
-      ['legacy-board-publish', '{"boardId":"root","item":{"id":"n1"}}'],
-      ['legacy-board-delete', '{"boardId":"root","deletedIds":["n1"],"deletedCount":1}'],
-    ] as const) {
-      expect(
-        isOrchestrationTool({
-          kind: 'tool',
-          callId: id,
-          name: 'MCP Tool aries_orch',
-          detailType: 'shell',
-          status: 'completed',
-          summary: 'MCP Tool aries_orch',
-          detail: { type: 'shell', command: 'MCP Tool aries_orch', output },
-        }),
-      ).toBe(false)
-    }
-    expect(
-      isOrchestrationTool({
-        kind: 'tool',
-        callId: 'legacy-delegate',
-        name: 'MCP Tool aries_orch',
-        detailType: 'shell',
-        status: 'completed',
-        summary: 'MCP Tool aries_orch',
-        detail: {
-          type: 'shell',
-          command: 'MCP Tool aries_orch',
-          output: '{"workerId":"w1","isolation":"worktree","agent":{"id":"w1","provider":"codex"}}',
-        },
-      }),
-    ).toBe(true)
-
-    expect(
       isOrchestrationTool(
         tool('s1', 'shell', 'running', 'aries delegate --to codex "hi"', {
           command: 'aries delegate --to codex "hi"',
-          orchActions: ['delegate'],
-        }),
-      ),
-    ).toBe(true)
-    expect(
-      isOrchestrationTool(
-        tool('s2', 'shell', 'completed', '', {
-          command: 'cd /repo && aries-service delegate --to codex',
-          orchActions: ['delegate'],
+          orch: brief(['delegate'], { docked: true, isEvidence: true }),
         }),
       ),
     ).toBe(true)
@@ -1247,35 +1232,16 @@ describe('fold', () => {
       isOrchestrationTool(
         tool('s3', 'shell', 'running', '', {
           command: 'ARIES_AGENT_TOKEN=t /usr/local/bin/aries worker wait w1',
-          orchActions: ['wait'],
+          orch: brief(['wait'], { docked: true, isEvidence: true }),
         }),
       ),
     ).toBe(true)
     expect(
       isOrchestrationTool(
-        tool('s4', 'shell', 'completed', '', { command: 'aries worker status', orchActions: ['status'] }),
+        tool('s4', 'shell', 'completed', '', { command: 'aries worker status', orch: brief(['status']) }),
       ),
     ).toBe(false)
     expect(isOrchestrationTool(tool('s5', 'shell', 'completed', '', { command: 'echo "aries delegate"' }))).toBe(false)
-    expect(
-      isOrchestrationTool(tool('s6', 'shell', 'completed', '', { command: 'rg "aries worker wait" crates/' })),
-    ).toBe(false)
-    expect(
-      isOrchestrationTool(
-        tool('s7', 'shell', 'completed', '', {
-          command: 'cat fixture.json',
-          output: '{"workerId":"w-example","isolation":"worktree"}',
-        }),
-      ),
-    ).toBe(false)
-    expect(
-      isOrchestrationTool(
-        tool('s8', 'shell', 'completed', '', {
-          command: "cat <<'EOF'\naries worker wait w1\nEOF",
-          output: 'aries worker wait w1',
-        }),
-      ),
-    ).toBe(false)
     expect(isOrchestrationTool(asked('aries delegate'))).toBe(false)
 
     const quietItems: Item[] = [
@@ -1284,10 +1250,10 @@ describe('fold', () => {
       mcp(
         'c-del',
         'mcp__aries_orch__aries_orch',
-        { type: 'unknown', input: { action: 'delegate', to: 'codex' } },
+        { type: 'unknown', orch: brief(['delegate'], { docked: true, isEvidence: true }) },
         'running',
       ),
-      mcp('c-st', 'mcp__aries_orch__aries_orch', { type: 'unknown', input: { action: 'status' } }),
+      mcp('c-st', 'mcp__aries_orch__aries_orch', { type: 'unknown', orch: brief(['status']) }),
       said('Dispatched.'),
     ]
     const quietRows = foldAs(quietItems, true, {}, 'quiet')
@@ -1296,7 +1262,7 @@ describe('fold', () => {
 
     const collapsedOrchWithNotice: Item[] = [
       asked('run workers'),
-      mcp('c-d1', 'aries_orch', { type: 'unknown', input: { action: 'delegate' } }),
+      mcp('c-d1', 'aries_orch', { type: 'unknown', orch: brief(['delegate'], { docked: true, isEvidence: true }) }),
       {
         kind: 'user',
         messageId: 'm-del-1',
@@ -1337,7 +1303,7 @@ describe('fold', () => {
 
     const trailingCleanupOrch: Item[] = [
       { kind: 'user', messageId: 'm-c1', text: 'implement feature' },
-      mcp('c-d2', 'aries_orch', { type: 'unknown', input: { action: 'delegate' } }),
+      mcp('c-d2', 'aries_orch', { type: 'unknown', orch: brief(['delegate'], { docked: true, isEvidence: true }) }),
       {
         kind: 'user',
         messageId: 'm-del-2',
@@ -1348,8 +1314,13 @@ describe('fold', () => {
         },
       },
       said('Merged the feature cleanly.'),
-      mcp('c-apply', 'aries_orch', { type: 'unknown', input: { action: 'apply', workerId: 'w2' } }, 'completed'),
-      mcp('c-clean', 'aries_orch', { type: 'unknown', input: { action: 'cleanup', workerId: 'w2' } }, 'completed'),
+      mcp(
+        'c-apply',
+        'aries_orch',
+        { type: 'unknown', orch: brief(['apply'], { docked: true, isEvidence: true, isSettle: true }) },
+        'completed',
+      ),
+      mcp('c-clean', 'aries_orch', { type: 'unknown', orch: brief(['cleanup'], { isSettle: true }) }, 'completed'),
     ]
     const trailingSettled = foldAs(trailingCleanupOrch, false, {}, 'quiet')
     expect(trailingSettled[1]).toMatchObject({ kind: 'orch', open: false })
@@ -1357,35 +1328,47 @@ describe('fold', () => {
 
     const failedTrailingApply: Item[] = [
       ...trailingCleanupOrch.slice(0, 4),
-      mcp('c-apply-fail', 'aries_orch', { type: 'unknown', input: { action: 'apply', workerId: 'w2' } }, 'failed'),
+      mcp(
+        'c-apply-fail',
+        'aries_orch',
+        {
+          type: 'unknown',
+          orch: brief(['apply'], { docked: true, isEvidence: true, isSettle: true }),
+        },
+        'failed',
+      ),
     ]
     const failedTrailingRows = foldAs(failedTrailingApply, false, {}, 'quiet')
     expect(failedTrailingRows[1]).toMatchObject({ kind: 'orch', open: true })
 
-    const legacyTrailingCleanup: Item[] = [
+    const shellTrailingCleanup: Item[] = [
       ...trailingCleanupOrch.slice(0, 4),
       {
         kind: 'tool',
-        callId: 'c-legacy-apply',
-        name: 'MCP Tool aries_orch',
+        callId: 'c-shell-apply',
+        name: 'Bash',
         detailType: 'shell',
         status: 'completed',
-        summary: 'MCP Tool aries_orch',
-        detail: { type: 'shell', command: 'MCP Tool aries_orch', output: '{"workerId":"w2","applied":true}' },
+        summary: 'aries worker apply w2',
+        detail: {
+          type: 'shell',
+          command: 'aries worker apply w2',
+          orch: brief(['apply'], { isEvidence: true, isSettle: true }),
+        },
       },
       {
         kind: 'tool',
-        callId: 'c-legacy-clean',
-        name: 'MCP Tool aries_orch',
+        callId: 'c-shell-clean',
+        name: 'Bash',
         detailType: 'shell',
         status: 'completed',
-        summary: 'MCP Tool aries_orch',
-        detail: { type: 'shell', command: 'MCP Tool aries_orch', output: '{"workerId":"w2","cleaned":true}' },
+        summary: 'aries worker cleanup w2',
+        detail: { type: 'shell', command: 'aries worker cleanup w2', orch: brief(['cleanup'], { isSettle: true }) },
       },
     ]
-    const legacySettledRows = foldAs(legacyTrailingCleanup, false, {}, 'quiet')
-    expect(legacySettledRows[1]).toMatchObject({ kind: 'orch', open: false })
-    expect(legacySettledRows[2]).toMatchObject({ kind: 'item', index: 3, turnEnd: true })
+    const shellSettledRows = foldAs(shellTrailingCleanup, false, {}, 'quiet')
+    expect(shellSettledRows[1]).toMatchObject({ kind: 'orch', open: false })
+    expect(shellSettledRows[2]).toMatchObject({ kind: 'item', index: 3, turnEnd: true })
   })
 
   it('prefers deduplicated stableItemId over duplicate messageId for time, turn-meta, thought, and orch keys', () => {
@@ -1456,6 +1439,9 @@ describe('fold', () => {
             text: 'Worker result: Task A (codex, completed)',
             messageId: 'dup-del',
             source: 'orchestration',
+            orchestration: {
+              workers: [{ workerId: 'w-a', label: 'Task A', provider: 'codex', status: 'completed' }],
+            },
           },
         },
         {
@@ -1476,6 +1462,9 @@ describe('fold', () => {
             text: 'Worker result: Task B (codex, completed)',
             messageId: 'dup-del',
             source: 'orchestration',
+            orchestration: {
+              workers: [{ workerId: 'w-b', label: 'Task B', provider: 'codex', status: 'completed' }],
+            },
           },
         },
         {
@@ -1582,7 +1571,18 @@ describe('fold', () => {
         status: 'completed',
         summary: 'delegate',
         detailType: 'unknown',
-        detail: { action: 'delegate', to: 'codex' },
+        detail: {
+          orch: {
+            actions: ['delegate'],
+            primaryAction: 'delegate',
+            docked: true,
+            isEvidence: true,
+            isSettle: false,
+            isError: false,
+            peer: false,
+            provider: 'codex',
+          },
+        },
       },
       { kind: 'assistant', text: 'Parallelizing wave 1.', at: '2026-12-28T05:01:00Z' },
     ]
@@ -1612,7 +1612,18 @@ describe('fold', () => {
         status: 'completed',
         summary: 'delegate',
         detailType: 'unknown',
-        detail: { action: 'delegate', to: 'codex' },
+        detail: {
+          orch: {
+            actions: ['delegate'],
+            primaryAction: 'delegate',
+            docked: true,
+            isEvidence: true,
+            isSettle: false,
+            isError: false,
+            peer: false,
+            provider: 'codex',
+          },
+        },
       },
       {
         kind: 'user',
@@ -1667,7 +1678,20 @@ describe('fold', () => {
         status: 'completed',
         summary: 'delegate',
         detailType: 'unknown',
-        detail: { action: 'delegate', to: 'codex', output: '{"workerId":"w2","provider":"codex"}' },
+        detail: {
+          orch: {
+            actions: ['delegate'],
+            primaryAction: 'delegate',
+            docked: true,
+            isEvidence: true,
+            isSettle: false,
+            isError: false,
+            peer: false,
+            workerId: 'w2',
+            provider: 'codex',
+          },
+          orchWorkers: [{ workerId: 'w2', provider: 'codex', sourceAction: 'delegate', hasOutcome: false }],
+        },
       },
       {
         kind: 'user',
@@ -1696,8 +1720,27 @@ describe('fold', () => {
         summary: 'delegate',
         detailType: 'unknown',
         detail: {
-          input: { action: 'delegate', to: 'codex', label: 'Sync Codex' },
-          output: '{"workerId":"w-sync-1","provider":"codex","label":"Sync Codex"}',
+          orch: {
+            actions: ['delegate'],
+            primaryAction: 'delegate',
+            docked: true,
+            isEvidence: true,
+            isSettle: false,
+            isError: false,
+            peer: false,
+            workerId: 'w-sync-1',
+            provider: 'codex',
+            label: 'Sync Codex',
+          },
+          orchWorkers: [
+            {
+              workerId: 'w-sync-1',
+              provider: 'codex',
+              label: 'Sync Codex',
+              sourceAction: 'delegate',
+              hasOutcome: false,
+            },
+          ],
         },
       },
       {
@@ -1708,8 +1751,29 @@ describe('fold', () => {
         summary: 'wait',
         detailType: 'unknown',
         detail: {
-          input: { action: 'wait', workerIds: ['w-sync-1'] },
-          output: '{"completed":[{"workerId":"w-sync-1","label":"Sync Codex","provider":"codex","phase":"completed"}]}',
+          orch: {
+            actions: ['wait'],
+            primaryAction: 'wait',
+            docked: true,
+            isEvidence: true,
+            isSettle: false,
+            isError: false,
+            peer: false,
+            workerId: 'w-sync-1',
+            provider: 'codex',
+            label: 'Sync Codex',
+            workersCount: 1,
+          },
+          orchWorkers: [
+            {
+              workerId: 'w-sync-1',
+              label: 'Sync Codex',
+              provider: 'codex',
+              phase: 'completed',
+              sourceAction: 'wait',
+              hasOutcome: true,
+            },
+          ],
         },
       },
       { kind: 'assistant', text: 'Sync review done.', at: '2026-12-28T05:36:00Z' },
@@ -1729,7 +1793,18 @@ describe('fold', () => {
         status: 'failed',
         summary: 'delegate failed',
         detailType: 'unknown',
-        detail: { action: 'delegate', to: 'codex' },
+        detail: {
+          orch: {
+            actions: ['delegate'],
+            primaryAction: 'delegate',
+            docked: true,
+            isEvidence: true,
+            isSettle: false,
+            isError: false,
+            peer: false,
+            provider: 'codex',
+          },
+        },
       },
       { kind: 'assistant', text: 'Delegation failed.', at: '2026-12-28T05:41:00Z' },
     ]

@@ -1082,27 +1082,9 @@ export function hasWorkerWorktreeDiff(a: Agent): boolean {
   return (d?.files.length ?? 0) > 0 || (d?.additions ?? 0) > 0 || (d?.deletions ?? 0) > 0
 }
 
-export function isWorkerActionableForApply(a: Agent, parent?: Agent): boolean {
+export function isWorkerActionableForApply(a: Agent): boolean {
   if (a.archived || isRunning(a) || isWorkerSettled(a)) return false
-  if (a.workerState?.deliverable) return a.workerState.deliverable.actionable === true
-  const l = a.lineage
-  if (!l) return false
-  const hasOutput =
-    (l.isolation === 'worktree' && hasWorkerWorktreeDiff(a)) ||
-    (l.isolation === 'isolated-dir' && (l.artifacts?.length ?? 0) > 0)
-  if (!hasOutput) return false
-  if (l.managedBy === 'agent') {
-    const parentStranded = !!parent?.collaborationStopped || (parent?.status === 'error' && !parent.continueAt)
-    if (parentStranded) return true
-    return (
-      !parent ||
-      parent.archived ||
-      !l.notifyParent ||
-      (parent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES ||
-      (!isBusyOrWaiting(parent) && !parent.continueAt && !(parent.pendingInboxCount ?? 0))
-    )
-  }
-  return true
+  return a.workerState?.deliverable?.actionable === true
 }
 
 export function hasCleanableWorkerWorktree(a: Agent): boolean {
@@ -1146,19 +1128,19 @@ function humanizeGroupId(raw: string): string {
     .join(' ')
 }
 
-export function workerUrgencyRank(w: Agent, parent?: Agent): number {
+export function workerUrgencyRank(w: Agent): number {
   const out = workerOutcome(w)
   if (out === 'waiting') return 0
   if (out === 'running') return 1
   if (out === 'failed') return 2
   if (out === 'interrupted') return 3
-  if (isWorkerActionableForApply(w, parent)) return 4
+  if (isWorkerActionableForApply(w)) return 4
   return 5
 }
 
 const cmpIsoAsc = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
-export function groupWorkersByPhase(workers: readonly Agent[], parent?: Agent): WorkerPhaseGroup[] {
+export function groupWorkersByPhase(workers: readonly Agent[]): WorkerPhaseGroup[] {
   const sorted = [...workers].sort((a, b) => cmpIsoAsc(a.createdAt, b.createdAt))
   const groups: WorkerPhaseGroup[] = []
   const byWakeId = new Map<string, WorkerPhaseGroup>()
@@ -1232,8 +1214,8 @@ export function groupWorkersByPhase(workers: readonly Agent[], parent?: Agent): 
   }
   for (const g of groups) {
     g.workers.sort((a, b) => {
-      const ra = workerUrgencyRank(a, parent)
-      const rb = workerUrgencyRank(b, parent)
+      const ra = workerUrgencyRank(a)
+      const rb = workerUrgencyRank(b)
       if (ra !== rb) return ra - rb
       return cmpIsoAsc(a.createdAt, b.createdAt)
     })

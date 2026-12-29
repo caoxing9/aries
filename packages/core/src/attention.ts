@@ -91,11 +91,8 @@ export function isCollaborationPaused(a: Agent): boolean {
 
 const summaryCache = new WeakMap<Record<string, Agent>, GlobalAttentionSummary>()
 
-function isUserOwnedDeliverable(a: Agent, parent?: Agent): boolean {
-  if (a.workerState?.deliverable) return a.workerState.deliverable.owner === 'user'
-  if (a.lineage?.managedBy !== 'agent') return true
-  const parentStranded = !!parent?.collaborationStopped || (parent?.status === 'error' && !parent.continueAt)
-  return parentStranded || !!a.lineage.userMention
+function isUserOwnedDeliverable(a: Agent): boolean {
+  return a.workerState?.deliverable?.owner === 'user'
 }
 
 export function globalAttentionSummary(agents: Record<string, Agent>): GlobalAttentionSummary {
@@ -117,12 +114,7 @@ export function globalAttentionSummary(agents: Record<string, Agent>): GlobalAtt
     if (failed || interrupted || paused) {
       problems.push(a)
     }
-    if (
-      isSupervisedWorker(a) &&
-      a.status === 'idle' &&
-      isWorkerActionableForApply(a, parent) &&
-      isUserOwnedDeliverable(a, parent)
-    ) {
+    if (isSupervisedWorker(a) && a.status === 'idle' && isWorkerActionableForApply(a) && isUserOwnedDeliverable(a)) {
       readyWorkers.push(a)
     }
   }

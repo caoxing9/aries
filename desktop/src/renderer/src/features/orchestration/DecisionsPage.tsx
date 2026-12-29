@@ -296,7 +296,7 @@ function DecisionsPage() {
                       </span>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {w.lineage?.isolation === 'worktree' && isWorkerActionableForApply(w, parent) && (
+                      {w.lineage?.isolation === 'worktree' && isWorkerActionableForApply(w) && (
                         <>
                           <Button
                             size="sm"
@@ -317,7 +317,7 @@ function DecisionsPage() {
                           </Button>
                         </>
                       )}
-                      {isIsoDir && isWorkerActionableForApply(w, parent) && artifacts.length > 0 && (
+                      {isIsoDir && isWorkerActionableForApply(w) && artifacts.length > 0 && (
                         <Button size="sm" className="h-8 px-3 text-[12.5px]" onClick={() => void applyWorkerChanges(w)}>
                           <Copy className="size-3.5" />
                           {t('Copy to workspace')}

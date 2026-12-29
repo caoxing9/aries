@@ -48,7 +48,6 @@ export function resolveWorkerDiffApplyPaths(
 function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
   useZh()
   const worker = useApp((s) => s.agents[state.worker.id]) ?? state.worker
-  const parent = useApp((s) => (worker.parentId ? s.agents[worker.parentId] : undefined))
   const layout = useSettings((s) => s.diffLayout)
   const [loading, setLoading] = useState(true)
   const [files, setFiles] = useState<DiffFile[]>([])
@@ -95,7 +94,7 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
   const sum = useMemo(() => totals(selectedFiles), [selectedFiles])
   const single = files.length > 0 && files.every(oneSided)
   const allSelected = files.length > 0 && selected.size === files.length
-  const canApply = isWorkerActionableForApply(worker, parent)
+  const canApply = isWorkerActionableForApply(worker)
   const settledLabel = worker.lineage?.appliedAt
     ? t('Applied')
     : worker.lineage?.settledReason === 'merged'

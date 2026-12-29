@@ -176,7 +176,7 @@ function InspectorWorkerRow({
   const artifacts = lineage?.artifacts ?? []
   const isWt = lineage?.isolation === 'worktree'
   const isIsoDir = lineage?.isolation === 'isolated-dir'
-  const actionable = isWorkerActionableForApply(w, parent)
+  const actionable = isWorkerActionableForApply(w)
   const canApply = isWt && actionable
   const canCopyArtifacts = isIsoDir && actionable
   const diff = lineage?.diffStat
@@ -556,14 +556,14 @@ function SessionInspectorBody({
 
   const cleanableCount = useMemo(() => workers.filter(hasCleanableWorkerWorktree).length, [workers])
   const workerPhases = useMemo(() => {
-    const phases = groupWorkersByPhase(workers, agent)
+    const phases = groupWorkersByPhase(workers)
     return [...phases].sort((a, b) => {
       const pa = a.running ? 0 : a.failedCount > 0 || a.interruptedCount > 0 ? 1 : 2
       const pb = b.running ? 0 : b.failedCount > 0 || b.interruptedCount > 0 ? 1 : 2
       if (pa !== pb) return pa - pb
       return a.createdAt.localeCompare(b.createdAt)
     })
-  }, [workers, agent])
+  }, [workers])
 
   const activeEditor: PreferredEditor = editors.includes(preferredEditor) ? preferredEditor : (editors[0] ?? 'cursor')
   const openEditor = async (editor: PreferredEditor | 'finder') => {
@@ -996,8 +996,7 @@ function SessionInspectorBody({
                 const INITIAL_CAP = 6
                 const prioritySubs = subs.filter((s) => s.status === 'running' || s.status === 'failed')
                 const calmSubs = subs.filter((s) => s.status !== 'running' && s.status !== 'failed')
-                const totalPriority =
-                  workers.filter((w) => workerUrgencyRank(w, agent) < 5).length + prioritySubs.length
+                const totalPriority = workers.filter((w) => workerUrgencyRank(w) < 5).length + prioritySubs.length
                 let calmBudget = showAllWorkers ? Number.POSITIVE_INFINITY : Math.max(0, INITIAL_CAP - totalPriority)
                 let hiddenCount = 0
                 const blocks = workerPhases.map((phase) => {
@@ -1012,7 +1011,7 @@ function SessionInspectorBody({
                   const slice: Agent[] = []
                   if (open) {
                     for (const w of phase.workers) {
-                      if (workerUrgencyRank(w, agent) < 5) {
+                      if (workerUrgencyRank(w) < 5) {
                         slice.push(w)
                       } else if (calmBudget > 0) {
                         slice.push(w)
@@ -1250,7 +1249,7 @@ function triggerWorkerSummary(agents: Record<string, Agent>, agentId: string): s
   for (const a of supervisedWorkersOf(agents, agentId)) {
     if (a.pending.length > 0) needs++
     if (isRunning(a)) running++
-    else if (isWorkerActionableForApply(a, self)) {
+    else if (isWorkerActionableForApply(a)) {
       ready++
     }
   }

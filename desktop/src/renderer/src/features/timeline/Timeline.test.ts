@@ -275,8 +275,8 @@ describe('describeOrchestrationTool', () => {
     return en.replace(/\{\}/g, () => String(args[i++] ?? ''))
   }
 
-  it('extracts delegate metadata and workerId even when output appends mid-turn inbox notes', () => {
-    const tool: Extract<Item, { kind: 'tool' }> = {
+  it('reads canonical detail.orch for delegate, wait, status, apply, and multi-action calls', () => {
+    const delegateTool: Extract<Item, { kind: 'tool' }> = {
       kind: 'tool',
       callId: 'c1',
       name: 'mcp__aries_orch__aries_orch',
@@ -285,22 +285,30 @@ describe('describeOrchestrationTool', () => {
       summary: '',
       detail: {
         type: 'unknown',
-        input: { action: 'delegate', to: 'codex:gpt-5.4', label: 'Codex Review', prompt: 'Check diff' },
-        output:
-          '{\n  "workerId": "w-101",\n  "provider": "codex",\n  "label": "Codex Review"\n}\n\nNote: 1 pending item.',
+        orch: {
+          actions: ['delegate'],
+          primaryAction: 'delegate',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w-101',
+          provider: 'codex',
+          label: 'Codex Review',
+          summaryHint: 'Check diff',
+        },
       },
     }
-    expect(orchestrationToolWorkerId(tool)).toBe('w-101')
-    expect(describeOrchestrationTool(tool, providers, undefined, translate, format)).toEqual({
+    expect(orchestrationToolWorkerId(delegateTool)).toBe('w-101')
+    expect(describeOrchestrationTool(delegateTool, providers, undefined, translate, format)).toEqual({
       action: 'delegate',
       label: 'Delegating to Codex',
       summary: 'Codex Review',
       providerId: 'codex',
       workerId: 'w-101',
     })
-  })
 
-  it('formats wait, status, send, and shell orchestration calls cleanly', () => {
     const waitTool: Extract<Item, { kind: 'tool' }> = {
       kind: 'tool',
       callId: 'c2',
@@ -310,8 +318,17 @@ describe('describeOrchestrationTool', () => {
       summary: '',
       detail: {
         type: 'unknown',
-        input: { action: 'wait' },
-        output: { content: [{ type: 'text', text: '{"workers":[{"workerId":"w-1","status":"running"}]}' }] },
+        orch: {
+          actions: ['wait'],
+          primaryAction: 'wait',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workersCount: 1,
+          hasRunningWorker: true,
+        },
       },
     }
     expect(describeOrchestrationTool(waitTool, providers, undefined, translate, format)).toEqual({
@@ -332,8 +349,17 @@ describe('describeOrchestrationTool', () => {
       detail: {
         type: 'shell',
         command: 'aries-service delegate --to codex --label "Review pass" "Audit"',
-        orchActions: ['delegate'],
-        orchMeta: { provider: 'codex', label: 'Review pass' },
+        orch: {
+          actions: ['delegate'],
+          primaryAction: 'delegate',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          provider: 'codex',
+          label: 'Review pass',
+        },
       },
     }
     expect(describeOrchestrationTool(shellDelegate, providers, undefined, translate, format)).toEqual({
@@ -354,8 +380,16 @@ describe('describeOrchestrationTool', () => {
       detail: {
         type: 'shell',
         command: 'aries worker apply w-55',
-        orchActions: ['apply'],
-        orchMeta: { workerId: 'w-55' },
+        orch: {
+          actions: ['apply'],
+          primaryAction: 'apply',
+          docked: false,
+          isEvidence: true,
+          isSettle: true,
+          isError: false,
+          peer: false,
+          workerId: 'w-55',
+        },
       },
     }
     expect(orchestrationToolWorkerId(shellApply)).toBe('w-55')
@@ -371,18 +405,16 @@ describe('describeOrchestrationTool', () => {
       detail: {
         type: 'shell',
         command: 'aries worker wait w1 w2',
-        orchActions: ['wait'],
-        orchWorkers: [
-          { workerId: 'w1', label: 'A', provider: 'codex', phase: 'completed', sourceAction: 'wait', hasOutcome: true },
-          {
-            workerId: 'w2',
-            label: 'B',
-            provider: 'claude',
-            phase: 'completed',
-            sourceAction: 'wait',
-            hasOutcome: true,
-          },
-        ],
+        orch: {
+          actions: ['wait'],
+          primaryAction: 'wait',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workersCount: 2,
+        },
       },
     }
     expect(orchestrationToolWorkerId(multiWait)).toBeUndefined()
@@ -404,18 +436,19 @@ describe('describeOrchestrationTool', () => {
       detail: {
         type: 'shell',
         command: 'aries worker send peer-1 --json "hi" && aries worker wait w1',
-        output: '{"workerId":"peer-1","peer":true,"delivery":"dispatched"}\n[completed] Build (codex) · w1\n',
-        orchActions: ['send', 'wait'],
-        orchWorkers: [
-          {
-            workerId: 'w1',
-            label: 'Build',
-            provider: 'codex',
-            phase: 'completed',
-            sourceAction: 'wait',
-            hasOutcome: true,
-          },
-        ],
+        orch: {
+          actions: ['send', 'wait'],
+          primaryAction: 'wait',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w1',
+          provider: 'codex',
+          label: 'Build',
+          workersCount: 1,
+        },
       },
     }
     expect(orchestrationToolWorkerId(peerThenWait)).toBe('w1')
@@ -428,122 +461,91 @@ describe('describeOrchestrationTool', () => {
     })
   })
 
-  it('infers action and worker details for legacy Antigravity MCP calls and wrapped inputs', () => {
-    const legacyDelegate: Extract<Item, { kind: 'tool' }> = {
+  it('formats diff, board, send, and quiet subagent briefs using live worker fallbacks when provided', () => {
+    const diffTool: Extract<Item, { kind: 'tool' }> = {
       kind: 'tool',
-      callId: 'c-legacy-del',
-      name: 'MCP Tool aries_orch',
-      detailType: 'shell',
-      status: 'completed',
-      summary: 'MCP Tool aries_orch',
-      detail: {
-        type: 'shell',
-        command: 'MCP Tool aries_orch',
-        output: JSON.stringify({
-          workerId: 'w-legacy-1',
-          isolation: 'worktree',
-          agent: {
-            id: 'w-legacy-1',
-            provider: 'codex',
-            lineage: { label: 'pr6-wave1a-schema-repos' },
-          },
-        }),
-      },
-    }
-    expect(orchestrationToolWorkerId(legacyDelegate)).toBe('w-legacy-1')
-    expect(describeOrchestrationTool(legacyDelegate, providers, undefined, translate, format)).toEqual({
-      action: 'delegate',
-      label: 'Delegating to Codex',
-      summary: 'pr6-wave1a-schema-repos',
-      providerId: 'codex',
-      workerId: 'w-legacy-1',
-    })
-
-    const legacyApply: Extract<Item, { kind: 'tool' }> = {
-      kind: 'tool',
-      callId: 'c-legacy-apply',
-      name: 'MCP Tool aries_orch',
-      detailType: 'shell',
-      status: 'completed',
-      summary: 'MCP Tool aries_orch',
-      detail: {
-        type: 'shell',
-        command: 'MCP Tool aries_orch',
-        output: JSON.stringify({ workerId: 'w-legacy-1', applied: true, isolation: 'worktree' }),
-      },
-    }
-    expect(describeOrchestrationTool(legacyApply, providers, undefined, translate, format)).toEqual({
-      action: 'apply',
-      label: 'Apply changes',
-      summary: '',
-      providerId: undefined,
-      workerId: 'w-legacy-1',
-    })
-
-    const waitBuckets: Extract<Item, { kind: 'tool' }> = {
-      kind: 'tool',
-      callId: 'c-wait-buckets',
-      name: 'MCP Tool aries_orch',
+      callId: 'c-diff',
+      name: 'aries_orch',
       detailType: 'unknown',
       status: 'completed',
       summary: '',
       detail: {
         type: 'unknown',
-        input: { ServerName: 'aries_orch', ToolName: 'aries_orch', Arguments: '{"action":"wait"}' },
-        output: JSON.stringify({
-          completed: [{ workerId: 'w1' }],
-          waitingOnHuman: [],
-          stillRunning: [{ workerId: 'w2' }],
-          timedOut: false,
-        }),
+        orch: {
+          actions: ['diff'],
+          primaryAction: 'diff',
+          docked: false,
+          isEvidence: false,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w-9',
+        },
       },
     }
-    expect(describeOrchestrationTool(waitBuckets, providers, undefined, translate, format)).toEqual({
-      action: 'wait',
-      label: 'Waiting for sub-agents',
-      summary: '2 workers',
-      providerId: undefined,
-      workerId: undefined,
-    })
-
-    const streamingPartial: Extract<Item, { kind: 'tool' }> = {
-      kind: 'tool',
-      callId: 'c-streaming',
-      name: 'MCP Tool aries_orch',
-      detailType: 'unknown',
-      status: 'running',
-      summary: '',
-      detail: {
-        type: 'unknown',
-        input: '{"action":"wait","workerId":"w-1',
-      },
-    }
-    expect(describeOrchestrationTool(streamingPartial, providers, undefined, translate, format)).toEqual({
-      action: 'wait',
-      label: 'Waiting for sub-agents',
-      summary: '',
-      providerId: undefined,
-      workerId: undefined,
-    })
-
-    const arrayOutputBlocks: Extract<Item, { kind: 'tool' }> = {
-      kind: 'tool',
-      callId: 'c-arr-out',
-      name: 'MCP Tool aries_orch',
-      detailType: 'unknown',
-      status: 'completed',
-      summary: '',
-      detail: {
-        type: 'unknown',
-        output: [{ type: 'text', text: '{"workerId":"w-9","baseSha":"abc","files":[]}' }],
-      },
-    }
-    expect(describeOrchestrationTool(arrayOutputBlocks, providers, undefined, translate, format)).toEqual({
+    expect(describeOrchestrationTool(diffTool, providers, undefined, translate, format)).toEqual({
       action: 'diff',
       label: 'Preview diff',
       summary: '',
       providerId: undefined,
       workerId: 'w-9',
+    })
+
+    const boardTool: Extract<Item, { kind: 'tool' }> = {
+      kind: 'tool',
+      callId: 'c-board',
+      name: 'aries_orch',
+      detailType: 'unknown',
+      status: 'completed',
+      summary: '',
+      detail: {
+        type: 'unknown',
+        orch: {
+          actions: ['board_publish'],
+          primaryAction: 'board_publish',
+          docked: false,
+          isEvidence: false,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          summaryHint: 'Architecture notes',
+        },
+      },
+    }
+    expect(describeOrchestrationTool(boardTool, providers, undefined, translate, format)).toEqual({
+      action: 'board_publish',
+      label: 'Shared notes',
+      summary: 'Architecture notes',
+      providerId: undefined,
+      workerId: undefined,
+    })
+
+    const subagentsTool: Extract<Item, { kind: 'tool' }> = {
+      kind: 'tool',
+      callId: 'c-subagents',
+      name: 'Bash',
+      detailType: 'shell',
+      status: 'completed',
+      summary: 'aries subagent list',
+      detail: {
+        type: 'shell',
+        orch: {
+          actions: ['subagents_list'],
+          primaryAction: 'subagents_list',
+          docked: false,
+          isEvidence: false,
+          isSettle: false,
+          isError: false,
+          peer: false,
+        },
+      },
+    }
+    expect(describeOrchestrationTool(subagentsTool, providers, undefined, translate, format)).toEqual({
+      action: 'subagents_list',
+      label: 'Orchestration',
+      summary: '',
+      providerId: undefined,
+      workerId: undefined,
     })
   })
 })

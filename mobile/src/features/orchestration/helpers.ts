@@ -71,22 +71,6 @@ export interface ConversationSquadSummary {
   featuredWorker?: Agent
 }
 
-export type DeliveryStatus = 'completed' | 'interrupted' | 'failed' | 'canceled'
-
-export interface DeliveryEntry {
-  label: string
-  provider?: string
-  model?: string
-  status?: DeliveryStatus
-}
-
-export interface ParsedDelivery {
-  kind: 'single' | 'multi' | 'generic'
-  count?: number
-  entries: DeliveryEntry[]
-  extraText: string
-}
-
 export type WorkerPrimaryAction =
   | { kind: 'stop' }
   | { kind: 'diff'; fileCount: number; emphasized: boolean }
@@ -94,22 +78,11 @@ export type WorkerPrimaryAction =
   | { kind: 'send-to-main'; emphasized: false }
 
 export function workerHasUnappliedDiff(w: Agent): boolean {
-  const lineage = w.lineage
-  if (lineage?.isolation !== 'worktree' || lineage.appliedAt || lineage.settledAt || lineage.worktreeRemoved) {
-    return false
-  }
-  if (w.workerState?.deliverable && !isWorkerActionableForApply(w)) return false
-  const diff = lineage.diffStat
-  return !!diff && (diff.files.length > 0 || diff.additions > 0 || diff.deletions > 0)
+  return w.workerState?.deliverable?.kind === 'worktree' && isWorkerActionableForApply(w)
 }
 
 export function workerHasUnappliedArtifacts(w: Agent): boolean {
-  const lineage = w.lineage
-  if (lineage?.isolation !== 'isolated-dir' || lineage.appliedAt || lineage.settledAt || lineage.worktreeRemoved) {
-    return false
-  }
-  if (w.workerState?.deliverable && !isWorkerActionableForApply(w)) return false
-  return (lineage.artifacts?.length ?? 0) > 0
+  return w.workerState?.deliverable?.kind === 'artifacts' && isWorkerActionableForApply(w)
 }
 
 function workerUrgencyRank(w: Agent): number {
@@ -279,9 +252,6 @@ type AgentsSnapshot = Record<string, Agent>
 const supervisedIndexCache = new WeakMap<AgentsSnapshot, WorkerSubtreeIndex>()
 const supervisedWorkersCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>()
 const lastSupervisedWorkers = new Map<string, Agent[]>()
-const deliveryChildrenIndexCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>()
-const deliveryChildrenCache = new WeakMap<AgentsSnapshot, Map<string, Agent[]>>()
-const lastDeliveryChildren = new Map<string, Agent[]>()
 const latestAgentByTitleCache = new WeakMap<AgentsSnapshot, Map<string, string>>()
 const stableAttentionSummaryCache = new WeakMap<AgentsSnapshot, GlobalAttentionSummary>()
 let lastAttentionSummary: GlobalAttentionSummary | null = null
@@ -290,7 +260,6 @@ export function clearOrchestrationSelectorCaches(): void {
   lastBubbledPending.clear()
   lastWorkspaceAgents.clear()
   lastSupervisedWorkers.clear()
-  lastDeliveryChildren.clear()
   lastAttentionSummary = null
 }
 
@@ -370,36 +339,6 @@ export function cachedSupervisedWorkers(agents: AgentsSnapshot, parentId: string
     agents,
     parentId,
     () => cachedSupervisedIndex(agents).get(parentId) ?? EMPTY_AGENTS,
-  )
-}
-
-function deliveryChildrenIndex(agents: AgentsSnapshot): Map<string, Agent[]> {
-  let index = deliveryChildrenIndexCache.get(agents)
-  if (index) return index
-  index = new Map()
-  const add = (parentId: string, agent: Agent) => {
-    const list = index!.get(parentId)
-    if (list) list.push(agent)
-    else index!.set(parentId, [agent])
-  }
-  for (const agent of Object.values(agents)) {
-    if (!isSupervisedWorker(agent)) continue
-    const pid = agent.parentId
-    const lineagePid = agent.lineage?.parentAgentId
-    if (pid) add(pid, agent)
-    if (lineagePid && lineagePid !== pid) add(lineagePid, agent)
-  }
-  deliveryChildrenIndexCache.set(agents, index)
-  return index
-}
-
-export function cachedDeliveryCandidates(agents: AgentsSnapshot, parentId: string): Agent[] {
-  return stableAgentsByKey(
-    deliveryChildrenCache,
-    lastDeliveryChildren,
-    agents,
-    parentId,
-    () => deliveryChildrenIndex(agents).get(parentId) ?? EMPTY_AGENTS,
   )
 }
 
@@ -503,124 +442,6 @@ export function resolveSelectiveApplyPaths(allPaths: readonly string[], selected
     out.push(path)
   }
   return out
-}
-
-function splitWho(who: string): { provider: string; model?: string } {
-  const clean = who.trim()
-  const slash = clean.indexOf('/')
-  if (slash <= 0) return { provider: clean }
-  const provider = clean.slice(0, slash).trim()
-  const rawModel = clean.slice(slash + 1).trim()
-  const model = rawModel.includes('/') ? rawModel.slice(rawModel.lastIndexOf('/') + 1).trim() : rawModel
-  return model ? { provider, model } : { provider }
-}
-
-export function parseDeliveryHeadline(firstLine: string): {
-  kind: 'single' | 'multi' | 'generic'
-  label?: string
-  provider?: string
-  model?: string
-  count?: number
-  status?: DeliveryStatus
-} {
-  const single = /^Worker result:\s*(.+)\s+\(([^,()]+),\s*(completed|interrupted|failed|canceled)\)\s*$/i.exec(
-    firstLine.trim(),
-  )
-  if (single) {
-    const { provider, model } = splitWho(single[2])
-    return {
-      kind: 'single',
-      label: single[1].trim(),
-      provider,
-      ...(model ? { model } : {}),
-      status: single[3].toLowerCase() as DeliveryStatus,
-    }
-  }
-  const multi = /^Coalesced results from (\d+) workers$/i.exec(firstLine.trim())
-  if (multi) {
-    return { kind: 'multi', count: Number(multi[1]) }
-  }
-  return { kind: 'generic', label: firstLine.trim() }
-}
-
-export function parseDeliveryMessage(text: string): ParsedDelivery {
-  const lines = text.split('\n')
-  const firstLine = lines[0] ?? ''
-  const rest = lines.slice(1)
-  const head = parseDeliveryHeadline(firstLine)
-
-  if (head.kind === 'single') {
-    return {
-      kind: 'single',
-      entries: [
-        {
-          label: head.label ?? '',
-          provider: head.provider,
-          model: head.model,
-          status: head.status,
-        },
-      ],
-      extraText: rest.join('\n').trim(),
-    }
-  }
-
-  if (head.kind === 'multi') {
-    const entries: DeliveryEntry[] = []
-    const extra: string[] = []
-    const bulletRe = /^-\s+(.+)\s+\(([^()]+)\)\s*·\s*(completed|interrupted|failed|canceled)\s*$/i
-    for (const line of rest) {
-      const m = bulletRe.exec(line.trim())
-      if (m) {
-        const { provider, model } = splitWho(m[2])
-        entries.push({
-          label: m[1].trim(),
-          provider,
-          model,
-          status: m[3].toLowerCase() as DeliveryStatus,
-        })
-      } else if (line.trim()) {
-        extra.push(line)
-      }
-    }
-    return {
-      kind: 'multi',
-      count: head.count ?? entries.length,
-      entries,
-      extraText: extra.join('\n').trim(),
-    }
-  }
-
-  return {
-    kind: 'generic',
-    entries: head.label ? [{ label: head.label }] : [],
-    extraText: rest.join('\n').trim(),
-  }
-}
-
-export function matchDeliveredWorker(
-  entry: DeliveryEntry,
-  workers: readonly Agent[],
-  deliveredAt?: string,
-): Agent | undefined {
-  const needle = entry.label.trim().toLowerCase()
-  if (!needle) return undefined
-  const deliveredMs = deliveredAt ? Date.parse(deliveredAt) : Number.NaN
-  const labelOf = (w: Agent) => (w.lineage?.label || w.title || w.id).trim().toLowerCase()
-  let candidates = workers.filter((w) => labelOf(w) === needle)
-  if (entry.provider) {
-    candidates = candidates.filter((w) => w.provider === entry.provider)
-  }
-  if (entry.model) {
-    candidates = candidates.filter((w) => w.model === entry.model)
-  }
-  if (Number.isFinite(deliveredMs)) {
-    candidates = candidates.filter((w) => {
-      const createdMs = w.createdAt ? Date.parse(w.createdAt) : Number.NaN
-      return !Number.isFinite(createdMs) || createdMs <= deliveredMs
-    })
-  }
-  if (candidates.length !== 1) return undefined
-  return candidates[0].archived ? undefined : candidates[0]
 }
 
 export function conciseReplyExcerpt(text: string, maxChars = 160): string {

@@ -373,7 +373,6 @@ function SidebarWorkerRow({
   const running = isRunning(w)
   const waiting = w.pending.length > 0
   const activeRun = running && !waiting
-  const parent = useApp((s) => s.agents[parentId])
   const outcome = workerOutcome(w)
   const interrupted = outcome === 'interrupted'
   const failed = outcome === 'failed'
@@ -382,7 +381,7 @@ function SidebarWorkerRow({
   const diff = lineage?.diffStat
   const child = workerAsChild(parentId, w, seq)
   const label = useFormattedChildName({ child })
-  const canApply = isWorkerActionableForApply(w, parent)
+  const canApply = isWorkerActionableForApply(w)
 
   const open = () => {
     const view = useApp.getState().view

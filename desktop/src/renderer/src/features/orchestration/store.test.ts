@@ -77,6 +77,9 @@ describe('globalAttentionSummary', () => {
         isolation: 'worktree',
         diffStat: { additions: 14, deletions: 2, files: ['src/foo.ts'] },
       },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: true },
+      },
     })
     const readyIsoWorker = makeAgent({
       id: 'w-iso-done',
@@ -92,6 +95,9 @@ describe('globalAttentionSummary', () => {
         runDir: '/boards/p1/runs/w-iso-done',
         artifacts: [{ relativePath: 'notes.md', sizeBytes: 120, modifiedAt: '2026-12-03T00:30:00Z' }],
       },
+      workerState: {
+        deliverable: { kind: 'artifacts', owner: 'user', actionable: true },
+      },
     })
     const appliedWorker = makeAgent({
       id: 'w-applied',
@@ -105,6 +111,9 @@ describe('globalAttentionSummary', () => {
         isolation: 'worktree',
         appliedAt: '2026-12-03T02:00:00Z',
         diffStat: { additions: 5, deletions: 0, files: ['src/bar.ts'] },
+      },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: false },
       },
     })
     const finishedTop = makeAgent({

@@ -177,8 +177,29 @@ describe('stabilizeTimelineRows', () => {
       detailType: 'unknown',
       detail: {
         type: 'unknown',
-        action: 'delegate',
-        output: JSON.stringify({ workerId: 'w-1', label: 'Reviewer', provider: 'codex', status: 'completed' }),
+        orch: {
+          actions: ['delegate'],
+          primaryAction: 'delegate',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w-1',
+          provider: 'codex',
+          label: 'Reviewer',
+        },
+        orchWorkers: [
+          {
+            workerId: 'w-1',
+            label: 'Reviewer',
+            provider: 'codex',
+            status: 'completed',
+            phase: 'completed',
+            hasOutcome: true,
+            sourceAction: 'delegate',
+          },
+        ],
       },
       at: '2026-01-01T00:00:02Z',
     }

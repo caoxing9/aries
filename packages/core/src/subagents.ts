@@ -330,17 +330,15 @@ export function isChildWaiting(child: UnifiedChild): boolean {
   return child.kind === 'worker' && child.worker.pending.length > 0
 }
 
-export function isChildLiveOrActionable(child: UnifiedChild, parent?: Agent): boolean {
+export function isChildLiveOrActionable(child: UnifiedChild): boolean {
   if (child.kind === 'worker') {
-    return (
-      isRunning(child.worker) || child.worker.pending.length > 0 || isWorkerActionableForApply(child.worker, parent)
-    )
+    return isRunning(child.worker) || child.worker.pending.length > 0 || isWorkerActionableForApply(child.worker)
   }
   return child.subagent.status === 'running'
 }
 
-export function childUrgencyRank(child: UnifiedChild, parent?: Agent): number {
-  if (child.kind === 'worker') return workerUrgencyRank(child.worker, parent)
+export function childUrgencyRank(child: UnifiedChild): number {
+  if (child.kind === 'worker') return workerUrgencyRank(child.worker)
   const out = nativeSubagentOutcome(child.subagent)
   if (out === 'running') return 1
   if (out === 'failed') return 2
@@ -408,7 +406,7 @@ export function mergeUnifiedChildren(
     ),
   ]
   return combined
-    .map((item, idx) => ({ item, idx, rank: childUrgencyRank(item, parent) }))
+    .map((item, idx) => ({ item, idx, rank: childUrgencyRank(item) }))
     .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
     .map((x) => x.item)
 }
@@ -428,7 +426,7 @@ export function unifiedSiblingsForPanel(
   if (workers.length <= 4) {
     scopedWorkers = [...workers].sort((a, b) => cmpIsoAsc(a.createdAt, b.createdAt))
   } else {
-    const phases = groupWorkersByPhase(workers, parent)
+    const phases = groupWorkersByPhase(workers)
     const activePhase =
       selected?.kind === 'worker'
         ? phases.find((p) => p.workers.some((w) => w.id === selected.id))
@@ -507,8 +505,8 @@ export function summarizeUnifiedChildren(
   sortOrder?: SubtaskSortOrder,
 ): UnifiedChildrenSummary {
   const merged = mergeUnifiedChildren(parentId, parent, workers, subagents)
-  const all = sortOrder ? orderUnifiedChildren(merged, parent, sortOrder) : merged
-  const liveOrActionable = all.filter((c) => isChildLiveOrActionable(c, parent))
+  const all = sortOrder ? orderUnifiedChildren(merged, sortOrder) : merged
+  const liveOrActionable = all.filter(isChildLiveOrActionable)
   let runningCount = 0
   let waitingCount = 0
   let actionableCount = 0
@@ -526,7 +524,7 @@ export function summarizeUnifiedChildren(
     else if (out === 'canceled') canceledCount++
     else {
       completedCount++
-      if (c.kind === 'worker' && isWorkerActionableForApply(c.worker, parent)) actionableCount++
+      if (c.kind === 'worker' && isWorkerActionableForApply(c.worker)) actionableCount++
     }
   }
 
@@ -589,13 +587,12 @@ function compareBySeq(a: UnifiedChild, b: UnifiedChild, order: SubtaskSortOrder)
 
 export function orderUnifiedChildren(
   children: readonly UnifiedChild[],
-  parent: Agent | undefined,
   order: SubtaskSortOrder = DEFAULT_SUBTASK_SORT_ORDER,
 ): UnifiedChild[] {
   const activeTier = (c: UnifiedChild): number => {
     if (isChildWaiting(c)) return 0
     if (isChildRunning(c)) return 1
-    if (isChildLiveOrActionable(c, parent)) return 2
+    if (isChildLiveOrActionable(c)) return 2
     return 3
   }
   return [...children].sort((a, b) => activeTier(a) - activeTier(b) || compareBySeq(a, b, order))
@@ -621,18 +618,18 @@ export function selectSidebarTreeChildren(
 
   const eligible = allChildren.filter((child) => {
     if (opts.showCompleted) return true
-    if (isChildLiveOrActionable(child, parent)) return true
+    if (isChildLiveOrActionable(child)) return true
     return sameChildRef(opts.selectedChild, { kind: child.kind, parentId, id: child.id })
   })
 
-  const visible = orderUnifiedChildren(eligible, parent, opts.sortOrder ?? DEFAULT_SUBTASK_SORT_ORDER)
+  const visible = orderUnifiedChildren(eligible, opts.sortOrder ?? DEFAULT_SUBTASK_SORT_ORDER)
   let runningCount = 0
   let waitingCount = 0
   let hasAttention = false
   for (const child of eligible) {
     if (isChildWaiting(child)) waitingCount++
     else if (isChildRunning(child)) runningCount++
-    if (isChildLiveOrActionable(child, parent)) hasAttention = true
+    if (isChildLiveOrActionable(child)) hasAttention = true
   }
 
   return {

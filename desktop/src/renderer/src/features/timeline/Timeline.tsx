@@ -19,12 +19,7 @@ import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { useShallow } from 'zustand/react/shallow'
 import { isZh, t, tf } from '@/i18n'
 import { type Agent, isRunning, supervisedWorkersOf, workerExecutionReason } from '@aries/core/model'
-import {
-  type Compaction,
-  type Item,
-  type OrchestrationDeliveryWorker,
-  parseOrchestrationDelivery,
-} from '@aries/core/timeline'
+import { type Compaction, type Item, parseOrchestrationDelivery } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import {
   cancelContinue,
@@ -234,27 +229,6 @@ function MessageTime({ at }: { at?: string }) {
   ) : null
 }
 
-function resolveDeliveredWorker(entry: OrchestrationDeliveryWorker, children: Agent[]): Agent | undefined {
-  if (entry.workerId) {
-    const byId = children.find((c) => c.id === entry.workerId && !c.archived)
-    return byId
-  }
-  const norm = (s?: string) => (s ?? '').trim().toLowerCase()
-  const targetLabel = norm(entry.label)
-  const targetProv = norm(entry.provider)
-  if (!targetLabel) return undefined
-  const exact = children.filter(
-    (c) => norm(c.lineage?.label || c.title) === targetLabel && (!targetProv || norm(c.provider) === targetProv),
-  )
-  if (exact.length === 1) return exact[0]
-  if (exact.length > 1 || targetLabel.length < 4) return undefined
-  const prefix = children.filter(
-    (c) =>
-      norm(c.lineage?.label || c.title).startsWith(targetLabel) && (!targetProv || norm(c.provider) === targetProv),
-  )
-  return prefix.length === 1 ? prefix[0] : undefined
-}
-
 function deliveryStatusMeta(status: string): {
   label: string
   tone: string
@@ -282,6 +256,14 @@ const OrchestrationDeliveryRow = memo(function OrchestrationDeliveryRow({
   const workers = useMemo(() => parseOrchestrationDelivery(item), [item])
   const parentProvider = useApp((s) => s.agents[agentId]?.provider)
   const children = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agentId)))
+  const liveAgents = useApp(
+    useShallow((s) =>
+      workers.map((w) => {
+        const a = w.workerId ? s.agents[w.workerId] : undefined
+        return a && !a.archived ? a : undefined
+      }),
+    ),
+  )
   const providers = useApp((s) => s.providers)
   const nameFormat = useSettings((s) => s.subtaskNameFormat)
   const subs = useConversation((s) => s.subagents[agentId])
@@ -291,7 +273,7 @@ const OrchestrationDeliveryRow = memo(function OrchestrationDeliveryRow({
   return (
     <div className="my-0.5 flex flex-col" data-testid="orchestration-delivery">
       {workers.map((w, idx) => {
-        const liveAgent = resolveDeliveredWorker(w, children)
+        const liveAgent = liveAgents[idx]
         const targetId = liveAgent?.id
         const effectiveStatus = w.status || w.workerState?.phase || 'completed'
         const meta = deliveryStatusMeta(effectiveStatus)

@@ -85,14 +85,7 @@ import { ProviderMark } from '@/components/ProviderMark'
 import { WorkingMark } from '@/components/WorkingMark'
 import { subscribeTick } from '@/features/orchestration/activity'
 import { ProviderStack } from '@/features/orchestration/ProviderStack'
-import {
-  cachedDeliveryCandidates,
-  cachedLatestAgentIdByTitle,
-  conciseReplyExcerpt,
-  type DeliveryStatus,
-  matchDeliveredWorker,
-  parseDeliveryMessage,
-} from '@/features/orchestration/helpers'
+import { cachedLatestAgentIdByTitle, conciseReplyExcerpt } from '@/features/orchestration/helpers'
 import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
@@ -174,7 +167,7 @@ const REWIND_LABELS: Record<RewindMode, string> = {
   both: 'Rewind conversation and files',
 }
 
-function deliveryStatusStyle(status?: DeliveryStatus): { label: string; bg: string; text: string } | null {
+function deliveryStatusStyle(status?: string): { label: string; bg: string; text: string } | null {
   if (status === 'completed') return { label: t('Completed'), bg: 'bg-success/15', text: 'text-success' }
   if (status === 'interrupted') return { label: t('Interrupted'), bg: 'bg-warning/15', text: 'text-warning' }
   if (status === 'failed') return { label: t('Failed'), bg: 'bg-destructive/15', text: 'text-destructive' }
@@ -208,56 +201,32 @@ function OrchestrationDeliveryRow({
   parentAgent: Agent
 }) {
   const providers = useApp((s) => s.providers)
-  const workers = useApp((s) => cachedDeliveryCandidates(s.agents, parentAgent.id))
-  const [expanded, setExpanded] = useState(false)
+  const agents = useApp((s) => s.agents)
+  const entries = useMemo(() => parseOrchestrationDelivery(item), [item])
+  if (!entries.length) return null
 
-  const parsed = useMemo(() => {
-    const structured = item.orchestration?.workers?.length ? parseOrchestrationDelivery(item) : []
-    if (structured.length > 0) {
-      const toStatus = (s?: string): DeliveryStatus | undefined =>
-        s === 'completed' || s === 'interrupted' || s === 'failed' || s === 'canceled' ? s : undefined
-      const entries = structured.map((w) => ({
-        workerId: w.workerId || undefined,
-        label: w.label,
-        provider: w.provider,
-        model: w.model,
-        status: toStatus(w.status),
-      }))
-      return {
-        kind: entries.length === 1 ? ('single' as const) : ('multi' as const),
-        count: entries.length,
-        entries,
-        extraText: '',
-      }
-    }
-    return parseDeliveryMessage(item.text)
-  }, [item])
-
-  const resolveWorker = (entry: { workerId?: string; label: string; provider?: string; model?: string }) => {
-    if (entry.workerId) {
-      const direct = workers.find((w) => w.id === entry.workerId && !w.archived)
-      if (direct) return direct
-    }
-    return matchDeliveredWorker(entry, workers, item.at)
+  const resolveWorker = (workerId: string): Agent | undefined => {
+    const found = workerId ? agents[workerId] : undefined
+    return found && !found.archived ? found : undefined
   }
 
   const openWorker = (workerId: string) =>
     router.push({ pathname: '/worker', params: { parentId: parentAgent.id, workerId } })
 
-  if (parsed.kind === 'single' && parsed.entries[0]) {
-    const entry = parsed.entries[0]
-    const matched = resolveWorker(entry)
+  if (entries.length === 1) {
+    const entry = entries[0]
+    const matched = resolveWorker(entry.workerId)
     const providerId = matched?.provider || entry.provider
     const fam = providerId ? providerFamily(providerId, providers) : ''
     const origin = workerOrigin(
       {
         provider: providerId || '',
-        lineage: matched?.lineage,
+        lineage: matched?.lineage ?? (entry.role ? { role: entry.role } : undefined),
       },
       parentAgent.provider,
     )
-    const badge = deliveryStatusStyle(entry.status)
-    const diff = matched?.lineage?.diffStat
+    const badge = deliveryStatusStyle(entry.status || entry.workerState?.phase)
+    const diff = matched?.lineage?.diffStat ?? entry.diffStat
     const artifacts = matched?.lineage?.artifacts ?? []
     const metaParts = [
       providerId ? formatModelDisplay(providerId, matched?.model || entry.model, providers) : '',
@@ -270,11 +239,10 @@ function OrchestrationDeliveryRow({
       matched?.lineage?.appliedAt ? t('Applied') : '',
     ].filter(Boolean)
 
-    const canExpand = !matched && !!parsed.extraText
     return (
       <View className="my-1.5">
         <Pressable
-          onPress={matched ? () => openWorker(matched.id) : canExpand ? () => setExpanded((was) => !was) : undefined}
+          onPress={matched ? () => openWorker(matched.id) : undefined}
           className="gap-1.5 rounded-2xl border border-border bg-card px-3.5 py-2.5 active:bg-accent"
         >
           <View className="flex-row items-center gap-2">
@@ -299,7 +267,7 @@ function OrchestrationDeliveryRow({
             )}
           </View>
           {!!matched && <DeliveryExcerpt workerId={matched.id} />}
-          {(metaParts.length > 0 || matched || canExpand) && (
+          {(metaParts.length > 0 || matched) && (
             <View className="flex-row items-center justify-between gap-2 pt-0.5">
               <Text
                 className="min-w-0 flex-1 text-[11.5px] text-faint"
@@ -308,108 +276,65 @@ function OrchestrationDeliveryRow({
               >
                 {metaParts.join(' · ')}
               </Text>
-              {matched ? (
+              {matched && (
                 <View className="flex-row items-center gap-0.5">
                   <Text className="text-xs font-medium text-primary">{t('View details')}</Text>
                   <Icon sf="chevron.right" md="chevron-right" size={11} color="primary" />
                 </View>
-              ) : canExpand ? (
-                <Icon
-                  sf={expanded ? 'chevron.down' : 'chevron.right'}
-                  md={expanded ? 'expand-more' : 'chevron-right'}
-                  size={11}
-                  color="faint"
-                />
-              ) : null}
+              )}
             </View>
           )}
         </Pressable>
-        {expanded && canExpand && (
-          <View className="mt-1 rounded-2xl border border-border bg-secondary/60 px-3.5 py-2.5">
-            <Markdown text={parsed.extraText} />
-          </View>
-        )}
       </View>
     )
   }
 
-  if (parsed.kind === 'multi' && parsed.entries.length > 0) {
-    const providerIds = parsed.entries.map((e) => e.provider).filter((p): p is string => !!p)
-    return (
-      <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
-        <View className="flex-row items-center gap-2 px-3.5 py-2.5">
-          {providerIds.length > 0 ? (
-            <ProviderStack providerIds={providerIds} size={14} ringClass="border-card" />
-          ) : (
-            <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
-          )}
-          <Text className="min-w-0 flex-1 text-[13px] font-semibold text-foreground" numberOfLines={1}>
-            {tf('{} worker results delivered', parsed.count ?? parsed.entries.length)}
-          </Text>
-        </View>
-        {parsed.entries.map((entry, idx) => {
-          const matched = resolveWorker(entry)
-          const providerId = matched?.provider || entry.provider
-          const fam = providerId ? providerFamily(providerId, providers) : ''
-          const badge = deliveryStatusStyle(entry.status)
-          const diff = matched?.lineage?.diffStat
-          return (
-            <Pressable
-              key={`${entry.label}:${idx}`}
-              onPress={matched ? () => openWorker(matched.id) : undefined}
-              disabled={!matched}
-              className="flex-row items-center gap-2 border-t border-border px-3.5 py-2 active:bg-accent"
-            >
-              {providerId && <ProviderMark family={fam} provider={providerId} size={14} />}
-              <View className="min-w-0 flex-1">
-                <Text className="text-xs font-medium text-foreground" numberOfLines={1}>
-                  {entry.label}
-                </Text>
-                {diff && (diff.additions > 0 || diff.deletions > 0) && (
-                  <Text className="text-[11px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
-                    +{diff.additions} −{diff.deletions}
-                  </Text>
-                )}
-              </View>
-              {badge && (
-                <View className={`rounded-full px-2 py-0.5 ${badge.bg}`}>
-                  <Text className={`text-[10px] font-semibold ${badge.text}`}>{badge.label}</Text>
-                </View>
-              )}
-              {matched && <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />}
-            </Pressable>
-          )
-        })}
-      </View>
-    )
-  }
-
-  const headline = parsed.entries[0]?.label || t('Worker results delivered')
-  const hasMore = !!parsed.extraText
+  const providerIds = entries.map((e) => e.provider).filter(Boolean)
   return (
-    <View className="my-1.5">
-      <Pressable
-        onPress={hasMore ? () => setExpanded((was) => !was) : undefined}
-        className="flex-row items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2.5 active:opacity-80"
-      >
-        <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
-        <Text className="min-w-0 flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
-          {headline}
-        </Text>
-        {hasMore && (
-          <Icon
-            sf={expanded ? 'chevron.down' : 'chevron.right'}
-            md={expanded ? 'expand-more' : 'chevron-right'}
-            size={11}
-            color="faint"
-          />
+    <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
+      <View className="flex-row items-center gap-2 px-3.5 py-2.5">
+        {providerIds.length > 0 ? (
+          <ProviderStack providerIds={providerIds} size={14} ringClass="border-card" />
+        ) : (
+          <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
         )}
-      </Pressable>
-      {expanded && hasMore && (
-        <View className="mt-1 rounded-2xl border border-border bg-secondary/60 px-3.5 py-2.5">
-          <Markdown text={parsed.extraText} />
-        </View>
-      )}
+        <Text className="min-w-0 flex-1 text-[13px] font-semibold text-foreground" numberOfLines={1}>
+          {tf('{} worker results delivered', entries.length)}
+        </Text>
+      </View>
+      {entries.map((entry, idx) => {
+        const matched = resolveWorker(entry.workerId)
+        const providerId = matched?.provider || entry.provider
+        const fam = providerId ? providerFamily(providerId, providers) : ''
+        const badge = deliveryStatusStyle(entry.status || entry.workerState?.phase)
+        const diff = matched?.lineage?.diffStat ?? entry.diffStat
+        return (
+          <Pressable
+            key={`${entry.workerId || entry.label}:${idx}`}
+            onPress={matched ? () => openWorker(matched.id) : undefined}
+            disabled={!matched}
+            className="flex-row items-center gap-2 border-t border-border px-3.5 py-2 active:bg-accent"
+          >
+            {providerId && <ProviderMark family={fam} provider={providerId} size={14} />}
+            <View className="min-w-0 flex-1">
+              <Text className="text-xs font-medium text-foreground" numberOfLines={1}>
+                {entry.label}
+              </Text>
+              {diff && (diff.additions > 0 || diff.deletions > 0) && (
+                <Text className="text-[11px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
+                  +{diff.additions} −{diff.deletions}
+                </Text>
+              )}
+            </View>
+            {badge && (
+              <View className={`rounded-full px-2 py-0.5 ${badge.bg}`}>
+                <Text className={`text-[10px] font-semibold ${badge.text}`}>{badge.label}</Text>
+              </View>
+            )}
+            {matched && <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />}
+          </Pressable>
+        )
+      })}
     </View>
   )
 }

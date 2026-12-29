@@ -8,7 +8,6 @@ import {
   isSupervisedWorker,
   isWaitingOnWorkers,
   isWorkerActionableForApply,
-  MAX_CONSECUTIVE_WORKER_FAILURES,
   permissionOf,
   type Provider,
   providerAliasBadge,
@@ -442,8 +441,7 @@ describe('isWaitingOnWorkers, isBusyOrWaiting, and isWorkerActionableForApply', 
     expect(isWaitingOnWorkers(archivedPhase)).toBe(false)
   })
 
-  it('unlocks agent-managed deliverables when parent is idle and trusts explicit workerState deliverable', () => {
-    const baseParent = agentOf({ id: 'p1', provider: 'claude', cwd: '/w', status: 'idle' })!
+  it('trusts canonical workerState.deliverable.actionable while gating archived, running, and settled workers', () => {
     const worker = agentOf({
       id: 'w1',
       parentAgentId: 'p1',
@@ -459,51 +457,46 @@ describe('isWaitingOnWorkers, isBusyOrWaiting, and isWorkerActionableForApply', 
         notifyParent: true,
         diffStat: { additions: 10, deletions: 2, files: ['src/a.ts'] },
       },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: true },
+      },
     })!
 
-    expect(isWorkerActionableForApply(worker, baseParent)).toBe(true)
     expect(isWorkerActionableForApply(worker)).toBe(true)
-    expect(isWorkerActionableForApply(worker, { ...baseParent, archived: true })).toBe(true)
-    expect(isWorkerActionableForApply(worker, { ...baseParent, status: 'error' })).toBe(true)
-    expect(isWorkerActionableForApply(worker, { ...baseParent, collaborationStopped: true })).toBe(true)
+    expect(isWorkerActionableForApply({ ...worker, workerState: undefined })).toBe(false)
     expect(
-      isWorkerActionableForApply(worker, {
-        ...baseParent,
-        status: 'running',
-        consecutiveWorkerFailures: MAX_CONSECUTIVE_WORKER_FAILURES,
-      }),
-    ).toBe(true)
-    expect(
-      isWorkerActionableForApply(
-        { ...worker, lineage: { ...worker.lineage, notifyParent: false } },
-        { ...baseParent, status: 'running' },
-      ),
-    ).toBe(true)
-
-    expect(isWorkerActionableForApply(worker, { ...baseParent, status: 'running' })).toBe(false)
-    expect(isWorkerActionableForApply(worker, { ...baseParent, waitingOnWorkers: 1 })).toBe(false)
-    expect(isWorkerActionableForApply(worker, { ...baseParent, execution: { phase: 'waiting' } })).toBe(false)
-    expect(isWorkerActionableForApply(worker, { ...baseParent, pendingInboxCount: 1 })).toBe(false)
-    expect(
-      isWorkerActionableForApply(worker, {
-        ...baseParent,
-        status: 'error',
-        continueAt: '2026-12-26T12:00:00Z',
+      isWorkerActionableForApply({
+        ...worker,
+        workerState: { deliverable: { kind: 'worktree', owner: 'agent', actionable: false } },
       }),
     ).toBe(false)
-
     expect(
-      isWorkerActionableForApply(
-        { ...worker, workerState: { deliverable: { kind: 'worktree', owner: 'agent', actionable: false } } },
-        baseParent,
-      ),
+      isWorkerActionableForApply({
+        ...worker,
+        workerState: { deliverable: { kind: 'worktree', owner: 'agent', actionable: true } },
+      }),
+    ).toBe(true)
+    expect(isWorkerActionableForApply({ ...worker, archived: true })).toBe(false)
+    expect(isWorkerActionableForApply({ ...worker, status: 'running' })).toBe(false)
+    expect(isWorkerActionableForApply({ ...worker, status: 'initializing' })).toBe(false)
+    expect(
+      isWorkerActionableForApply({
+        ...worker,
+        lineage: { ...worker.lineage, appliedAt: '2026-12-26T12:00:00Z' },
+      }),
     ).toBe(false)
     expect(
-      isWorkerActionableForApply(
-        { ...worker, workerState: { deliverable: { kind: 'worktree', owner: 'user', actionable: true } } },
-        { ...baseParent, status: 'running' },
-      ),
-    ).toBe(true)
+      isWorkerActionableForApply({
+        ...worker,
+        lineage: { ...worker.lineage, settledAt: '2026-12-26T12:00:00Z' },
+      }),
+    ).toBe(false)
+    expect(
+      isWorkerActionableForApply({
+        ...worker,
+        lineage: { ...worker.lineage, worktreeRemoved: true },
+      }),
+    ).toBe(false)
   })
 })
 

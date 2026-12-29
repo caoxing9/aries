@@ -219,6 +219,9 @@ describe('globalAttentionSummary', () => {
         isolation: 'worktree',
         diffStat: { additions: 0, deletions: 8, files: ['dead.ts'] },
       },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: true },
+      },
     })
     const isoArtifacts = agent({
       id: 'w-iso',
@@ -232,6 +235,9 @@ describe('globalAttentionSummary', () => {
         isolation: 'isolated-dir',
         runDir: '/boards/p1/runs/w-iso',
         artifacts: [{ relativePath: 'report.md', sizeBytes: 512, modifiedAt: '2026-12-04T01:20:00Z' }],
+      },
+      workerState: {
+        deliverable: { kind: 'artifacts', owner: 'user', actionable: true },
       },
     })
     const unreadNonNotifying = agent({
@@ -274,6 +280,9 @@ describe('globalAttentionSummary', () => {
         isolation: 'worktree',
         appliedAt: '2026-12-04T01:40:00Z',
         diffStat: { additions: 10, deletions: 0, files: ['ok.ts'] },
+      },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: false },
       },
     })
     const doneTop = agent({
@@ -320,11 +329,10 @@ describe('globalAttentionSummary', () => {
     expect(summary.total).toBe(1)
   })
 
-  it('excludes active agent-managed and settled worktrees from human readyWorkers while unlocking idle parents and surfacing interrupted workers', () => {
-    const busyParent = agent({ id: 'p-main', status: 'idle', waitingOnWorkers: 1 })
+  it('excludes agent-owned and settled worktrees from human readyWorkers while surfacing user-owned actionable deliverables and interrupted workers', () => {
     const idleParent = agent({ id: 'p-main', status: 'idle' })
-    const agentManagedWt = agent({
-      id: 'w-agent-wt',
+    const agentOwnedBlocked = agent({
+      id: 'w-agent-blocked',
       parentId: 'p-main',
       status: 'idle',
       lineage: {
@@ -335,6 +343,23 @@ describe('globalAttentionSummary', () => {
         notifyParent: true,
         wakeGroupId: 'stage-1',
         diffStat: { additions: 120, deletions: 10, files: ['a.ts'] },
+      },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'agent', actionable: false },
+      },
+    })
+    const agentOwnedActionable = agent({
+      ...agentOwnedBlocked,
+      id: 'w-agent-wt',
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'agent', actionable: true },
+      },
+    })
+    const escalatedToUser = agent({
+      ...agentOwnedBlocked,
+      id: 'w-agent-escalated',
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: true },
       },
     })
     const settledMergedWt = agent({
@@ -350,6 +375,9 @@ describe('globalAttentionSummary', () => {
         settledReason: 'merged',
         diffStat: { additions: 50, deletions: 2, files: ['b.ts'] },
       },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: false, settledReason: 'merged' },
+      },
     })
     const userUnmergedWt = agent({
       id: 'w-user-wt',
@@ -361,6 +389,9 @@ describe('globalAttentionSummary', () => {
         isolation: 'worktree',
         managedBy: 'user',
         diffStat: { additions: 30, deletions: 5, files: ['c.ts'] },
+      },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: true },
       },
     })
     const interruptedRev = agent({
@@ -379,58 +410,31 @@ describe('globalAttentionSummary', () => {
       },
     })
 
-    expect(isWorkerActionableForApply(agentManagedWt, busyParent)).toBe(false)
-    expect(isWorkerActionableForApply(agentManagedWt, idleParent)).toBe(true)
-    expect(isWorkerActionableForApply(settledMergedWt, idleParent)).toBe(false)
-    expect(isWorkerActionableForApply(userUnmergedWt, busyParent)).toBe(true)
+    expect(isWorkerActionableForApply(agentOwnedBlocked)).toBe(false)
+    expect(isWorkerActionableForApply(agentOwnedActionable)).toBe(true)
+    expect(isWorkerActionableForApply(settledMergedWt)).toBe(false)
+    expect(isWorkerActionableForApply(userUnmergedWt)).toBe(true)
+    expect(isWorkerActionableForApply(escalatedToUser)).toBe(true)
 
-    const mention = { ...agentManagedWt, lineage: { ...agentManagedWt.lineage, userMention: true, notifyParent: true } }
-    expect(isWorkerActionableForApply(mention, { ...idleParent, status: 'running' })).toBe(false)
-    expect(isWorkerActionableForApply(mention, { ...idleParent, pendingInboxCount: 1 })).toBe(false)
-    expect(
-      isWorkerActionableForApply(mention, { ...idleParent, pendingInboxCount: 1, consecutiveWorkerFailures: 3 }),
-    ).toBe(true)
-    expect(isWorkerActionableForApply(mention, { ...idleParent, status: 'error' })).toBe(true)
-    expect(isWorkerActionableForApply(agentManagedWt, { ...idleParent, status: 'error' })).toBe(true)
-    expect(
-      isWorkerActionableForApply(agentManagedWt, {
-        ...idleParent,
-        status: 'error',
-        continueAt: '2026-12-17T07:00:00Z',
-      }),
-    ).toBe(false)
-    expect(isWorkerActionableForApply(mention, { ...idleParent, collaborationStopped: true })).toBe(true)
-    expect(isWorkerActionableForApply(mention, idleParent)).toBe(true)
-    expect(isWorkerActionableForApply(mention)).toBe(true)
-
-    const busySummary = globalAttentionSummary({
-      'p-main': busyParent,
-      'w-agent-wt': agentManagedWt,
-      'w-merged': settledMergedWt,
-      'w-user-wt': userUnmergedWt,
-      'w-int': interruptedRev,
-    })
-    expect(busySummary.readyWorkers.map((w) => w.id)).toEqual(['w-user-wt'])
-    expect(busySummary.problems.map((w) => w.id)).toEqual(['w-int'])
-
-    const idleSummary = globalAttentionSummary({
+    const summary = globalAttentionSummary({
       'p-main': idleParent,
-      'w-agent-wt': agentManagedWt,
+      'w-agent-blocked': agentOwnedBlocked,
+      'w-agent-wt': agentOwnedActionable,
       'w-merged': settledMergedWt,
       'w-user-wt': userUnmergedWt,
       'w-int': interruptedRev,
     })
-    expect(isWorkerActionableForApply(agentManagedWt, idleParent)).toBe(true)
-    expect(idleSummary.readyWorkers.map((w) => w.id)).toEqual(['w-user-wt'])
+    expect(summary.readyWorkers.map((w) => w.id)).toEqual(['w-user-wt'])
+    expect(summary.problems.map((w) => w.id)).toEqual(['w-int'])
 
-    const strandedSummary = globalAttentionSummary({
+    const escalatedSummary = globalAttentionSummary({
       'p-main': { ...idleParent, collaborationStopped: true },
-      'w-agent-wt': agentManagedWt,
+      'w-agent-escalated': escalatedToUser,
       'w-user-wt': userUnmergedWt,
     })
-    expect(strandedSummary.readyWorkers.map((w) => w.id).sort()).toEqual(['w-agent-wt', 'w-user-wt'])
+    expect(escalatedSummary.readyWorkers.map((w) => w.id).sort()).toEqual(['w-agent-escalated', 'w-user-wt'])
 
-    const phases = groupWorkersByPhase([agentManagedWt, userUnmergedWt])
+    const phases = groupWorkersByPhase([agentOwnedActionable, userUnmergedWt])
     expect(phases.map((p) => p.wakeGroupId ?? p.id)).toEqual(['stage-1', 'w:w-user-wt'])
   })
 

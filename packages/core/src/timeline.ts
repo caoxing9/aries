@@ -972,53 +972,9 @@ function orchestrationMetaOf(v: unknown): OrchestrationDeliveryMeta | undefined 
 }
 
 export function parseOrchestrationDelivery(
-  item: Pick<Extract<Item, { kind: 'user' }>, 'text' | 'orchestration'>,
+  item: Pick<Extract<Item, { kind: 'user' }>, 'orchestration'>,
 ): OrchestrationDeliveryWorker[] {
-  if (item.orchestration) {
-    if (item.orchestration.workers.length) return item.orchestration.workers
-    if (item.orchestration.kind) return []
-  }
-  const lines = item.text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-  if (!lines.length) return []
-  const first = lines[0]
-
-  const single = /^Worker result:\s*(.+)\s+\(([^(),]+),\s*(completed|interrupted|failed|canceled)\)\s*$/i.exec(first)
-  if (single) {
-    return [
-      {
-        workerId: '',
-        label: single[1].trim(),
-        provider: single[2].trim(),
-        status: single[3].toLowerCase(),
-      },
-    ]
-  }
-
-  if (/^Coalesced results from \d+ workers$/i.test(first)) {
-    const out: OrchestrationDeliveryWorker[] = []
-    for (const line of lines.slice(1)) {
-      const m = /^-\s*(.+)\s+\(([^()]+)\)\s*·\s*(completed|interrupted|failed|canceled)\s*$/i.exec(line)
-      if (!m) continue
-      const who = m[2].trim()
-      const slash = who.indexOf('/')
-      const provider = slash > 0 ? who.slice(0, slash) : who
-      const rawModel = slash > 0 ? who.slice(slash + 1) : undefined
-      const model = rawModel?.includes('/') ? rawModel.slice(rawModel.lastIndexOf('/') + 1) : rawModel
-      out.push({
-        workerId: '',
-        label: m[1].trim(),
-        provider,
-        ...(model ? { model } : {}),
-        status: m[3].toLowerCase(),
-      })
-    }
-    if (out.length) return out
-  }
-
-  return [{ workerId: '', label: first, provider: '', status: 'completed' }]
+  return item.orchestration?.workers ?? []
 }
 
 export function pageOf(payload: Json): TimelinePage {

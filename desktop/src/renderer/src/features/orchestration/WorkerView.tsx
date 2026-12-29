@@ -369,7 +369,7 @@ export function WorkerView({
   const artifacts = lineage?.artifacts ?? []
   const hasDiff = !!diff && (diff.additions > 0 || diff.deletions > 0 || diff.files.length > 0)
   const canPreviewDiff = isWorktree && !lineage?.worktreeRemoved && hasDiff
-  const canApply = isWorktree && isWorkerActionableForApply(worker, parent)
+  const canApply = isWorktree && isWorkerActionableForApply(worker)
   const outcome = workerOutcome(worker)
   const canChangeModeLive = worker.workerState?.capabilities?.canChangeModeLive ?? !isReadOnly
   const canRetry =
@@ -633,7 +633,7 @@ export function WorkerView({
           worker={worker}
           artifacts={artifacts}
           running={running}
-          canCopy={isWorkerActionableForApply(worker, parent)}
+          canCopy={isWorkerActionableForApply(worker)}
         />
       )}
 

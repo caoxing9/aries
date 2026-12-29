@@ -208,7 +208,7 @@ const ReadyWorkerItem = memo(function ReadyWorkerItem({ worker: w }: { worker: A
   const artifacts = w.lineage?.artifacts ?? []
   const isWorktree = w.lineage?.isolation === 'worktree'
   const isIsoDir = w.lineage?.isolation === 'isolated-dir'
-  const actionable = isWorkerActionableForApply(w, parent)
+  const actionable = isWorkerActionableForApply(w)
   const canApplyWorktree = isWorktree && actionable
   const canCopyArtifacts = isIsoDir && actionable && artifacts.length > 0
   return (

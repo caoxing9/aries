@@ -9,21 +9,19 @@ import { formatElapsed, subscribeTick, workerActivitySummary } from './activity'
 import {
   cachedAttentionCount,
   cachedBubbledPending,
-  cachedDeliveryCandidates,
   cachedLatestAgentIdByTitle,
   cachedSupervisedWorkers,
   cachedWorkspaceAgents,
   conciseReplyExcerpt,
   formatOrchStats,
   indexSupervisedWorkers,
-  matchDeliveredWorker,
-  parseDeliveryHeadline,
-  parseDeliveryMessage,
   resolveSelectiveApplyPaths,
   resolveWorkerPrimaryAction,
   rowStatusFromWorkers,
   sortWorkersForDisplay,
   summarizeSquadFromWorkers,
+  workerHasUnappliedArtifacts,
+  workerHasUnappliedDiff,
 } from './helpers'
 
 vi.mock('@/lib/app', async () => {
@@ -75,6 +73,9 @@ describe('mobile orchestration attention integration', () => {
         isolation: 'isolated-dir',
         runDir: '/boards/root/runs/w2',
         artifacts: [{ relativePath: 'brief.md', sizeBytes: 420, modifiedAt: '2026-12-04T01:30:00Z' }],
+      },
+      workerState: {
+        deliverable: { kind: 'artifacts', owner: 'user', actionable: true },
       },
     })
     const workerUnreadReview = makeAgent({
@@ -133,6 +134,9 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
         role: 'worker',
         isolation: 'worktree',
         diffStat: { additions: 38, deletions: 12, files: ['src/auth.ts', 'src/auth.test.ts'] },
+      },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: true },
       },
     })
     const failed = makeAgent({
@@ -272,7 +276,12 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
         isolation: 'worktree',
         diffStat: { additions: 14, deletions: 3, files: ['a.ts', 'b.ts'] },
       },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: true },
+      },
     })
+    expect(workerHasUnappliedDiff(unappliedDiff)).toBe(true)
+    expect(workerHasUnappliedArtifacts(unappliedDiff)).toBe(false)
     expect(resolveWorkerPrimaryAction(unappliedDiff, { hasParent: true, hasReply: true })).toEqual({
       kind: 'diff',
       fileCount: 2,
@@ -286,7 +295,11 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
         appliedAt: '2026-12-04T02:00:00Z',
         diffStat: { additions: 14, deletions: 3, files: ['a.ts'] },
       },
+      workerState: {
+        deliverable: { kind: 'worktree', owner: 'user', actionable: false },
+      },
     })
+    expect(workerHasUnappliedDiff(appliedDiff)).toBe(false)
     expect(resolveWorkerPrimaryAction(appliedDiff, { hasParent: true, hasReply: true })).toEqual({
       kind: 'diff',
       fileCount: 1,
@@ -299,7 +312,12 @@ describe('mobile display-first squad summary, priority ordering, and primary CTA
         isolation: 'isolated-dir',
         artifacts: [{ relativePath: 'report.md', sizeBytes: 120, modifiedAt: '' }],
       },
+      workerState: {
+        deliverable: { kind: 'artifacts', owner: 'user', actionable: true },
+      },
     })
+    expect(workerHasUnappliedArtifacts(unappliedArtifacts)).toBe(true)
+    expect(workerHasUnappliedDiff(unappliedArtifacts)).toBe(false)
     expect(resolveWorkerPrimaryAction(unappliedArtifacts, { hasParent: true, hasReply: true })).toEqual({
       kind: 'artifacts',
       count: 1,
@@ -362,7 +380,7 @@ describe('mobile live worker activity summaries', () => {
   })
 })
 
-describe('mobile worker delivery parsing and worker matching', () => {
+describe('mobile worker apply paths, reply excerpts, and stats formatting', () => {
   it('resolves explicit selected paths in displayed order without leaking unselected or duplicate entries', () => {
     const displayed = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/b.ts']
     expect(resolveSelectiveApplyPaths(displayed, new Set(['src/a.ts', 'src/b.ts', 'src/c.ts']))).toEqual([
@@ -374,94 +392,7 @@ describe('mobile worker delivery parsing and worker matching', () => {
     expect(resolveSelectiveApplyPaths(displayed, new Set())).toEqual([])
   })
 
-  it('parses single and coalesced delivery messages, matches live workers, and cleans reply excerpts', () => {
-    expect(parseDeliveryHeadline('Worker result: Tests (codex, completed)')).toEqual({
-      kind: 'single',
-      label: 'Tests',
-      provider: 'codex',
-      status: 'completed',
-    })
-    expect(parseDeliveryHeadline('Worker result: Fix (auth) (codex/gpt-5.4, failed)')).toEqual({
-      kind: 'single',
-      label: 'Fix (auth)',
-      provider: 'codex',
-      model: 'gpt-5.4',
-      status: 'failed',
-    })
-    expect(parseDeliveryHeadline('Coalesced results from 2 workers')).toEqual({
-      kind: 'multi',
-      count: 2,
-    })
-
-    const multiText = [
-      'Coalesced results from 2 workers',
-      '- Concurrency audit (codex/gpt-5.4) · completed',
-      '- Retry check (gemini) · canceled',
-    ].join('\n')
-    const parsedMulti = parseDeliveryMessage(multiText)
-    expect(parsedMulti).toEqual({
-      kind: 'multi',
-      count: 2,
-      entries: [
-        { label: 'Concurrency audit', provider: 'codex', model: 'gpt-5.4', status: 'completed' },
-        { label: 'Retry check', provider: 'gemini', model: undefined, status: 'canceled' },
-      ],
-      extraText: '',
-    })
-
-    const uniqueWorkers = [
-      makeAgent({
-        id: 'w-codex',
-        provider: 'codex',
-        model: 'gpt-5.4',
-        updatedAt: '2026-12-04T02:00:00Z',
-        lineage: { label: 'Concurrency audit' },
-      }),
-      makeAgent({
-        id: 'w-gemini',
-        provider: 'gemini',
-        updatedAt: '2026-12-04T02:00:00Z',
-        lineage: { label: 'Retry check' },
-      }),
-    ]
-    expect(matchDeliveredWorker(parsedMulti.entries[0], uniqueWorkers)?.id).toBe('w-codex')
-    expect(matchDeliveredWorker(parsedMulti.entries[1], uniqueWorkers)?.id).toBe('w-gemini')
-    expect(
-      matchDeliveredWorker({ label: 'Concurrency audit', provider: 'codex', model: 'other-model' }, uniqueWorkers),
-    ).toBeUndefined()
-    expect(matchDeliveredWorker({ label: 'Concurrency audit', provider: 'claude' }, uniqueWorkers)).toBeUndefined()
-    const duplicateWorkers = [
-      ...uniqueWorkers,
-      makeAgent({
-        id: 'w-codex-older',
-        provider: 'codex',
-        model: 'gpt-5.4',
-        updatedAt: '2026-12-04T01:00:00Z',
-        lineage: { label: 'Concurrency audit' },
-      }),
-    ]
-    expect(matchDeliveredWorker(parsedMulti.entries[0], duplicateWorkers)).toBeUndefined()
-    const archivedAndNewer = [
-      makeAgent({
-        id: 'w-archived',
-        provider: 'codex',
-        model: 'gpt-5.4',
-        archived: true,
-        createdAt: '2026-12-04T01:00:00Z',
-        lineage: { label: 'Concurrency audit' },
-      }),
-      makeAgent({
-        id: 'w-newer',
-        provider: 'codex',
-        model: 'gpt-5.4',
-        archived: false,
-        createdAt: '2026-12-04T03:00:00Z',
-        lineage: { label: 'Concurrency audit' },
-      }),
-    ]
-    expect(matchDeliveredWorker(parsedMulti.entries[0], archivedAndNewer, '2026-12-04T02:00:00Z')).toBeUndefined()
-    expect(matchDeliveredWorker(parsedMulti.entries[0], [archivedAndNewer[1]], '2026-12-04T02:00:00Z')).toBeUndefined()
-
+  it('cleans reply excerpts and formats orchestration stats and byte sizes', () => {
     const excerpt = conciseReplyExcerpt(
       '### Summary\nFound **2** lock bugs in [auth.ts](file:///auth.ts)\n```ts\nconst x = 1\n```',
     )
@@ -507,48 +438,6 @@ describe('mobile cached worker lookups for streaming-hot selectors', () => {
     expect(summarizeSquadFromWorkers(root, cachedSupervisedWorkers(changed, root.id))).toEqual(
       summarizeSquadFromWorkers(root, supervisedWorkersOf(changed, 'root')),
     )
-  })
-
-  it('keeps archived predecessors among delivery candidates so historical cards never cross-link', () => {
-    const archived = worker({
-      id: 'w-archived',
-      archived: true,
-      createdAt: '2026-12-04T01:00:00Z',
-      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', label: 'Concurrency audit' },
-    })
-    const newer = worker({
-      id: 'w-newer',
-      createdAt: '2026-12-04T01:30:00Z',
-      lineage: { parentAgentId: 'root', visibility: 'supervised', role: 'worker', label: 'Concurrency audit' },
-    })
-    const promoted = worker({
-      id: 'promoted',
-      lineage: { parentAgentId: 'root', visibility: 'promoted', role: 'worker', label: 'Concurrency audit' },
-    })
-    const elsewhere = worker({ id: 'elsewhere', parentId: 'other-root', lineage: { parentAgentId: 'other-root' } })
-    const agents = { root, archived, newer, promoted, elsewhere }
-
-    const candidates = cachedDeliveryCandidates(agents, 'root')
-    const scanned = Object.values(agents).filter(
-      (a) =>
-        !!a.parentId &&
-        a.lineage?.visibility !== 'promoted' &&
-        (a.parentId === 'root' || a.lineage?.parentAgentId === 'root'),
-    )
-    expect(candidates.map((a) => a.id).sort()).toEqual(scanned.map((a) => a.id).sort())
-    expect(candidates.map((a) => a.id)).toContain('w-archived')
-    expect(cachedDeliveryCandidates({ ...agents, x: makeAgent({ id: 'x' }) }, 'root')).toBe(candidates)
-    expect(
-      matchDeliveredWorker({ label: 'Concurrency audit', provider: 'codex' }, candidates, '2026-12-04T02:00:00Z'),
-    ).toBeUndefined()
-    const withoutArchived = { root, newer, promoted, elsewhere }
-    expect(
-      matchDeliveredWorker(
-        { label: 'Concurrency audit', provider: 'codex' },
-        cachedDeliveryCandidates(withoutArchived, 'root'),
-        '2026-12-04T02:00:00Z',
-      )?.id,
-    ).toBe('w-newer')
   })
 
   it('cachedLatestAgentIdByTitle returns the newest updated agent for a title and caches per agents snapshot', () => {

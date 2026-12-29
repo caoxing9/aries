@@ -82,6 +82,16 @@ describe('turnSubagents unified model', () => {
       { kind: 'user', messageId: 'u1', text: 'Run 2 rounds x 3 reviewers', at: '2026-12-28T08:00:00.000Z' },
       mkTool('c-w1', 'aries_orch', 'unknown', 'completed', '', {
         input: { action: 'wait', workerIds: ['w1', 'w2'] },
+        orch: {
+          actions: ['wait'],
+          primaryAction: 'wait',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workersCount: 2,
+        },
         orchActions: ['wait'],
         orchWorkers: [
           {
@@ -105,6 +115,19 @@ describe('turnSubagents unified model', () => {
       }),
       mkTool('c-w2', 'Bash', 'shell', 'completed', 'aries worker wait w3', {
         command: 'aries worker wait w3',
+        orch: {
+          actions: ['wait'],
+          primaryAction: 'wait',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w3',
+          provider: 'parker',
+          label: 'gemini-ssot-verify',
+          workersCount: 1,
+        },
         orchActions: ['wait'],
         orchWorkers: [
           {
@@ -323,12 +346,38 @@ describe('turnSubagents unified model', () => {
     const items: Item[] = [
       { kind: 'user', messageId: 'uA', text: 'Turn A', at: '2026-12-28T08:00:00.000Z' },
       mkTool('c-d1', 'aries_orch', 'unknown', 'completed', '', {
+        orch: {
+          actions: ['delegate'],
+          primaryAction: 'delegate',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w-run',
+          provider: 'codex',
+          label: 'Long Build',
+          workersCount: 1,
+        },
         orchActions: ['delegate'],
         orchWorkers: [
           { workerId: 'w-run', provider: 'codex', label: 'Long Build', sourceAction: 'delegate', hasOutcome: false },
         ],
       }),
       mkTool('c-d2', 'aries_orch', 'unknown', 'completed', '', {
+        orch: {
+          actions: ['delegate'],
+          primaryAction: 'delegate',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w-done',
+          provider: 'claude',
+          label: 'Fast Lint',
+          workersCount: 1,
+        },
         orchActions: ['delegate'],
         orchWorkers: [
           { workerId: 'w-done', provider: 'claude', label: 'Fast Lint', sourceAction: 'delegate', hasOutcome: false },
@@ -339,6 +388,17 @@ describe('turnSubagents unified model', () => {
       { kind: 'assistant', text: 'Launched', at: '2026-12-28T08:00:05.000Z' },
       { kind: 'user', messageId: 'uB', text: 'Turn B check', at: '2026-12-28T08:10:00.000Z' },
       mkTool('c-sB', 'aries_orch', 'unknown', 'completed', '', {
+        orch: {
+          actions: ['send'],
+          primaryAction: 'send',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w-run',
+          workersCount: 1,
+        },
         orchActions: ['send'],
         orchWorkers: [{ workerId: 'w-run', sourceAction: 'send', hasOutcome: false }],
       }),
@@ -421,10 +481,32 @@ describe('turnSubagents unified model', () => {
       { kind: 'user', messageId: 'uA', text: 'Turn A', at: '2026-12-28T08:00:00.000Z' },
       mkTool('c-peer', 'aries_orch', 'unknown', 'completed', '', {
         input: { action: 'send', workerId: 'peer-99', prompt: 'hi' },
+        orch: {
+          actions: ['send'],
+          primaryAction: 'send',
+          docked: false,
+          isEvidence: false,
+          isSettle: false,
+          isError: false,
+          peer: true,
+        },
         orchActions: ['send'],
         peer: true,
       }),
       mkTool('c-A', 'aries_orch', 'unknown', 'completed', '', {
+        orch: {
+          actions: ['wait'],
+          primaryAction: 'wait',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w1',
+          provider: 'codex',
+          label: 'Fixer',
+          workersCount: 1,
+        },
         orchActions: ['wait'],
         orchWorkers: [
           {
@@ -440,6 +522,17 @@ describe('turnSubagents unified model', () => {
       { kind: 'assistant', text: 'A done', at: '2026-12-28T08:01:00.000Z' },
       { kind: 'user', messageId: 'uB', text: 'Turn B', at: '2026-12-28T08:05:00.000Z' },
       mkTool('c-B', 'aries_orch', 'unknown', 'completed', '', {
+        orch: {
+          actions: ['send'],
+          primaryAction: 'send',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w1',
+          workersCount: 1,
+        },
         orchActions: ['send'],
         orchWorkers: [{ workerId: 'w1', sourceAction: 'send', hasOutcome: false }],
       }),
@@ -528,6 +621,12 @@ describe('turnSubagents unified model', () => {
         messageId: 'u-coal',
         source: 'orchestration',
         text: 'Coalesced results from 2 workers\n- Review (codex) · failed\n- Review (codex) · completed',
+        orchestration: {
+          workers: [
+            { workerId: '', label: 'Review', provider: 'codex', status: 'failed' },
+            { workerId: '', label: 'Review', provider: 'codex', status: 'completed' },
+          ],
+        },
       },
     ]
     const coalesced = projectSettledTurnSubagents({
@@ -553,6 +652,15 @@ describe('turnSubagents unified model', () => {
 
     const truncatedErr = mkTool('c-err', 'aries_orch', 'unknown', 'completed', '', {
       input: { action: 'wait', workerIds: ['w1'] },
+      orch: {
+        actions: ['wait'],
+        primaryAction: 'wait',
+        docked: false,
+        isEvidence: false,
+        isSettle: false,
+        isError: true,
+        peer: false,
+      },
       orchActions: ['wait'],
       output: '{"content":[{"type":"text","text":"big error...\n…\n...tail',
       outputCut: 4200,
@@ -563,6 +671,28 @@ describe('turnSubagents unified model', () => {
     expect(extractOrchestrationToolWorkers(truncatedErr)).toEqual([])
     expect(summarize([truncatedErr]).failed).toBe(1)
 
+    const nonOrchMcpErr = mkTool('c-mcp-err', 'memory_save', 'unknown', 'completed', '', {
+      outputIsError: true,
+    })
+    expect(isOrchToolFailed(nonOrchMcpErr)).toBe(true)
+    expect(summarize([nonOrchMcpErr]).failed).toBe(1)
+
+    const subagentsQuiet = mkTool('c-sub-list', 'Bash', 'shell', 'completed', 'aries subagent list', {
+      command: 'aries subagent list',
+      orch: {
+        actions: ['subagents_list'],
+        primaryAction: 'subagents_list',
+        docked: false,
+        isEvidence: false,
+        isSettle: false,
+        isError: false,
+        peer: false,
+      },
+    })
+    expect(isOrchToolCall(subagentsQuiet)).toBe(false)
+    expect(isOrchEvidenceTool(subagentsQuiet)).toBe(false)
+    expect(isDockedSubagentToolItem(subagentsQuiet)).toBe(false)
+
     const normalShell = mkTool('c-cat', 'Bash', 'shell', 'completed', 'cat fixture.json', {
       command: 'cat fixture.json',
       output: '{"isError":true}',
@@ -572,6 +702,16 @@ describe('turnSubagents unified model', () => {
 
     const enrichedShell = mkTool('c-sr', 'Bash', 'shell', 'completed', '', {
       command: 'aries worker send peer-1 "hi" && aries worker read w-arch',
+      orch: {
+        actions: ['send', 'read'],
+        primaryAction: 'send',
+        docked: false,
+        isEvidence: true,
+        isSettle: false,
+        isError: false,
+        peer: false,
+        workersCount: 2,
+      },
       orchActions: ['send', 'read'],
       orchWorkers: [
         { workerId: 'peer-1', sourceAction: 'send', hasOutcome: false },
@@ -592,6 +732,16 @@ describe('turnSubagents unified model', () => {
     ).toEqual([['worker:w-arch', 'completed']])
 
     const buckets = mkTool('c-buckets', 'aries_orch', 'unknown', 'completed', '', {
+      orch: {
+        actions: ['wait'],
+        primaryAction: 'wait',
+        docked: true,
+        isEvidence: true,
+        isSettle: false,
+        isError: false,
+        peer: false,
+        workersCount: 3,
+      },
       orchActions: ['wait'],
       orchWorkers: [
         { workerId: 'w-done', phase: 'completed', status: 'idle', hasOutcome: true, sourceAction: 'wait' },
@@ -618,11 +768,37 @@ describe('turnSubagents unified model', () => {
     const mixedItems: Item[] = [
       { kind: 'user', messageId: 'u-mix', text: 'mix' },
       mkTool('c-1', 'aries_orch', 'unknown', 'completed', '', {
+        orch: {
+          actions: ['wait'],
+          primaryAction: 'wait',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'wC',
+          provider: 'codex',
+          label: 'C',
+          workersCount: 1,
+        },
         orchActions: ['wait'],
         orchWorkers: [{ workerId: 'wC', label: 'C', provider: 'codex', phase: 'completed', hasOutcome: true }],
       }),
       mkTool('c-2', 'Subagent', 'sub_agent', 'completed', 'Unresolved B', { description: 'Unresolved B' }),
       mkTool('c-3', 'aries_orch', 'unknown', 'completed', '', {
+        orch: {
+          actions: ['wait'],
+          primaryAction: 'wait',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'wA',
+          provider: 'codex',
+          label: 'A',
+          workersCount: 1,
+        },
         orchActions: ['wait'],
         orchWorkers: [{ workerId: 'wA', label: 'A', provider: 'codex', phase: 'completed', hasOutcome: true }],
       }),
@@ -689,12 +865,35 @@ describe('turnSubagents unified model', () => {
       { kind: 'user', messageId: 'u1', text: 'apply', at: '2026-12-28T08:00:00.000Z' },
       { kind: 'reasoning', text: 'Thinking' },
       mkTool('c-d', 'aries_orch', 'unknown', 'completed', '', {
+        orch: {
+          actions: ['delegate'],
+          primaryAction: 'delegate',
+          docked: true,
+          isEvidence: true,
+          isSettle: false,
+          isError: false,
+          peer: false,
+          workerId: 'w1',
+          provider: 'codex',
+          workersCount: 1,
+        },
         orchActions: ['delegate'],
         orchWorkers: [{ workerId: 'w1', provider: 'codex', sourceAction: 'delegate', hasOutcome: false }],
       }),
       { kind: 'assistant', text: 'Applied.', at: '2026-12-28T08:01:00.000Z' },
       mkTool('c-apply', 'Bash', 'shell', 'completed', 'aries worker apply w1', {
         command: 'aries worker apply w1',
+        orch: {
+          actions: ['apply'],
+          primaryAction: 'apply',
+          docked: false,
+          isEvidence: true,
+          isSettle: true,
+          isError: false,
+          peer: false,
+          workerId: 'w1',
+          workersCount: 1,
+        },
         orchActions: ['apply'],
         orchWorkers: [{ workerId: 'w1', sourceAction: 'apply', hasOutcome: false }],
       }),
