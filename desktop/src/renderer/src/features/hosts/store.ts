@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { clearAttention, client, notify, openAgentId, session, useApp } from '@/store/app'
 import type { DevicesState, HostsEvent, HostsState, PairingProgress, PairRequest } from '../../../../shared/hosts'
 import { followedOf, followOthers, knownLists, ownLists, takeOpening } from './others'
+import { resetInboxCache } from '../github/store'
 
 interface Hosts {
   state: HostsState | null
@@ -36,6 +37,7 @@ function startOver(current: string | null): void {
   const open = takeOpening(current)
   const known = knownLists(current)
   client.reconnect()
+  resetInboxCache(current === null)
   session.resetState({
     ...known,
     timelines: open?.agentId

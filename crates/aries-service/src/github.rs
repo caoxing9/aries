@@ -66,7 +66,11 @@ async fn settled_view<R: Runner>(
 }
 
 async fn run_inbox<R: Runner>(request: &Value, runner: &R) -> Result<Value, String> {
-    let state = request["state"].as_str().unwrap_or("open");
+    let state = match request["state"].as_str().unwrap_or("open") {
+        "merged" => "merged",
+        "closed" => "closed",
+        _ => "open",
+    };
     let limit = clamp_limit(&request["limit"]).to_string();
     let mut args = strings(&[
         "search",

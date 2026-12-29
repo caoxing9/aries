@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { PullRequestRef, PullRequestTab } from '@aries/core/github'
-import { client, notify, openAgent, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
+import { client, notify, onConnected, openAgent, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
 import { share } from '@/store/share'
 import { closeExplorerTab, EXPLORER_FITS, openPanel } from '@/store/layout'
 import { viewOf } from '../composer/editor'
@@ -192,6 +192,24 @@ interface FetchOptions {
   notifyOnError?: boolean
 }
 
+let generation = 0
+let persistInboxCache = true
+const pendingReads = new Map<string, { op: GithubOp; options: FetchOptions }>()
+
+export function resetInboxCache(persistCache = true): void {
+  generation += 1
+  persistInboxCache = persistCache
+  pendingReads.clear()
+  set({
+    data: {},
+    loading: {},
+    selected: null,
+    limits: {},
+    panelPr: null,
+    panelHistory: [],
+  })
+}
+
 async function requestOp(op: GithubOp): Promise<Answer> {
   if (useApp.getState().conn.status !== 'open') return { ok: false, error: 'Not connected' }
   try {
@@ -205,9 +223,15 @@ async function requestOp(op: GithubOp): Promise<Answer> {
 export async function fetchOp(op: GithubOp, options: FetchOptions = {}): Promise<boolean> {
   const key = keyOf(op)
   const isRead = op.op === 'inbox' || op.op === 'repo' || op.op === 'view' || op.op === 'checks' || op.op === 'diff'
+  if (isRead && useApp.getState().conn.status === 'connecting') {
+    pendingReads.set(key, { op, options })
+    return false
+  }
   if (isRead && get().loading[key]) return false
+  const gen = generation
   set((st) => ({ loading: { ...st.loading, [key]: true } }))
   const answer = await requestOp(op)
+  if (gen !== generation) return false
   set((st) => {
     const hadOk = st.data[key]?.ok === true
     const keepCached = !answer.ok && hadOk && (options.keepOnError || op.op === 'act' || op.op === 'comment')
@@ -222,12 +246,22 @@ export async function fetchOp(op: GithubOp, options: FetchOptions = {}): Promise
     }
     return { data, loading: { ...st.loading, [key]: false } }
   })
-  if (key.startsWith('inbox:') && answer.ok) {
+  if (persistInboxCache && key.startsWith('inbox:') && answer.ok) {
     const kept = Object.fromEntries(Object.entries(get().data).filter(([k, v]) => k.startsWith('inbox:') && v.ok))
     write(CACHE, kept)
   }
   return answer.ok
 }
+
+onConnected(() => {
+  const queued = [...pendingReads.values()]
+  pendingReads.clear()
+  for (const { op, options } of queued) void fetchOp(op, options)
+  const view = useApp.getState().view
+  if (view.kind === 'page' && view.page === 'inbox' && !queued.some(({ op }) => op.op === 'inbox')) {
+    refreshInbox()
+  }
+})
 
 const roots = () => Object.values(useApp.getState().projects).map((p) => p.rootPath)
 

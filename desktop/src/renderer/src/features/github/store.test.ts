@@ -17,6 +17,7 @@ import {
   pruneInboxData,
   refreshRepoPrs,
   repoKey,
+  resetInboxCache,
   sendPrPromptToAgent,
   useInbox,
   viewKey,
@@ -251,16 +252,36 @@ describe('github PR navigation and store', () => {
     expect(useApp.getState().view).toEqual({ kind: 'workspace', workspaceId: workspace.id, agentId: agent.id })
   })
 
-  it('returns Not connected without calling client.request when disconnected', async () => {
+  it('defers read ops while connecting, errors when closed, and drops stale responses across host switches', async () => {
     const req = vi.spyOn(client, 'request')
     try {
-      const ok = await fetchOp({ op: 'view', repo: 'caoxing9/aries', number: 198 })
-      expect(ok).toBe(false)
+      const whileConnecting = await fetchOp({ op: 'view', repo: 'caoxing9/aries', number: 198 })
+      expect(whileConnecting).toBe(false)
+      expect(req).not.toHaveBeenCalled()
+      expect(useInbox.getState().data[viewKey('caoxing9/aries', 198)]).toBeUndefined()
+
+      useApp.setState({ conn: { status: 'closed', error: 'lost', retryInMs: 1000 } })
+      const whileClosed = await fetchOp({ op: 'view', repo: 'caoxing9/aries', number: 198 })
+      expect(whileClosed).toBe(false)
       expect(req).not.toHaveBeenCalled()
       expect(useInbox.getState().data[viewKey('caoxing9/aries', 198)]).toEqual({
         ok: false,
         error: 'Not connected',
       })
+
+      useApp.setState({ conn: { status: 'open', hostname: 'host-a', version: '1' } })
+      let resolveStale!: (v: Record<string, unknown>) => void
+      req.mockImplementationOnce(
+        () =>
+          new Promise<Record<string, unknown>>((resolve) => {
+            resolveStale = resolve
+          }),
+      )
+      const inFlight = fetchOp({ op: 'view', repo: 'caoxing9/aries', number: 200 })
+      resetInboxCache(false)
+      resolveStale({ number: 200, title: 'From old host' })
+      expect(await inFlight).toBe(false)
+      expect(useInbox.getState().data[viewKey('caoxing9/aries', 200)]).toBeUndefined()
     } finally {
       req.mockRestore()
     }

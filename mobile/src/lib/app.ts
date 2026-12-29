@@ -163,10 +163,10 @@ useActive.subscribe((a, before) => {
 })
 
 export function startApp(): Promise<void> {
-  setGithubTransport(async (op) => {
+  setGithubTransport(async (op, _key, timeoutMs) => {
     const s = useActive.getState().session
     if (!s) throw new Error('Not connected')
-    return s.client.request('github.run.request', op, 150_000)
+    return s.client.request('github.run.request', op, timeoutMs)
   })
   let unlisten: (() => void)[] = []
   const use = (session: Session | null) => {
