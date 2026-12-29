@@ -885,3 +885,156 @@ async fn bridged_usage_access_and_monthly_space_cap_enforcement() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn github_run_request_dispatches_for_local_and_bridged_and_denies_lent() {
+    use super::serve_connection;
+    use crate::{
+        host::{Host, Shared},
+        state::State,
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::Value;
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use tokio::{net::TcpListener, time::timeout};
+    use tokio_tungstenite::connect_async;
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();
+            let shared: Shared = Rc::new(RefCell::new(host));
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let token = Rc::new("secret-cred".to_owned());
+
+            let accept_shared = shared.clone();
+            let accept_token = token.clone();
+            let server_task = tokio::task::spawn_local(async move {
+                for _ in 0..3 {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let s = accept_shared.clone();
+                    let t = accept_token.clone();
+                    tokio::task::spawn_local(async move {
+                        let _ = serve_connection(stream, s, t).await;
+                    });
+                }
+            });
+
+            let url = format!("ws://{addr}");
+            let (mut local_ws, _) = connect_async(&url).await.unwrap();
+            local_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = local_ws.next().await.unwrap().unwrap();
+
+            let (mut bridged_ws, _) = connect_async(&url).await.unwrap();
+            bridged_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                        "bridged": true,
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = bridged_ws.next().await.unwrap().unwrap();
+
+            let (mut lent_ws, _) = connect_async(&url).await.unwrap();
+            lent_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                        "lent": "laptop",
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = lent_ws.next().await.unwrap().unwrap();
+
+            for (ws, req_id) in [(&mut local_ws, "gh-local"), (&mut bridged_ws, "gh-bridged")] {
+                ws.send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": {
+                            "type": "github.run.request",
+                            "requestId": req_id,
+                            "op": "view",
+                            "repo": "not-a-repo",
+                            "number": 1,
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+                let resp: Value = serde_json::from_str(
+                    timeout(Duration::from_secs(2), ws.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                        .to_text()
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(resp["message"]["type"], "rpc_error");
+                assert_eq!(resp["message"]["payload"]["requestId"], req_id);
+                assert_eq!(resp["message"]["payload"]["error"], "Not a repository");
+            }
+
+            lent_ws
+                .send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": {
+                            "type": "github.run.request",
+                            "requestId": "gh-lent",
+                            "op": "view",
+                            "repo": "not-a-repo",
+                            "number": 1,
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let lent_resp: Value = serde_json::from_str(
+                timeout(Duration::from_secs(2), lent_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(lent_resp["message"]["type"], "rpc_error");
+            assert_eq!(lent_resp["message"]["payload"]["requestId"], "gh-lent");
+            assert_eq!(
+                lent_resp["message"]["payload"]["error"],
+                "This computer is paired only for using the agents here"
+            );
+
+            let _ = local_ws.close(None).await;
+            let _ = bridged_ws.close(None).await;
+            let _ = lent_ws.close(None).await;
+            server_task.await.unwrap();
+        })
+        .await;
+}

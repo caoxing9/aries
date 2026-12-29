@@ -346,6 +346,14 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                     .map(|p| response_envelope("usage.local.response", &id, p))
             })
         }
+        "github.run.request" => {
+            let req = request.clone();
+            ctx.spawn_reply(req_id, async move {
+                crate::github::run(&req)
+                    .await
+                    .map(|p| response_envelope("github.run.response", &req["requestId"], p))
+            })
+        }
         "usage.space_limits.request" => {
             let (home, id) = (ctx.home(), req_id.clone());
             ctx.spawn_reply(req_id, async move {

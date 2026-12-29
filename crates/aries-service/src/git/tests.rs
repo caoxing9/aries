@@ -698,3 +698,81 @@ fn parse_patch_handles_multi_file_modes_renames_binary_quoted_paths_and_hunk_bou
     assert_eq!(parsed_empty[1]["isDeleted"], true);
     assert_eq!(parsed_empty[1]["hunks"], json!([]));
 }
+
+#[test]
+fn parse_patch_matches_formal_verify_and_github_page_regressions() {
+    let formal_patch = [
+        "diff --git a/doc.md b/doc.md",
+        "--- a/doc.md",
+        "+++ b/doc.md",
+        "@@ -1,1 +1,1 @@",
+        "---old",
+        "+++new",
+    ]
+    .join("\n");
+    let formal_files = parse_patch(&formal_patch);
+    assert_eq!(formal_files.len(), 1);
+    assert_eq!(formal_files[0]["path"], "doc.md");
+    assert_eq!(formal_files[0]["deletions"], 1);
+    assert_eq!(formal_files[0]["additions"], 1);
+    assert_eq!(
+        formal_files[0]["hunks"][0]["lines"],
+        json!([
+            {"type": "remove", "content": "--old"},
+            {"type": "add", "content": "++new"}
+        ])
+    );
+
+    let github_patch = [
+        "diff --git a/x.ts b/x.ts",
+        "index 1..2 100644",
+        "--- a/x.ts",
+        "+++ b/x.ts",
+        "@@ -1,2 +1,2 @@",
+        " a",
+        "-b",
+        "+c",
+        "diff --git a/n b/n",
+        "new file mode 100644",
+        "@@ -0,0 +1 @@",
+        "+n",
+    ]
+    .join("\n");
+    let github_files = parse_patch(&github_patch);
+    assert_eq!(github_files.len(), 2);
+    assert_eq!(
+        (
+            github_files[0]["path"].as_str(),
+            github_files[0]["additions"].as_u64(),
+            github_files[0]["deletions"].as_u64(),
+            github_files[0]["isNew"].as_bool(),
+        ),
+        (Some("x.ts"), Some(1), Some(1), Some(false))
+    );
+    assert_eq!(
+        (
+            github_files[1]["path"].as_str(),
+            github_files[1]["additions"].as_u64(),
+            github_files[1]["deletions"].as_u64(),
+            github_files[1]["isNew"].as_bool(),
+        ),
+        (Some("n"), Some(1), Some(0), Some(true))
+    );
+    assert_eq!(
+        github_files[0]["hunks"][0]["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["context", "remove", "add"]
+    );
+
+    let crlf_patch = "diff --git a/a.rs b/b.rs\r\n@@ -1 +1 @@\r\n-old\r\n+new\r\n";
+    let crlf_files = parse_patch(crlf_patch);
+    assert_eq!(crlf_files.len(), 1);
+    assert_eq!(crlf_files[0]["oldPath"], "a.rs");
+    assert_eq!(crlf_files[0]["path"], "b.rs");
+    assert_eq!(crlf_files[0]["additions"], 1);
+    assert_eq!(crlf_files[0]["deletions"], 1);
+}

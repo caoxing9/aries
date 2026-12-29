@@ -15,6 +15,7 @@ mod files;
 #[cfg(test)]
 mod formal_verify;
 mod git;
+mod github;
 mod habits;
 mod history;
 mod host;
