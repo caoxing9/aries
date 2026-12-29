@@ -284,9 +284,7 @@ fn bmc2_orchestration_3node_liveness_bfs_and_invariants_o1_to_o5() {
     assert!(crate::orchestration::is_ancestor(&st, "n25", "n0"));
     assert_eq!(crate::orchestration::root_of(&st, "n25"), "n0");
     assert_eq!(crate::orchestration::depth_of(&st, "n25"), 25);
-    assert!(crate::orchestration::lifecycle::is_collaboration_stopped(
-        &st, "n25"
-    ));
+    assert!(crate::orchestration::is_collaboration_stopped(&st, "n25"));
 
     // Cyclic graph must terminate without hanging
     let mut cyc = crate::state::State::default();
@@ -300,9 +298,7 @@ fn bmc2_orchestration_3node_liveness_bfs_and_invariants_o1_to_o5() {
     );
     assert!(crate::orchestration::is_ancestor(&cyc, "x", "y"));
     assert!(!crate::orchestration::is_ancestor(&cyc, "x", "z"));
-    assert!(!crate::orchestration::lifecycle::is_collaboration_stopped(
-        &cyc, "x"
-    ));
+    assert!(!crate::orchestration::is_collaboration_stopped(&cyc, "x"));
 
     // O2 verification: read-only reviewer cannot orchestrate
     let mut ro_st = crate::state::State::default();

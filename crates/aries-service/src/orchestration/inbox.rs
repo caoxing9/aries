@@ -151,7 +151,7 @@ pub(crate) fn active_blocking_groups(
                 .and_then(Value::as_str)
                 != Some(parent_id)
             || child.pointer("/lineage/visibility").and_then(Value::as_str) == Some("promoted")
-            || !super::lifecycle::is_notifying_worker(child)
+            || !super::tree::is_notifying_worker(child)
         {
             continue;
         }
@@ -190,7 +190,7 @@ pub(crate) fn active_blocking_groups(
         let mut visited = HashSet::new();
         visited.insert(parent_id.to_owned());
         let busy = is_running_or_settling
-            || super::lifecycle::is_notifying_worker_busy(state, child_id, &mut visited);
+            || super::tree::is_notifying_worker_busy(state, child_id, &mut visited);
         if busy {
             active_groups.insert(group.to_owned());
         }

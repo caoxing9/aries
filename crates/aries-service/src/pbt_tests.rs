@@ -598,12 +598,12 @@ fn p38_p39_mcp_schema_budget_and_shared_entry_name_traversal_rejection() {
     ];
     for bad in bad_paths {
         assert!(
-            crate::orchestration::handlers_sync::shared_entry_name(bad).is_err(),
+            crate::orchestration::shared_entry_name(bad).is_err(),
             "shared_entry_name unexpectedly accepted unsafe path {bad:?}"
         );
     }
     assert_eq!(
-        crate::orchestration::handlers_sync::shared_entry_name("shared/plan.md").unwrap(),
+        crate::orchestration::shared_entry_name("shared/plan.md").unwrap(),
         "plan.md"
     );
 }
