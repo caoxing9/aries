@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Agent } from '@aries/core/model'
 import { client, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
-import { findPictures, picturesKey, useTimelineUi } from '../timeline/store'
+import { findPictures, picturesKey, startFollowing, stopFollowing, useTimelineUi } from '../timeline/store'
 import { scrollFindRangeIntoView } from './Find'
 import { selectedTextIn, subscribeSelectionChange } from './MessageActions'
 import {
@@ -10,10 +10,12 @@ import {
   cleanupSettledSubagents,
   commandsKey,
   deleteSubagent,
+  deliver,
   keepSent,
   loadAgentWork,
   loadCommands,
   loadSubTimeline,
+  markSentPersisted,
   mergeSubTimelineItems,
   pruneSentCache,
   sendFromComposer,
@@ -136,19 +138,6 @@ describe('sub-timeline merging & cache bounds', () => {
   })
 
   it('populates sent cache synchronously, retains bounded full-res LRU until persisted, and prunes removed agents', async () => {
-    const prevWin = globalThis.window
-    const resolvers = new Map<string, { resolve: () => void; reject: (err: Error) => void }>()
-    const keep = vi.fn(
-      (messageId: string) =>
-        new Promise<void>((resolve, reject) => {
-          resolvers.set(messageId, { resolve, reject })
-        }),
-    )
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: { aries: { pictures: { keep, find: vi.fn(async () => []) } } },
-    })
-
     const mk = (id: string): Agent => ({
       id,
       provider: 'claude',
@@ -167,76 +156,81 @@ describe('sub-timeline merging & cache bounds', () => {
     useApp.setState({ agents: { a1: mk('a1'), a2: mk('a2') } })
     useConversation.setState({ sent: {}, sentByText: {} })
 
-    try {
-      const first = keepSent(
-        'msg-1',
-        'hello-1',
-        [{ name: 'pic1.png', mime: 'image/png', data: 'AAAA' }],
-        ['doc.txt'],
-        'a1',
+    const first = keepSent(
+      'msg-1',
+      'hello-1',
+      [{ name: 'pic1.png', mime: 'image/png', data: 'AAAA' }],
+      ['doc.txt'],
+      'a1',
+    )
+    const immediate = useConversation.getState().sent['msg-1']
+    expect(immediate?.thumbs).toEqual(['data:image/png;base64,AAAA'])
+    expect(immediate?.images).toEqual(['data:image/png;base64,AAAA'])
+    expect(immediate?.files).toEqual(['doc.txt'])
+
+    const tasks: Promise<void>[] = [first]
+    for (let i = 2; i <= 7; i++) {
+      tasks.push(
+        keepSent(`msg-${i}`, `hello-${i}`, [{ name: `pic${i}.png`, mime: 'image/png', data: `D${i}` }], [], 'a1'),
       )
-      const immediate = useConversation.getState().sent['msg-1']
-      expect(immediate?.thumbs).toEqual(['data:image/png;base64,AAAA'])
-      expect(immediate?.images).toEqual(['data:image/png;base64,AAAA'])
-      expect(immediate?.files).toEqual(['doc.txt'])
-
-      const tasks: Promise<void>[] = [first]
-      for (let i = 2; i <= 7; i++) {
-        tasks.push(
-          keepSent(`msg-${i}`, `hello-${i}`, [{ name: `pic${i}.png`, mime: 'image/png', data: `D${i}` }], [], 'a1'),
-        )
-      }
-
-      for (let i = 2; i <= 7; i++) resolvers.get(`msg-${i}`)?.resolve()
-      await Promise.all(tasks.slice(1))
-      expect(useConversation.getState().sent['msg-1']?.images).toEqual(['data:image/png;base64,AAAA'])
-
-      resolvers.get('msg-1')?.resolve()
-      await first
-      expect(useConversation.getState().sent['msg-1']?.images).toEqual([])
-      expect(useConversation.getState().sentByText['hello-1']?.images).toEqual([])
-      expect(useConversation.getState().sent['msg-1']?.thumbs).toHaveLength(1)
-      for (let i = 2; i <= 7; i++) {
-        expect(useConversation.getState().sent[`msg-${i}`]?.images).toEqual([`data:image/png;base64,D${i}`])
-      }
-
-      const failTask = keepSent('msg-8', 'hello-8', [{ name: 'pic8.png', mime: 'image/png', data: 'D8' }], [], 'a1')
-      expect(useConversation.getState().sent['msg-2']?.images).toEqual([])
-      expect(useConversation.getState().sentByText['hello-2']?.images).toEqual([])
-      resolvers.get('msg-8')?.reject(new Error('disk full'))
-      await failTask
-      expect(useConversation.getState().sent['msg-8']?.images).toEqual(['data:image/png;base64,D8'])
-
-      useConversation.setState((s) => ({
-        subagents: {
-          ...s.subagents,
-          a1: [{ id: 'sub-1', parentId: 'a1', title: 'S1', subtitle: '', status: 'completed', swarm: false }],
-          a2: [{ id: 'sub-2', parentId: 'a2', title: 'S2', subtitle: '', status: 'completed', swarm: false }],
-        },
-        subTimelines: {
-          ...s.subTimelines,
-          [subTimelineKey('a1', 'sub-1')]: { items: [], loading: false },
-          [subTimelineKey('a2', 'sub-2')]: { items: [], loading: false },
-        },
-        background: { ...s.background, a1: [], a2: [] },
-        commands: { ...s.commands, a1: [], a2: [] },
-        queues: { ...s.queues, a1: [], a2: [] },
-      }))
-
-      useApp.setState({ agents: { a2: mk('a2') } })
-      const st = useConversation.getState()
-      expect(st.subagents.a1).toBeUndefined()
-      expect(st.subTimelines[subTimelineKey('a1', 'sub-1')]).toBeUndefined()
-      expect(st.background.a1).toBeUndefined()
-      expect(st.commands.a1).toBeUndefined()
-      expect(st.queues.a1).toBeUndefined()
-      expect(st.sent['msg-1']).toBeUndefined()
-      expect(st.sent['msg-8']).toBeUndefined()
-      expect(st.subagents.a2).toHaveLength(1)
-      expect(st.subTimelines[subTimelineKey('a2', 'sub-2')]).toBeDefined()
-    } finally {
-      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
+      markSentPersisted(`msg-${i}`, `hello-${i}`)
     }
+    await Promise.all(tasks)
+    expect(useConversation.getState().sent['msg-1']?.images).toEqual(['data:image/png;base64,AAAA'])
+
+    markSentPersisted('msg-1', 'hello-1')
+    expect(useConversation.getState().sent['msg-1']?.images).toEqual([])
+    expect(useConversation.getState().sentByText['hello-1']?.images).toEqual([])
+    expect(useConversation.getState().sent['msg-1']?.thumbs).toHaveLength(1)
+    for (let i = 2; i <= 7; i++) {
+      expect(useConversation.getState().sent[`msg-${i}`]?.images).toEqual([`data:image/png;base64,D${i}`])
+    }
+
+    await keepSent('msg-8', 'hello-8', [{ name: 'pic8.png', mime: 'image/png', data: 'D8' }], [], 'a1')
+    expect(useConversation.getState().sent['msg-2']?.images).toEqual([])
+    expect(useConversation.getState().sentByText['hello-2']?.images).toEqual([])
+    expect(useConversation.getState().sent['msg-8']?.images).toEqual(['data:image/png;base64,D8'])
+
+    const request = vi.spyOn(client, 'request').mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('offline'))
+    try {
+      expect(await deliver('a1', 'sent-ok', [{ name: 'ok.png', mime: 'image/png', data: 'OKAY' }], [])).toBe(true)
+      expect(useConversation.getState().sent['msg-3']?.images).toEqual([])
+      expect(useConversation.getState().sentByText['sent-ok']?.images).toEqual(['data:image/png;base64,OKAY'])
+
+      expect(await deliver('a1', 'sent-fail', [{ name: 'fail.png', mime: 'image/png', data: 'FAIL' }], [])).toBe(false)
+      expect(useConversation.getState().sentByText['sent-fail']?.images).toEqual(['data:image/png;base64,FAIL'])
+      expect(request).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.restoreAllMocks()
+    }
+
+    useConversation.setState((s) => ({
+      subagents: {
+        ...s.subagents,
+        a1: [{ id: 'sub-1', parentId: 'a1', title: 'S1', subtitle: '', status: 'completed', swarm: false }],
+        a2: [{ id: 'sub-2', parentId: 'a2', title: 'S2', subtitle: '', status: 'completed', swarm: false }],
+      },
+      subTimelines: {
+        ...s.subTimelines,
+        [subTimelineKey('a1', 'sub-1')]: { items: [], loading: false },
+        [subTimelineKey('a2', 'sub-2')]: { items: [], loading: false },
+      },
+      background: { ...s.background, a1: [], a2: [] },
+      commands: { ...s.commands, a1: [], a2: [] },
+      queues: { ...s.queues, a1: [], a2: [] },
+    }))
+
+    useApp.setState({ agents: { a2: mk('a2') } })
+    const st = useConversation.getState()
+    expect(st.subagents.a1).toBeUndefined()
+    expect(st.subTimelines[subTimelineKey('a1', 'sub-1')]).toBeUndefined()
+    expect(st.background.a1).toBeUndefined()
+    expect(st.commands.a1).toBeUndefined()
+    expect(st.queues.a1).toBeUndefined()
+    expect(st.sent['msg-1']).toBeUndefined()
+    expect(st.sent['msg-8']).toBeUndefined()
+    expect(st.subagents.a2).toHaveLength(1)
+    expect(st.subTimelines[subTimelineKey('a2', 'sub-2')]).toBeDefined()
   })
 
   it('pauses watchElsewhere polling while document is hidden and refreshes immediately when visible', () => {
@@ -299,44 +293,36 @@ describe('sub-timeline merging & cache bounds', () => {
     }
   })
 
-  it('clears empty cached pictures and retries in-flight findPictures after keepSent finishes writing to disk', async () => {
-    const prevWin = globalThis.window
-    let resolveKeepA!: () => void
-    let resolveKeepB!: () => void
-    let resolveFindB!: (value: string[]) => void
+  it('clears empty cached pictures and retries in-flight findPictures after markSentPersisted', async () => {
+    let resolveFindB!: (value: Record<string, unknown>) => void
     let savedA = false
     let savedB = false
     let findBCalls = 0
-    const keep = vi.fn((messageId: string) => {
+    const request = vi.spyOn(client, 'request').mockImplementation((type, body) => {
+      if (type !== 'agent.pictures.request') return Promise.resolve({})
+      const messageId = body?.messageId
       if (messageId === 'pic-a') {
-        return new Promise<void>((resolve) => {
-          resolveKeepA = () => {
-            savedA = true
-            resolve()
-          }
+        return Promise.resolve({
+          pictures: savedA ? [{ mimeType: 'image/png', data: 'FULL_A' }] : [],
         })
       }
-      return new Promise<void>((resolve) => {
-        resolveKeepB = () => {
-          savedB = true
-          resolve()
+      if (messageId === 'pic-b') {
+        findBCalls += 1
+        if (findBCalls === 1) {
+          return new Promise<Record<string, unknown>>((resolve) => {
+            resolveFindB = resolve
+          })
         }
-      })
-    })
-    const find = vi.fn((_cwd: string, messageId: string) => {
-      if (messageId === 'pic-a') return Promise.resolve(savedA ? ['data:image/png;base64,FULL_A'] : [])
-      findBCalls += 1
-      if (findBCalls === 1) {
-        return new Promise<string[]>((resolve) => {
-          resolveFindB = resolve
+        return Promise.resolve({
+          pictures: savedB ? [{ mimeType: 'image/png', data: 'FULL_B' }] : [],
         })
       }
-      return Promise.resolve(savedB ? ['data:image/png;base64,FULL_B'] : [])
-    })
-    vi.spyOn(client, 'request').mockResolvedValue({ images: [] })
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: { aries: { pictures: { keep, find } } },
+      if (body?.text === 'text only') {
+        return Promise.resolve({
+          pictures: [{ mimeType: 'image/jpeg', data: 'TEXT_ONLY' }],
+        })
+      }
+      return Promise.resolve({ pictures: [] })
     })
 
     const mk = (id: string): Agent => ({
@@ -355,47 +341,45 @@ describe('sub-timeline merging & cache bounds', () => {
       pending: [],
     })
     useApp.setState({ agents: { a1: mk('a1') } })
+    useConversation.setState({ sent: {}, sentByText: {} })
     useTimelineUi.setState({ pictures: {} })
 
     try {
-      const keepA = keepSent('pic-a', 'see a', [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }], [], 'a1')
-      findPictures('/repo', 'a1', 'pic-a', 'see a')
+      findPictures('a1', undefined, '   ')
+      expect(request).not.toHaveBeenCalled()
+
+      findPictures('a1', undefined, 'text only')
+      const keyText = picturesKey(undefined, 'text only')
+      await vi.waitFor(() =>
+        expect(useTimelineUi.getState().pictures[keyText]).toEqual(['data:image/jpeg;base64,TEXT_ONLY']),
+      )
+      expect(request).toHaveBeenCalledWith('agent.pictures.request', { agentId: 'a1', text: 'text only' })
+
+      await keepSent('pic-a', 'see a', [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }], [], 'a1')
+      findPictures('a1', 'pic-a', 'see a')
       const keyA = picturesKey('pic-a', 'see a')
       await vi.waitFor(() => expect(useTimelineUi.getState().pictures[keyA]).toEqual([]))
 
-      resolveKeepA()
-      await keepA
+      savedA = true
+      markSentPersisted('pic-a', 'see a')
       expect(keyA in useTimelineUi.getState().pictures).toBe(false)
 
-      findPictures('/repo', 'a1', 'pic-a', 'see a')
+      findPictures('a1', 'pic-a', 'see a')
       await vi.waitFor(() => expect(useTimelineUi.getState().pictures[keyA]).toEqual(['data:image/png;base64,FULL_A']))
 
-      const keepB = keepSent('pic-b', 'see b', [{ name: 'b.png', mime: 'image/png', data: 'BBBB' }], [], 'a1')
-      findPictures('/repo', 'a1', 'pic-b', 'see b')
+      await keepSent('pic-b', 'see b', [{ name: 'b.png', mime: 'image/png', data: 'BBBB' }], [], 'a1')
+      findPictures('a1', 'pic-b', 'see b')
       const keyB = picturesKey('pic-b', 'see b')
-      resolveKeepB()
-      await keepB
-      resolveFindB([])
+      savedB = true
+      markSentPersisted('pic-b', 'see b')
+      resolveFindB({ pictures: [] })
       await vi.waitFor(() => expect(useTimelineUi.getState().pictures[keyB]).toEqual(['data:image/png;base64,FULL_B']))
     } finally {
-      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
+      vi.restoreAllMocks()
     }
   })
 
-  it('bails out of keepSent when the owning agent is removed mid-flight while preserving concurrent live writes', async () => {
-    const prevWin = globalThis.window
-    const resolvers = new Map<string, () => void>()
-    const keep = vi.fn(
-      (messageId: string) =>
-        new Promise<void>((resolve) => {
-          resolvers.set(messageId, resolve)
-        }),
-    )
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: { aries: { pictures: { keep, find: vi.fn(async () => []) } } },
-    })
-
+  it('bails out of keepSent and markSentPersisted when the owning agent is removed mid-flight while preserving concurrent live writes', async () => {
     const mk = (id: string): Agent => ({
       id,
       provider: 'claude',
@@ -414,26 +398,68 @@ describe('sub-timeline merging & cache bounds', () => {
     useApp.setState({ agents: { gone: mk('gone'), live: mk('live') } })
     useConversation.setState({ sent: {}, sentByText: {} })
 
+    const goneTask = keepSent('msg-gone', 'bye', [{ name: 'g.png', mime: 'image/png', data: 'GGGG' }], [], 'gone')
+    const liveOne = keepSent('msg-live-1', 'one', [{ name: '1.png', mime: 'image/png', data: '1111' }], [], 'live')
+    const liveTwo = keepSent('msg-live-2', 'two', [{ name: '2.png', mime: 'image/png', data: '2222' }], [], 'live')
+
+    useApp.setState({ agents: { live: mk('live') } })
+
+    markSentPersisted('msg-gone', 'bye')
+    await goneTask
+    expect(useConversation.getState().sent['msg-gone']).toBeUndefined()
+    expect(useConversation.getState().sentByText.bye).toBeUndefined()
+
+    await liveOne
+    markSentPersisted('msg-live-1', 'one')
+    await liveTwo
+    markSentPersisted('msg-live-2', 'two')
+    expect(useConversation.getState().sent['msg-live-1']).toBeDefined()
+    expect(useConversation.getState().sent['msg-live-2']).toBeDefined()
+  })
+
+  it('polls agent.history.stamps.request in follow() and catches errors gracefully', async () => {
+    vi.useFakeTimers()
+    const prevConn = useApp.getState().conn
+    const mk = (id: string): Agent => ({
+      id,
+      provider: 'claude',
+      cwd: '/repo',
+      title: id,
+      sessionId: 'sess-1',
+      status: 'idle',
+      archived: false,
+      pinned: false,
+      requiresAttention: false,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      lastUserMessageAt: '2026-01-01T00:00:00Z',
+      modes: [],
+      pending: [],
+    })
+    let call = 0
+    const request = vi.spyOn(client, 'request').mockImplementation((type) => {
+      if (type === 'agent.history.stamps.request') {
+        call += 1
+        if (call === 1) return Promise.reject(new Error('not available on lent host'))
+        return Promise.resolve({ stamps: [{ size: 512, modified: Date.parse('2026-01-01T00:05:00Z') }] })
+      }
+      return Promise.resolve({})
+    })
+    useApp.setState({ conn: { status: 'open', hostname: 'local', version: '1.0.0' }, agents: { f1: mk('f1') } })
+    startFollowing()
     try {
-      const goneTask = keepSent('msg-gone', 'bye', [{ name: 'g.png', mime: 'image/png', data: 'GGGG' }], [], 'gone')
-      const liveOne = keepSent('msg-live-1', 'one', [{ name: '1.png', mime: 'image/png', data: '1111' }], [], 'live')
-      const liveTwo = keepSent('msg-live-2', 'two', [{ name: '2.png', mime: 'image/png', data: '2222' }], [], 'live')
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(request).toHaveBeenCalledWith('agent.history.stamps.request', {
+        items: [{ provider: 'claude', cwd: '/repo', session: 'sess-1' }],
+      })
 
-      useApp.setState({ agents: { live: mk('live') } })
-
-      resolvers.get('msg-gone')?.()
-      await goneTask
-      expect(useConversation.getState().sent['msg-gone']).toBeUndefined()
-      expect(useConversation.getState().sentByText.bye).toBeUndefined()
-
-      resolvers.get('msg-live-1')?.()
-      await liveOne
-      resolvers.get('msg-live-2')?.()
-      await liveTwo
-      expect(useConversation.getState().sent['msg-live-1']).toBeDefined()
-      expect(useConversation.getState().sent['msg-live-2']).toBeDefined()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(request).toHaveBeenCalledWith('refresh_agent_request', { agentId: 'f1' })
     } finally {
-      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin })
+      stopFollowing()
+      useApp.setState({ conn: prevConn, agents: {} })
+      vi.useRealTimers()
+      vi.restoreAllMocks()
     }
   })
 })

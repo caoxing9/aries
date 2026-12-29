@@ -613,14 +613,13 @@ export function clearEmptyPictures(messageId: string | undefined, text: string):
   })
 }
 
-export function findPictures(cwd: string, agentId: string, messageId: string | undefined, text: string): void {
+export function findPictures(agentId: string, messageId: string | undefined, text: string): void {
+  if (!messageId && !text.trim()) return
   const key = picturesKey(messageId, text)
-  if (key in get().pictures || looking.has(key) || !window.aries?.pictures) return
+  if (key in get().pictures || looking.has(key)) return
   looking.add(key)
   const gen = picturesGen.get(key) ?? 0
-  void window.aries.pictures
-    .find(cwd, messageId ?? '', text)
-    .then(async (list) => (list.length || !messageId ? list : await messagePictures(client, agentId, messageId)))
+  void messagePictures(client, agentId, messageId, text)
     .then((list) => {
       if (list.length === 0 && (picturesGen.get(key) ?? 0) !== gen) return
       set((s) => ({ pictures: trimCache({ ...s.pictures, [key]: list }, MAX_PICTURES_CACHE) }))
@@ -634,7 +633,7 @@ export function findPictures(cwd: string, agentId: string, messageId: string | u
       const invalidated = (picturesGen.get(key) ?? 0) !== gen
       picturesGen.delete(key)
       if (invalidated && !(key in get().pictures)) {
-        findPictures(cwd, agentId, messageId, text)
+        findPictures(agentId, messageId, text)
       }
     })
 }
@@ -660,7 +659,7 @@ let busy = false
 async function follow(): Promise<void> {
   if (typeof document !== 'undefined' && document.hidden) return
   const { conn, agents } = useApp.getState()
-  if (busy || conn.status !== 'open' || !window.aries?.followStamps) return
+  if (busy || conn.status !== 'open') return
   const watched = Object.values(agents).filter(
     (a) => !a.archived && a.status === 'idle' && a.pending.length === 0 && a.sessionId,
   )
@@ -669,13 +668,14 @@ async function follow(): Promise<void> {
   if (!watched.length) return
   busy = true
   try {
-    const stamps = await window.aries.followStamps(
-      watched.map((a) => ({ provider: a.provider, cwd: a.cwd, session: a.sessionId ?? '' })),
-    )
+    const res = await client.request('agent.history.stamps.request', {
+      items: watched.map((a) => ({ provider: a.provider, cwd: a.cwd, session: a.sessionId ?? '' })),
+    })
+    const stamps = Array.isArray(res.stamps) ? (res.stamps as ({ size?: unknown; modified?: unknown } | null)[]) : []
     const now = Date.now()
     watched.forEach((a, i) => {
       const s = stamps[i]
-      if (!s) return
+      if (!s || typeof s.size !== 'number' || typeof s.modified !== 'number') return
       const stamp = `${s.size}:${s.modified}`
       const before = seen.get(a.id)
       const updated = Date.parse(a.updatedAt)
@@ -696,6 +696,8 @@ async function follow(): Promise<void> {
         client.request('refresh_agent_request', { agentId: a.id }).catch(() => {})
       }
     })
+  } catch {
+    return
   } finally {
     busy = false
   }

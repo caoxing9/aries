@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,9 +9,7 @@ vi.mock('electron', () => ({
   shell: { openPath: () => {} },
 }))
 
-const { addBoundedSet, recordOf, resetTimelineCaches, rootRelative, serveFile, setBoundedMap, textType, urlFilePath } =
-  await import('./timeline')
-const pictures = await import('./bridge/pictures')
+const { rootRelative, serveFile, textType, urlFilePath } = await import('./timeline')
 
 const tempDirs: string[] = []
 const makeTemp = (prefix: string) => {
@@ -21,31 +19,7 @@ const makeTemp = (prefix: string) => {
 }
 
 afterEach(() => {
-  vi.useRealTimers()
-  resetTimelineCaches()
-  pictures.resetPictureCaches()
   for (const d of tempDirs.splice(0)) rmSync(d, { recursive: true, force: true })
-})
-
-describe('main/timeline bounded caches', () => {
-  it('evicts oldest entries from bounded Set and refreshes re-added keys', () => {
-    const set = new Set<string>()
-    for (let i = 0; i < 6; i++) addBoundedSet(set, `k${i}`, 4)
-    expect([...set]).toEqual(['k2', 'k3', 'k4', 'k5'])
-    addBoundedSet(set, 'k2', 4)
-    addBoundedSet(set, 'k6', 4)
-    expect([...set]).toEqual(['k4', 'k5', 'k2', 'k6'])
-  })
-
-  it('evicts oldest entries from bounded Map and refreshes updated keys', () => {
-    const map = new Map<string, number>()
-    for (let i = 0; i < 6; i++) setBoundedMap(map, `s${i}`, i, 4)
-    expect([...map.keys()]).toEqual(['s2', 's3', 's4', 's5'])
-    setBoundedMap(map, 's2', 99, 4)
-    setBoundedMap(map, 's6', 6, 4)
-    expect([...map.keys()]).toEqual(['s4', 's5', 's2', 's6'])
-    expect(map.get('s2')).toBe(99)
-  })
 })
 
 describe('main/timeline root-relative links of a page', () => {
@@ -168,115 +142,5 @@ describe('main/timeline serveFile direct streaming & ranges', () => {
     writeFileSync(utf8Txt, Buffer.concat([asciiPrefix, Buffer.from('中文内容', 'utf8')]))
     const utf8Res = await serveFile(new Request(`aries-file://${encodeURI(utf8Txt)}`))
     expect(utf8Res.headers.get('content-type')).toBe('text/plain; charset=utf-8')
-  })
-
-  it('force-refreshes Codex sessions in recordOf and expires negative lookups after 5s', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date('2026-01-02T00:00:00Z'))
-    const codexHome = makeTemp('aries-recordof-')
-    const sessions = join(codexHome, 'sessions', '2026', '01', '02')
-    mkdirSync(sessions, { recursive: true })
-    const prevCodex = process.env.CODEX_HOME
-    process.env.CODEX_HOME = codexHome
-    try {
-      const existingId = 'aaaaaaaa-1111-4111-8111-000000000001'
-      const existingPath = join(sessions, `rollout-${existingId}.jsonl`)
-      writeFileSync(existingPath, '{}\n')
-      expect(await recordOf('codex', '/tmp/p', existingId)).toBe(existingPath)
-
-      const newId = 'aaaaaaaa-1111-4111-8111-000000000002'
-      expect(await recordOf('codex', '/tmp/p', newId)).toBeNull()
-
-      const newPath = join(sessions, `rollout-${newId}.jsonl`)
-      writeFileSync(newPath, '{}\n')
-      expect(await recordOf('codex', '/tmp/p', newId)).toBeNull()
-
-      vi.advanceTimersByTime(5100)
-      expect(await recordOf('codex', '/tmp/p', newId)).toBe(newPath)
-    } finally {
-      if (prevCodex === undefined) delete process.env.CODEX_HOME
-      else process.env.CODEX_HOME = prevCodex
-    }
-  })
-})
-
-describe('main/bridge/pictures async store, pruning, header index, and streaming search', () => {
-  it('stores, reads, and LRU-prunes sent-pictures asynchronously', async () => {
-    const dataDir = makeTemp('aries-pics-data-')
-    const prev = process.env.ARIES_DATA_DIR
-    process.env.ARIES_DATA_DIR = dataDir
-    try {
-      await pictures.keep('msg-1', 'first prompt', ['data:image/png;base64,AAAA'])
-      expect(await pictures.of('msg-1', '')).toEqual(['data:image/png;base64,AAAA'])
-      expect(await pictures.of('unknown-id', 'first prompt')).toEqual(['data:image/png;base64,AAAA'])
-
-      const sent = join(dataDir, 'sent-pictures')
-      const now = Date.now() / 1000
-      for (let i = 0; i < 4; i++) {
-        const p = join(sent, `old-${i}.json`)
-        writeFileSync(p, JSON.stringify([`data:image/png;base64,${'x'.repeat(200)}`]))
-        utimesSync(p, now - 100 + i, now - 100 + i)
-      }
-      const removed = await pictures.pruneSent(10_000, 3)
-      expect(removed).toBeGreaterThanOrEqual(3)
-    } finally {
-      if (prev === undefined) delete process.env.ARIES_DATA_DIR
-      else process.env.ARIES_DATA_DIR = prev
-    }
-  })
-
-  it('streams Codex sessions using 4 KB cwd header index and finds sessions via shared index', async () => {
-    const codexHome = makeTemp('aries-codex-')
-    const sessions = join(codexHome, 'sessions', '2026', '12', '25')
-    mkdirSync(sessions, { recursive: true })
-    const sessionUuid = '11111111-2222-3333-4444-555555555555'
-    const otherFile = join(sessions, 'rollout-other.jsonl')
-    const matchFile = join(sessions, `rollout-${sessionUuid}.jsonl`)
-    writeFileSync(
-      otherFile,
-      `${JSON.stringify({ payload: { cwd: '/wrong/project' } })}\n${JSON.stringify({
-        payload: {
-          role: 'user',
-          id: 'm1',
-          content: [
-            { type: 'input_text', text: 'check screenshot' },
-            { type: 'input_image', image_url: 'data:image/png;base64,WRONG' },
-          ],
-        },
-      })}\n`,
-    )
-    writeFileSync(
-      matchFile,
-      `${JSON.stringify({ payload: { cwd: '/right/project' } })}\n${'{"noise":"'}${'a'.repeat(70_000)}"}\n${JSON.stringify(
-        {
-          payload: {
-            role: 'user',
-            id: 'm1',
-            content: [
-              { type: 'input_text', text: 'check screenshot' },
-              { type: 'input_image', image_url: 'data:image/png;base64,RIGHT' },
-            ],
-          },
-        },
-      )}\n`,
-    )
-    const prevCodex = process.env.CODEX_HOME
-    const prevClaude = process.env.CLAUDE_CONFIG_DIR
-    process.env.CODEX_HOME = codexHome
-    process.env.CLAUDE_CONFIG_DIR = join(codexHome, 'no-claude')
-    try {
-      expect(await pictures.findCodexSession(sessionUuid)).toBe(matchFile)
-      const [a, b] = await Promise.all([
-        pictures.findInRecords('/right/project', 'm1', 'check screenshot'),
-        pictures.findInRecords('/right/project', 'm1', 'check screenshot'),
-      ])
-      expect(a).toEqual(['data:image/png;base64,RIGHT'])
-      expect(b).toEqual(['data:image/png;base64,RIGHT'])
-    } finally {
-      if (prevCodex === undefined) delete process.env.CODEX_HOME
-      else process.env.CODEX_HOME = prevCodex
-      if (prevClaude === undefined) delete process.env.CLAUDE_CONFIG_DIR
-      else process.env.CLAUDE_CONFIG_DIR = prevClaude
-    }
   })
 })

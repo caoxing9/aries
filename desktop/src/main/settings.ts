@@ -9,7 +9,7 @@ import {
   statSync,
   watch,
 } from 'node:fs'
-import { readdir, readFile, rm, stat } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import { app, ipcMain, net, shell } from 'electron'
@@ -192,28 +192,6 @@ function openServiceConfigFile(): void {
   if (!existsSync(file)) writePrivate(file, {})
   if (process.platform === 'darwin') execFile('/usr/bin/open', ['-t', file], () => {})
   else void shell.openPath(file)
-}
-
-async function sizeOf(path: string): Promise<{ count: number; bytes: number }> {
-  let names: string[]
-  try {
-    names = await readdir(path)
-  } catch {
-    return { count: 0, bytes: 0 }
-  }
-  let count = 0
-  let bytes = 0
-  const batch = 32
-  for (let i = 0; i < names.length; i += batch) {
-    const stats = await Promise.all(names.slice(i, i + batch).map((name) => stat(join(path, name)).catch(() => null)))
-    for (const s of stats) {
-      if (s?.isFile()) {
-        count++
-        bytes += s.size
-      }
-    }
-  }
-  return { count, bytes }
 }
 
 export type Install =
@@ -558,8 +536,6 @@ export function registerSettings(): void {
     else void shell.openPath(dataDir())
   })
   ipcMain.handle('settings:home', () => homedir())
-  ipcMain.handle('settings:storage', () => sizeOf(dataPath('sent-pictures')))
-  ipcMain.handle('settings:clearPictures', () => rm(dataPath('sent-pictures'), { recursive: true, force: true }))
   ipcMain.handle('settings:agentCli', (_event, path: unknown) => agentCli(path))
   ipcMain.handle('settings:updateAgent', (_event, path: unknown) => updateAgent(path))
   ipcMain.handle('settings:endpointModels', (_event, base: unknown, endpoint: unknown, key: unknown) =>

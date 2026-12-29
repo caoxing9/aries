@@ -46,6 +46,7 @@ import {
   holdQueue,
   imagesJson,
   loadAgentWork,
+  markSentPersisted,
   payloadOf,
   sendFromComposer,
   setSendNextAs,
@@ -448,6 +449,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     const ok = await createAgent(workspaceId, { ...activeChoice, ...first })
     setBusy(false)
     if (ok) {
+      markSentPersisted(first.messageId, first.prompt)
       setDraft(key, '')
       clearAttachments(key)
       if (extraTargets.length > 0) {

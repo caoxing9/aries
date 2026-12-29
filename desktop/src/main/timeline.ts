@@ -5,27 +5,12 @@ import { homedir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { ipcMain, protocol, shell } from 'electron'
-import {
-  addBoundedSet,
-  agentRoots,
-  claudeFolder,
-  findCodexSession,
-  findInRecords,
-  keep as keepSentPictures,
-  of as sentPicturesOf,
-  setBoundedMap,
-  textKey,
-} from './bridge/pictures'
-
-export { addBoundedSet, claudeFolder, setBoundedMap, textKey }
 
 export const FILE_SCHEME = 'aries-file'
 
 const PEEK_BYTES = 32 * 1024
 const MAX_SNIFF_BYTES = 512 * 1024
 const STREAM_CHUNK = 64 * 1024
-const MAX_PATHS = 500
-const NEGATIVE_PATH_TTL_MS = 5000
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html',
@@ -254,50 +239,6 @@ async function stat(path: string): Promise<FileStat> {
   }
 }
 
-const paths = new Map<string, { path: string | null; at: number }>()
-
-export function resetTimelineCaches(): void {
-  paths.clear()
-}
-
-export async function recordOf(provider: string, cwd: string, session: string): Promise<string | null> {
-  const known = paths.get(session)
-  if (known && (known.path || Date.now() - known.at < NEGATIVE_PATH_TTL_MS)) {
-    setBoundedMap(paths, session, known, MAX_PATHS)
-    return known.path
-  }
-  let found: string | null = null
-  if (provider === 'claude') {
-    for (const root of await agentRoots('claude')) {
-      const path = join(root, claudeFolder(cwd), `${session}.jsonl`)
-      if (await pathExists(path)) {
-        found = path
-        break
-      }
-    }
-  } else if (provider === 'codex') {
-    found = await findCodexSession(session)
-  }
-  setBoundedMap(paths, session, { path: found, at: Date.now() }, MAX_PATHS)
-  return found
-}
-
-async function stampOf(
-  provider: string,
-  cwd: string,
-  session: string,
-): Promise<{ size: number; modified: number } | null> {
-  const path = await recordOf(provider, cwd, session)
-  if (!path) return null
-  try {
-    const s = await fsStat(path)
-    return { size: s.size, modified: s.mtimeMs }
-  } catch {
-    paths.delete(session)
-    return null
-  }
-}
-
 export async function serveFile(request: Request): Promise<Response> {
   const url = new URL(request.url)
   const requested = urlFilePath(url.pathname)
@@ -481,27 +422,5 @@ export function registerTimeline(): void {
   ipcMain.handle('shell:openPath', async (_event, path: unknown) => {
     if (typeof path !== 'string' || !(path.startsWith('/') || path.startsWith('~/'))) return 'Not a path'
     return shell.openPath(expand(path))
-  })
-  ipcMain.handle('pictures:find', async (_event, cwd: unknown, messageId: unknown, text: unknown) => {
-    const [c, id, t] = [String(cwd ?? ''), String(messageId ?? ''), String(text ?? '')]
-    const kept = await sentPicturesOf(id, t)
-    if (kept.length) return kept
-    return findInRecords(c, id, t)
-  })
-  ipcMain.handle('pictures:keep', async (_event, messageId: unknown, text: unknown, pictures: unknown) => {
-    if (typeof messageId !== 'string' || !Array.isArray(pictures)) return
-    await keepSentPictures(
-      messageId,
-      String(text ?? ''),
-      pictures.filter((p): p is string => typeof p === 'string'),
-    )
-  })
-  ipcMain.handle('follow:stamps', async (_event, list: unknown) => {
-    if (!Array.isArray(list)) return []
-    return Promise.all(
-      list.map((w: { provider?: string; cwd?: string; session?: string }) =>
-        stampOf(String(w.provider ?? ''), String(w.cwd ?? ''), String(w.session ?? '')),
-      ),
-    )
   })
 }

@@ -1357,7 +1357,8 @@ export function createSession(
   return {
     store,
     client,
-    messagePictures: (agentId: string, messageId: string) => messagePictures(client, agentId, messageId),
+    messagePictures: (agentId: string, messageId: string | undefined, text?: string) =>
+      messagePictures(client, agentId, messageId, text),
     wholeTool: (agentId: string, tool: Extract<Item, { kind: 'tool' }>) => wholeTool(client, agentId, tool),
     start,
     flushStream,

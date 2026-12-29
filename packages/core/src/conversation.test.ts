@@ -16,6 +16,7 @@ import {
   fileFrames,
   filterCommands,
   matchOffsets,
+  messagePictures,
   onlyPictureNames,
   readableName,
   type Queued,
@@ -417,5 +418,44 @@ describe('wholeTool', () => {
     expect((await wholeTool(client, 'a', cut)).detail.output).toBe('all')
     await wholeTool(client, 'a', cut)
     expect(asked).toBe(2)
+  })
+})
+
+describe('messagePictures', () => {
+  it('requests by messageId and optional text, formats data URLs, and skips empty queries', async () => {
+    const calls: [string, Record<string, unknown>][] = []
+    const client = {
+      request: async (type: string, body: Record<string, unknown> = {}) => {
+        calls.push([type, body])
+        if (body.messageId === 'fail') throw new Error('offline')
+        return {
+          agentId: body.agentId,
+          messageId: body.messageId ?? '',
+          pictures: [
+            { mimeType: 'image/png', data: 'AAAA' },
+            { mimeType: 'image/jpeg' },
+            { mimeType: 'image/webp', data: 'BBBB' },
+          ],
+        }
+      },
+    } as unknown as Parameters<typeof messagePictures>[0]
+
+    expect(await messagePictures(client, 'a1', undefined)).toEqual([])
+    expect(await messagePictures(client, 'a1', '', '')).toEqual([])
+    expect(calls).toHaveLength(0)
+
+    expect(await messagePictures(client, 'a1', 'm1', 'hello')).toEqual([
+      'data:image/png;base64,AAAA',
+      'data:image/webp;base64,BBBB',
+    ])
+    expect(calls[0]).toEqual(['agent.pictures.request', { agentId: 'a1', messageId: 'm1', text: 'hello' }])
+
+    expect(await messagePictures(client, 'a1', undefined, 'only text')).toEqual([
+      'data:image/png;base64,AAAA',
+      'data:image/webp;base64,BBBB',
+    ])
+    expect(calls[1]).toEqual(['agent.pictures.request', { agentId: 'a1', text: 'only text' }])
+
+    expect(await messagePictures(client, 'a1', 'fail')).toEqual([])
   })
 })

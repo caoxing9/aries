@@ -21,6 +21,8 @@ interface MockService {
   rpcs: RecordedRpc[]
   sockets: Set<WebSocket>
   forgotten: { device: string; pairing: string }[]
+  legacyPictures: string[]
+  legacyPicturesError: string | null
   nextId: string
   gateway: string
   tls: boolean
@@ -47,6 +49,8 @@ async function startMockService(
     rpcs,
     sockets,
     forgotten: [],
+    legacyPictures: [],
+    legacyPicturesError: null,
     nextId: options.id ?? 'svc-id-1',
     gateway: options.relay?.endpoint ?? '',
     tls: options.relay?.useTls ?? false,
@@ -92,16 +96,45 @@ async function startMockService(
       const type = String(msg.type ?? '')
       const requestId = msg.requestId
       rpcs.push({ type, message: msg })
-      if (bridged && (type === 'push.sync_auth.request' || type === 'push.register.request')) {
+      if (
+        bridged &&
+        (type === 'push.sync_auth.request' ||
+          type === 'push.register.request' ||
+          type === 'agent.pictures.find_legacy.request')
+      ) {
         ws.send(
           JSON.stringify({
             type: 'session',
             message: {
               type: 'rpc_error',
-              payload: { requestId, error: 'Push management RPCs are not available over bridged connections' },
+              payload: { requestId, error: 'Local-only RPCs are not available over bridged connections' },
             },
           }),
         )
+        return
+      }
+      if (type === 'agent.pictures.find_legacy.request') {
+        if (state.legacyPicturesError) {
+          ws.send(
+            JSON.stringify({
+              type: 'session',
+              message: {
+                type: 'rpc_error',
+                payload: { requestId, error: state.legacyPicturesError },
+              },
+            }),
+          )
+        } else {
+          ws.send(
+            JSON.stringify({
+              type: 'session',
+              message: {
+                type: 'agent.pictures.find_legacy.response',
+                payload: { requestId, pictures: state.legacyPictures },
+              },
+            }),
+          )
+        }
         return
       }
       if (type === 'push.sync_auth.request') {
@@ -587,6 +620,83 @@ describe('bridge push SSOT cutover', () => {
       const err = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
       expect(err.message.type).toBe('rpc_error')
       expect(err.message.payload.requestId).toBe('evil-1')
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'session',
+            message: { type: 'agent.pictures.find_legacy.request', requestId: 'evil-pic', cwd: '/etc' },
+          }),
+        ),
+      )
+      const picErr = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(picErr.message.type).toBe('rpc_error')
+      expect(picErr.message.payload.requestId).toBe('evil-pic')
+    } finally {
+      phone.close()
+    }
+  })
+
+  it('proxies aries_pictures_request to agent.pictures.find_legacy.request via SpaceLink and returns aries_pictures', async () => {
+    const { serviceHome } = setupDirs()
+    const svc = await startMockService(serviceHome)
+    svc.legacyPictures = ['data:image/png;base64,AAAA']
+    services.push(svc)
+
+    const bridge = new Bridge({ host: '127.0.0.1', bonjour: false })
+    bridges.push(bridge)
+    await bridge.start()
+
+    const info = (await bridge.info())!
+    const { socket: phone, sender, receiver } = await connectPhone(bridge.port, bridge.publicKey)
+    try {
+      phone.send(sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: info.token, device: 'Phone' })))
+      phone.send(sender.seal(JSON.stringify({ type: 'hello', protocolVersion: 1 })))
+      expect(JSON.parse(String(receiver.open((await phone.recv(3_000))!))).message.payload.status).toBe('server_info')
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'aries_pictures_request',
+            messageId: 'm1',
+            text: 'look here',
+            cwd: '/repo',
+          }),
+        ),
+      )
+      const ok = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(ok).toEqual({
+        type: 'aries_pictures',
+        messageId: 'm1',
+        text: 'look here',
+        pictures: ['data:image/png;base64,AAAA'],
+      })
+      const req = svc.rpcs.find((r) => r.type === 'agent.pictures.find_legacy.request')!
+      expect(req.message).toMatchObject({
+        type: 'agent.pictures.find_legacy.request',
+        cwd: '/repo',
+        messageId: 'm1',
+        text: 'look here',
+      })
+
+      svc.legacyPicturesError = 'service unavailable'
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'aries_pictures_request',
+            messageId: 'm2',
+            text: 'missing',
+            cwd: '/repo',
+          }),
+        ),
+      )
+      const fallback = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(fallback).toEqual({
+        type: 'aries_pictures',
+        messageId: 'm2',
+        text: 'missing',
+        pictures: [],
+      })
     } finally {
       phone.close()
     }
