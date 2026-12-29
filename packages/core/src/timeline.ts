@@ -858,8 +858,11 @@ export function mergeTimelineTail(
     (!current.endCursor || !page.endCursor || current.endCursor.seq >= page.endCursor.seq)
   const stitchTail = moreLoaded && !retainWhole && firstPageUser && pageStartInCurrent > 0
   const preservedPrefix = retainWhole || stitchTail
+  const pageEpoch = page.endCursor?.epoch ?? page.startCursor?.epoch
+  const baseTurnSubagents =
+    pageEpoch && current.turnSubagents && current.turnSubagents.epoch !== pageEpoch ? undefined : current.turnSubagents
   const turnSubagents = mergeTurnSubagentsSnapshot(
-    current.turnSubagents,
+    baseTurnSubagents,
     page.turnSubagents,
     preservedPrefix ? 'page' : 'replace',
   )

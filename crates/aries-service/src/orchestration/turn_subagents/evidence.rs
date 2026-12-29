@@ -210,6 +210,7 @@ fn extract_tool_workers(item: &Value, next_order: &mut u32) -> (Vec<WorkerObserv
     if let Some(arr) = source
         .pointer("/detail/orchWorkers")
         .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
     {
         for raw in arr {
             let Some(worker_id) = non_empty(&raw["workerId"]) else {

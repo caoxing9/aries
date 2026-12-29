@@ -990,5 +990,22 @@ describe('applyLiveBatch and indexed tool/compaction lookup', () => {
     expect(older.turnSubagents?.revision).toBe(6)
     expect(older.turnSubagents?.live.phase).toBe('settled')
     expect(Object.keys(older.turnSubagents?.turns ?? {}).sort()).toEqual(['u:m1', 'u:m2', 'u:m3'])
+
+    const rewound = await refreshTail({
+      ask: async () => ({
+        epoch: 'e1.1',
+        reset: true,
+        hasNewer: false,
+        startCursor: { epoch: 'e1.1', seq: 1 },
+        endCursor: { epoch: 'e1.1', seq: 1 },
+        entries: [{ seqStart: 1, seqEnd: 1, item: { type: 'user_message', text: 'fresh', messageId: 'm0' } }],
+      }),
+      current: () => older,
+      events: () => [],
+      stale: () => false,
+      keepUnconfirmed: (_, record) => record,
+    })
+    expect(rewound!.timeline.turnSubagents).toBeUndefined()
+    expect(rewound!.timeline.leadingTurnKey).toBeUndefined()
   })
 })

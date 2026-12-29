@@ -975,12 +975,16 @@ export function createSession(
           !!fresh.timeline.startCursor &&
           t.startCursor.epoch === fresh.timeline.startCursor.epoch &&
           t.startCursor.seq === fresh.timeline.startCursor.seq
+        const freshEpoch = fresh.timeline.endCursor?.epoch ?? fresh.timeline.startCursor?.epoch
+        const baseTurnSubagents =
+          freshEpoch && t.turnSubagents && t.turnSubagents.epoch !== freshEpoch ? undefined : t.turnSubagents
         const withFresh = mergeTurnSubagentsSnapshot(
-          t.turnSubagents,
+          baseTurnSubagents,
           fresh.timeline.turnSubagents,
           sameStart ? 'page' : 'replace',
         )
-        const turnSubagents = mergeTurnSubagentsSnapshot(withFresh, pushed, 'replace')
+        const validPushed = freshEpoch && pushed && pushed.epoch !== freshEpoch ? undefined : pushed
+        const turnSubagents = mergeTurnSubagentsSnapshot(withFresh, validPushed, 'replace')
         return {
           ...fresh.timeline,
           turnSubagents,

@@ -249,10 +249,11 @@ export function mergeTurnSubagentsSnapshot(
   if (current.parentAgentId !== incoming.parentAgentId || current.epoch !== incoming.epoch) {
     return mode === 'older' ? current : incoming
   }
-  if (mode === 'older' || incoming.revision < current.revision) {
+  if (mode === 'older') {
     const turns = unionMissingTurns(current.turns, incoming.turns)
     return turns === current.turns ? current : { ...current, turns }
   }
+  if (incoming.revision < current.revision) return current
   return mode === 'page' ? { ...incoming, turns: { ...current.turns, ...incoming.turns } } : incoming
 }
 
@@ -397,6 +398,20 @@ export function hydrateLiveSubagentDock(
   const totalActiveCount = hydratedAll ? live.totalActiveCount : active.length
   const completedCount = live.completedCount
   const hasSubagents = totalActiveCount > 0 || completedCount > 0 || live.waitingOnWorkers
+  let runningCount = live.runningCount
+  let waitingCount = live.waitingCount
+  let doneInActiveCount = live.doneInActiveCount
+  if (!hydratedAll && !(active.length === 0 && live.waitingOnWorkers)) {
+    runningCount = 0
+    waitingCount = 0
+    doneInActiveCount = 0
+    for (const c of active) {
+      const lc = childLifecycle(c)
+      if (lc === 'waiting') waitingCount++
+      else if (lc === 'running') runningCount++
+      else doneInActiveCount++
+    }
+  }
   const crownMode: DockCrownMode = hydratedAll
     ? live.crownMode
     : totalActiveCount >= 5
@@ -413,9 +428,9 @@ export function hydrateLiveSubagentDock(
     active,
     completed,
     waitingChild,
-    runningCount: live.runningCount,
-    waitingCount: live.waitingCount,
-    doneInActiveCount: live.doneInActiveCount,
+    runningCount,
+    waitingCount,
+    doneInActiveCount,
     totalActiveCount,
     completedCount,
     waitingOnWorkers: live.waitingOnWorkers,

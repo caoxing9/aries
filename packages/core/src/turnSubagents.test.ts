@@ -277,10 +277,9 @@ describe('turnSubagents wire codec and merge guards', () => {
       turns: { 'u:m1': turn1, 'u:m2': turn2v1 },
     })
     const mergedStale = mergeTurnSubagentsSnapshot(cur, staleWithMissingOlderTurn, 'replace')!
-    expect(mergedStale.revision).toBe(5)
-    expect(mergedStale.live.phase).toBe('active')
-    expect(mergedStale.turns['u:m1']).toBe(turn1)
-    expect(mergedStale.turns['u:m2']).toBe(turn2v2)
+    expect(mergedStale).toBe(cur)
+    expect(mergedStale.turns['u:m1']).toBeUndefined()
+    expect(mergeTurnSubagentsSnapshot(cur, staleWithMissingOlderTurn, 'page')).toBe(cur)
 
     const olderPage = mkSnapshot({
       epoch: 'ep1',
@@ -673,5 +672,59 @@ describe('turnSubagents canonical predicates and foldAs snapshot integration', (
     expect(
       suppressedLast.filter((r) => r.kind === 'subagents').map((r) => (r.kind === 'subagents' ? r.turnKey : '')),
     ).toEqual(['u:m0'])
+  })
+
+  it('recomputes consistent hydrated counts when live.active is only partially hydrated', () => {
+    const wRun = mkAgent('w-run', {
+      provider: 'codex',
+      status: 'running',
+      lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised' },
+    })
+    const wDone = mkAgent('w-done', {
+      provider: 'codex',
+      status: 'idle',
+      lineage: { parentAgentId: 'p1', role: 'worker', visibility: 'supervised', outcome: 'completed' },
+    })
+    const live = mkLive({
+      phase: 'active',
+      crownMode: 'fanout',
+      runningCount: 1,
+      waitingCount: 0,
+      doneInActiveCount: 5,
+      totalActiveCount: 6,
+      active: [
+        mkEntry('w:w-run', { childId: 'w-run', seq: 1, status: 'running' }),
+        mkEntry('w:w-done', { childId: 'w-done', seq: 2, status: 'completed' }),
+        mkEntry('w:w-missing-1', { childId: 'w-missing-1', seq: 3, status: 'completed' }),
+        mkEntry('w:w-missing-2', { childId: 'w-missing-2', seq: 4, status: 'completed' }),
+      ],
+    })
+    const partial = hydrateLiveSubagentDock(live, 'p1', 'claude', [wRun, wDone], [])
+    expect(partial.totalActiveCount).toBe(2)
+    expect(partial.runningCount).toBe(1)
+    expect(partial.waitingCount).toBe(0)
+    expect(partial.doneInActiveCount).toBe(1)
+    expect(partial.crownMode).toBe('group')
+
+    const waitingBanner = hydrateLiveSubagentDock(
+      mkLive({
+        phase: 'active',
+        crownMode: 'group',
+        waitingOnWorkers: true,
+        runningCount: 2,
+        waitingCount: 0,
+        doneInActiveCount: 0,
+        totalActiveCount: 2,
+        active: [mkEntry('w:w-unloaded', { childId: 'w-unloaded', seq: 1, status: 'running' })],
+      }),
+      'p1',
+      'claude',
+      [],
+      [],
+    )
+    expect(waitingBanner.totalActiveCount).toBe(0)
+    expect(waitingBanner.runningCount).toBe(2)
+    expect(waitingBanner.waitingOnWorkers).toBe(true)
+    expect(waitingBanner.crownMode).toBe('group')
   })
 })
