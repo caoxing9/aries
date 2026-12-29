@@ -2337,3 +2337,50 @@ fn append_publishes_normalized_edit_and_write_diffs_on_live_stream() {
     assert_eq!(streamed[1]["detail"]["addedLines"], 2);
     assert_eq!(streamed[1]["detail"]["removedLines"], 0);
 }
+
+#[test]
+fn lens_denies_push_rpcs_and_hides_push_forgotten_from_lent_connections() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let lent = crate::borrow::Connection::new(Some("laptop".into()));
+    let local = crate::borrow::Connection::new(None);
+    let host = Host::new(home.to_owned(), State::default()).unwrap();
+    let shared: Shared = Rc::new(RefCell::new(host));
+
+    for request in [
+        json!({
+            "type": "push.register.request",
+            "requestId": "r1",
+            "pairing": "tok",
+            "device": "dev",
+            "token": "abc",
+        }),
+        json!({
+            "type": "push.sync_auth.request",
+            "requestId": "r2",
+            "tokens": ["tok"],
+            "gateway": "127.0.0.1:443",
+            "tls": true,
+        }),
+        json!({
+            "type": "aries.push.usage.request",
+            "requestId": "r3",
+            "label": "Claude",
+            "percent": 80,
+        }),
+    ] {
+        assert!(crate::lens::admit(&shared, &lent, &request).is_err());
+        assert!(crate::lens::admit(&shared, &local, &request).is_ok());
+    }
+
+    let forgotten = {
+        let host = shared.borrow();
+        EventFrame::new(
+            &host.state,
+            "push.forgotten",
+            json!({ "device": "dev-1", "pairing": "tok-1" }),
+        )
+    };
+    assert!(crate::lens::event(&shared, &lent, &forgotten).is_none());
+    assert!(crate::lens::event(&shared, &local, &forgotten).is_some());
+}

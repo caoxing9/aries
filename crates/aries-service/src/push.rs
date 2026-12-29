@@ -21,6 +21,8 @@
 //! to date each second while something does; started by a push when
 //! something begins, ended when nothing is left.
 
+mod store;
+
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -34,6 +36,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::host::Shared;
+use store::{ForgottenDevice, StoredPushState};
 
 /// How long a turn's end waits before it is said: a follow-up that begins
 /// meanwhile makes it no news.
@@ -76,14 +79,14 @@ struct Live {
 pub struct Pusher {
     home: PathBuf,
     pub(crate) file: ServiceFile,
-    read_at: Option<SystemTime>,
-    /// To the gateway's socket, once it runs.
+    read_at: Option<(SystemTime, u64)>,
     pub(crate) tx: Option<mpsc::UnboundedSender<Value>>,
-    /// Turns' ends waiting to be said, with when.
+    gateway_task: Option<tokio::task::JoinHandle<()>>,
+    gateway_target: Option<gateway::Target>,
     waiting: Vec<(Instant, Note)>,
-    /// Each device's Live Activity, keyed uniquely per device (`"{pairing}:{apns_token}"`)
-    /// so two devices sharing a pairing token never collide or thrash Live Activity pushes.
     lives: HashMap<String, Live>,
+    device_ids: HashMap<String, String>,
+    pending_forgotten: Vec<ForgottenDevice>,
 }
 
 fn live_key(w: &Wants) -> String {
@@ -136,8 +139,12 @@ impl Pusher {
             file: ServiceFile::default(),
             read_at: None,
             tx: None,
+            gateway_task: None,
+            gateway_target: None,
             waiting: Vec::new(),
             lives,
+            device_ids: HashMap::new(),
+            pending_forgotten: Vec::new(),
         };
         pusher.reload();
         pusher
@@ -346,15 +353,88 @@ impl Pusher {
         ended
     }
 
-    /// The app's `push.json`, read again when it changed.
     fn reload(&mut self) {
-        let modified = std::fs::metadata(ServiceFile::path(&self.home))
-            .and_then(|m| m.modified())
-            .ok();
-        if modified != self.read_at {
-            self.read_at = modified;
-            self.file = ServiceFile::load(&self.home);
+        let stamp = store::file_stamp(&self.home);
+        if stamp != self.read_at {
+            self.read_at = stamp;
+            self.apply_stored(store::load(&self.home));
         }
+    }
+
+    fn stored_state(&self) -> StoredPushState {
+        StoredPushState {
+            file: self.file.clone(),
+            device_ids: self.device_ids.clone(),
+            pending_forgotten: self.pending_forgotten.clone(),
+        }
+    }
+
+    fn apply_stored(&mut self, state: StoredPushState) {
+        self.file = state.file;
+        self.device_ids = state.device_ids;
+        self.pending_forgotten = state.pending_forgotten;
+    }
+
+    pub(crate) fn current_target(&self) -> Option<gateway::Target> {
+        let f = &self.file;
+        (!f.gateway.is_empty() && !f.id.is_empty() && !f.devices.is_empty()).then(|| {
+            gateway::Target {
+                endpoint: f.gateway.clone(),
+                tls: f.tls,
+                id: f.id.clone(),
+            }
+        })
+    }
+
+    pub(crate) fn needs_gateway_refresh(&self) -> bool {
+        self.gateway_task.is_some() && self.current_target() != self.gateway_target
+    }
+
+    pub(crate) fn register_request(&mut self, request: &Value) -> Result<Value, String> {
+        self.reload();
+        let mut next = self.stored_state();
+        let changed = store::apply_register(&mut next, request);
+        if changed || !ServiceFile::path(&self.home).is_file() {
+            store::save(&self.home, &next).map_err(|error| error.to_string())?;
+            self.read_at = store::file_stamp(&self.home);
+        }
+        self.apply_stored(next);
+        Ok(json!({
+            "id": self.file.id,
+            "gateway": self.file.gateway,
+            "tls": self.file.tls,
+        }))
+    }
+
+    pub(crate) fn sync_auth_request(&mut self, request: &Value) -> Result<Value, String> {
+        self.reload();
+        let mut next = self.stored_state();
+        let (changed, forgotten, had_legacy) =
+            store::apply_sync_auth(&self.home, &mut next, request)?;
+        if changed || !ServiceFile::path(&self.home).is_file() {
+            store::save(&self.home, &next).map_err(|error| error.to_string())?;
+            self.read_at = store::file_stamp(&self.home);
+        }
+        if had_legacy {
+            aries_push::clear_forgotten(&self.home);
+        }
+        self.apply_stored(next);
+        Ok(json!({
+            "id": self.file.id,
+            "gateway": self.file.gateway,
+            "tls": self.file.tls,
+            "forgotten": forgotten.iter().map(ForgottenDevice::to_json).collect::<Vec<_>>(),
+        }))
+    }
+
+    pub(crate) fn forget_from_gateway(&mut self, device: &str, pairing: &str) {
+        self.reload();
+        let mut next = self.stored_state();
+        store::record_forgotten(&mut next, device, pairing);
+        if store::save(&self.home, &next).is_ok() {
+            self.read_at = store::file_stamp(&self.home);
+        }
+        self.apply_stored(next);
     }
 
     /// Something happened worth telling: an approval or a question goes at
@@ -432,13 +512,17 @@ impl Pusher {
     }
 }
 
-/// The gateway's socket, for as long as the service runs: what the app's
-/// record names, read again at each connection; actions taken as a
-/// client's requests.
 pub fn start(shared: &Shared) {
     let (tx, rx) = mpsc::unbounded_channel();
-    let replay_store = shared.borrow().home.join("push-seen.json");
-    shared.borrow_mut().push.tx = Some(tx);
+    let replay_store = {
+        let mut host = shared.borrow_mut();
+        if let Some(old) = host.push.gateway_task.take() {
+            old.abort();
+        }
+        host.push.tx = Some(tx);
+        host.push.gateway_target = host.push.current_target();
+        host.home.join("push-seen.json")
+    };
     let (s1, s2, s3, s4, s5) = (
         shared.clone(),
         shared.clone(),
@@ -446,20 +530,10 @@ pub fn start(shared: &Shared) {
         shared.clone(),
         shared.clone(),
     );
-    tokio::task::spawn_local(async move {
+    let task = tokio::task::spawn_local(async move {
         gateway::computer_loop_persisted(
             Some(replay_store),
-            move || {
-                let host = s1.borrow();
-                let f = &host.push.file;
-                (!f.gateway.is_empty() && !f.id.is_empty() && !f.devices.is_empty()).then(|| {
-                    gateway::Target {
-                        endpoint: f.gateway.clone(),
-                        tls: f.tls,
-                        id: f.id.clone(),
-                    }
-                })
-            },
+            move || s1.borrow().push.current_target(),
             move |gw, key| aries_push::trust_gateway(&s2.borrow().home, gw, key),
             move || s3.borrow().push.file.secret,
             move || s4.borrow().push.file.tokens.clone(),
@@ -468,6 +542,13 @@ pub fn start(shared: &Shared) {
         )
         .await;
     });
+    shared.borrow_mut().push.gateway_task = Some(task);
+}
+
+pub(crate) fn refresh_gateway(shared: &Shared) {
+    if shared.borrow().push.needs_gateway_refresh() {
+        start(shared);
+    }
 }
 
 /// An action pressed on a notification, by the device with `token`.
@@ -511,12 +592,12 @@ fn take(shared: &Shared, token: &str, act: Act) {
             json!({ "type": "update_agent_request", "agentId": agent, "labels": { "aries.muted": "1" }, "requestId": crate::state::id() })
         }
         Act::Forget { device } => {
-            // Off the list here at once; the app takes it off its record and
-            // revokes the device's pairing when it next looks.
             let mut host = shared.borrow_mut();
-            let home = host.home.clone();
-            aries_push::note_forgotten(&home, &device, token);
-            host.push.file.devices.retain(|w| w.pairing != token);
+            host.push.forget_from_gateway(&device, token);
+            host.publish(
+                "push.forgotten",
+                json!({ "device": device, "pairing": token }),
+            );
             return;
         }
         Act::Activity { live, device } => {
@@ -902,5 +983,7 @@ pub fn quiet(record: &Value, kind: Kind) -> bool {
     false
 }
 
+#[cfg(test)]
+mod store_tests;
 #[cfg(test)]
 mod tests;

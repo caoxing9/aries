@@ -23,6 +23,7 @@ pub(super) struct PostEffects {
     pub(super) archived_workers_cleanup: Vec<String>,
     pub(super) trigger_worktree_sweep: bool,
     pub(super) trigger_habit_analyze: bool,
+    pub(super) refresh_push_gateway: bool,
 }
 
 impl PostEffects {
@@ -45,6 +46,9 @@ impl PostEffects {
         }
         if self.trigger_habit_analyze {
             habits::spawn_analyze(shared, false);
+        }
+        if self.refresh_push_gateway {
+            crate::push::refresh_gateway(shared);
         }
     }
 }
