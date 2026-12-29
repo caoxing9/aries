@@ -1566,15 +1566,18 @@ fn antigravity_with_truncation(record: &str, truncated: bool) -> Vec<Value> {
                             pending_tools.push_back(usize::MAX);
                             continue;
                         }
-                        let (kind_name, detail) = agy_tool_detail(raw_name, &args);
+                        let (kind_name, mut detail) = agy_tool_detail(raw_name, &args);
                         let display = if kind_name == "tool" { bare } else { kind_name };
-                        let mut row = tool(
-                            &format!("step-{step_index}-{idx}"),
-                            display,
-                            "running",
-                            detail,
-                            None,
-                        );
+                        let call_id = call["id"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("step-{step_index}-{idx}"));
+                        if bare == "invoke_subagent" && detail["type"] == "sub_agent" {
+                            detail["subagentIds"] = json!([call_id]);
+                        }
+                        let mut row = tool(&call_id, display, "running", detail, None);
                         if !at.is_null() {
                             row["at"] = at.clone();
                         }
@@ -2135,9 +2138,10 @@ pub fn projects(sessions: Vec<Value>) -> Vec<Value> {
     let git_results: Vec<(bool, Option<String>)> = if existing.len() <= 1 {
         existing.iter().map(|(path, _)| git_probe(path)).collect()
     } else {
+        type GitProbeSlot = std::sync::Mutex<Option<(bool, Option<String>)>>;
         let paths: Vec<&str> = existing.iter().map(|(path, _)| path.as_str()).collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
-        let results: Vec<std::sync::Mutex<Option<(bool, Option<String>)>>> = (0..paths.len())
+        let results: Vec<GitProbeSlot> = (0..paths.len())
             .map(|_| std::sync::Mutex::new(None))
             .collect();
         let workers = paths.len().min(6);
@@ -2244,7 +2248,7 @@ pub fn recent(
         let dir = crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join("projects");
         all(&dir, 1, &|name| name.ends_with(".jsonl"), &mut records);
     }
-    records.sort_by(|left, right| right.0.cmp(&left.0));
+    records.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     let query = query.to_lowercase();
     let mut sessions = Vec::new();
     // With something to find, further back is looked through for it.

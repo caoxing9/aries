@@ -973,6 +973,10 @@ fn invoke_subagent_and_swarm_track_subagents_and_sync_lifecycle() {
         items.borrow().last().unwrap()["detail"]["type"],
         "sub_agent"
     );
+    assert_eq!(
+        items.borrow().last().unwrap()["detail"]["subagentIds"],
+        json!(["call_sub1"])
+    );
     assert_eq!(subs.borrow().last().unwrap()["id"], "call_sub1");
     assert_eq!(
         subs.borrow().last().unwrap()["title"],
@@ -995,6 +999,10 @@ fn invoke_subagent_and_swarm_track_subagents_and_sync_lifecycle() {
     }));
     assert_eq!(subs.borrow().last().unwrap()["conversationId"], sub_cid);
     assert_eq!(subs.borrow().last().unwrap()["status"], "running");
+    assert_eq!(
+        items.borrow().last().unwrap()["detail"]["subagentIds"],
+        json!(["call_sub1"])
+    );
 
     // Writing a finished transcript transitions the subagent to `completed` on poll.
     let log_dir = dir

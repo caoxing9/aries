@@ -157,7 +157,13 @@ impl Timeline {
         if !sorted {
             rows.sort_by_key(|(start, _)| *start);
         }
-        Ok(rows.into_iter().map(|(_, item)| item).collect())
+        Ok(rows
+            .into_iter()
+            .map(|(_, mut item)| {
+                crate::orchestration::brief::normalize_timeline_item(&mut item);
+                item
+            })
+            .collect())
     }
 
     pub fn load(path: PathBuf) -> io::Result<Self> {
@@ -216,7 +222,7 @@ impl Timeline {
             }
         }
         let max_end = rows.iter().map(|row| row.end).max().unwrap_or(0);
-        let timeline = Self {
+        let mut timeline = Self {
             seq: max_end.max(seq_floor),
             unsaved: BTreeSet::new(),
             call_index,
@@ -225,6 +231,9 @@ impl Timeline {
         };
         if lines > 64 && lines > timeline.rows.len() * 2 {
             timeline.rewrite_slice(&timeline.rows)?;
+        }
+        for row in &mut timeline.rows {
+            crate::orchestration::brief::normalize_timeline_item(&mut row.item);
         }
         Ok(timeline)
     }
@@ -360,7 +369,9 @@ impl Timeline {
             && row.item["type"] == "tool_call"
             && row.item["callId"] == call
         {
-            row.item = item.clone();
+            let mut normalized = item.clone();
+            crate::orchestration::brief::normalize_timeline_item(&mut normalized);
+            row.item = normalized;
             row.end = seq;
             self.unsaved.insert(row.start);
             return seq;
@@ -406,10 +417,12 @@ impl Timeline {
         {
             self.call_index.insert(call.to_owned(), idx);
         }
+        let mut stored = item.clone();
+        crate::orchestration::brief::normalize_timeline_item(&mut stored);
         self.rows.push(Row {
             start: seq,
             end: seq,
-            item: item.clone(),
+            item: stored,
         });
         self.unsaved.insert(seq);
         seq
@@ -812,7 +825,7 @@ impl Timeline {
             if rows.iter().all(|row| row.item["type"] != kind)
                 && let Some(row) = before.iter().rev().find(|row| row.item["type"] == kind)
             {
-                out[name] = row.item.clone();
+                out[name] = crate::orchestration::brief::enrich_item(&row.item);
             }
         }
         out

@@ -665,4 +665,110 @@ fn brief_attaches_compact_orch_workers_while_cutting_long_output() {
     assert_eq!(canceled_wait["status"], "canceled");
     assert_eq!(canceled_wait["detail"]["orchActions"], json!(["wait"]));
     assert!(canceled_wait["detail"].get("orchWorkers").is_none());
+    assert_eq!(canceled_wait["detail"]["orch"]["actions"], json!(["wait"]));
+    assert_eq!(canceled_wait["detail"]["orch"]["docked"], json!(true));
+    assert!(
+        canceled_wait["detail"]["orch"]
+            .get("workersCount")
+            .is_none()
+    );
+}
+
+#[test]
+fn normalizes_legacy_jsonl_orch_brief_and_deliveries_on_load_and_brief() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.jsonl");
+    let long_status = serde_json::to_string(&json!({
+        "workers": [
+            {"workerId": "w1", "status": "running", "note": "x".repeat(3000)},
+            {"workerId": "w2", "status": "idle"}
+        ]
+    }))
+    .unwrap();
+    let raw_lines = [
+        json!({
+            "s": 1,
+            "e": 1,
+            "i": {
+                "type": "tool_call",
+                "callId": "c-legacy-status",
+                "name": "aries_orch",
+                "status": "completed",
+                "detail": {
+                    "type": "unknown",
+                    "input": {"action": "status"},
+                    "orchActions": ["status"],
+                    "output": long_status
+                }
+            }
+        }),
+        json!({
+            "s": 2,
+            "e": 2,
+            "i": {
+                "type": "user_message",
+                "source": "orchestration",
+                "text": "Worker result: Audit (codex, completed)"
+            }
+        }),
+        json!({
+            "s": 3,
+            "e": 3,
+            "i": {
+                "type": "user_message",
+                "source": "orchestration",
+                "text": "Coalesced results from 2 workers\n- One (claude/claude-opus-4-6) · completed\n- Two (codex) · failed"
+            }
+        }),
+        json!({
+            "s": 4,
+            "e": 4,
+            "i": {
+                "type": "user_message",
+                "source": "orchestration",
+                "text": "Policy denied.",
+                "orchestration": {"kind": "execution_recovery", "reason": "policy_denied", "attempt": 1}
+            }
+        }),
+    ]
+    .iter()
+    .map(|row| format!("{row}\n"))
+    .collect::<String>();
+    fs::write(&path, &raw_lines).unwrap();
+
+    let loaded = Timeline::load(path.clone()).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), raw_lines);
+
+    let page = loaded.page("e", &json!({"brief": true}));
+    let status_detail = &page["entries"][0]["item"]["detail"];
+    assert!(status_detail["outputCut"].as_u64().unwrap() > OUTPUT as u64);
+    assert_eq!(status_detail["orch"]["actions"], json!(["status"]));
+    assert_eq!(status_detail["orch"]["docked"], json!(false));
+    assert_eq!(status_detail["orch"]["workersCount"], json!(2));
+    assert_eq!(status_detail["orch"]["hasRunningWorker"], json!(true));
+
+    assert_eq!(
+        page["entries"][1]["item"]["orchestration"],
+        json!({"workers": [{"workerId": "", "label": "Audit", "provider": "codex", "status": "completed"}]})
+    );
+    assert_eq!(
+        page["entries"][2]["item"]["orchestration"],
+        json!({
+            "workers": [
+                {"workerId": "", "label": "One", "provider": "claude", "model": "claude-opus-4-6", "status": "completed"},
+                {"workerId": "", "label": "Two", "provider": "codex", "status": "failed"}
+            ]
+        })
+    );
+    assert_eq!(
+        page["entries"][3]["item"]["orchestration"],
+        json!({"kind": "execution_recovery", "reason": "policy_denied", "attempt": 1})
+    );
+
+    let read_back = Timeline::read_items(&path).unwrap();
+    assert_eq!(read_back[0]["detail"]["orch"]["workersCount"], json!(2));
+    assert_eq!(
+        read_back[1]["orchestration"]["workers"][0]["label"],
+        json!("Audit")
+    );
 }

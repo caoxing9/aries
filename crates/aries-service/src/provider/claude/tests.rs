@@ -470,6 +470,68 @@ fn answered_named_preserves_orch_workers_before_60kb_clip() {
     );
     assert_eq!(err_detail["outputIsError"], json!(true));
     assert!(err_detail.get("orchWorkers").is_none());
+    assert_eq!(mcp_detail["orch"]["docked"], json!(true));
+    assert_eq!(mcp_detail["orch"]["workersCount"], json!(2));
+    assert_eq!(shell_detail["orch"]["docked"], json!(true));
+    assert_eq!(shell_detail["orch"]["workersCount"], json!(2));
+    assert_eq!(err_detail["orch"]["isError"], json!(true));
+    assert_eq!(err_detail["orch"]["docked"], json!(false));
+}
+
+#[test]
+fn claude_sub_agent_tool_stamps_canonical_subagent_ids() {
+    let task_start = crate::provider::tool(
+        "toolu_task_1",
+        "Task",
+        "running",
+        detail(
+            "Task",
+            &json!({"subagent_type": "Explore", "description": "Inspect router"}),
+        ),
+        None,
+    );
+    assert_eq!(task_start["detail"]["type"], "sub_agent");
+    assert_eq!(task_start["detail"]["subagentIds"], json!(["toolu_task_1"]));
+
+    let agent_done = crate::provider::tool(
+        "toolu_agent_2",
+        "Agent",
+        "completed",
+        answered_named(
+            "Agent",
+            detail(
+                "Agent",
+                &json!({"subagent_type": "general-purpose", "description": "Audit tests"}),
+            ),
+            "Done",
+            &Value::Null,
+            false,
+        ),
+        None,
+    );
+    assert_eq!(agent_done["detail"]["type"], "sub_agent");
+    assert_eq!(
+        agent_done["detail"]["subagentIds"],
+        json!(["toolu_agent_2"])
+    );
+
+    let empty_id = crate::provider::tool(
+        "   ",
+        "Task",
+        "running",
+        detail("Task", &json!({"description": "No id"})),
+        None,
+    );
+    assert!(empty_id["detail"].get("subagentIds").is_none());
+
+    let shell_call = crate::provider::tool(
+        "toolu_bash_1",
+        "Bash",
+        "running",
+        detail("Bash", &json!({"command": "echo ok"})),
+        None,
+    );
+    assert!(shell_call["detail"].get("subagentIds").is_none());
 }
 
 #[test]

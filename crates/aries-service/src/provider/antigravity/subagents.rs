@@ -594,18 +594,17 @@ impl SubagentTracker {
         };
         let output = call_output_text(call);
         let err = (status == "failed" && !output.is_empty()).then_some(output.as_str());
-        super::super::tool(
-            id,
-            "Subagent",
-            status,
-            json!({
-                "type": "sub_agent",
-                "subAgentType": type_name.unwrap_or_default(),
-                "description": desc,
-                "log": "",
-            }),
-            err,
-        )
+        let mut detail = json!({
+            "type": "sub_agent",
+            "subAgentType": type_name.unwrap_or_default(),
+            "description": desc,
+            "log": "",
+        });
+        let trimmed = id.trim();
+        if !trimmed.is_empty() {
+            detail["subagentIds"] = json!([trimmed]);
+        }
+        super::super::tool(id, "Subagent", status, detail, err)
     }
 
     pub(super) fn handle_manage_subagents(
