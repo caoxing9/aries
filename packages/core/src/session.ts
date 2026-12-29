@@ -30,6 +30,7 @@ import {
 } from './timeline'
 import { messagePictures, wholeTool } from './conversation'
 import { type UserGroup, userGroupsOf } from './sidebar'
+import { mergeTurnSubagentsSnapshot, type TurnSubagentsSnapshot, turnSubagentsSnapshotOf } from './turnSubagents'
 
 type Json = Record<string, unknown>
 
@@ -45,6 +46,7 @@ const BASE_SESSION_EVENTS = [
   'providers_snapshot_update',
   'board_update',
   'sidebar_groups_update',
+  'agent.turn_subagents.update',
 ] as const
 
 export interface Timeline {
@@ -53,6 +55,8 @@ export interface Timeline {
   startCursor?: Cursor
   endCursor?: Cursor
   earlier?: Earlier
+  turnSubagents?: TurnSubagentsSnapshot
+  leadingTurnKey?: string
   gap?: boolean
   loading: boolean
   loadingOlder: boolean
@@ -365,6 +369,7 @@ export function createSession(
   const timelineOrder = new Set<string>(Object.keys(get().timelines))
   const timelineTailRequests = new Map<string, number>()
   const timelineTailEvents = new Map<string, { request: number; events: TimelineTailEvent[] }>()
+  const pendingTurnSubagents = new Map<string, TurnSubagentsSnapshot>()
   let nextTimelineTailRequest = 0
   let lastSubscribedKey: string | null = null
   let cancelScheduledFlush: (() => void) | null = null
@@ -603,6 +608,7 @@ export function createSession(
     timelineOrder.delete(id)
     timelineTailRequests.delete(id)
     timelineTailEvents.delete(id)
+    pendingTurnSubagents.delete(id)
     set((s) => ({
       agents: withoutKey(s.agents, id),
       boards: withoutKey(s.boards, id),
@@ -619,6 +625,7 @@ export function createSession(
     for (const id of Object.keys(nextInitial.timelines ?? {})) timelineOrder.add(id)
     timelineTailRequests.clear()
     timelineTailEvents.clear()
+    pendingTurnSubagents.clear()
     lastSubscribedKey = null
     set({ ...emptySession(), ...nextInitial })
   }
@@ -902,6 +909,24 @@ export function createSession(
           }
         }
         return
+      case 'agent.turn_subagents.update': {
+        const snapshot = turnSubagentsSnapshotOf(payload)
+        if (!snapshot) return
+        const parentId = snapshot.parentAgentId
+        if (parentId in get().timelines) {
+          set((s) => {
+            const cur = s.timelines[parentId]
+            if (!cur) return s
+            const turnSubagents = mergeTurnSubagentsSnapshot(cur.turnSubagents, snapshot, 'replace')
+            if (turnSubagents === cur.turnSubagents) return s
+            return { timelines: { ...s.timelines, [parentId]: { ...cur, turnSubagents } } }
+          })
+        } else if (timelineTailEvents.has(parentId)) {
+          const merged = mergeTurnSubagentsSnapshot(pendingTurnSubagents.get(parentId), snapshot, 'replace')
+          if (merged) pendingTurnSubagents.set(parentId, merged)
+        }
+        return
+      }
       case 'agent_permission_request':
       case 'agent_permission_resolved':
       case 'agent_attention_required':
@@ -910,8 +935,14 @@ export function createSession(
     }
   }
 
-  const cutTimeline = (agentId: string, messageId: string): void =>
-    patchTimeline(agentId, (t) => ({ items: cutBefore(t.items, messageId) }))
+  const cutTimeline = (agentId: string, messageId: string): void => {
+    pendingTurnSubagents.delete(agentId)
+    patchTimeline(agentId, (t) => ({
+      items: cutBefore(t.items, messageId),
+      turnSubagents: undefined,
+      leadingTurnKey: undefined,
+    }))
+  }
 
   const askTimeline = (agentId: string, body: Json) =>
     client.request('fetch_agent_timeline_request', { agentId, ...body, brief: true, projection: 'projected' })
@@ -936,18 +967,36 @@ export function createSession(
       ])
       if (!fresh || timelineTailRequests.get(agentId) !== request) return
       timelineTailEvents.delete(agentId)
-      patchTimeline(agentId, () => ({
-        ...fresh.timeline,
-        hasOlder: fresh.timeline.hasOlder === true,
-        loading: false,
-        refreshing: false,
-        error: undefined,
-      }))
+      const pushed = pendingTurnSubagents.get(agentId)
+      pendingTurnSubagents.delete(agentId)
+      patchTimeline(agentId, (t) => {
+        const sameStart =
+          !!t.startCursor &&
+          !!fresh.timeline.startCursor &&
+          t.startCursor.epoch === fresh.timeline.startCursor.epoch &&
+          t.startCursor.seq === fresh.timeline.startCursor.seq
+        const withFresh = mergeTurnSubagentsSnapshot(
+          t.turnSubagents,
+          fresh.timeline.turnSubagents,
+          sameStart ? 'page' : 'replace',
+        )
+        const turnSubagents = mergeTurnSubagentsSnapshot(withFresh, pushed, 'replace')
+        return {
+          ...fresh.timeline,
+          turnSubagents,
+          leadingTurnKey: fresh.timeline.leadingTurnKey,
+          hasOlder: fresh.timeline.hasOlder === true,
+          loading: false,
+          refreshing: false,
+          error: undefined,
+        }
+      })
       const agent = agentOf(fresh.payload.agent)
       if (agent) upsertAgent(agent)
     } catch (error) {
       if (timelineTailRequests.get(agentId) !== request) return
       timelineTailEvents.delete(agentId)
+      pendingTurnSubagents.delete(agentId)
       patchTimeline(agentId, () => ({ loading: false, refreshing: false, error: (error as Error).message }))
     }
   }

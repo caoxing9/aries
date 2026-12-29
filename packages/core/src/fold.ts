@@ -9,11 +9,13 @@ import {
   visibleInlineTodos,
 } from './timeline'
 import {
-  collectTurnSubagentEvidence,
   isCompletedOrchSettleTool,
   isDockedSubagentToolItem,
   isOrchToolCall,
   isOrchToolFailed,
+  type TurnSubagent,
+  type TurnSubagentsGroup,
+  type TurnSubagentsSnapshot,
 } from './turnSubagents'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -90,11 +92,8 @@ export type Row =
   | {
       kind: 'subagents'
       id: string
-      start: number
-      end: number
-      deliveries: number[]
-      orchToolIndices: number[]
-      nativeToolIndices: number[]
+      turnKey: string
+      entries: TurnSubagent[]
       open: boolean
     }
   | { kind: 'changes'; start: number; end: number; id: string }
@@ -137,6 +136,8 @@ export interface FoldOptions {
   dockedTodos?: boolean
   dockedSubagents?: boolean
   liveSubagents?: boolean
+  turnSubagents?: TurnSubagentsSnapshot
+  leadingTurnKey?: string
   turnDuration?: TurnDurationPlacement
   settling?: boolean
 }
@@ -267,6 +268,8 @@ interface CachedTurn {
   isLast: boolean
   settling: boolean
   liveSubagents: boolean
+  turnKey?: string
+  subagentsGroup?: TurnSubagentsGroup
   items: Item[]
   todoSig: string
   hasRunningTool: boolean
@@ -293,14 +296,7 @@ function cloneRow(r: Row): Row {
   if (r.kind === 'turn-meta') return { ...r, meta: { ...r.meta } }
   if (r.kind === 'item') return r.turnMeta ? { ...r, turnMeta: { ...r.turnMeta } } : { ...r }
   if (r.kind === 'orch') return { ...r, deliveries: r.deliveries.slice() }
-  if (r.kind === 'subagents') {
-    return {
-      ...r,
-      deliveries: r.deliveries.slice(),
-      orchToolIndices: r.orchToolIndices.slice(),
-      nativeToolIndices: r.nativeToolIndices.slice(),
-    }
-  }
+  if (r.kind === 'subagents') return { ...r }
   return { ...r }
 }
 
@@ -314,6 +310,14 @@ function timeRowId(leadItem: Item | undefined, start: number, at: string): strin
 function makeItemRow(items: Item[], index: number, grouped: boolean, turnEnd: boolean): Extract<Row, { kind: 'item' }> {
   const key = stableItemId(items[index])
   return key !== undefined ? { kind: 'item', index, grouped, turnEnd, key } : { kind: 'item', index, grouped, turnEnd }
+}
+
+function resolveTurnKey(items: Item[], start: number, leadingTurnKey?: string): string | undefined {
+  const lead = items[start]
+  if (!isHumanTurnStart(lead)) return start === 0 ? (leadingTurnKey ?? 'head') : undefined
+  const stableId = stableItemId(lead)
+  if (stableId) return stableId
+  return lead.messageId ? `u:${lead.messageId}` : undefined
 }
 
 export function foldAs(
@@ -334,6 +338,8 @@ export function foldAs(
   const inlineTodos = hasAnyTodo ? visibleInlineTodos(items, options?.dockedTodos === true) : null
   const dockedSubagents = options?.dockedSubagents === true
   const liveSubagents = options?.liveSubagents === true
+  const turnSubagents = options?.turnSubagents
+  const leadingTurnKey = options?.leadingTurnKey
   const hiddenTodo = inlineTodos
     ? (idx: number): boolean => items[idx]?.kind === 'todo' && !inlineTodos.has(idx)
     : () => false
@@ -352,6 +358,8 @@ export function foldAs(
     const turnSettling = isLast && settling
     const turnLiveSubagents = isLast && liveSubagents
     const leadItem = items[start]
+    const turnKey = dockedSubagents ? resolveTurnKey(items, start, leadingTurnKey) : undefined
+    const subagentsGroup = turnKey ? turnSubagents?.turns[turnKey] : undefined
     let todoSig = ''
     if (inlineTodos) {
       for (let i = start; i < end; i++) {
@@ -367,6 +375,8 @@ export function foldAs(
       cached.isLast === isLast &&
       cached.settling === turnSettling &&
       cached.liveSubagents === turnLiveSubagents &&
+      cached.turnKey === turnKey &&
+      cached.subagentsGroup === subagentsGroup &&
       cached.todoSig === todoSig &&
       (cached.hasRunningTool || isLast ? cached.running === running : true) &&
       sameTurnItems(cached.items, items, start, end) &&
@@ -430,6 +440,8 @@ export function foldAs(
         running,
         settling,
         turnLiveSubagents,
+        turnKey,
+        subagentsGroup,
         readChoice,
         display,
         hiddenItem,
@@ -449,6 +461,8 @@ export function foldAs(
         isLast,
         settling: turnSettling,
         liveSubagents: turnLiveSubagents,
+        turnKey,
+        subagentsGroup,
         items: items.slice(start, end),
         todoSig,
         hasRunningTool,
@@ -468,6 +482,8 @@ export function foldAs(
         running,
         settling,
         turnLiveSubagents,
+        turnKey,
+        subagentsGroup,
         readChoice,
         display,
         hiddenItem,
@@ -590,6 +606,8 @@ function turn(
   running: boolean,
   settling: boolean,
   turnLiveSubagents: boolean,
+  turnKey: string | undefined,
+  subagentsGroup: TurnSubagentsGroup | undefined,
   readChoice: (id: string) => boolean | undefined,
   display: ToolDisplay,
   hiddenItem: (idx: number) => boolean,
@@ -628,7 +646,6 @@ function turn(
       broke = true
     }
   }
-  const subEvidence = dockedSubagents ? collectTurnSubagentEvidence(items, start, body, end) : null
   const replyFloor = lastInjected >= 0 ? lastInjected + 1 : body
   let finalReply: number | undefined
   for (let i = end - 1; i >= replyFloor; i--) {
@@ -684,21 +701,19 @@ function turn(
       !dockedSubagents ||
       live ||
       turnLiveSubagents ||
-      !subEvidence ||
-      subEvidence.hasRunningTool ||
-      !subEvidence.hasAny
+      !turnKey ||
+      !subagentsGroup ||
+      subagentsGroup.hasRunningTool ||
+      subagentsGroup.entries.length === 0
     ) {
       return
     }
-    const subId = stableTurnKey('sub', items, start)
+    const subId = `sub:${turnKey}`
     rows.push({
       kind: 'subagents',
       id: subId,
-      start: body,
-      end,
-      deliveries: subEvidence.deliveries,
-      orchToolIndices: subEvidence.orchToolIndices,
-      nativeToolIndices: subEvidence.nativeToolIndices,
+      turnKey,
+      entries: subagentsGroup.entries,
       open: readChoice(subId) ?? false,
     })
   }

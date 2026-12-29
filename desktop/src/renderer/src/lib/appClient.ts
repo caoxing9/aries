@@ -40,6 +40,7 @@ const AGENT_EVENTS = new Set([
   'agent_attention_required',
   'agent.provider_subagents.update',
   'agent.background_work.update',
+  'agent.turn_subagents.update',
 ])
 
 const CACHE = 'aries.lent-conversations'
@@ -305,7 +306,10 @@ export class AppClient extends ServiceClient {
         else this.dropAgent(id)
         this.changed()
       }
-    } else if (AGENT_EVENTS.has(type) && this.agents.get(str(payload.agentId))?.host === host)
+    } else if (
+      AGENT_EVENTS.has(type) &&
+      this.agents.get(str(payload.agentId) || str(payload.parentAgentId))?.host === host
+    )
       super.deliver(type, payload)
   }
 

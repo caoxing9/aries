@@ -156,8 +156,8 @@ describe('stabilizeTimelineRows', () => {
     expect(second.entries[userIdx]).toBe(first.entries[userIdx])
   })
 
-  it('stabilizes and invalidates unified subagents rows when slice items or indices change', () => {
-    const userItem: Item = { kind: 'user', text: 'delegate work', at: '2026-01-01T00:00:00Z' }
+  it('stabilizes and invalidates unified subagents rows when entries, turnKey, or open state change', () => {
+    const userItem: Item = { kind: 'user', messageId: 'm1', text: 'delegate work', at: '2026-01-01T00:00:00Z' }
     const nativeTool: Item = {
       kind: 'tool',
       callId: 'call-native-1',
@@ -189,17 +189,6 @@ describe('stabilizeTimelineRows', () => {
           provider: 'codex',
           label: 'Reviewer',
         },
-        orchWorkers: [
-          {
-            workerId: 'w-1',
-            label: 'Reviewer',
-            provider: 'codex',
-            status: 'completed',
-            phase: 'completed',
-            hasOutcome: true,
-            sourceAction: 'delegate',
-          },
-        ],
       },
       at: '2026-01-01T00:00:02Z',
     }
@@ -214,27 +203,53 @@ describe('stabilizeTimelineRows', () => {
     }
     const replyItem: Item = { kind: 'assistant', text: 'All done', at: '2026-01-01T00:00:04Z' }
     const baseItems: Item[] = [userItem, nativeTool, orchTool, deliveryItem, replyItem]
+    const entry = {
+      key: 'w:w-1',
+      kind: 'worker' as const,
+      childId: 'w-1',
+      seq: 1,
+      status: 'completed' as const,
+      origin: 'review' as const,
+      title: 'Reviewer',
+      provider: 'codex',
+      clickable: true,
+      firstSeenOrder: 0,
+    }
+    const turnSubagents = {
+      parentAgentId: 'p1',
+      epoch: 'ep1',
+      revision: 1,
+      live: {
+        phase: 'settled' as const,
+        crownMode: 'settled' as const,
+        suppressLastTurnSettled: false,
+        waitingOnWorkers: false,
+        waveKey: 'p1:u:m1:idle',
+        active: [],
+        completedKeys: ['w:w-1'],
+        runningCount: 0,
+        waitingCount: 0,
+        doneInActiveCount: 0,
+        totalActiveCount: 0,
+        completedCount: 1,
+      },
+      turns: {
+        'u:m1': { turnKey: 'u:m1', startSeq: 1, endSeq: 5, hasRunningTool: false, entries: [entry] },
+      },
+    }
 
-    const folded = foldAs(baseItems, false, {}, 'quiet', { dockedSubagents: true })
+    const folded = foldAs(baseItems, false, {}, 'quiet', { dockedSubagents: true, turnSubagents })
     const foldedSub = folded.find((r): r is Extract<Row, { kind: 'subagents' }> => r.kind === 'subagents')
     expect(foldedSub).toBeDefined()
 
-    const subRow: Extract<Row, { kind: 'subagents' }> = {
-      ...foldedSub!,
-      deliveries: [3],
-      orchToolIndices: [2],
-      nativeToolIndices: [1],
-    }
-
+    const subRow: Extract<Row, { kind: 'subagents' }> = foldedSub!
     const first = stabilizeTimelineRows(new Map(), [], [subRow], baseItems, false)
 
     const tailUser: Item = { kind: 'user', text: 'follow up', at: '2026-01-01T00:01:00Z' }
     const sameSliceItems: Item[] = [...baseItems, tailUser]
     const clonedSubRow: Extract<Row, { kind: 'subagents' }> = {
       ...subRow,
-      deliveries: [...subRow.deliveries],
-      orchToolIndices: [...subRow.orchToolIndices],
-      nativeToolIndices: [...subRow.nativeToolIndices],
+      entries: [{ ...entry }],
     }
     const unchanged = stabilizeTimelineRows(first.byKey, baseItems, [clonedSubRow], sameSliceItems, false)
     expect(unchanged.entries[0]).toBe(first.entries[0])
@@ -248,61 +263,23 @@ describe('stabilizeTimelineRows', () => {
     )
     expect(toggledOpen.entries[0]).not.toBe(unchanged.entries[0])
 
-    const changedStart = stabilizeTimelineRows(
+    const changedTurnKey = stabilizeTimelineRows(
       unchanged.byKey,
       sameSliceItems,
-      [{ ...clonedSubRow, start: clonedSubRow.start + 1 }],
+      [{ ...clonedSubRow, turnKey: 'u:m2' }],
       sameSliceItems,
       false,
     )
-    expect(changedStart.entries[0]).not.toBe(unchanged.entries[0])
+    expect(changedTurnKey.entries[0]).not.toBe(unchanged.entries[0])
 
-    const changedEnd = stabilizeTimelineRows(
+    const changedEntries = stabilizeTimelineRows(
       unchanged.byKey,
       sameSliceItems,
-      [{ ...clonedSubRow, end: clonedSubRow.end - 1 }],
+      [{ ...clonedSubRow, entries: [{ ...entry, clickable: false }] }],
       sameSliceItems,
       false,
     )
-    expect(changedEnd.entries[0]).not.toBe(unchanged.entries[0])
-
-    const changedDeliveries = stabilizeTimelineRows(
-      unchanged.byKey,
-      sameSliceItems,
-      [{ ...clonedSubRow, deliveries: [3, 4] }],
-      sameSliceItems,
-      false,
-    )
-    expect(changedDeliveries.entries[0]).not.toBe(unchanged.entries[0])
-
-    const changedOrchToolIndices = stabilizeTimelineRows(
-      unchanged.byKey,
-      sameSliceItems,
-      [{ ...clonedSubRow, orchToolIndices: [] }],
-      sameSliceItems,
-      false,
-    )
-    expect(changedOrchToolIndices.entries[0]).not.toBe(unchanged.entries[0])
-
-    const changedNativeToolIndices = stabilizeTimelineRows(
-      unchanged.byKey,
-      sameSliceItems,
-      [{ ...clonedSubRow, nativeToolIndices: [2] }],
-      sameSliceItems,
-      false,
-    )
-    expect(changedNativeToolIndices.entries[0]).not.toBe(unchanged.entries[0])
-
-    const updatedReply: Item = { ...replyItem, text: 'Updated reply' }
-    const mutatedSliceItems: Item[] = [userItem, nativeTool, orchTool, deliveryItem, updatedReply, tailUser]
-    const invalidatedSlice = stabilizeTimelineRows(
-      unchanged.byKey,
-      sameSliceItems,
-      [clonedSubRow],
-      mutatedSliceItems,
-      false,
-    )
-    expect(invalidatedSlice.entries[0]).not.toBe(unchanged.entries[0])
+    expect(changedEntries.entries[0]).not.toBe(unchanged.entries[0])
   })
 })
 

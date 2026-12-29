@@ -1,4 +1,4 @@
-import type { Agent, Provider, WorkerDiffStat } from './model'
+import type { Agent, Provider } from './model'
 import type { Item } from './timeline'
 
 type Tool = Extract<Item, { kind: 'tool' }>
@@ -27,22 +27,6 @@ export interface OrchestrationToolInfo {
   summary: string
   providerId?: string
   workerId?: string
-}
-
-export interface ExtractedToolWorker {
-  workerId: string
-  label?: string
-  provider?: string
-  model?: string
-  role?: string
-  status?: string
-  phase?: string
-  group?: string
-  isolation?: string
-  diffStat?: WorkerDiffStat
-  error?: string
-  sourceAction?: string
-  hasOutcome?: boolean
 }
 
 const obj = (v: unknown): Json | undefined =>
@@ -87,67 +71,6 @@ export function orchestrationToolActions(tool: Tool): string[] {
 
 export function orchestrationToolWorkerId(tool: Tool): string | undefined {
   return orchBriefOf(tool)?.workerId
-}
-
-function diffStatOf(v: unknown): WorkerDiffStat | undefined {
-  const ds = obj(v)
-  if (!ds) return undefined
-  const additions = typeof ds.additions === 'number' ? ds.additions : 0
-  const deletions = typeof ds.deletions === 'number' ? ds.deletions : 0
-  const files = Array.isArray(ds.files) ? ds.files.filter((f): f is string => typeof f === 'string') : []
-  if (additions === 0 && deletions === 0 && files.length === 0) return undefined
-  return { additions, deletions, files }
-}
-
-function normalizeExtractedStatus(phase?: string, status?: string): { status?: string; hasOutcome: boolean } {
-  const p = phase?.trim().toLowerCase()
-  const s = status?.trim().toLowerCase()
-  if (p === 'failed' || p === 'error') return { status: 'failed', hasOutcome: true }
-  if (p === 'interrupted') return { status: 'interrupted', hasOutcome: true }
-  if (p === 'canceled') return { status: 'canceled', hasOutcome: true }
-  if (p === 'completed') return { status: 'completed', hasOutcome: true }
-  if (p === 'waiting_human' || p === 'waiting') return { status: 'waiting', hasOutcome: false }
-  if (p === 'running' || p === 'queued' || p === 'starting' || p === 'recovering' || p === 'settling') {
-    return { status: 'running', hasOutcome: false }
-  }
-  if (s === 'error' || s === 'failed') return { status: 'failed', hasOutcome: true }
-  if (s === 'interrupted') return { status: 'interrupted', hasOutcome: true }
-  if (s === 'canceled' || s === 'removed') return { status: 'canceled', hasOutcome: true }
-  if (s === 'completed') return { status: 'completed', hasOutcome: true }
-  if (s === 'running' || s === 'initializing') return { status: 'running', hasOutcome: false }
-  return { status: undefined, hasOutcome: false }
-}
-
-export function extractOrchestrationToolWorkers(tool: Tool): ExtractedToolWorker[] {
-  if (tool.status === 'failed') return []
-  const brief = orchBriefOf(tool)
-  if (brief?.isError || brief?.peer || brief?.isEvidence === false) return []
-  if (!Array.isArray(tool.detail.orchWorkers)) return []
-  const fallbackAction = brief?.primaryAction ?? brief?.actions[0]
-  const out: ExtractedToolWorker[] = []
-  for (const raw of tool.detail.orchWorkers) {
-    const e = obj(raw)
-    const workerId = str(e, 'workerId')
-    if (!e || !workerId) continue
-    const phase = str(e, 'phase')
-    const norm = normalizeExtractedStatus(phase, str(e, 'status'))
-    out.push({
-      workerId,
-      label: str(e, 'label'),
-      provider: str(e, 'provider'),
-      model: str(e, 'model'),
-      role: str(e, 'role'),
-      status: norm.status,
-      phase,
-      group: str(e, 'group'),
-      isolation: str(e, 'isolation'),
-      diffStat: diffStatOf(e.diffStat),
-      error: str(e, 'error'),
-      sourceAction: str(e, 'sourceAction') ?? fallbackAction,
-      hasOutcome: typeof e.hasOutcome === 'boolean' ? e.hasOutcome : norm.hasOutcome,
-    })
-  }
-  return out
 }
 
 export function describeOrchestrationTool(

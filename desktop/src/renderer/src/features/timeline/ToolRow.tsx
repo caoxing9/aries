@@ -47,7 +47,7 @@ import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from '../orchest
 import { openSubagentView, openWorkerView } from '../orchestration/store'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import { isOrchestrationTool, linesOf, targetShown } from '@aries/core/fold'
-import { isCut, wholeTool, withoutMark } from '@aries/core/conversation'
+import { isCut, type Subagent, wholeTool, withoutMark } from '@aries/core/conversation'
 import { hasBody, type ToolArtifact, toolArtifactOf, toolVerb } from '@aries/core/tools'
 import { extractProposedTodoId, isAriesTodoProposeTool } from '../todos/lib'
 import { TodoProposalCard } from '../todos/TodoProposalCard'
@@ -188,12 +188,36 @@ const Label = ({ children }: { children: React.ReactNode }) => (
   <div className="mt-0.5 text-[11px] font-semibold text-muted-foreground">{children}</div>
 )
 
+function toolSubagentIds(tool: Tool): string[] {
+  const raw = tool.detail.subagentIds
+  if (!Array.isArray(raw)) return []
+  const ids: string[] = []
+  for (const id of raw) {
+    if (typeof id === 'string') {
+      const trimmed = id.trim()
+      if (trimmed && !ids.includes(trimmed)) ids.push(trimmed)
+    }
+  }
+  return ids
+}
+
+function matchedToolSubagents(tool: Tool, subs: readonly Subagent[]): Subagent[] {
+  const ids = toolSubagentIds(tool)
+  if (!ids.length) return []
+  const byId = new Map(subs.map((s) => [s.id, s]))
+  const matches: Subagent[] = []
+  for (const id of ids) {
+    const found = byId.get(id)
+    if (found) matches.push(found)
+  }
+  return matches
+}
+
 function SubAgentLink({ tool }: { tool: Tool }) {
   const ctx = useContext(TimelineActionsContext)
   const subs = useConversation((s) => (ctx ? s.subagents[ctx.agentId] : undefined))
   if (!ctx || ctx.readOnly || !subs?.length) return null
-  const prefix = `${tool.callId}:`
-  const matches = subs.filter((x) => x.id === tool.callId || x.id.startsWith(prefix))
+  const matches = matchedToolSubagents(tool, subs)
   if (!matches.length) return null
   if (matches.length === 1) {
     return (
@@ -448,8 +472,7 @@ function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
   const nameFormat = useSettings((s) => s.subtaskNameFormat)
   const seqMap = useMemo(() => indexUnifiedChildren(workers, subs ?? []), [workers, subs])
   if (!ctx || ctx.readOnly || !subs?.length) return null
-  const prefix = `${tool.callId}:`
-  const matches = subs.filter((x) => x.id === tool.callId || x.id.startsWith(prefix))
+  const matches = matchedToolSubagents(tool, subs)
   if (!matches.length) return null
 
   return (
@@ -684,8 +707,8 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
     if (tool.detailType !== 'sub_agent' || !ctx || ctx.readOnly) return false
     const subs = s.subagents[ctx.agentId]
     if (!subs?.length) return false
-    const prefix = `${tool.callId}:`
-    return subs.some((x) => x.id === tool.callId || x.id.startsWith(prefix))
+    const ids = toolSubagentIds(tool)
+    return ids.length > 0 && subs.some((x) => ids.includes(x.id))
   })
   const open = useTimelineUi((s) => !!s.openTools[tool.callId])
   const expandable = hasBody(tool)

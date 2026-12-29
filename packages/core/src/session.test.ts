@@ -1127,4 +1127,122 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     session.stop()
     expect(disposeSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('handles agent.turn_subagents.update with revision/epoch guards, withOlder turn merge, and cutTimeline clearing', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const session = createSession(client, { notify: () => {}, watching: () => true })
+    session.start()
+    await settle()
+
+    const sub = fake.requests.find((r) => r.type === 'session.events.set_subscription.request')
+    expect(sub?.events).toContain('agent.turn_subagents.update')
+
+    const makeSnapshot = (
+      parentAgentId: string,
+      epoch: string,
+      revision: number,
+      phase: string,
+      turns: Record<string, unknown>,
+    ) => ({
+      parentAgentId,
+      epoch,
+      revision,
+      live: {
+        phase,
+        crownMode: phase === 'active' ? 'single' : 'settled',
+        suppressLastTurnSettled: phase === 'active',
+        waitingOnWorkers: false,
+        waveKey: `${parentAgentId}:wave:${revision}`,
+        active: [],
+        completedKeys: [],
+        runningCount: phase === 'active' ? 1 : 0,
+        waitingCount: 0,
+        doneInActiveCount: 0,
+        totalActiveCount: phase === 'active' ? 1 : 0,
+        completedCount: 1,
+      },
+      turns,
+    })
+    const makeGroup = (turnKey: string, startSeq: number, endSeq: number, id: string) => ({
+      turnKey,
+      startSeq,
+      endSeq,
+      hasRunningTool: false,
+      entries: [
+        {
+          key: `w:${id}`,
+          kind: 'worker',
+          childId: id,
+          seq: 1,
+          status: 'completed',
+          origin: 'worker',
+          title: id,
+          provider: 'codex',
+          clickable: true,
+          firstSeenOrder: 0,
+        },
+      ],
+    })
+
+    fake.emitEvent('agent.turn_subagents.update', makeSnapshot('unopened', 'e1', 1, 'active', {}))
+    await settle()
+    expect(session.store.getState().timelines.unopened).toBeUndefined()
+
+    const load = session.loadTimeline('p1', { quiet: true })
+    await settle()
+    fake.emitEvent(
+      'agent.turn_subagents.update',
+      makeSnapshot('p1', 'e1', 5, 'active', { 'u:m2': makeGroup('u:m2', 10, 15, 'w2') }),
+    )
+    await settle()
+    fake.answerTimeline(0, {
+      epoch: 'e1',
+      hasOlder: true,
+      leadingTurnKey: 'u:m2',
+      turnSubagents: makeSnapshot('p1', 'e1', 4, 'settled', { 'u:m2': makeGroup('u:m2', 10, 15, 'w-stale') }),
+      entries: [{ seqStart: 12, seqEnd: 12, item: { type: 'assistant_message', text: 'tail' } }],
+    })
+    await load
+
+    const afterLoad = session.store.getState().timelines.p1
+    expect(afterLoad.leadingTurnKey).toBe('u:m2')
+    expect(afterLoad.turnSubagents?.revision).toBe(5)
+    expect(afterLoad.turnSubagents?.live.phase).toBe('active')
+    expect(afterLoad.turnSubagents?.turns['u:m2']?.entries[0]?.childId).toBe('w2')
+
+    const refBeforeStale = afterLoad.turnSubagents
+    fake.emitEvent('agent.turn_subagents.update', makeSnapshot('p1', 'e1', 3, 'hidden', {}))
+    await settle()
+    expect(session.store.getState().timelines.p1.turnSubagents).toBe(refBeforeStale)
+
+    const olderLoad = session.loadOlder('p1')
+    await settle()
+    fake.answerTimeline(0, {
+      epoch: 'e1',
+      hasOlder: false,
+      turnSubagents: makeSnapshot('p1', 'e1', 4, 'hidden', { 'u:m1': makeGroup('u:m1', 1, 9, 'w1') }),
+      entries: [
+        { seqStart: 1, seqEnd: 1, item: { type: 'user_message', text: 'first', messageId: 'm1' } },
+        { seqStart: 10, seqEnd: 10, item: { type: 'user_message', text: 'second', messageId: 'm2' } },
+      ],
+    })
+    await olderLoad
+
+    const afterOlder = session.store.getState().timelines.p1
+    expect(afterOlder.leadingTurnKey).toBeUndefined()
+    expect(afterOlder.turnSubagents?.revision).toBe(5)
+    expect(afterOlder.turnSubagents?.live.phase).toBe('active')
+    expect(Object.keys(afterOlder.turnSubagents?.turns ?? {}).sort()).toEqual(['u:m1', 'u:m2'])
+
+    fake.emitEvent('agent.turn_subagents.update', makeSnapshot('p1', 'e2', 1, 'hidden', {}))
+    await settle()
+    expect(session.store.getState().timelines.p1.turnSubagents?.epoch).toBe('e2')
+    expect(session.store.getState().timelines.p1.turnSubagents?.revision).toBe(1)
+
+    session.cutTimeline('p1', 'm2')
+    expect(session.store.getState().timelines.p1.turnSubagents).toBeUndefined()
+    expect(session.store.getState().timelines.p1.leadingTurnKey).toBeUndefined()
+    client.stop()
+  })
 })

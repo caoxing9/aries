@@ -904,4 +904,91 @@ describe('applyLiveBatch and indexed tool/compaction lookup', () => {
     expect(aBranchAppend[22]).toMatchObject({ callId: 'after-branch', status: 'running' })
     expect(aBranchAppend[23]).toMatchObject({ callId: 'after-1', status: 'completed' })
   })
+
+  it('parses turnSubagents and leadingTurnKey across pageOf, joinSince, and withOlder', async () => {
+    const liveSnap = (revision: number, phase: string, turns: Record<string, unknown>, epoch = 'e1') => ({
+      parentAgentId: 'p1',
+      epoch,
+      revision,
+      live: {
+        phase,
+        crownMode: phase === 'active' ? 'single' : 'settled',
+        suppressLastTurnSettled: phase === 'active',
+        waitingOnWorkers: false,
+        waveKey: `p1:wave:${revision}`,
+        active: [],
+        completedKeys: [],
+        runningCount: phase === 'active' ? 1 : 0,
+        waitingCount: 0,
+        doneInActiveCount: 0,
+        totalActiveCount: phase === 'active' ? 1 : 0,
+        completedCount: 1,
+      },
+      turns,
+    })
+    const group = (turnKey: string, startSeq: number, endSeq: number, key: string) => ({
+      turnKey,
+      startSeq,
+      endSeq,
+      hasRunningTool: false,
+      entries: [
+        {
+          key,
+          kind: 'worker',
+          childId: key.slice(2),
+          seq: 1,
+          status: 'completed',
+          origin: 'worker',
+          title: key,
+          provider: 'codex',
+          clickable: true,
+          firstSeenOrder: 0,
+        },
+      ],
+    })
+
+    const tail = pageOf({
+      epoch: 'e1',
+      hasOlder: true,
+      leadingTurnKey: 'u:m2',
+      turnSubagents: liveSnap(5, 'active', { 'u:m2': group('u:m2', 10, 15, 'w:w2') }),
+      entries: [{ seqStart: 12, seqEnd: 12, item: { type: 'assistant_message', text: 'mid turn tail' } }],
+    })
+    expect(tail.leadingTurnKey).toBe('u:m2')
+    expect(tail.turnSubagents?.revision).toBe(5)
+    expect(Object.keys(tail.turnSubagents?.turns ?? {})).toEqual(['u:m2'])
+
+    const afterRefreshed = await refreshTail({
+      ask: async () => ({
+        epoch: 'e1',
+        reset: false,
+        hasNewer: false,
+        endCursor: { epoch: 'e1', seq: 13 },
+        turnSubagents: liveSnap(6, 'settled', { 'u:m3': group('u:m3', 13, 13, 'w:w3') }),
+        entries: [{ seqStart: 13, seqEnd: 13, item: { type: 'user_message', text: 'next', messageId: 'm3' } }],
+      }),
+      current: () => tail,
+      events: () => [],
+      stale: () => false,
+      keepUnconfirmed: (_, record) => record,
+    })
+    expect(afterRefreshed!.timeline.leadingTurnKey).toBe('u:m2')
+    expect(afterRefreshed!.timeline.turnSubagents?.revision).toBe(6)
+    expect(afterRefreshed!.timeline.turnSubagents?.live.phase).toBe('settled')
+    expect(Object.keys(afterRefreshed!.timeline.turnSubagents?.turns ?? {}).sort()).toEqual(['u:m2', 'u:m3'])
+
+    const older = withOlder(afterRefreshed!.timeline, afterRefreshed!.timeline, {
+      epoch: 'e1',
+      hasOlder: false,
+      turnSubagents: liveSnap(3, 'hidden', { 'u:m1': group('u:m1', 1, 9, 'w:w1') }),
+      entries: [
+        { seqStart: 1, seqEnd: 1, item: { type: 'user_message', text: 'turn 1', messageId: 'm1' } },
+        { seqStart: 10, seqEnd: 10, item: { type: 'user_message', text: 'turn 2', messageId: 'm2' } },
+      ],
+    })!
+    expect(older.leadingTurnKey).toBeUndefined()
+    expect(older.turnSubagents?.revision).toBe(6)
+    expect(older.turnSubagents?.live.phase).toBe('settled')
+    expect(Object.keys(older.turnSubagents?.turns ?? {}).sort()).toEqual(['u:m1', 'u:m2', 'u:m3'])
+  })
 })

@@ -89,27 +89,36 @@ describe('Timeline areRowPropsEqual', () => {
       expect(areRowPropsEqual(baseProps(row, items1), baseProps(row, mutated))).toBe(false)
     }
 
+    const subEntry = {
+      key: 'n:s1',
+      kind: 'native' as const,
+      childId: 's1',
+      seq: 1,
+      status: 'completed' as const,
+      origin: 'native' as const,
+      title: 'Explore',
+      provider: 'claude',
+      clickable: true,
+      firstSeenOrder: 1,
+    }
     const subRow: Row = {
       kind: 'subagents',
-      id: 'sub:0',
-      start: 0,
-      end: 2,
-      deliveries: [],
-      orchToolIndices: [],
-      nativeToolIndices: [1],
+      id: 'sub:u:m0',
+      turnKey: 'u:m0',
+      entries: [subEntry],
       open: false,
     }
     expect(areRowPropsEqual(baseProps(subRow, items1), baseProps(subRow, items2))).toBe(true)
     expect(
+      areRowPropsEqual(baseProps(subRow, items1), baseProps({ ...subRow, entries: [{ ...subEntry }] }, items2)),
+    ).toBe(true)
+    expect(areRowPropsEqual(baseProps(subRow, items1), baseProps({ ...subRow, open: true }, items1))).toBe(false)
+    expect(
       areRowPropsEqual(
-        { ...baseProps(subRow, items1), activeChildKeys: new Set(['native:s1']) },
-        { ...baseProps(subRow, items1), activeChildKeys: new Set() },
+        baseProps(subRow, items1),
+        baseProps({ ...subRow, entries: [{ ...subEntry, clickable: false }] }, items1),
       ),
     ).toBe(false)
-    expect(areRowPropsEqual(baseProps(subRow, items1), baseProps({ ...subRow, open: true }, items1))).toBe(false)
-    expect(areRowPropsEqual(baseProps(subRow, items1), baseProps({ ...subRow, orchToolIndices: [0] }, items1))).toBe(
-      false,
-    )
   })
 })
 
@@ -185,27 +194,9 @@ describe('Timeline settled prefix and title lookup helpers', () => {
       isRowBeforeSplit(
         {
           kind: 'subagents',
-          id: 'sub:0',
-          start: 1,
-          end: 4,
-          deliveries: [],
-          orchToolIndices: [1],
-          nativeToolIndices: [2],
-          open: false,
-        },
-        4,
-      ),
-    ).toBe(true)
-    expect(
-      isRowBeforeSplit(
-        {
-          kind: 'subagents',
-          id: 'sub:4',
-          start: 5,
-          end: 7,
-          deliveries: [],
-          orchToolIndices: [],
-          nativeToolIndices: [5],
+          id: 'sub:u:m0',
+          turnKey: 'u:m0',
+          entries: [],
           open: false,
         },
         4,

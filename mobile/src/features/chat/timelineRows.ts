@@ -1,5 +1,6 @@
 import { type Row, rowKey, sameSlice, sameTurnMeta } from '@aries/core/fold'
 import type { Item } from '@aries/core/timeline'
+import { sameTurnSubagentEntries } from '@aries/core/turnSubagents'
 
 export interface TimelineRowEntry {
   key: string
@@ -11,15 +12,6 @@ export interface TimelineRowEntry {
 }
 
 export const rowEntryKey = (entry: TimelineRowEntry): string => entry.key
-
-export function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
-  if (a === b) return true
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false
-  }
-  return true
-}
 
 function sameRow(a: Row, b: Row): boolean {
   if (a.kind === 'live' || b.kind === 'live') return false
@@ -59,12 +51,9 @@ function sameRow(a: Row, b: Row): boolean {
       const nb = b as Extract<Row, { kind: 'subagents' }>
       return (
         a.id === nb.id &&
+        a.turnKey === nb.turnKey &&
         a.open === nb.open &&
-        a.start === nb.start &&
-        a.end === nb.end &&
-        sameNumbers(a.deliveries, nb.deliveries) &&
-        sameNumbers(a.orchToolIndices, nb.orchToolIndices) &&
-        sameNumbers(a.nativeToolIndices, nb.nativeToolIndices)
+        sameTurnSubagentEntries(a.entries, nb.entries)
       )
     }
     case 'changes':
@@ -92,6 +81,7 @@ function rowSliceUnchanged(row: Row, prevItems: readonly Item[], items: readonly
   switch (row.kind) {
     case 'time':
     case 'thought':
+    case 'subagents':
       return true
     case 'turn-meta':
       return sameSlice(prevItems, items, row.meta.start, row.meta.end)
@@ -99,7 +89,6 @@ function rowSliceUnchanged(row: Row, prevItems: readonly Item[], items: readonly
     case 'work':
       return sameSlice(prevItems, items, row.group.start, row.group.end)
     case 'orch':
-    case 'subagents':
     case 'changes':
     case 'made':
     case 'artifacts':

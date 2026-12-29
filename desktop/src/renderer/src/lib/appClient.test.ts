@@ -250,6 +250,16 @@ describe('AppClient', () => {
     expect(client.hostOf('a1')).toBe('mini')
     await expect(client.request('send_agent_message_request', { agentId: 'a1' })).rejects.toThrow('Mac mini')
   })
+
+  it('forwards guest agent.turn_subagents.update events keyed by parentAgentId', async () => {
+    const { client, events } = await started()
+    const other = mini()
+    client.setGuests(guests(other.link))
+    await vi.waitFor(() => expect(client.hostOf('a1')).toBe('mini'))
+    const payload = { parentAgentId: 'a1', epoch: 'e1', revision: 2, live: {}, turns: {} }
+    other.say('agent.turn_subagents.update', payload)
+    expect(events.at(-1)).toEqual(['agent.turn_subagents.update', payload])
+  })
 })
 
 it('shows what would hide in a command', () => {

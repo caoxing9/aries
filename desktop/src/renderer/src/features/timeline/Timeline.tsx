@@ -93,7 +93,12 @@ import { ToolGlyph, ToolRow } from './ToolRow'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
 import { indexUnifiedChildren, templateIncludesRole, workerOrigin, workerRoleKey } from '@aries/core/subagents'
-import { projectSettledTurnSubagents } from '@aries/core/turnSubagents'
+import {
+  sameTurnSubagentEntries,
+  sortTurnSubagents,
+  turnSubagentToNameCtx,
+  turnSubagentToOrigin,
+} from '@aries/core/turnSubagents'
 import { Mark } from '../composer/marks'
 import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from '../orchestration/ChildOrigin'
 import { openSubagentView, openWorkerView } from '../orchestration/store'
@@ -379,80 +384,36 @@ const OrchestrationDeliveryRow = memo(function OrchestrationDeliveryRow({
   )
 })
 
-function TurnSubagentsBatchRow({
-  agentId,
-  items,
-  row,
-  activeChildKeys,
-  liveDockChildKeys,
-  lastTurnChildKeys,
-  isLastTurn,
-}: {
-  agentId: string
-  items: Item[]
-  row: Extract<Row, { kind: 'subagents' }>
-  activeChildKeys?: ReadonlySet<string>
-  liveDockChildKeys?: ReadonlySet<string>
-  lastTurnChildKeys?: ReadonlySet<string>
-  isLastTurn: boolean
-}) {
+function TurnSubagentsBatchRow({ agentId, row }: { agentId: string; row: Extract<Row, { kind: 'subagents' }> }) {
   const showCompleted = useSettings((s) => s.showCompletedSubtasks)
   const sortOrder = useSettings((s) => s.subtaskSortOrder)
-  const parentProvider = useApp((s) => s.agents[agentId]?.provider ?? '')
-  const children = useApp(useShallow((s) => supervisedWorkersOf(s.agents, agentId)))
-  const subs = useConversation((s) => s.subagents[agentId])
   const providers = useApp((s) => s.providers)
-  const projected = useMemo(
-    () =>
-      projectSettledTurnSubagents({
-        parentProvider,
-        items,
-        start: row.start,
-        end: row.end,
-        workers: children,
-        subagents: subs ?? [],
-        providers,
-        activeChildKeys,
-        liveDockChildKeys,
-        lastTurnChildKeys,
-        isLastTurn,
-        sortOrder,
-        fallbackLabel: t('Sub-agent'),
-      }),
-    [
-      parentProvider,
-      items,
-      row.start,
-      row.end,
-      children,
-      subs,
-      providers,
-      activeChildKeys,
-      liveDockChildKeys,
-      lastTurnChildKeys,
-      isLastTurn,
-      sortOrder,
-    ],
-  )
-  if (!showCompleted || !projected.length) return null
+  const sorted = useMemo(() => sortTurnSubagents(row.entries, sortOrder), [row.entries, sortOrder])
+  if (!showCompleted || !sorted.length) return null
 
-  const entries: SettledBatchEntry[] = projected.map((entry) => ({
-    key: entry.key,
-    status: entry.status,
-    title: entry.title,
-    titleNode: <ChildDisplayTitle ctx={entry.nameCtx} />,
-    originNode: <ChildOriginMark origin={entry.origin} provider={entry.provider} size={13} />,
-    avatarNode: <ChildOriginMark origin={entry.origin} provider={entry.provider} size={11.5} />,
-    detail: entry.detail,
-    additions: entry.additions,
-    deletions: entry.deletions,
-    onOpen:
-      entry.clickable && entry.childId
-        ? entry.kind === 'worker'
-          ? () => openWorkerView(agentId, entry.childId!)
-          : () => openSubagentView(agentId, entry.childId!)
-        : undefined,
-  }))
+  const fallbackLabel = t('Sub-agent')
+  const entries: SettledBatchEntry[] = sorted.map((entry) => {
+    const origin = turnSubagentToOrigin(entry)
+    const nameCtx = turnSubagentToNameCtx(entry, providers, fallbackLabel)
+    const status = entry.status === 'running' || entry.status === 'waiting' ? 'completed' : entry.status
+    return {
+      key: entry.key,
+      status,
+      title: entry.title,
+      titleNode: <ChildDisplayTitle ctx={nameCtx} />,
+      originNode: <ChildOriginMark origin={origin} provider={entry.provider} size={13} />,
+      avatarNode: <ChildOriginMark origin={origin} provider={entry.provider} size={11.5} />,
+      detail: entry.detail,
+      additions: entry.additions,
+      deletions: entry.deletions,
+      onOpen:
+        entry.clickable && entry.childId
+          ? entry.kind === 'worker'
+            ? () => openWorkerView(agentId, entry.childId!)
+            : () => openSubagentView(agentId, entry.childId!)
+          : undefined,
+    }
+  })
 
   return (
     <SettledSubagentBatchCard
@@ -984,27 +945,10 @@ interface RowProps {
   cwd: string
   readOnly: boolean
   dockedSubagents?: boolean
-  activeChildKeys?: ReadonlySet<string>
-  liveDockChildKeys?: ReadonlySet<string>
-  lastTurnChildKeys?: ReadonlySet<string>
   turnDuration: TurnDurationPlacement
   inlineLive: boolean
   isLast: boolean
   turnLive: boolean
-}
-
-function sameNumbers(a: readonly number[], b: readonly number[]): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-  return true
-}
-
-function sameStringSet(a?: ReadonlySet<string>, b?: ReadonlySet<string>): boolean {
-  if (a === b) return true
-  if (!a || !b) return (a?.size ?? 0) === 0 && (b?.size ?? 0) === 0
-  if (a.size !== b.size) return false
-  for (const k of a) if (!b.has(k)) return false
-  return true
 }
 
 export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
@@ -1070,17 +1014,9 @@ export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
       const n = next.row as Extract<Row, { kind: 'subagents' }>
       return (
         prev.row.id === n.id &&
+        prev.row.turnKey === n.turnKey &&
         prev.row.open === n.open &&
-        prev.row.start === n.start &&
-        prev.row.end === n.end &&
-        prev.isLast === next.isLast &&
-        sameNumbers(prev.row.deliveries, n.deliveries) &&
-        sameNumbers(prev.row.orchToolIndices, n.orchToolIndices) &&
-        sameNumbers(prev.row.nativeToolIndices, n.nativeToolIndices) &&
-        sameStringSet(prev.activeChildKeys, next.activeChildKeys) &&
-        sameStringSet(prev.liveDockChildKeys, next.liveDockChildKeys) &&
-        sameStringSet(prev.lastTurnChildKeys, next.lastTurnChildKeys) &&
-        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
+        sameTurnSubagentEntries(prev.row.entries, n.entries)
       )
     }
     case 'changes':
@@ -1161,9 +1097,6 @@ const RowView = memo(function RowView({
   cwd,
   readOnly,
   dockedSubagents,
-  activeChildKeys,
-  liveDockChildKeys,
-  lastTurnChildKeys,
   turnDuration,
   inlineLive,
   isLast,
@@ -1205,17 +1138,7 @@ const RowView = memo(function RowView({
     case 'orch':
       return <OrchestrationRunRow agentId={agentId} items={items} row={row} />
     case 'subagents':
-      return (
-        <TurnSubagentsBatchRow
-          agentId={agentId}
-          items={items}
-          row={row}
-          activeChildKeys={activeChildKeys}
-          liveDockChildKeys={liveDockChildKeys}
-          lastTurnChildKeys={lastTurnChildKeys}
-          isLastTurn={isLast}
-        />
-      )
+      return <TurnSubagentsBatchRow agentId={agentId} row={row} />
     case 'group':
       return <GroupLine agentId={agentId} items={items} group={row.group} />
     case 'changes':
@@ -1371,12 +1294,12 @@ export function isRowBeforeSplit(row: Row, splitAt: number): boolean {
   switch (row.kind) {
     case 'live':
     case 'time':
+    case 'subagents':
       return false
     case 'item':
       return row.index < splitAt && (!row.turnMeta || row.turnMeta.end <= splitAt)
     case 'thought':
     case 'orch':
-    case 'subagents':
     case 'changes':
     case 'made':
     case 'artifacts':
@@ -1400,9 +1323,6 @@ export function Timeline(props: {
   dockedTodos?: boolean
   dockedSubagents?: boolean
   liveSubagents?: boolean
-  activeChildKeys?: ReadonlySet<string>
-  liveDockChildKeys?: ReadonlySet<string>
-  lastTurnChildKeys?: ReadonlySet<string>
 }) {
   const {
     agentId,
@@ -1414,9 +1334,6 @@ export function Timeline(props: {
     dockedTodos = false,
     dockedSubagents = false,
     liveSubagents = false,
-    activeChildKeys,
-    liveDockChildKeys,
-    lastTurnChildKeys,
   } = props
   const hasTimelineProp = 'timeline' in props
   const storeTimeline = useApp((s) => (hasTimelineProp ? undefined : s.timelines[agentId]))
@@ -1489,11 +1406,16 @@ export function Timeline(props: {
     settledRef.current = { agentId, splitAt, items: settledItems }
   }
 
+  const turnSubagents = timeline?.turnSubagents
+  const leadingTurnKey = timeline?.leadingTurnKey
+
   const { rows, inlineLiveIndex } = useMemo(() => {
     const list = foldAs(items, running, folds, display, {
       dockedTodos,
       dockedSubagents,
       liveSubagents,
+      turnSubagents,
+      leadingTurnKey,
       turnDuration,
       settling,
     })
@@ -1504,7 +1426,20 @@ export function Timeline(props: {
         : undefined
     if (running && !readOnly && inlineIdx === undefined) list.push({ kind: 'live' })
     return { rows: list, inlineLiveIndex: inlineIdx }
-  }, [items, running, settling, folds, display, turnDuration, readOnly, dockedTodos, dockedSubagents, liveSubagents])
+  }, [
+    items,
+    running,
+    settling,
+    folds,
+    display,
+    turnDuration,
+    readOnly,
+    dockedTodos,
+    dockedSubagents,
+    liveSubagents,
+    turnSubagents,
+    leadingTurnKey,
+  ])
 
   useEffect(() => () => stick.current?.cancel(), [])
 
@@ -1692,18 +1627,9 @@ export function Timeline(props: {
                 cwd={cwd}
                 readOnly={readOnly}
                 dockedSubagents={dockedSubagents}
-                activeChildKeys={activeChildKeys}
-                liveDockChildKeys={liveDockChildKeys}
-                lastTurnChildKeys={lastTurnChildKeys}
                 turnDuration={turnDuration}
                 inlineLive={row.kind === 'item' && row.index === inlineLiveIndex}
-                isLast={
-                  row.kind === 'item'
-                    ? row.index === items.length - 1
-                    : row.kind === 'subagents'
-                      ? row.end === items.length
-                      : false
-                }
+                isLast={row.kind === 'item' ? row.index === items.length - 1 : false}
                 turnLive={running && row.kind === 'item' && row.index > lastHumanUserIndex}
               />
             </div>

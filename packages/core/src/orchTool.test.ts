@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { agentOf, type Provider } from './model'
 import {
   describeOrchestrationTool,
-  extractOrchestrationToolWorkers,
   orchBriefOf,
   orchestrationToolActions,
   orchestrationToolWorkerId,
@@ -94,90 +93,6 @@ describe('orchTool canonical ToolOrchBrief reader', () => {
     expect(orchBriefOf(plain)).toBeUndefined()
     expect(orchestrationToolActions(plain)).toEqual([])
     expect(orchestrationToolWorkerId(plain)).toBeUndefined()
-  })
-
-  it('extracts orchWorkers only when tool succeeded and brief allows evidence', () => {
-    const valid = mkTool(
-      { actions: ['wait'], primaryAction: 'wait', docked: true, isEvidence: true },
-      {
-        orchWorkers: [
-          {
-            workerId: 'w-1',
-            label: 'Audit',
-            provider: 'codex',
-            phase: 'completed',
-            status: 'idle',
-            diffStat: { additions: 4, deletions: 1, files: ['a.ts'] },
-            hasOutcome: true,
-          },
-          { workerId: 'w-2', phase: 'waiting_human', status: 'waiting', hasOutcome: false },
-          { workerId: 'w-3', phase: 'running', status: 'running', hasOutcome: false },
-        ],
-      },
-    )
-    expect(extractOrchestrationToolWorkers(valid)).toEqual([
-      {
-        workerId: 'w-1',
-        label: 'Audit',
-        provider: 'codex',
-        model: undefined,
-        role: undefined,
-        status: 'completed',
-        phase: 'completed',
-        group: undefined,
-        isolation: undefined,
-        diffStat: { additions: 4, deletions: 1, files: ['a.ts'] },
-        error: undefined,
-        sourceAction: 'wait',
-        hasOutcome: true,
-      },
-      {
-        workerId: 'w-2',
-        label: undefined,
-        provider: undefined,
-        model: undefined,
-        role: undefined,
-        status: 'waiting',
-        phase: 'waiting_human',
-        group: undefined,
-        isolation: undefined,
-        diffStat: undefined,
-        error: undefined,
-        sourceAction: 'wait',
-        hasOutcome: false,
-      },
-      {
-        workerId: 'w-3',
-        label: undefined,
-        provider: undefined,
-        model: undefined,
-        role: undefined,
-        status: 'running',
-        phase: 'running',
-        group: undefined,
-        isolation: undefined,
-        diffStat: undefined,
-        error: undefined,
-        sourceAction: 'wait',
-        hasOutcome: false,
-      },
-    ])
-
-    const workersPayload = { orchWorkers: [{ workerId: 'w-1', phase: 'completed', hasOutcome: true }] }
-    expect(
-      extractOrchestrationToolWorkers(
-        mkTool({ actions: ['wait'], isEvidence: true }, workersPayload, { status: 'failed' }),
-      ),
-    ).toEqual([])
-    expect(
-      extractOrchestrationToolWorkers(mkTool({ actions: ['wait'], isEvidence: true, isError: true }, workersPayload)),
-    ).toEqual([])
-    expect(
-      extractOrchestrationToolWorkers(mkTool({ actions: ['send'], isEvidence: true, peer: true }, workersPayload)),
-    ).toEqual([])
-    expect(extractOrchestrationToolWorkers(mkTool({ actions: ['status'], isEvidence: false }, workersPayload))).toEqual(
-      [],
-    )
   })
 
   it('formats labels and summaries across all canonical orchestration actions', () => {

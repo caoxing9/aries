@@ -267,9 +267,6 @@ export function AgentView({ agent }: { agent: Agent }) {
             dockedTodos
             dockedSubagents
             liveSubagents={dockModel.suppressLastTurnSettled}
-            activeChildKeys={dockModel.activeChildKeys}
-            liveDockChildKeys={dockModel.liveDockChildKeys}
-            lastTurnChildKeys={dockModel.lastTurnChildKeys}
             footer={
               <>
                 <LiveSubagentBatchCard agent={agent} model={dockModel} />

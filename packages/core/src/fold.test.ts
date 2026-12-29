@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { type Item, pageOf, parseOrchestrationDelivery, withOlder } from './timeline'
+import type { TurnSubagent, TurnSubagentsSnapshot } from './turnSubagents'
 import {
   artifacts,
   changes,
@@ -1603,6 +1604,38 @@ describe('fold', () => {
       expect(summary.other).toBe(0)
     }
 
+    const mkTurnSnapshot = (turns: TurnSubagentsSnapshot['turns']): TurnSubagentsSnapshot => ({
+      parentAgentId: 'p1',
+      epoch: 'ep1',
+      revision: 1,
+      live: {
+        phase: 'settled',
+        crownMode: 'settled',
+        suppressLastTurnSettled: false,
+        waitingOnWorkers: false,
+        waveKey: 'p1:u:idle',
+        active: [],
+        completedKeys: [],
+        runningCount: 0,
+        waitingCount: 0,
+        doneInActiveCount: 0,
+        totalActiveCount: 0,
+        completedCount: 0,
+      },
+      turns,
+    })
+    const mkEntry = (key: string, over: Partial<TurnSubagent> = {}): TurnSubagent => ({
+      key,
+      kind: 'worker',
+      status: 'completed',
+      origin: 'worker',
+      title: key,
+      provider: 'codex',
+      clickable: true,
+      firstSeenOrder: 0,
+      ...over,
+    })
+
     const withDelivery: Item[] = [
       { kind: 'user', text: 'review', messageId: 'u2', at: '2026-12-28T05:10:00Z' },
       {
@@ -1635,24 +1668,42 @@ describe('fold', () => {
       },
       { kind: 'assistant', text: 'All done.', at: '2026-12-28T05:12:00Z' },
     ]
-    const liveDocked = foldAs(withDelivery.slice(0, 3), true, {}, 'quiet', { dockedSubagents: true })
+    const w1Entry = mkEntry('w:w1', { childId: 'w1', seq: 1, title: 'Codex Review' })
+    const deliverySnapshot = mkTurnSnapshot({
+      'u:u2': { turnKey: 'u:u2', startSeq: 1, endSeq: 4, hasRunningTool: false, entries: [w1Entry] },
+    })
+
+    const liveDocked = foldAs(withDelivery.slice(0, 3), true, {}, 'quiet', {
+      dockedSubagents: true,
+      turnSubagents: deliverySnapshot,
+    })
     expect(liveDocked.some((r) => r.kind === 'orch' || r.kind === 'subagents')).toBe(false)
     expect(liveDocked.filter((r) => r.kind === 'item')).toHaveLength(1)
 
-    const settledDocked = foldAs(withDelivery, false, {}, 'quiet', { dockedSubagents: true })
+    const settledDocked = foldAs(withDelivery, false, {}, 'quiet', {
+      dockedSubagents: true,
+      turnSubagents: deliverySnapshot,
+    })
     expect(settledDocked.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'subagents'])
     const settledOrchRow = settledDocked.find((r) => r.kind === 'subagents')
-    expect(settledOrchRow?.kind === 'subagents' && settledOrchRow.open).toBe(false)
-    expect(settledOrchRow?.kind === 'subagents' && settledOrchRow.deliveries).toEqual([2])
+    expect(settledOrchRow).toEqual({
+      kind: 'subagents',
+      id: 'sub:u:u2',
+      turnKey: 'u:u2',
+      entries: [w1Entry],
+      open: false,
+    })
 
     const suppressedWhileLive = foldAs(withDelivery, false, {}, 'quiet', {
       dockedSubagents: true,
       liveSubagents: true,
+      turnSubagents: deliverySnapshot,
     })
     expect(suppressedWhileLive.some((r) => r.kind === 'subagents')).toBe(false)
     const unsuppressedAfterSettling = foldAs(withDelivery, false, {}, 'quiet', {
       dockedSubagents: true,
       liveSubagents: false,
+      turnSubagents: deliverySnapshot,
     })
     expect(unsuppressedAfterSettling.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'subagents'])
 
@@ -1663,10 +1714,18 @@ describe('fold', () => {
       tool('s4', 'sub_agent', 'completed', 'Wave 1B Transport'),
       { kind: 'assistant', text: 'Both waves finished.', at: '2026-12-28T05:22:00Z' },
     ]
-    const settledNative = foldAs(completedNative, false, {}, 'quiet', { dockedSubagents: true })
+    const n1 = mkEntry('n:s3', { kind: 'native', childId: 's3', seq: 1, origin: 'native', title: 'Wave 1A Storage' })
+    const n2 = mkEntry('n:s4', { kind: 'native', childId: 's4', seq: 2, origin: 'native', title: 'Wave 1B Transport' })
+    const nativeSnapshot = mkTurnSnapshot({
+      'u:u3': { turnKey: 'u:u3', startSeq: 1, endSeq: 5, hasRunningTool: false, entries: [n1, n2] },
+    })
+    const settledNative = foldAs(completedNative, false, {}, 'quiet', {
+      dockedSubagents: true,
+      turnSubagents: nativeSnapshot,
+    })
     expect(settledNative.map((r) => r.kind)).toEqual(['time', 'item', 'group', 'item', 'subagents'])
     const subRow = settledNative.find((r) => r.kind === 'subagents')
-    expect(subRow?.kind === 'subagents' && subRow.nativeToolIndices).toEqual([2, 3])
+    expect(subRow?.kind === 'subagents' && subRow.entries.map((e) => e.key)).toEqual(['n:s3', 'n:s4'])
 
     const mixedTurn: Item[] = [
       { kind: 'user', text: 'mixed run', messageId: 'u4', at: '2026-12-28T05:30:00Z' },
@@ -1690,7 +1749,6 @@ describe('fold', () => {
             workerId: 'w2',
             provider: 'codex',
           },
-          orchWorkers: [{ workerId: 'w2', provider: 'codex', sourceAction: 'delegate', hasOutcome: false }],
         },
       },
       {
@@ -1703,86 +1761,29 @@ describe('fold', () => {
       },
       { kind: 'assistant', text: 'Both native and delegated finished.', at: '2026-12-28T05:31:00Z' },
     ]
-    const settledMixed = foldAs(mixedTurn, false, {}, 'quiet', { dockedSubagents: true })
+    const mixedEntries = [
+      mkEntry('w:w2', { childId: 'w2', seq: 1, title: 'Codex Review' }),
+      mkEntry('n:s5', { kind: 'native', childId: 's5', seq: 2, origin: 'native', title: 'Local Scan' }),
+    ]
+    const mixedSnapshot = mkTurnSnapshot({
+      'u:u4': { turnKey: 'u:u4', startSeq: 1, endSeq: 5, hasRunningTool: false, entries: mixedEntries },
+    })
+    const settledMixed = foldAs(mixedTurn, false, {}, 'quiet', {
+      dockedSubagents: true,
+      turnSubagents: mixedSnapshot,
+    })
     expect(settledMixed.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'subagents'])
     const mixedRow = settledMixed.find((r) => r.kind === 'subagents')
-    expect(mixedRow?.kind === 'subagents' && mixedRow.deliveries).toEqual([3])
-    expect(mixedRow?.kind === 'subagents' && mixedRow.orchToolIndices).toEqual([2])
-    expect(mixedRow?.kind === 'subagents' && mixedRow.nativeToolIndices).toEqual([1])
+    expect(mixedRow?.kind === 'subagents' && mixedRow.entries).toEqual(mixedEntries)
 
-    const syncWaitTurn: Item[] = [
-      { kind: 'user', text: 'sync review', messageId: 'u4b', at: '2026-12-28T05:35:00Z' },
-      {
-        kind: 'tool',
-        callId: 'o-del-1',
-        name: 'aries_orch',
-        status: 'completed',
-        summary: 'delegate',
-        detailType: 'unknown',
-        detail: {
-          orch: {
-            actions: ['delegate'],
-            primaryAction: 'delegate',
-            docked: true,
-            isEvidence: true,
-            isSettle: false,
-            isError: false,
-            peer: false,
-            workerId: 'w-sync-1',
-            provider: 'codex',
-            label: 'Sync Codex',
-          },
-          orchWorkers: [
-            {
-              workerId: 'w-sync-1',
-              provider: 'codex',
-              label: 'Sync Codex',
-              sourceAction: 'delegate',
-              hasOutcome: false,
-            },
-          ],
-        },
-      },
-      {
-        kind: 'tool',
-        callId: 'o-wait-1',
-        name: 'aries_orch',
-        status: 'completed',
-        summary: 'wait',
-        detailType: 'unknown',
-        detail: {
-          orch: {
-            actions: ['wait'],
-            primaryAction: 'wait',
-            docked: true,
-            isEvidence: true,
-            isSettle: false,
-            isError: false,
-            peer: false,
-            workerId: 'w-sync-1',
-            provider: 'codex',
-            label: 'Sync Codex',
-            workersCount: 1,
-          },
-          orchWorkers: [
-            {
-              workerId: 'w-sync-1',
-              label: 'Sync Codex',
-              provider: 'codex',
-              phase: 'completed',
-              sourceAction: 'wait',
-              hasOutcome: true,
-            },
-          ],
-        },
-      },
-      { kind: 'assistant', text: 'Sync review done.', at: '2026-12-28T05:36:00Z' },
-    ]
-    const settledSync = foldAs(syncWaitTurn, false, {}, 'quiet', { dockedSubagents: true })
-    expect(settledSync.map((r) => r.kind)).toEqual(['time', 'item', 'item', 'subagents'])
-    const syncRow = settledSync.find((r) => r.kind === 'subagents')
-    expect(syncRow?.kind === 'subagents' && syncRow.orchToolIndices).toEqual([1, 2])
-    expect(syncRow?.kind === 'subagents' && syncRow.deliveries).toEqual([])
+    const runningGroupSnapshot = mkTurnSnapshot({
+      'u:u4': { turnKey: 'u:u4', startSeq: 1, endSeq: 5, hasRunningTool: true, entries: mixedEntries },
+    })
+    const suppressedByRunningTool = foldAs(mixedTurn, false, {}, 'quiet', {
+      dockedSubagents: true,
+      turnSubagents: runningGroupSnapshot,
+    })
+    expect(suppressedByRunningTool.some((r) => r.kind === 'subagents')).toBe(false)
 
     const failedOrchTurn: Item[] = [
       { kind: 'user', text: 'delegate bad', messageId: 'u5', at: '2026-12-28T05:40:00Z' },
@@ -1821,7 +1822,10 @@ describe('fold', () => {
       },
       { kind: 'assistant', text: 'Retried safely.', at: '2026-12-28T05:46:00Z' },
     ]
-    const recoveryRows = foldAs(recoveryOnlyTurn, false, {}, 'quiet', { dockedSubagents: true })
+    const recoveryRows = foldAs(recoveryOnlyTurn, false, {}, 'quiet', {
+      dockedSubagents: true,
+      turnSubagents: mkTurnSnapshot({}),
+    })
     expect(recoveryRows.some((r) => r.kind === 'subagents' || r.kind === 'orch')).toBe(false)
   })
 })

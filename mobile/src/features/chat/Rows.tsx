@@ -25,7 +25,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentSegments } from '@aries/core/conversation'
 import { nativeOrigin, workerOrigin } from '@aries/core/subagents'
-import { isOrchToolFailed } from '@aries/core/turnSubagents'
+import { isOrchToolFailed, sameTurnSubagentEntries } from '@aries/core/turnSubagents'
 import {
   describe,
   formatTurnMeta,
@@ -95,7 +95,6 @@ import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { describeOrchestrationTool, orchestrationToolWorkerId } from '@aries/core/orchTool'
 import { rewind, useChat } from './store'
-import { sameNumbers } from './timelineRows'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
@@ -1568,13 +1567,9 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
       const n = next.row as Extract<Row, { kind: 'subagents' }>
       return (
         prev.row.id === n.id &&
+        prev.row.turnKey === n.turnKey &&
         prev.row.open === n.open &&
-        prev.row.start === n.start &&
-        prev.row.end === n.end &&
-        sameNumbers(prev.row.deliveries, n.deliveries) &&
-        sameNumbers(prev.row.orchToolIndices, n.orchToolIndices) &&
-        sameNumbers(prev.row.nativeToolIndices, n.nativeToolIndices) &&
-        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
+        sameTurnSubagentEntries(prev.row.entries, n.entries)
       )
     }
     case 'changes':
