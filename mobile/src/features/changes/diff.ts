@@ -1,6 +1,6 @@
 import { type DiffFile, type DiffHunk, hunkLabel, type LineKind } from '@aries/core/diffView'
 
-export { badgeOf, type DiffFile, diffFileOf, diffSetOf, parsePatch, splitPath, totals } from '@aries/core/diffView'
+export { badgeOf, type DiffFile, diffFileOf, diffSetOf, splitPath, totals } from '@aries/core/diffView'
 
 export const MAX_DIFF_LINE_CHARS = 2000
 export const MAX_DIFF_WIDTH = 7200

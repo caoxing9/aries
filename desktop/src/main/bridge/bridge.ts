@@ -14,8 +14,6 @@ import { formatPairingLink, formatRelayOffer, type LinkUse } from '@aries/bridge
 import { deviceName, lanIp, resolveDeviceName, tailscaleIp } from './net'
 import { DEFAULT_P2P_RELAY, hostedRelay, idOf, newSecret, P2pHost } from './p2p'
 import { HIGH_WATER_BYTES, Socket, TimeoutError } from './socket'
-import type { GithubOp } from '../../shared/github'
-import { runGithub } from '../github'
 
 export interface Device {
   id: string
@@ -1268,9 +1266,20 @@ export class Bridge extends EventEmitter<{ event: [BridgeEvent] }> {
         return 'answered'
       case 'aries_github_request': {
         const key = field('key')
-        void runGithub(v.request as GithubOp).then(
-          (data) => toPhone(JSON.stringify({ type: 'aries_github', key, ok: true, data })),
-          (error: Error) => toPhone(JSON.stringify({ type: 'aries_github', key, ok: false, error: error.message })),
+        const req: Record<string, unknown> = isObject(v.request) ? { ...v.request } : {}
+        if (req.op === 'diff') req.includePatch = true
+        void this.requestSpace(space, 'github.run.request', req, 150_000).then(
+          (res) => {
+            const { requestId: _id, ...data } = res
+            try {
+              toPhone(JSON.stringify({ type: 'aries_github', key, ok: true, data }))
+            } catch {}
+          },
+          (error: Error) => {
+            try {
+              toPhone(JSON.stringify({ type: 'aries_github', key, ok: false, error: error.message }))
+            } catch {}
+          },
         )
         return 'answered'
       }

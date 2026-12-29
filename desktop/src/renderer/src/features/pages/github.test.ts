@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parsePatch } from '@aries/core/diffView'
+import { diffSetOf } from '@aries/core/diffView'
 import { byRepository, checksOf, fixPrompt, inboxOf } from '@aries/core/pr'
 
 const item = (repo: string, number: number, updatedAt: string, reviewRequested: boolean) => ({
@@ -58,23 +58,51 @@ describe('pull requests', () => {
     expect(p).toContain('on the branch feat/x')
   })
 
-  it('read a unified diff as files and hunks', () => {
-    const files = parsePatch(
-      [
-        'diff --git a/x.ts b/x.ts',
-        'index 1..2 100644',
-        '--- a/x.ts',
-        '+++ b/x.ts',
-        '@@ -1,2 +1,2 @@',
-        ' a',
-        '-b',
-        '+c',
-        'diff --git a/n b/n',
-        'new file mode 100644',
-        '@@ -0,0 +1 @@',
-        '+n',
-      ].join('\n'),
-    )
+  it('reads structured diff files and hunks via diffSetOf', () => {
+    const { files } = diffSetOf({
+      files: [
+        {
+          path: 'x.ts',
+          oldPath: 'x.ts',
+          isNew: false,
+          isDeleted: false,
+          additions: 1,
+          deletions: 1,
+          status: 'ok',
+          hunks: [
+            {
+              oldStart: 1,
+              oldCount: 2,
+              newStart: 1,
+              newCount: 2,
+              lines: [
+                { type: 'context', content: 'a' },
+                { type: 'remove', content: 'b' },
+                { type: 'add', content: 'c' },
+              ],
+            },
+          ],
+        },
+        {
+          path: 'n',
+          isNew: true,
+          isDeleted: false,
+          additions: 1,
+          deletions: 0,
+          status: 'ok',
+          hunks: [
+            {
+              oldStart: 0,
+              oldCount: 0,
+              newStart: 1,
+              newCount: 1,
+              lines: [{ type: 'add', content: 'n' }],
+            },
+          ],
+        },
+      ],
+      truncated: false,
+    })
     expect(files.map((f) => [f.path, f.additions, f.deletions, f.isNew])).toEqual([
       ['x.ts', 1, 1, false],
       ['n', 1, 0, true],
