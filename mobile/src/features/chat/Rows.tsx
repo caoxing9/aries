@@ -24,7 +24,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentSegments } from '@aries/core/conversation'
-import { nativeOrigin, workerOrigin } from '@aries/core/subagents'
 import { isOrchToolFailed, sameTurnSubagentEntries } from '@aries/core/turnSubagents'
 import {
   describe,
@@ -43,7 +42,6 @@ import {
   shortCount,
   shortPath,
   summarize,
-  summarizeOrchRun,
   targetShown,
   tokensIn,
   turnArtifacts,
@@ -74,7 +72,7 @@ import {
   splitQuotes,
   workingLabel,
 } from '@aries/core/text'
-import { type Compaction, type Item, parseOrchestrationDelivery } from '@aries/core/timeline'
+import type { Compaction, Item } from '@aries/core/timeline'
 import { nowDoing, toolVerb } from '@aries/core/tools'
 import { chipName } from '@/components/ChipInput'
 import { Icon, type IconProps } from '@/components/Icon'
@@ -84,8 +82,7 @@ import { openFile } from '@/features/files/open'
 import { ProviderMark } from '@/components/ProviderMark'
 import { WorkingMark } from '@/components/WorkingMark'
 import { subscribeTick } from '@/features/orchestration/activity'
-import { ProviderStack } from '@/features/orchestration/ProviderStack'
-import { cachedLatestAgentIdByTitle, conciseReplyExcerpt } from '@/features/orchestration/helpers'
+import { cachedLatestAgentIdByTitle } from '@/features/orchestration/helpers'
 import { useTextScale } from '@/features/settings/store'
 import { useMessagePictures } from './pictures'
 import { PictureViewer } from '@/components/PictureViewer'
@@ -95,6 +92,8 @@ import { isZh, t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
 import { describeOrchestrationTool, orchestrationToolWorkerId } from '@aries/core/orchTool'
 import { rewind, useChat } from './store'
+import { SettledSubagentBatchRow } from './SubagentBatch'
+import { toolSubagentIds } from './timelineRows'
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
@@ -164,178 +163,6 @@ const REWIND_LABELS: Record<RewindMode, string> = {
   conversation: 'Rewind conversation to here',
   files: 'Rewind files to here',
   both: 'Rewind conversation and files',
-}
-
-function deliveryStatusStyle(status?: string): { label: string; bg: string; text: string } | null {
-  if (status === 'completed') return { label: t('Completed'), bg: 'bg-success/15', text: 'text-success' }
-  if (status === 'interrupted') return { label: t('Interrupted'), bg: 'bg-warning/15', text: 'text-warning' }
-  if (status === 'failed') return { label: t('Failed'), bg: 'bg-destructive/15', text: 'text-destructive' }
-  if (status === 'canceled') return { label: t('Stopped'), bg: 'bg-secondary', text: 'text-muted-foreground' }
-  return null
-}
-
-function DeliveryExcerpt({ workerId }: { workerId: string }) {
-  const items = useApp((s) => s.timelines[workerId]?.items)
-  const excerpt = useMemo(() => {
-    if (!items) return ''
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i]
-      if (it.kind === 'assistant' && it.text.trim()) return conciseReplyExcerpt(it.text, 150)
-    }
-    return ''
-  }, [items])
-  if (!excerpt) return null
-  return (
-    <Text className="text-xs leading-[18px] text-muted-foreground" numberOfLines={2}>
-      {excerpt}
-    </Text>
-  )
-}
-
-function OrchestrationDeliveryRow({
-  item,
-  parentAgent,
-}: {
-  item: Extract<Item, { kind: 'user' }>
-  parentAgent: Agent
-}) {
-  const providers = useApp((s) => s.providers)
-  const agents = useApp((s) => s.agents)
-  const entries = useMemo(() => parseOrchestrationDelivery(item), [item])
-  if (!entries.length) return null
-
-  const resolveWorker = (workerId: string): Agent | undefined => {
-    const found = workerId ? agents[workerId] : undefined
-    return found && !found.archived ? found : undefined
-  }
-
-  const openWorker = (workerId: string) =>
-    router.push({ pathname: '/worker', params: { parentId: parentAgent.id, workerId } })
-
-  if (entries.length === 1) {
-    const entry = entries[0]
-    const matched = resolveWorker(entry.workerId)
-    const providerId = matched?.provider || entry.provider
-    const fam = providerId ? providerFamily(providerId, providers) : ''
-    const origin = workerOrigin(
-      {
-        provider: providerId || '',
-        lineage: matched?.lineage ?? (entry.role ? { role: entry.role } : undefined),
-      },
-      parentAgent.provider,
-    )
-    const badge = deliveryStatusStyle(entry.status || entry.workerState?.phase)
-    const diff = matched?.lineage?.diffStat ?? entry.diffStat
-    const artifacts = matched?.lineage?.artifacts ?? []
-    const metaParts = [
-      providerId ? formatModelDisplay(providerId, matched?.model || entry.model, providers) : '',
-      diff && (diff.additions > 0 || diff.deletions > 0)
-        ? `+${diff.additions} −${diff.deletions}${diff.files.length > 0 ? ` · ${tf(diff.files.length === 1 ? '{} file' : '{} files', diff.files.length)}` : ''}`
-        : '',
-      matched?.lineage?.isolation === 'isolated-dir' && artifacts.length > 0
-        ? tf(artifacts.length === 1 ? '{} file' : '{} files', artifacts.length)
-        : '',
-      matched?.lineage?.appliedAt ? t('Applied') : '',
-    ].filter(Boolean)
-
-    return (
-      <View className="my-1.5">
-        <Pressable
-          onPress={matched ? () => openWorker(matched.id) : undefined}
-          className="gap-1.5 rounded-2xl border border-border bg-card px-3.5 py-2.5 active:bg-accent"
-        >
-          <View className="flex-row items-center gap-2">
-            {providerId ? (
-              <ProviderMark family={fam} provider={providerId} size={15} />
-            ) : (
-              <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
-            )}
-            <Text className="shrink text-[13.5px] font-semibold text-foreground" numberOfLines={1}>
-              {entry.label || t('Worker results delivered')}
-            </Text>
-            {origin.badge && (
-              <View className="rounded border border-border px-1.5 py-0.5">
-                <Text className="text-[10px] text-muted-foreground">{t(origin.badge)}</Text>
-              </View>
-            )}
-            <View className="flex-1" />
-            {badge && (
-              <View className={`rounded-full px-2 py-0.5 ${badge.bg}`}>
-                <Text className={`text-[10.5px] font-semibold ${badge.text}`}>{badge.label}</Text>
-              </View>
-            )}
-          </View>
-          {!!matched && <DeliveryExcerpt workerId={matched.id} />}
-          {(metaParts.length > 0 || matched) && (
-            <View className="flex-row items-center justify-between gap-2 pt-0.5">
-              <Text
-                className="min-w-0 flex-1 text-[11.5px] text-faint"
-                numberOfLines={1}
-                style={{ fontVariant: ['tabular-nums'] }}
-              >
-                {metaParts.join(' · ')}
-              </Text>
-              {matched && (
-                <View className="flex-row items-center gap-0.5">
-                  <Text className="text-xs font-medium text-primary">{t('View details')}</Text>
-                  <Icon sf="chevron.right" md="chevron-right" size={11} color="primary" />
-                </View>
-              )}
-            </View>
-          )}
-        </Pressable>
-      </View>
-    )
-  }
-
-  const providerIds = entries.map((e) => e.provider).filter(Boolean)
-  return (
-    <View className="my-1.5 overflow-hidden rounded-2xl border border-border bg-card">
-      <View className="flex-row items-center gap-2 px-3.5 py-2.5">
-        {providerIds.length > 0 ? (
-          <ProviderStack providerIds={providerIds} size={14} ringClass="border-card" />
-        ) : (
-          <Icon sf="person.2.fill" md="groups" size={14} color="primary" />
-        )}
-        <Text className="min-w-0 flex-1 text-[13px] font-semibold text-foreground" numberOfLines={1}>
-          {tf('{} worker results delivered', entries.length)}
-        </Text>
-      </View>
-      {entries.map((entry, idx) => {
-        const matched = resolveWorker(entry.workerId)
-        const providerId = matched?.provider || entry.provider
-        const fam = providerId ? providerFamily(providerId, providers) : ''
-        const badge = deliveryStatusStyle(entry.status || entry.workerState?.phase)
-        const diff = matched?.lineage?.diffStat ?? entry.diffStat
-        return (
-          <Pressable
-            key={`${entry.workerId || entry.label}:${idx}`}
-            onPress={matched ? () => openWorker(matched.id) : undefined}
-            disabled={!matched}
-            className="flex-row items-center gap-2 border-t border-border px-3.5 py-2 active:bg-accent"
-          >
-            {providerId && <ProviderMark family={fam} provider={providerId} size={14} />}
-            <View className="min-w-0 flex-1">
-              <Text className="text-xs font-medium text-foreground" numberOfLines={1}>
-                {entry.label}
-              </Text>
-              {diff && (diff.additions > 0 || diff.deletions > 0) && (
-                <Text className="text-[11px] text-faint" style={{ fontVariant: ['tabular-nums'] }}>
-                  +{diff.additions} −{diff.deletions}
-                </Text>
-              )}
-            </View>
-            {badge && (
-              <View className={`rounded-full px-2 py-0.5 ${badge.bg}`}>
-                <Text className={`text-[10px] font-semibold ${badge.text}`}>{badge.label}</Text>
-              </View>
-            )}
-            {matched && <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />}
-          </Pressable>
-        )
-      })}
-    </View>
-  )
 }
 
 function SentQuotesMobile({ quotes }: { quotes: readonly QuotedContext[] }) {
@@ -1118,66 +945,16 @@ export function ToolRow({
   grouped: boolean
   subId?: string
 }) {
-  const subs = useChat((s) => (tool.detailType === 'sub_agent' && !subId ? s.subagents[agentId] : undefined))
+  const subagentIds = tool.detailType === 'sub_agent' && !subId ? toolSubagentIds(tool) : []
+  const matchedSubId = useChat((s) => {
+    if (subagentIds.length === 0) return undefined
+    const subs = s.subagents[agentId]
+    if (!subs?.length) return undefined
+    const found = subagentIds.filter((id) => subs.some((x) => x.id === id))
+    return found.length === 1 ? found[0] : undefined
+  })
   const [added, removed] = linesOf(tool)
   const target = tool.summary.trim() ? targetShown(tool.detailType, tool.summary) : ''
-
-  if (tool.detailType === 'sub_agent' && !subId && subs?.length) {
-    const prefix = `${tool.callId}:`
-    const matches = subs.filter((x) => x.id === tool.callId || x.id.startsWith(prefix))
-    if (matches.length > 0) {
-      return (
-        <View className={`my-1 gap-1 ${grouped ? 'pl-6' : ''}`}>
-          {matches.map((sub) => {
-            const running = sub.status === 'running'
-            const failed = sub.status === 'failed' || tool.status === 'failed'
-            const canceled = sub.status === 'canceled'
-            const origin = nativeOrigin(sub)
-            return (
-              <Pressable
-                key={sub.id}
-                onPress={() => router.push({ pathname: '/subagent', params: { parentId: agentId, id: sub.id } })}
-                className="gap-1 rounded-xl border border-border bg-card px-3 py-2 active:bg-accent"
-              >
-                <View className="flex-row items-center gap-2">
-                  <Icon
-                    sf={origin.nativeKind === 'swarm' ? 'person.2' : 'cpu'}
-                    md={origin.nativeKind === 'swarm' ? 'groups' : 'smart-toy'}
-                    size={14}
-                    color="muted-foreground"
-                  />
-                  <Text className="shrink text-xs font-medium text-foreground" numberOfLines={1}>
-                    {sub.title}
-                  </Text>
-                  {origin.badge && (
-                    <View className="rounded border border-border px-1.5 py-0.5">
-                      <Text className="text-[10px] text-muted-foreground">{t(origin.badge)}</Text>
-                    </View>
-                  )}
-                  <View className="flex-1" />
-                  {running ? (
-                    <WorkingMark size={12} />
-                  ) : failed ? (
-                    <Icon sf="exclamationmark.circle.fill" md="error" size={13} color="destructive" />
-                  ) : canceled ? (
-                    <Icon sf="minus.circle" md="cancel" size={13} color="muted-foreground" />
-                  ) : (
-                    <Icon sf="checkmark.circle" md="check-circle-outline" size={13} color="success" />
-                  )}
-                  <Icon sf="chevron.right" md="chevron-right" size={11} color="faint" />
-                </View>
-                {failed && !!tool.error && (
-                  <Text className="text-[11px] text-destructive" numberOfLines={2}>
-                    {tool.error}
-                  </Text>
-                )}
-              </Pressable>
-            )
-          })}
-        </View>
-      )
-    }
-  }
 
   if (isOrchestrationTool(tool)) {
     return <OrchestrationToolCard tool={tool} agentId={agentId} index={index} grouped={grouped} subId={subId} />
@@ -1186,7 +963,9 @@ export function ToolRow({
   return (
     <Pressable
       onPress={() =>
-        router.push({ pathname: '/tool', params: { agentId, index: String(index), ...(subId ? { subId } : {}) } })
+        matchedSubId
+          ? router.push({ pathname: '/subagent', params: { parentId: agentId, id: matchedSubId } })
+          : router.push({ pathname: '/tool', params: { agentId, index: String(index), ...(subId ? { subId } : {}) } })
       }
       className={`flex-row items-center gap-2 py-1.5 active:opacity-60 ${grouped ? 'pl-6' : ''}`}
     >
@@ -1550,19 +1329,6 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
         sameSlice(prev.items, next.items, pg.start, pg.end)
       )
     }
-    case 'orch': {
-      const n = next.row as Extract<Row, { kind: 'orch' }>
-      return (
-        prev.row.id === n.id &&
-        prev.row.start === n.start &&
-        prev.row.end === n.end &&
-        prev.row.live === n.live &&
-        prev.row.open === n.open &&
-        prev.row.workerCount === n.workerCount &&
-        prev.row.problemCount === n.problemCount &&
-        sameSlice(prev.items, next.items, prev.row.start, prev.row.end)
-      )
-    }
     case 'subagents': {
       const n = next.row as Extract<Row, { kind: 'subagents' }>
       return (
@@ -1611,6 +1377,8 @@ function areRowPropsEqual(prev: RowViewProps, next: RowViewProps): boolean {
       }
       return true
     }
+    default:
+      return false
   }
 }
 
@@ -1684,56 +1452,7 @@ export const RowView = memo(function RowView({
       )
     }
     case 'subagents':
-      return null
-    case 'orch': {
-      const summary = summarizeOrchRun(items, row.start, row.end)
-      const providerIds = summary.workers.map((w) => w.provider).filter(Boolean)
-      const namedPhases = summary.phases.filter((p) => p.label).length
-      const meta = [
-        namedPhases > 1 ? tf(namedPhases === 1 ? '{} phase' : '{} phases', namedPhases) : '',
-        tf(summary.workers.length === 1 ? '{} worker' : '{} workers', summary.workers.length),
-      ]
-        .filter(Boolean)
-        .join(' · ')
-      return (
-        <Pressable
-          onPress={() => onToggle(row.id)}
-          className="my-1 flex-row items-center gap-2 rounded-xl border border-border bg-secondary/50 px-3 py-2 active:opacity-70"
-        >
-          {row.live ? (
-            <Dots />
-          ) : providerIds.length > 0 ? (
-            <ProviderStack providerIds={providerIds} size={13} ringClass="border-secondary" />
-          ) : (
-            <Icon sf="person.2.fill" md="groups" size={13} color="primary" />
-          )}
-          <Text className="min-w-0 flex-1 text-xs font-medium text-foreground" numberOfLines={1}>
-            {t('Orchestration run')}
-            {meta ? ` · ${meta}` : ''}
-          </Text>
-          {summary.unrecoveredInterruptedCount > 0 && (
-            <View className="rounded-full bg-warning/15 px-1.5 py-0.5">
-              <Text className="text-[10px] font-semibold text-warning">
-                {tf('{} interrupted', summary.unrecoveredInterruptedCount)}
-              </Text>
-            </View>
-          )}
-          {summary.unrecoveredInterruptedCount === 0 && summary.recoveredInterruptedCount > 0 && (
-            <View className="rounded-full bg-muted px-1.5 py-0.5">
-              <Text className="text-[10px] font-medium text-muted-foreground">
-                {tf('{} retried', summary.recoveredInterruptedCount)}
-              </Text>
-            </View>
-          )}
-          <Icon
-            sf={row.open ? 'chevron.down' : 'chevron.right'}
-            md={row.open ? 'expand-more' : 'chevron-right'}
-            size={11}
-            color="faint"
-          />
-        </Pressable>
-      )
-    }
+      return <SettledSubagentBatchRow agentId={agent.id} row={row} onToggle={onToggle} />
     case 'changes': {
       const files = workChanges(items.slice(row.start, row.end))
       return (
@@ -1771,9 +1490,7 @@ export const RowView = memo(function RowView({
       if (!item) return null
       switch (item.kind) {
         case 'user':
-          return item.source === 'orchestration' ? (
-            <OrchestrationDeliveryRow item={item} parentAgent={agent} />
-          ) : item.source === 'limit' ? (
+          return item.source === 'orchestration' ? null : item.source === 'limit' ? (
             <Text className="py-1.5 text-center text-xs text-muted-foreground">
               {t('Usage limit lifted · continued by itself')}
             </Text>
@@ -1833,5 +1550,7 @@ export const RowView = memo(function RowView({
           return <HandoffRow item={item} />
       }
     }
+    default:
+      return null
   }
 }, areRowPropsEqual)

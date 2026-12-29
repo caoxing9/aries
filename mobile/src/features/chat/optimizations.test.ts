@@ -3,7 +3,7 @@ import { foldAs, type Row } from '@aries/core/fold'
 import type { Agent } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { batchDiffLines } from './diffBlocks'
-import { stabilizeTimelineRows } from './timelineRows'
+import { stabilizeTimelineRows, toolSubagentIds } from './timelineRows'
 import { markdownChunks } from '@/features/files/markdownChunks'
 import { cachedStableAttentionSummary, clearOrchestrationSelectorCaches } from '@/features/orchestration/helpers'
 
@@ -238,9 +238,16 @@ describe('stabilizeTimelineRows', () => {
       },
     }
 
-    const folded = foldAs(baseItems, false, {}, 'quiet', { dockedSubagents: true, turnSubagents })
+    const folded = foldAs(baseItems, false, {}, 'quiet', {
+      dockedTodos: true,
+      dockedSubagents: true,
+      turnSubagents,
+      liveSubagents: turnSubagents.live.suppressLastTurnSettled,
+    })
+    expect(folded.map((r) => r.kind)).not.toContain('orch')
     const foldedSub = folded.find((r): r is Extract<Row, { kind: 'subagents' }> => r.kind === 'subagents')
     expect(foldedSub).toBeDefined()
+    expect(foldedSub?.entries).toEqual([entry])
 
     const subRow: Extract<Row, { kind: 'subagents' }> = foldedSub!
     const first = stabilizeTimelineRows(new Map(), [], [subRow], baseItems, false)
@@ -280,6 +287,115 @@ describe('stabilizeTimelineRows', () => {
       false,
     )
     expect(changedEntries.entries[0]).not.toBe(unchanged.entries[0])
+  })
+
+  it('suppresses last-turn settled subagents row during live wave and resolves leadingTurnKey for paginated heads', () => {
+    const turn1User: Item = { kind: 'user', messageId: 'm1', text: 'first', at: '2026-01-01T00:00:00Z' }
+    const turn1Reply: Item = { kind: 'assistant', text: 'done 1', at: '2026-01-01T00:00:05Z' }
+    const turn2User: Item = { kind: 'user', messageId: 'm2', text: 'second', at: '2026-01-01T00:01:00Z' }
+    const turn2Tool: Item = {
+      kind: 'tool',
+      callId: 'c2',
+      name: 'Agent',
+      summary: 'Search',
+      status: 'running',
+      detailType: 'sub_agent',
+      detail: { type: 'sub_agent', subagentIds: ['sub-2'] },
+      at: '2026-01-01T00:01:01Z',
+    }
+    const entry1 = {
+      key: 'n:sub-1',
+      kind: 'native' as const,
+      childId: 'sub-1',
+      seq: 1,
+      status: 'completed' as const,
+      origin: 'native' as const,
+      title: 'Explorer',
+      provider: 'claude',
+      clickable: true,
+      firstSeenOrder: 0,
+    }
+    const entry2 = {
+      key: 'n:sub-2',
+      kind: 'native' as const,
+      childId: 'sub-2',
+      seq: 2,
+      status: 'running' as const,
+      origin: 'native' as const,
+      title: 'Search',
+      provider: 'claude',
+      clickable: true,
+      firstSeenOrder: 1,
+    }
+    const turnSubagents = {
+      parentAgentId: 'p1',
+      epoch: 'ep1',
+      revision: 2,
+      live: {
+        phase: 'active' as const,
+        crownMode: 'single' as const,
+        suppressLastTurnSettled: true,
+        waitingOnWorkers: false,
+        waveKey: 'p1:u:m2:active',
+        active: [entry2],
+        completedKeys: ['n:sub-1'],
+        runningCount: 1,
+        waitingCount: 0,
+        doneInActiveCount: 0,
+        totalActiveCount: 1,
+        completedCount: 1,
+      },
+      turns: {
+        'u:m1': { turnKey: 'u:m1', startSeq: 1, endSeq: 2, hasRunningTool: false, entries: [entry1] },
+        'u:m2': { turnKey: 'u:m2', startSeq: 3, endSeq: 4, hasRunningTool: true, entries: [entry2] },
+      },
+    }
+
+    const foldedLive = foldAs([turn1User, turn1Reply, turn2User, turn2Tool], true, {}, 'quiet', {
+      dockedTodos: true,
+      dockedSubagents: true,
+      turnSubagents,
+      liveSubagents: turnSubagents.live.suppressLastTurnSettled,
+    })
+    const liveSubRows = foldedLive.filter((r): r is Extract<Row, { kind: 'subagents' }> => r.kind === 'subagents')
+    expect(liveSubRows.map((r) => r.turnKey)).toEqual(['u:m1'])
+    expect(foldedLive.map((r) => r.kind)).not.toContain('orch')
+
+    const foldedPaginated = foldAs([turn1Reply], false, {}, 'quiet', {
+      dockedTodos: true,
+      dockedSubagents: true,
+      turnSubagents,
+      leadingTurnKey: 'u:m1',
+      liveSubagents: false,
+    })
+    const paginatedSubRows = foldedPaginated.filter(
+      (r): r is Extract<Row, { kind: 'subagents' }> => r.kind === 'subagents',
+    )
+    expect(paginatedSubRows.map((r) => r.turnKey)).toEqual(['u:m1'])
+    expect(paginatedSubRows[0].entries).toEqual([entry1])
+  })
+
+  it('extracts canonical subagentIds without falling back to callId', () => {
+    const withCanonical: Extract<Item, { kind: 'tool' }> = {
+      kind: 'tool',
+      callId: 'call-1',
+      name: 'Agent',
+      summary: 'Explore',
+      status: 'completed',
+      detailType: 'sub_agent',
+      detail: { type: 'sub_agent', subagentIds: [' sub-1 ', 'sub-2', 'sub-1', '', 42] },
+    }
+    const withoutCanonical: Extract<Item, { kind: 'tool' }> = {
+      kind: 'tool',
+      callId: 'call-2',
+      name: 'Agent',
+      summary: 'Explore',
+      status: 'completed',
+      detailType: 'sub_agent',
+      detail: { type: 'sub_agent' },
+    }
+    expect(toolSubagentIds(withCanonical)).toEqual(['sub-1', 'sub-2'])
+    expect(toolSubagentIds(withoutCanonical)).toEqual([])
   })
 })
 
