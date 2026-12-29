@@ -1,0 +1,339 @@
+use super::{
+    guards::{Done, SessionAuth, WatchedAgentsGuard, WatchedDiffGuard},
+    workspace,
+};
+use crate::{
+    account, borrow, computer, git, habits,
+    host::{self, Shared, envelope},
+    lens, mcp_servers, memory, orchestration, plugin, projects, schedule, skills, speech, terminal,
+    todo, transfer, vars,
+};
+use serde_json::{Value, json};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use tokio::sync::{Semaphore, broadcast, mpsc};
+use tokio_tungstenite::tungstenite::Message;
+
+const RESTART_RPCS: &[&str] = &[
+    "env/set",
+    "env/import",
+    "env/agents/import",
+    "env/remove",
+    "env/settings",
+    "env/op/service-account",
+    "skills/share",
+    "skills/remove",
+    "skills/create",
+    "skills/install",
+    "skills/add",
+    "skills/agents",
+    "skills/keep",
+];
+
+const SLOW_RPCS: &[&str] = &[
+    "provider_diagnostic_request",
+    "provider.install.request",
+    "provider.installs.request",
+    "provider.install.cancel.request",
+    "provider.models.freshen.request",
+    "refresh_providers_snapshot_request",
+    "fetch_recent_provider_sessions_request",
+    "workspace.recovery.restore.request",
+    "import.projects.request",
+    "import_agent_request",
+    "refresh_agent_request",
+    "provider.login.start.request",
+    "provider.login.wait.request",
+    "provider.login.cancel.request",
+    "provider.login.callback.request",
+    "provider.logout.request",
+    "delete_agents_request",
+    "worktrees.storage.request",
+    "worktrees.cleanup.request",
+];
+
+const ORCHESTRATION_RPCS: &[&str] = &[
+    "agent.handoff.prepare.request",
+    "agent.handoff.request",
+    "agent.worker.mention.request",
+    "agent.worker.spawn.request",
+    "agent.worker.read.request",
+    "agent.worker.wait.request",
+    "agent.worker.diff.request",
+    "agent.worker.artifacts.request",
+    "agent.worker.send.request",
+    "agent.worker.apply.request",
+    "agent.worker.cleanup.request",
+    "agent.worker.reconcile.request",
+    "agent.worker.cleanup_settled.request",
+];
+
+pub(super) enum RequestOutcome {
+    Reply(Value),
+    Handled,
+    Disconnect,
+}
+
+pub(super) type TerminalOutputRx = broadcast::Receiver<(String, u64, Arc<[u8]>)>;
+
+pub(super) struct SessionContext {
+    pub(super) shared: Shared,
+    pub(super) session_auth: SessionAuth,
+    pub(super) who: borrow::Connection,
+    pub(super) watched_agents: WatchedAgentsGuard,
+    pub(super) watched_diff: WatchedDiffGuard,
+    pub(super) terminal_output: Option<TerminalOutputRx>,
+    pub(super) slots: HashMap<String, (u8, u64)>,
+    pub(super) uploads: HashMap<String, transfer::Upload>,
+    pub(super) done: mpsc::UnboundedSender<Done>,
+    pub(super) out_tx: mpsc::Sender<Message>,
+    pub(super) dl_tx: mpsc::Sender<Message>,
+    pub(super) download_sem: Arc<Semaphore>,
+}
+
+impl SessionContext {
+    pub(super) fn home(&self) -> PathBuf {
+        self.shared.borrow().home.clone()
+    }
+
+    pub(super) fn spawn_reply(
+        &self,
+        id: &Value,
+        fut: impl Future<Output = Result<Value, String>> + 'static,
+    ) -> RequestOutcome {
+        self.spawn_opt(id, async move { Some(fut.await) })
+    }
+
+    fn spawn_opt(
+        &self,
+        id: &Value,
+        fut: impl Future<Output = Option<Result<Value, String>>> + 'static,
+    ) -> RequestOutcome {
+        let (done, id) = (self.done.clone(), id.clone());
+        tokio::task::spawn_local(async move {
+            if let Some(res) = fut.await {
+                let _ = done.send(Done::Reply(res.unwrap_or_else(|e| rpc_error(&id, e))));
+            }
+        });
+        RequestOutcome::Handled
+    }
+
+    fn spawn_shared<Fut: Future<Output = Result<Value, String>> + 'static>(
+        &self,
+        req: &Value,
+        f: impl FnOnce(Shared, Value) -> Fut,
+    ) -> RequestOutcome {
+        self.spawn_reply(&req["requestId"], f(self.shared.clone(), req.clone()))
+    }
+}
+
+pub(super) fn rpc_error(id: &Value, error: impl AsRef<str>) -> Value {
+    envelope(
+        "rpc_error",
+        json!({"requestId": id, "error": error.as_ref()}),
+    )
+}
+
+pub(super) fn response_envelope(kind: &str, id: &Value, mut payload: Value) -> Value {
+    payload["requestId"] = id.clone();
+    envelope(kind, payload)
+}
+
+fn reply(id: &Value, res: Result<Value, String>) -> RequestOutcome {
+    RequestOutcome::Reply(res.unwrap_or_else(|e| rpc_error(id, e)))
+}
+
+fn opt_reply(id: &Value, res: Option<Result<Value, String>>) -> RequestOutcome {
+    res.map_or(RequestOutcome::Handled, |r| reply(id, r))
+}
+
+pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) -> RequestOutcome {
+    let kind = request["type"].as_str().unwrap_or_default();
+    if let SessionAuth::TodoAgent { ref agent_token } = ctx.session_auth {
+        if matches!(
+            kind,
+            "todo/agent/propose" | "todo/agent/list" | "todo/agent/resolve"
+        ) {
+            let todo_session = todo::TodoSession::agent(agent_token.clone());
+            return ctx.spawn_shared(request, move |s, r| async move {
+                todo::handle(&s, &r, &todo_session).await
+            });
+        }
+        return RequestOutcome::Reply(rpc_error(
+            &request["requestId"],
+            "Todo agent connections are restricted to todo/agent/* RPCs",
+        ));
+    }
+    let admitted;
+    let (request, kind) = if ctx.who.lent().is_some() {
+        match lens::admit(&ctx.shared, &ctx.who, request) {
+            Ok(next) => admitted = next,
+            Err(e) => return RequestOutcome::Reply(rpc_error(&request["requestId"], e)),
+        }
+        (&admitted, admitted["type"].as_str().unwrap_or_default())
+    } else {
+        (request, kind)
+    };
+    let req_id = &request["requestId"];
+    match kind {
+        "agent.timeline.set_subscription.request" => {
+            let ids = request["agentIds"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            ctx.watched_agents.set(ids);
+            RequestOutcome::Reply(response_envelope(
+                "agent.timeline.set_subscription.response",
+                req_id,
+                json!({}),
+            ))
+        }
+        "unsubscribe_checkout_diff_request" => {
+            ctx.watched_diff.clear();
+            RequestOutcome::Reply(response_envelope(
+                "unsubscribe_checkout_diff_response",
+                req_id,
+                json!({}),
+            ))
+        }
+        "file.upload.request" => workspace::handle_upload(ctx, request),
+        kind if kind.starts_with("schedule/") => {
+            reply(req_id, schedule::handle(&ctx.shared, request))
+        }
+        "borrow/agent/call" => {
+            let (shared, req, done) = (ctx.shared.clone(), request.clone(), ctx.done.clone());
+            tokio::task::spawn_local(async move {
+                let res = tokio::select! {
+                    res = borrow::call(&shared, &req) => res,
+                    () = done.closed() => return,
+                };
+                let _ = done.send(Done::Reply(
+                    res.unwrap_or_else(|e| rpc_error(&req["requestId"], e)),
+                ));
+            });
+            RequestOutcome::Handled
+        }
+        kind if kind.starts_with("borrow/") => {
+            let done = ctx.done.clone();
+            opt_reply(
+                req_id,
+                borrow::handle(&ctx.home(), request, &ctx.who, move |e| {
+                    done.send(Done::Reply(e)).is_ok()
+                }),
+            )
+        }
+        kind if kind.starts_with("computer/") => {
+            reply(req_id, computer::handle(&ctx.home(), request))
+        }
+        "speech/start" | "speech/audio" | "speech/abort" => {
+            let done = ctx.done.clone();
+            opt_reply(
+                req_id,
+                speech::live(&ctx.home(), request, move |e| {
+                    let _ = done.send(Done::Reply(e));
+                }),
+            )
+        }
+        kind if kind.starts_with("speech/") => {
+            let (home, req) = (ctx.home(), request.clone());
+            ctx.spawn_reply(req_id, async move { speech::handle(home, &req).await })
+        }
+        kind if kind.starts_with("env/") || kind.starts_with("skills/") => {
+            let is_env = kind.starts_with("env/");
+            ctx.spawn_shared(request, move |shared, req| async move {
+                let home = shared.borrow().home.clone();
+                let res = if is_env {
+                    vars::handle(home, &req).await?
+                } else {
+                    skills::handle(&home, &req).await?
+                };
+                if req["type"]
+                    .as_str()
+                    .is_some_and(|t| RESTART_RPCS.contains(&t))
+                {
+                    shared.borrow_mut().restart_idle_sessions();
+                }
+                Ok(res)
+            })
+        }
+        kind if kind.starts_with("memory/") => reply(req_id, memory::handle(&ctx.shared, request)),
+        kind if kind.starts_with("habits/") => reply(req_id, habits::handle(&ctx.shared, request)),
+        kind if kind.starts_with("todo/") => {
+            let todo_session = ctx.session_auth.todo_session();
+            ctx.spawn_shared(request, move |s, r| async move {
+                todo::handle(&s, &r, &todo_session).await
+            })
+        }
+        kind if kind.starts_with("mcp/") => {
+            let res = mcp_servers::handle(&ctx.home(), request);
+            if res.is_ok() && kind != "mcp/list" {
+                ctx.shared.borrow_mut().restart_idle_sessions();
+            }
+            reply(req_id, res)
+        }
+        kind if kind.starts_with("plugin/") => {
+            ctx.spawn_shared(request, |s, r| async move { plugin::handle(&s, &r).await })
+        }
+        "automation/act" | "automation/trigger" | "automation/try" => {
+            ctx.spawn_shared(request, |s, r| async move { schedule::asked(&s, &r).await })
+        }
+        "read_project_config_request" | "write_project_config_request" => {
+            let payload = projects::settings(&ctx.shared, request).unwrap_or_else(
+                |e| json!({"ok":false,"error":{"message":e},"repoRoot":request["repoRoot"]}),
+            );
+            RequestOutcome::Reply(response_envelope(
+                &kind.replace("request", "response"),
+                req_id,
+                payload,
+            ))
+        }
+        "file_explorer_request" if request["acceptBinary"] == true => {
+            workspace::handle_binary_download(ctx, request)
+        }
+        "agent.artifacts.request" => ctx.spawn_shared(request, |s, r| async move {
+            host::artifacts_request_async(&s, &r)
+                .await
+                .map(|p| response_envelope("agent.artifacts.response", &r["requestId"], p))
+        }),
+        kind if kind == "file_explorer_request" || kind.starts_with("fs.") => {
+            workspace::handle_files(ctx, kind, request)
+        }
+        "provider.usage.list.request"
+        | "provider.credits.list.request"
+        | "provider.credits.use.request" => {
+            let (kind, req, home) = (kind.to_owned(), request.clone(), ctx.home());
+            ctx.spawn_reply(req_id, async move {
+                account::handle(&req, &home).await.map(|p| {
+                    response_envelope(&kind.replace("request", "response"), &req["requestId"], p)
+                })
+            })
+        }
+        "subscribe_terminal_request" => workspace::subscribe_terminal(ctx, request).await,
+        "unsubscribe_terminal_request" => workspace::unsubscribe_terminal(ctx, request),
+        "subscribe_terminals_request"
+        | "create_terminal_request"
+        | "kill_terminal_request"
+        | "terminal_input" => reply(req_id, terminal::dispatch(&ctx.shared, request)),
+        kind if SLOW_RPCS.contains(&kind) => {
+            let (s, r) = (ctx.shared.clone(), request.clone());
+            ctx.spawn_opt(req_id, async move { host::slow(&s, &r).await })
+        }
+        kind if ORCHESTRATION_RPCS.contains(&kind) => {
+            let (s, r) = (ctx.shared.clone(), request.clone());
+            ctx.spawn_opt(
+                req_id,
+                async move { orchestration::handle_async(&s, &r).await },
+            )
+        }
+        "list_commands_request" => {
+            ctx.spawn_shared(request, |s, r| async move { host::commands(&s, &r).await })
+        }
+        "workspace.create.request" => {
+            ctx.spawn_shared(request, |s, r| async move { host::create(&s, &r).await })
+        }
+        kind if git::handles(kind) => workspace::handle_git(ctx, kind, request),
+        _ => reply(req_id, host::dispatch(&ctx.shared, request)),
+    }
+}
