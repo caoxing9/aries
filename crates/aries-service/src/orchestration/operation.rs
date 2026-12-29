@@ -246,7 +246,7 @@ pub(crate) fn classify_failure(
 }
 
 pub(crate) fn provider_supports_steer(family: &str) -> bool {
-    matches!(family, "claude" | "codex" | "antigravity")
+    crate::provider::supports_steer(family)
 }
 
 pub(crate) fn create_operation(

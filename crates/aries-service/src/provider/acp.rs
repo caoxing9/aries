@@ -753,36 +753,11 @@ impl Acp {
             let supports_additional_dirs = started
                 .pointer("/agentCapabilities/sessionCapabilities/additionalDirectories")
                 .is_some_and(|v| !v.is_null() && v != &Value::Bool(false));
-            let mut extra_dirs: Vec<String> = Vec::new();
-            if supports_additional_dirs {
-                let mut push_dir = |dir: &str| {
-                    let trimmed = dir.trim();
-                    if !trimmed.is_empty()
-                        && trimmed != cwd.trim()
-                        && !extra_dirs.iter().any(|existing| existing == trimmed)
-                    {
-                        extra_dirs.push(trimmed.to_owned());
-                    }
-                };
-                for dir in &self.start.additional_directories {
-                    push_dir(dir);
-                }
-                if let super::AccessPolicy::IsolatedDir {
-                    run_dir,
-                    workspace_dir,
-                    board_shared_dir,
-                    git_dir,
-                    ..
-                } = &self.start.access_policy
-                {
-                    if git_dir.is_none() && !workspace_dir.is_empty() && workspace_dir != run_dir {
-                        push_dir(workspace_dir);
-                    }
-                    if let Some(shared) = board_shared_dir.as_deref() {
-                        push_dir(shared);
-                    }
-                }
-            }
+            let extra_dirs = if supports_additional_dirs {
+                super::resolved_extra_dirs(&self.start)
+            } else {
+                Vec::new()
+            };
             let with_dirs = |mut params: Value| -> Value {
                 if !extra_dirs.is_empty() {
                     params["additionalDirectories"] = json!(extra_dirs);
@@ -812,16 +787,10 @@ impl Acp {
                                 eprintln!(
                                     "gemini: session {session} could not be loaded ({said}): a new one"
                                 );
-                                let earlier = self
-                                    .start
-                                    .record
-                                    .as_deref()
-                                    .and_then(|record| super::earlier(record, 60_000))
-                                    .map(|earlier| {
-                                        format!(
-                                            "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
-                                        )
-                                    });
+                                let earlier = super::earlier_conversation_handoff(
+                                    self.start.record.as_deref(),
+                                    60_000,
+                                );
                                 let resume_prefix =
                                     resume_fallback_prompt_prefix(&self.start, earlier.as_deref());
                                 self.call(
@@ -1008,16 +977,8 @@ impl Acp {
                 }
                 // A session it no longer has: a new one, told what was said
                 // before when a record exists.
-                let earlier = self
-                    .start
-                    .record
-                    .as_deref()
-                    .and_then(|record| super::earlier(record, 60_000))
-                    .map(|earlier| {
-                        format!(
-                            "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
-                        )
-                    });
+                let earlier =
+                    super::earlier_conversation_handoff(self.start.record.as_deref(), 60_000);
                 let prefix = super::join_instructions(told.as_deref(), earlier.as_deref());
                 let opened = self.grok_call("session/new", params).await?;
                 let session = opened["sessionId"].as_str().unwrap_or_default().to_owned();
@@ -1705,15 +1666,11 @@ impl Acp {
                     .await;
             }
             crate::policy::Decision::Deny { message } => {
-                (self.emit)(Event::PolicyDenied {
-                    tool: shown["name"]
-                        .as_str()
-                        .or_else(|| known["title"].as_str())
-                        .unwrap_or("unknown")
-                        .to_owned(),
-                    reason: "policy_denied".to_owned(),
-                    message,
-                });
+                let tool = shown["name"]
+                    .as_str()
+                    .or_else(|| known["title"].as_str())
+                    .unwrap_or("unknown");
+                super::emit_policy_denied(&mut self.emit, tool, message);
                 let pick = ["reject_once", "reject_always"].iter().find_map(|kind| {
                     params["options"]
                         .as_array()?

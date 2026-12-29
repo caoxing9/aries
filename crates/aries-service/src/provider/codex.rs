@@ -1575,11 +1575,7 @@ impl Codex {
                         .await;
                 }
                 crate::policy::Decision::Deny { message } => {
-                    (self.emit)(Event::PolicyDenied {
-                        tool: name.to_owned(),
-                        reason: "policy_denied".to_owned(),
-                        message,
-                    });
+                    super::emit_policy_denied(&mut self.emit, name, message);
                     return self
                         .send(json!({"id":request,"result":{"decision":"decline"}}))
                         .await;
@@ -1617,11 +1613,7 @@ impl Codex {
                 return self.send(json!({"id":request,"result":result})).await;
             }
             crate::policy::Decision::Deny { message } => {
-                (self.emit)(Event::PolicyDenied {
-                    tool: format!("mcp__{server}"),
-                    reason: "policy_denied".to_owned(),
-                    message,
-                });
+                super::emit_policy_denied(&mut self.emit, &format!("mcp__{server}"), message);
                 return self
                     .send(json!({"id":request,"result":elicitation::response(params, None)}))
                     .await;

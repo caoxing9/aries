@@ -822,7 +822,7 @@ async fn acp_answer_with_updates(
         if link.is_none()
             && let Some(p) = process.as_ref()
         {
-            let said = p.errors.borrow().iter().find_map(|line| {
+            let said = p.find_stderr(|line| {
                 line.strip_prefix(LINK_MARK)
                     .map(|url| url.trim().to_owned())
                     .filter(|url| !url.is_empty())
@@ -1734,13 +1734,9 @@ pub async fn login(
                 }
             };
             if let Some(p) = process.as_mut() {
-                use tokio::io::AsyncWriteExt;
-                p.input
-                    .write_all(format!("{code}\n").as_bytes())
+                p.send_line_and_close(&code)
                     .await
                     .map_err(|e| e.to_string())?;
-                p.input.flush().await.map_err(|e| e.to_string())?;
-                let _ = p.input.shutdown().await;
             }
             // Drain stdout until `--login` finishes storing the token and exits.
             tokio::time::timeout(Duration::from_secs(60), async {
@@ -1748,22 +1744,15 @@ pub async fn login(
             })
             .await
             .map_err(|_| "Antigravity timed out while finishing Google sign-in".to_owned())?;
-            let Some(mut p) = process.take() else {
+            let Some(p) = process.take() else {
                 return Err("Antigravity sign-in stopped unexpectedly".to_owned());
             };
-            let status = tokio::time::timeout(Duration::from_secs(10), p.child.wait())
+            let (status, said) = p
+                .wait_with_stderr(Duration::from_secs(10))
                 .await
                 .map_err(|_| "Antigravity sign-in did not exit in time".to_owned())?
                 .map_err(|e| e.to_string())?;
-            tokio::task::yield_now().await;
             if !status.success() {
-                let said = p
-                    .errors
-                    .borrow()
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("\n");
                 return Err(if said.contains("SUBSCRIPTION_REQUIRED") {
                     "Google requires an eligible Antigravity subscription for this account"
                         .to_owned()
@@ -1864,7 +1853,7 @@ pub async fn login(
             if link.is_none()
                 && let Some(p) = process.as_ref()
             {
-                link = p.errors.borrow().iter().find_map(|line| {
+                link = p.find_stderr(|line| {
                     line.strip_prefix(LINK_MARK)
                         .map(|url| url.trim().to_owned())
                         .filter(|url| !url.is_empty())
@@ -5227,34 +5216,7 @@ impl Antigravity {
             args.push("--agent".to_owned());
             args.push(agent_name.to_owned());
         }
-        let mut extra_dirs_all: Vec<String> = Vec::new();
-        let mut push_extra_dir = |dir: &str| {
-            let trimmed = dir.trim();
-            if !trimmed.is_empty()
-                && trimmed != self.start.cwd.trim()
-                && !extra_dirs_all.iter().any(|existing| existing == trimmed)
-            {
-                extra_dirs_all.push(trimmed.to_owned());
-            }
-        };
-        for dir in &self.start.additional_directories {
-            push_extra_dir(dir);
-        }
-        if let super::AccessPolicy::IsolatedDir {
-            run_dir,
-            workspace_dir,
-            board_shared_dir,
-            git_dir,
-            ..
-        } = &self.start.access_policy
-        {
-            if git_dir.is_none() && !workspace_dir.is_empty() && workspace_dir != run_dir {
-                push_extra_dir(workspace_dir);
-            }
-            if let Some(shared) = board_shared_dir.as_deref() {
-                push_extra_dir(shared);
-            }
-        }
+        let extra_dirs_all = super::resolved_extra_dirs(&self.start);
         for dir in &extra_dirs_all {
             args.push("--add-dir".to_owned());
             args.push(dir.clone());
@@ -5362,16 +5324,10 @@ impl Antigravity {
                             eprintln!(
                                 "antigravity: session {session} could not be resumed ({said}): a new one"
                             );
-                            let earlier = self
-                                .start
-                                .record
-                                .as_deref()
-                                .and_then(|record| super::earlier(record, 60_000))
-                                .map(|earlier| {
-                                    format!(
-                                        "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
-                                    )
-                                });
+                            let earlier = super::earlier_conversation_handoff(
+                                self.start.record.as_deref(),
+                                60_000,
+                            );
                             let resume_prefix = resume_fallback_prompt_prefix(
                                 supports_append_prompt,
                                 self.start.append_system_prompt.as_deref(),
@@ -6185,15 +6141,11 @@ impl Antigravity {
                         .await;
                 }
                 crate::policy::Decision::Deny { message } => {
-                    (self.emit)(Event::PolicyDenied {
-                        tool: shown["name"]
-                            .as_str()
-                            .or_else(|| known["title"].as_str())
-                            .unwrap_or("unknown")
-                            .to_owned(),
-                        reason: "policy_denied".to_owned(),
-                        message,
-                    });
+                    let tool = shown["name"]
+                        .as_str()
+                        .or_else(|| known["title"].as_str())
+                        .unwrap_or("unknown");
+                    super::emit_policy_denied(&mut self.emit, tool, message);
                     let pick = ["reject_once", "reject_always"].iter().find_map(|kind| {
                         options
                             .as_array()?

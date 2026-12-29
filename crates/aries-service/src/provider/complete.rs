@@ -236,27 +236,20 @@ pub async fn text(
 
     let program: PathBuf = super::executable(target.family, &settings)
         .ok_or_else(|| format!("{} is not installed on this host", target.family))?;
-    let mut command = tokio::process::Command::new(&program);
-    if let Some(extra) = settings["command"].as_array() {
-        command.args(extra.iter().skip(1).filter_map(Value::as_str));
-    }
-    for name in removed {
-        command.env_remove(name);
-    }
-    command.args(&args);
-    for (k, v) in &extra_env {
-        command.env(k, v);
-    }
-    if let Some(env) = settings["env"].as_object() {
-        command.envs(
-            env.iter()
-                .filter_map(|(key, value)| Some((key, value.as_str()?))),
-        );
-    }
+    let extra_env_refs: Vec<(&str, &str)> = extra_env
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
     let cwd = std::env::temp_dir();
+    let mut command = super::runtime::process::CliCommandBuilder::new(&program)
+        .settings_args(&settings)
+        .env_remove(removed)
+        .args(&args)
+        .envs(&extra_env_refs)
+        .settings_env(&settings)
+        .cwd(&cwd)
+        .into_command();
     let mut child = command
-        .current_dir(&cwd)
-        .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

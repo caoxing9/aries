@@ -530,11 +530,7 @@ impl Claude {
         }
         // What was said before goes with the message, as text: the new
         // session knows it from that (T3 Code's handoff).
-        let earlier = self
-            .start
-            .record
-            .as_deref()
-            .and_then(|record| super::earlier(record, 60_000));
+        let earlier = super::earlier_conversation_handoff(self.start.record.as_deref(), 60_000);
         self.item(json!({"type":"notification","message": if earlier.is_some() {
             "Claude Code no longer has this conversation's record: it goes on in a new session, told what was said before."
         } else {
@@ -546,9 +542,7 @@ impl Claude {
                 *content = json!([{"type":"text","text":text}]);
             }
             if let Some(content) = content.as_array_mut() {
-                content.insert(0, json!({"type":"text","text":format!(
-                    "This conversation began in a session that is no longer there. What was said in it, for context (do not answer it; answer the message after it):\n\n<earlier_conversation>\n{earlier}\n</earlier_conversation>"
-                )}));
+                content.insert(0, json!({"type":"text","text":earlier}));
             }
         }
         message["session_id"] = json!("");
@@ -1588,11 +1582,7 @@ impl Claude {
                     .await;
             }
             crate::policy::Decision::Deny { message } => {
-                (self.emit)(Event::PolicyDenied {
-                    tool: tool.clone(),
-                    reason: "policy_denied".to_owned(),
-                    message: message.clone(),
-                });
+                super::emit_policy_denied(&mut self.emit, &tool, message.clone());
                 return self
                     .send(json!({"type":"control_response",
                         "response":{"subtype":"success","request_id":request,
@@ -1643,11 +1633,7 @@ impl Claude {
                 return self.send(reply(response)).await;
             }
             crate::policy::Decision::Deny { message } => {
-                (self.emit)(Event::PolicyDenied {
-                    tool: format!("mcp__{server}"),
-                    reason: "policy_denied".to_owned(),
-                    message,
-                });
+                super::emit_policy_denied(&mut self.emit, &format!("mcp__{server}"), message);
                 return self.send(reply(elicitation::response(&params, None))).await;
             }
             crate::policy::Decision::Ask => {}
@@ -1773,7 +1759,7 @@ pub(crate) async fn refresh_models(settings: &Value) -> Result<(), String> {
             if crate::models::claude_fetched(settings) > before {
                 return Ok(());
             }
-            if let Ok(Some(status)) = process.child.try_wait() {
+            if let Ok(Some(status)) = process.try_wait() {
                 return Err(format!(
                     "Claude Code stopped before it had its models: {status}"
                 ));
@@ -1901,35 +1887,7 @@ fn build_cli_args(start: &Start) -> Vec<String> {
     for folder in &start.plugins {
         args.extend(["--plugin-dir".to_owned(), folder.clone()]);
     }
-    let mut add_dirs: Vec<String> = Vec::new();
-    let mut push_dir = |dir: &str| {
-        let trimmed = dir.trim();
-        if !trimmed.is_empty()
-            && trimmed != start.cwd.trim()
-            && !add_dirs.iter().any(|existing| existing == trimmed)
-        {
-            add_dirs.push(trimmed.to_owned());
-        }
-    };
-    for dir in &start.additional_directories {
-        push_dir(dir);
-    }
-    if let super::AccessPolicy::IsolatedDir {
-        run_dir,
-        workspace_dir,
-        board_shared_dir,
-        git_dir,
-        ..
-    } = &start.access_policy
-    {
-        if git_dir.is_none() && !workspace_dir.is_empty() && workspace_dir != run_dir {
-            push_dir(workspace_dir);
-        }
-        if let Some(shared) = board_shared_dir.as_deref() {
-            push_dir(shared);
-        }
-    }
-    for dir in add_dirs {
+    for dir in super::resolved_extra_dirs(start) {
         args.extend(["--add-dir".to_owned(), dir]);
     }
     let mut disallowed: Vec<String> = start.settings["disallowedTools"]

@@ -1103,7 +1103,9 @@ impl Host {
                 // Only settings read at CLI startup need a fresh process.
                 // Resume on the next safe turn, leaving work in flight alone.
                 if previous.background_compaction != next.background_compaction
-                    || (family == "claude" && previous.suggestions != next.suggestions)
+                    || (provider::experiment_support(family)
+                        .is_some_and(|support| support.restarts_on_suggestions_change)
+                        && previous.suggestions != next.suggestions)
                 {
                     self.behind.insert(id.clone());
                 }
@@ -4052,10 +4054,21 @@ fn session(
     };
     let (shared, agent) = (shared.clone(), agent_id.to_owned());
     let outdated = host.models.track(provider, family, &start.settings);
+    let home = host.home.clone();
+    let extra_env = async move {
+        if references.is_empty() {
+            return Vec::new();
+        }
+        let (values, failed) = crate::vars::resolve(Some(home.as_path()), &references).await;
+        for (name, why) in failed {
+            eprintln!("Environment variable {name} not set from 1Password: {why}");
+        }
+        values
+    };
     let (commands, task) = provider::start(
         start,
         experiments.clone(),
-        references,
+        extra_env,
         outdated,
         provider::compaction::track(
             usage,
@@ -6632,28 +6645,12 @@ fn probe_target_for(family: &str, settings: &Value) -> ProbeTarget {
     {
         return ProbeTarget::Tcp(addr);
     }
-    let custom_keys: &[&str] = match family {
-        "claude" => &["ANTHROPIC_BASE_URL"],
-        "codex" => &["OPENAI_BASE_URL"],
-        "gemini" => &["GEMINI_API_BASE_URL"],
-        "grok" => &["XAI_BASE_URL"],
-        "dsh" => &["DEEPSEEK_BASE_URL"],
-        _ => &[],
-    };
+    let (custom_keys, default_host) = provider::probe_network_spec(family);
     if let Some(url) = env_setting(settings, custom_keys)
         && let Some(addr) = host_port_of_url(&url)
     {
         return ProbeTarget::Tcp(addr);
     }
-    let default_host = match family {
-        "claude" => "api.anthropic.com:443",
-        "codex" => "api.openai.com:443",
-        "gemini" => "generativelanguage.googleapis.com:443",
-        "grok" => "api.x.ai:443",
-        "dsh" => "api.deepseek.com:443",
-        "antigravity" => "accounts.google.com:443",
-        _ => "accounts.google.com:443",
-    };
     ProbeTarget::Tcp(default_host.to_owned())
 }
 

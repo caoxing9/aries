@@ -29,11 +29,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
-    time::timeout,
-};
+use tokio::{process::Command, time::timeout};
 
 pub(crate) const UPDATE: &str = "Update Antigravity to 1.5.22 or newer to see its limits";
 const FAILED: &str = "Antigravity's limits could not be read";
@@ -689,36 +685,21 @@ async fn grok_usage(name: &str, settings: &Value) -> Option<Value> {
 /// `_x.ai/billing` of Grok's ACP server, after `initialize`.
 async fn billing(grok: &Path, settings: &Value) -> Option<Value> {
     let mut asked = command(grok, settings, &[]);
-    asked.arg("acp").stdin(Stdio::piped()).stderr(Stdio::null());
-    let mut child = asked.spawn().ok()?;
-    let mut input = child.stdin.take()?;
-    let mut lines = BufReader::new(child.stdout.take()?).lines();
+    asked.arg("acp").stderr(Stdio::null());
+    let process =
+        provider::runtime::process::Process::from_command("grok", grok.to_path_buf(), asked)
+            .ok()?;
+    let mut rpc = provider::runtime::rpc::RpcClient::new(process, "Grok Build");
     let exchange = async {
-        let calls = [
-            ("initialize", provider::grok::initialize()),
-            ("_x.ai/billing", json!({})),
-        ];
-        let mut result = Value::Null;
-        for (number, (method, params)) in calls.into_iter().enumerate() {
-            let id = number + 1;
-            let call = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-            input.write_all(format!("{call}\n").as_bytes()).await.ok()?;
-            input.flush().await.ok()?;
-            loop {
-                let line = lines.next_line().await.ok()??;
-                let Ok(said) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                if said["id"] == id && said["method"].is_null() {
-                    result = said["result"].clone();
-                    break;
-                }
-            }
-            if result.is_null() {
-                return None;
-            }
+        let init = rpc
+            .call("initialize", provider::grok::initialize())
+            .await
+            .ok()?;
+        if init.is_null() {
+            return None;
         }
-        Some(result)
+        let result = rpc.call("_x.ai/billing", json!({})).await.ok()?;
+        (!result.is_null()).then_some(result)
     };
     timeout(Duration::from_secs(25), exchange).await.ok()?
 }

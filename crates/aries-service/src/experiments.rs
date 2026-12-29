@@ -35,7 +35,10 @@ impl Experiments {
             suggestions: interactive
                 && settings["promptSuggestions"][family]
                     .as_bool()
-                    .unwrap_or(family == "claude"),
+                    .unwrap_or_else(|| {
+                        crate::provider::experiment_support(family)
+                            .is_some_and(|support| support.default_prompt_suggestions)
+                    }),
             background_compaction: settings["backgroundCompaction"][family].as_bool(),
         }
     }
@@ -97,9 +100,13 @@ pub(crate) fn patch(request: &Value) -> Result<Value, String> {
         };
     }
     let family = request["family"].as_str().unwrap_or_default();
-    match (name, family) {
-        ("promptSuggestions", "claude" | "codex" | "grok") if value.is_boolean() => {}
-        ("backgroundCompaction", "codex" | "grok") if value.is_boolean() || value.is_null() => {}
+    let support = crate::provider::experiment_support(family);
+    match name {
+        "promptSuggestions"
+            if value.is_boolean() && support.is_some_and(|s| s.supports_prompt_suggestions) => {}
+        "backgroundCompaction"
+            if (value.is_boolean() || value.is_null())
+                && support.is_some_and(|s| s.supports_background_compaction) => {}
         _ => return Err("Invalid experimental setting".into()),
     }
     Ok(json!({"experiments":{(name):{(family):value}}}))
