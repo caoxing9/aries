@@ -1053,4 +1053,36 @@ describe('pruneAgents, pruneArchived, and bindSession lifecycle', () => {
     expect(ctrl.store.getState().background).toEqual({})
     expect(ctrl.store.getState().subTimelines).toEqual({})
   })
+
+  it('evicts oldest untracked seeded subTimelines without self-evicting the actively loading key', async () => {
+    const mock = createMockSession({
+      request: async () => ({ rows: [{ item: { type: 'assistant_message', text: 'loaded ok' } }] }),
+    })
+    const ctrl = createConversationStore({
+      notify: () => {},
+      defaultBehavior: () => 'steer',
+      maxSubTimelines: 2,
+    })
+    ctrl.bindSession(mock.session)
+    ctrl.store.setState({
+      subTimelines: {
+        [subTimelineKey('p1', 'seeded-1')]: { items: [], loading: false },
+        [subTimelineKey('p1', 'seeded-2')]: { items: [], loading: false },
+      },
+    })
+
+    await ctrl.loadSubTimeline('p1', 'fresh')
+    const state1 = ctrl.store.getState().subTimelines
+    expect(state1[subTimelineKey('p1', 'seeded-1')]).toBeUndefined()
+    expect(state1[subTimelineKey('p1', 'seeded-2')]).toBeDefined()
+    expect(state1[subTimelineKey('p1', 'fresh')]?.items).toHaveLength(1)
+    expect(state1[subTimelineKey('p1', 'fresh')]?.loading).toBe(false)
+
+    const unwatch1 = ctrl.watchSubTimeline('p1', 'seeded-2')
+    const unwatch2 = ctrl.watchSubTimeline('p1', 'fresh')
+    await ctrl.loadSubTimeline('p1', 'over-cap')
+    expect(ctrl.store.getState().subTimelines[subTimelineKey('p1', 'over-cap')]?.items).toHaveLength(1)
+    unwatch1()
+    unwatch2()
+  })
 })

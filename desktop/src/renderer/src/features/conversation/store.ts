@@ -385,6 +385,10 @@ async function uploadFile(key: string, file: File): Promise<void> {
     ...list,
     { id, kind: 'file', name, mime, size: file.size, status: 'uploading' },
   ])
+  if (client.state.status !== 'open') {
+    await conv.uploadFileBytes(key, { id, name, mime, bytes: new Uint8Array(0), insert: 'skip' })
+    return
+  }
   let bytes: Uint8Array
   try {
     bytes = new Uint8Array(await file.arrayBuffer())

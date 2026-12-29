@@ -164,7 +164,7 @@ interface PendingUpload {
 const nonEmptyIds = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id.length > 0) : []
 
-function dropKeys<T>(record: Record<string, T>, removed: ReadonlySet<string>): [Record<string, T>, boolean] {
+export function dropKeys<T>(record: Record<string, T>, removed: ReadonlySet<string>): [Record<string, T>, boolean] {
   let changed = false
   for (const id of removed) {
     if (id in record) {
@@ -436,9 +436,12 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
       if (isBusyOrWaiting(agent) || agent.pending.length > 0) continue
       const [next, rest] = takeNext(list)
       if (!next) continue
+      const gen = sessionGen
       flushing.add(agentId)
       set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
-      void deliver(agentId, next.text, next.images, next.attachments).finally(() => flushing.delete(agentId))
+      void deliver(agentId, next.text, next.images, next.attachments).finally(() => {
+        if (sessionGen === gen) flushing.delete(agentId)
+      })
     }
   }
 
@@ -661,11 +664,15 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
       .catch(failed(t('Could not stop it')))
   }
 
-  function pruneSubTimelines(map: Record<string, SubTimeline>): Record<string, SubTimeline> {
+  function pruneSubTimelines(map: Record<string, SubTimeline>, activeKey?: string): Record<string, SubTimeline> {
     const keys = Object.keys(map)
     if (keys.length <= maxSubTimelines) return map
-    for (const key of keys) {
-      if (!subTimelineOrder.has(key)) subTimelineOrder.add(key)
+    const untracked = keys.filter((key) => !subTimelineOrder.has(key))
+    if (untracked.length > 0) {
+      const existing = [...subTimelineOrder]
+      subTimelineOrder.clear()
+      for (const key of untracked) subTimelineOrder.add(key)
+      for (const key of existing) subTimelineOrder.add(key)
     }
     const keepKey = options.keepSubTimelineKey?.()
     let next: Record<string, SubTimeline> | null = null
@@ -676,7 +683,13 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
         subTimelineOrder.delete(key)
         continue
       }
-      if (subWatchCounts.has(key) || (keepKey !== undefined && key === keepKey)) continue
+      if (
+        subWatchCounts.has(key) ||
+        (keepKey !== undefined && key === keepKey) ||
+        (activeKey !== undefined && key === activeKey)
+      ) {
+        continue
+      }
       if (!next) next = { ...map }
       delete next[key]
       subTimelineOrder.delete(key)
@@ -724,10 +737,13 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     touchSubTimeline(key)
     if (!quiet) {
       set((s) => ({
-        subTimelines: pruneSubTimelines({
-          ...s.subTimelines,
-          [key]: { items: s.subTimelines[key]?.items ?? [], loading: true },
-        }),
+        subTimelines: pruneSubTimelines(
+          {
+            ...s.subTimelines,
+            [key]: { items: s.subTimelines[key]?.items ?? [], loading: true },
+          },
+          key,
+        ),
       }))
     }
     try {
@@ -742,15 +758,18 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
       const rows = (Array.isArray(p.rows) ? p.rows : Array.isArray(p.entries) ? p.entries : []) as Json[]
       const items = mergeSubTimelineItems(settled(rows.map((e) => itemOf(e.item ?? e)).filter((i): i is Item => !!i)))
       touchSubTimeline(key)
-      set((s) => ({ subTimelines: pruneSubTimelines({ ...s.subTimelines, [key]: { items, loading: false } }) }))
+      set((s) => ({ subTimelines: pruneSubTimelines({ ...s.subTimelines, [key]: { items, loading: false } }, key) }))
     } catch (error) {
       if (sessionGen !== sessionAtStart || subTimelineLoadGen.get(key) !== gen) return
       touchSubTimeline(key)
       set((s) => ({
-        subTimelines: pruneSubTimelines({
-          ...s.subTimelines,
-          [key]: { items: s.subTimelines[key]?.items ?? [], loading: false, error: (error as Error).message },
-        }),
+        subTimelines: pruneSubTimelines(
+          {
+            ...s.subTimelines,
+            [key]: { items: s.subTimelines[key]?.items ?? [], loading: false, error: (error as Error).message },
+          },
+          key,
+        ),
       }))
     } finally {
       if (sessionGen === sessionAtStart && subTimelineLoadGen.get(key) === gen) subTimelineInFlight.delete(key)

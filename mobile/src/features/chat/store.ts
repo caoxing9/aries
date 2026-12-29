@@ -14,6 +14,7 @@ import {
   type ChatAttachment,
   type ConversationCoreState,
   createConversationStore,
+  dropKeys,
   emptyConversationCore,
 } from '@aries/core/conversationStore'
 import { spaced } from '@aries/core/dictation'
@@ -72,20 +73,6 @@ function keepAttachment(a: Attachment): void {
     if (oldest === undefined) break
     kept.delete(oldest)
   }
-}
-
-function dropKeys<T>(record: Record<string, T>, removed: ReadonlySet<string>): [Record<string, T>, boolean] {
-  let changed = false
-  for (const id of removed) {
-    if (id in record) {
-      changed = true
-      break
-    }
-  }
-  if (!changed) return [record, false]
-  const next = { ...record }
-  for (const id of removed) delete next[id]
-  return [next, true]
 }
 
 const conv = createConversationStore<{ uri: string }>({
