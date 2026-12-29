@@ -33,7 +33,7 @@ export default function InboxScreen({ root }: { root?: string } = {}) {
 
   useFocusEffect(useCallback(() => inboxOpened(root), [root]))
 
-  const inbox = useMemo(() => (answer?.ok ? inboxOf(answer.data, filter.state) : null), [answer, filter.state])
+  const inbox = useMemo(() => (answer?.ok ? inboxOf(answer.value, filter.state) : null), [answer, filter.state])
   const sections = useMemo(() => {
     if (!inbox) return []
     const items = inbox.items.filter((i) => (!filter.drafts || i.draft) && (!root || i.state === filter.state))

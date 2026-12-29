@@ -1,8 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const saved: Record<string, string> = {}
 
-vi.mock('@/lib/i18n', () => ({ t: (s: string) => s }))
 vi.mock('@/lib/notice', () => ({ notify: () => {} }))
 vi.mock('@/lib/app', () => ({ session: () => null }))
 vi.mock('expo-secure-store', () => ({
@@ -12,9 +11,23 @@ vi.mock('expo-secure-store', () => ({
   },
 }))
 
-const { setGithubTransport } = await import('./api')
-const { MAX_GITHUB_ENTRIES, clearGitHubCache, diffKey, inboxOpened, listKey, loadDiff, setMine, useGitHub } =
-  await import('./store')
+const {
+  MAX_GITHUB_ENTRIES,
+  checksKey,
+  clearGitHubCache,
+  commentOnPr,
+  diffKey,
+  inboxLimit,
+  inboxLoadMore,
+  inboxOpened,
+  listKey,
+  loadDiff,
+  pullRequestAct,
+  setGithubTransport,
+  setMine,
+  useGitHub,
+  viewKey,
+} = await import('./store')
 
 const ROOT = '/Users/me/aries'
 const all = listKey('open', ROOT)
@@ -25,7 +38,10 @@ const computer = (knowsMine: boolean) =>
   setGithubTransport(async (op, key) => {
     asked.push({ op, key })
     const mine = knowsMine && 'mine' in op && op.mine === true
-    return { items: mine ? ['a'] : ['a', 'b'], local: {}, ...(mine ? { mine } : {}) }
+    return {
+      ok: true,
+      value: { items: mine ? ['a'] : ['a', 'b'], local: {}, ...(mine ? { mine } : {}) },
+    }
   })
 
 describe("a project's pull requests", () => {
@@ -35,13 +51,19 @@ describe("a project's pull requests", () => {
     useGitHub.setState({ filter: { state: 'open', drafts: false }, mine: false })
   })
 
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it("keeps the user's own apart from everyone's, and the choice for the next launch", async () => {
+    expect(all).toBe(`repo:${ROOT}#open`)
+    expect(own).toBe(`repo:${ROOT}#open:mine`)
     computer(true)
     inboxOpened(ROOT)
     await vi.waitFor(() => expect(useGitHub.getState().data[all]).toMatchObject({ ok: true }))
     setMine(true, ROOT)
-    await vi.waitFor(() => expect(useGitHub.getState().data[own]).toMatchObject({ ok: true, data: { items: ['a'] } }))
-    expect(useGitHub.getState().data[all]).toMatchObject({ data: { items: ['a', 'b'] } })
+    await vi.waitFor(() => expect(useGitHub.getState().data[own]).toMatchObject({ ok: true, value: { items: ['a'] } }))
+    expect(useGitHub.getState().data[all]).toMatchObject({ value: { items: ['a', 'b'] } })
     expect(asked.map((a) => a.key)).toEqual([all, own])
     expect(saved['aries.githubMine']).toBe('true')
   })
@@ -71,5 +93,31 @@ describe("a project's pull requests", () => {
 
     clearGitHubCache()
     expect(Object.keys(useGitHub.getState().data)).toHaveLength(0)
+  })
+
+  it('refreshes checks and active repo lists 4s after pullRequestAct and supports commentOnPr and inboxLoadMore', async () => {
+    vi.useFakeTimers()
+    computer(true)
+    inboxOpened(ROOT)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(inboxLimit('open', ROOT)).toBe(80)
+
+    inboxLoadMore(ROOT)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(inboxLimit('open', ROOT)).toBe(160)
+
+    asked.length = 0
+    expect(await commentOnPr('org/repo', 7, 'lgtm')).toBe(true)
+    expect(asked.map((a) => a.key)).toEqual([viewKey('org/repo', 7)])
+
+    asked.length = 0
+    await pullRequestAct('org/repo', 7, 'ready')
+    expect(asked.map((a) => a.key)).toEqual([viewKey('org/repo', 7)])
+
+    await vi.advanceTimersByTimeAsync(3999)
+    expect(asked.map((a) => a.key)).toEqual([viewKey('org/repo', 7)])
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(asked.map((a) => a.key)).toEqual([viewKey('org/repo', 7), checksKey('org/repo', 7), all])
   })
 })

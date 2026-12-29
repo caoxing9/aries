@@ -10,7 +10,7 @@ import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { diffSetOf } from '@/features/changes/diff'
+import { diffSetOf } from '@aries/core/diffRows'
 import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { HeaderButton } from '@/features/changes/parts'
 import { fixWithAgent } from './agent'
@@ -21,10 +21,9 @@ import {
   type Detail,
   detailOf,
   fixPrompt,
-  inboxOf,
   isMerged,
   isOpen,
-  localOf,
+  localRootOf,
   type PrAction,
   prActionCopy,
 } from '@aries/core/pr'
@@ -45,14 +44,7 @@ type Tab = 'summary' | 'code' | 'checks'
 
 function useLocalRoot(repo: string): string | undefined {
   const data = useGitHub((s) => s.data)
-  return useMemo(() => {
-    for (const [key, a] of Object.entries(data)) {
-      if (!key.startsWith('inbox:') || !a.ok) continue
-      const root = localOf(inboxOf(a.data, '').local, repo)
-      if (root) return root
-    }
-    return undefined
-  }, [data, repo])
+  return useMemo(() => localRootOf(data, repo), [data, repo])
 }
 
 function confirm(repo: string, d: Detail, action: PrAction): void {
@@ -91,8 +83,8 @@ export default function PullRequestScreen({
   const answer = useGitHub((s) => s.data[viewKey(repo, number)])
   const busy = useGitHub((s) => !!s.loading[viewKey(repo, number)])
   const checksAnswer = useGitHub((s) => s.data[checksKey(repo, number)])
-  const checks = useMemo(() => (checksAnswer?.ok ? checksOf(checksAnswer.data) : null), [checksAnswer])
-  const detail = useMemo(() => (answer?.ok ? detailOf(answer.data) : null), [answer])
+  const checks = useMemo(() => (checksAnswer?.ok ? checksOf(checksAnswer.value) : null), [checksAnswer])
+  const detail = useMemo(() => (answer?.ok ? detailOf(answer.value) : null), [answer])
   const root = useLocalRoot(repo)
   const [tab, setTab] = useState<Tab>(initialTab ?? 'summary')
   const externalUrl = url || detail?.url || `https://github.com/${repo}/pull/${number}`
@@ -557,7 +549,7 @@ function CommentBox({ repo, number }: { repo: string; number: number }) {
 
 function Code({ repo, number }: { repo: string; number: number }) {
   const answer = useGitHub((s) => s.data[diffKey(repo, number)])
-  const files = useMemo(() => (answer?.ok ? diffSetOf(answer.data).files : []), [answer])
+  const files = useMemo(() => (answer?.ok ? diffSetOf(answer.value).files : []), [answer])
   if (!answer) {
     return (
       <View className="flex-1 items-center justify-center gap-3 pb-24">
@@ -582,7 +574,7 @@ function Code({ repo, number }: { repo: string; number: number }) {
   if (!files.length) return <Message text={t('No changes')} />
   return (
     <View className="flex-1">
-      {answer.data.truncated === true && (
+      {answer.value.truncated === true && (
         <Text className="px-4 py-2 text-sm text-warning">
           {t('This diff is long and was cut: GitHub has all of it')}
         </Text>
