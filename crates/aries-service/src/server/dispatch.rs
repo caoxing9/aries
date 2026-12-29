@@ -157,8 +157,11 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
         ));
     }
     if (ctx.bridged || ctx.who.lent().is_some())
-        && matches!(kind, "send_agent_message_request" | "create_agent_request")
-        && let Some(error) = crate::usage_scan::space_cap_refusal(&ctx.home())
+        && matches!(
+            kind,
+            "send_agent_message_request" | "create_agent_request" | "workspace.create.request"
+        )
+        && let Some(error) = crate::usage_scan::space_cap_refusal(ctx.home()).await
     {
         return RequestOutcome::Reply(rpc_error(req_id, error));
     }

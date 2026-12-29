@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { t, tf } from '@/i18n'
 import { client, notify, useApp } from '@/store/app'
+import { onAnotherComputer, useHosts } from './store'
 
 interface SpaceLimits {
   caps: Record<string, number>
@@ -37,21 +38,30 @@ export function parseSpaceLimits(raw: unknown): SpaceLimits | null {
 export const useSpaceLimits = create<SpaceLimits>(() => ({ caps: {}, spends: {} }))
 
 export async function refreshSpaceLimits(): Promise<void> {
+  if (onAnotherComputer(useHosts.getState().state)) {
+    useSpaceLimits.setState({ caps: {}, spends: {} })
+    return
+  }
   if (useApp.getState().conn.status !== 'open') return
   try {
-    const parsed = parseSpaceLimits(await client.request('usage.space_limits.request', {}))
-    if (parsed) useSpaceLimits.setState(parsed)
+    const parsed = parseSpaceLimits(await client.request('usage.space_limits.request', {}, 60_000))
+    if (parsed && !onAnotherComputer(useHosts.getState().state)) useSpaceLimits.setState(parsed)
   } catch {}
 }
 
 export function useSpaceLimitsLive(): SpaceLimits {
   const conn = useApp((s) => s.conn)
+  const remote = useHosts((s) => onAnotherComputer(s.state))
   useEffect(() => {
+    if (remote) {
+      useSpaceLimits.setState({ caps: {}, spends: {} })
+      return
+    }
     if (conn.status !== 'open') return
     void refreshSpaceLimits()
     const timer = setInterval(() => void refreshSpaceLimits(), 60_000)
     return () => clearInterval(timer)
-  }, [conn])
+  }, [conn, remote])
   return useSpaceLimits()
 }
 
@@ -74,9 +84,13 @@ export function SpaceCapDialog({ home, name, onClose }: { home: string; name: st
   const [value, setValue] = useState(current ? String(current) : '')
   const [error, setError] = useState<string | null>(null)
   const apply = (cap: number | null) => {
+    if (onAnotherComputer(useHosts.getState().state)) {
+      notify(t('Switch back to this computer to change its space limits'), 'error')
+      return
+    }
     onClose()
     void client
-      .request('usage.space_cap.set.request', { home, cap })
+      .request('usage.space_cap.set.request', { home, cap }, 60_000)
       .then((res) => {
         const parsed = parseSpaceLimits(res)
         if (parsed) useSpaceLimits.setState(parsed)

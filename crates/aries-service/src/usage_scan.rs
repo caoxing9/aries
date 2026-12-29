@@ -9,10 +9,7 @@ mod store;
 mod tests;
 
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 use tokio::time::{MissedTickBehavior, interval};
 
 pub(crate) async fn local_usage(home: PathBuf) -> Result<Value, String> {
@@ -60,8 +57,25 @@ pub(crate) async fn set_space_cap(
     Ok(view.to_json())
 }
 
-pub(crate) fn space_cap_refusal(home: &Path) -> Option<String> {
-    store::store_for(home).space_cap_refusal(home)
+pub(crate) async fn space_cap_refusal(home: PathBuf) -> Option<String> {
+    let store = store::store_for(&home);
+    match store.check_refusal(&home) {
+        caps::RefusalCheck::Allow => None,
+        caps::RefusalCheck::Deny(error) => Some(error),
+        caps::RefusalCheck::NeedsMeasure => {
+            let measure_store = store.clone();
+            let measure_home = home.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                measure_store.load_disk_prices_blocking();
+                measure_store.measure_blocking(&measure_home)
+            })
+            .await;
+            match store.check_refusal(&home) {
+                caps::RefusalCheck::Deny(error) => Some(error),
+                _ => None,
+            }
+        }
+    }
 }
 
 async fn measure_if_due(home: PathBuf, force_initial: bool) {

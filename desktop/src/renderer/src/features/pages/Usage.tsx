@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowDown, Download, Info, RotateCw, Ticket } from 'lucide-react'
+import { AlertCircle, ArrowDown, Download, RotateCw, Ticket } from 'lucide-react'
 import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
 import { create } from 'zustand'
@@ -158,16 +158,20 @@ async function loadCredits(): Promise<void> {
   }
 }
 
+let readSeq = 0
+
 async function readLogs(): Promise<void> {
-  if (useUsage.getState().reading || useApp.getState().conn.status !== 'open') return
+  if (useApp.getState().conn.status !== 'open') return
+  const seq = ++readSeq
   useUsage.setState({ reading: true })
   try {
     const res = await client.request('usage.local.request', {}, 60_000)
+    if (seq !== readSeq) return
     const report = reportFromJson(res.report)
     useUsage.setState(report ? { report } : {})
   } catch {
   } finally {
-    useUsage.setState({ reading: false })
+    if (seq === readSeq) useUsage.setState({ reading: false })
   }
 }
 
@@ -178,6 +182,8 @@ export function refreshUsage(): void {
 }
 
 onConnected(() => {
+  readSeq += 1
+  useUsage.setState({ report: null, reading: false })
   const view = useApp.getState().view
   if (view.kind === 'page' && view.page === 'usage') refreshUsage()
 })
@@ -337,7 +343,9 @@ function HistorySection() {
     <section className="flex flex-col gap-4">
       <div className="flex items-center gap-3">
         <div className="flex flex-1 items-center gap-2">
-          <h2 className="text-[16px] font-medium">{t("This computer's sessions")}</h2>
+          <h2 className="text-[16px] font-medium">
+            {remote ? t("Connected computer's sessions") : t("This computer's sessions")}
+          </h2>
           {reading && report && <Spinner className="size-4" />}
         </div>
         <Segmented<Range>
@@ -350,16 +358,6 @@ function HistorySection() {
           ]}
         />
       </div>
-      {remote && (
-        <div className="flex items-center gap-2">
-          <Info className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="flex-1 text-[12px] text-muted-foreground">
-            {t(
-              'Connected to another computer: these numbers cover the sessions on this one only. The limits below come from the connected host',
-            )}
-          </span>
-        </div>
-      )}
       {!report && reading && <div className="h-[240px] animate-pulse rounded-xl bg-muted/50" />}
       {!report && !reading && <p className="text-[14px] text-muted-foreground">{t('No session logs found')}</p>}
       {report && stats && (

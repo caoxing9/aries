@@ -1049,8 +1049,8 @@ async fn tracks_cross_space_fork_spend_survives_parent_deletion_and_enforces_cap
         1e-6,
     );
 
-    assert!(space_cap_refusal(&space_a).is_none());
-    let refusal = space_cap_refusal(&space_b).unwrap();
+    assert!(space_cap_refusal(space_a.clone()).await.is_none());
+    let refusal = space_cap_refusal(space_b.clone()).await.unwrap();
     assert_eq!(
         refusal,
         format!(
@@ -1065,12 +1065,12 @@ async fn tracks_cross_space_fork_spend_survives_parent_deletion_and_enforces_cap
         json!({ &space_a_str: 100.01, &space_b_str: 50.0 }).to_string(),
     )
     .unwrap();
-    assert!(space_cap_refusal(&space_b).is_none());
+    assert!(space_cap_refusal(space_b.clone()).await.is_none());
 
     let _ = set_space_cap(svc_home.clone(), space_b_str.clone(), None)
         .await
         .unwrap();
-    assert!(space_cap_refusal(&space_b).is_none());
+    assert!(space_cap_refusal(space_b.clone()).await.is_none());
     let after_clear = space_limits(svc_home.clone()).await.unwrap();
     assert!(after_clear["caps"].get(&space_b_str).is_none());
 
@@ -1107,4 +1107,66 @@ async fn tracks_cross_space_fork_spend_survives_parent_deletion_and_enforces_cap
         1e-6,
     );
     assert_eq!(after_truncate["report"]["month"]["totals"]["r"], 1);
+}
+
+#[tokio::test]
+async fn space_cap_refusal_measures_on_demand_on_cold_start() {
+    let root = tempfile::tempdir().unwrap();
+    let svc_home = root.path().join("service");
+    let claude_dir = root.path().join("claude");
+    let codex_dir = root.path().join("codex");
+    let proj_dir = claude_dir.join("projects").join("proj");
+    fs::create_dir_all(&proj_dir).unwrap();
+    fs::create_dir_all(&svc_home).unwrap();
+    fs::create_dir_all(svc_home.join("agents")).unwrap();
+
+    let session_id = "44444444-4444-4444-8444-444444444444";
+    let ts = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+    let line = json!({
+        "type": "assistant",
+        "timestamp": ts,
+        "requestId": "req-cold",
+        "message": {
+            "id": "msg-cold",
+            "model": "claude-opus-5-5",
+            "usage": {
+                "input_tokens": 500_000,
+                "output_tokens": 50_000,
+                "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0
+            }
+        }
+    });
+    fs::write(
+        proj_dir.join(format!("{session_id}.jsonl")),
+        format!("{line}\n"),
+    )
+    .unwrap();
+    fs::write(
+        svc_home.join("agents").join("a.json"),
+        json!({ "persistence": { "sessionId": session_id } }).to_string(),
+    )
+    .unwrap();
+    crate::config::update(
+        &svc_home,
+        &json!({
+            "providers": {
+                "claude": { "env": { "CLAUDE_CONFIG_DIR": claude_dir } },
+                "codex": { "env": { "CODEX_HOME": codex_dir } }
+            }
+        }),
+    )
+    .unwrap();
+    let svc_str = svc_home.to_string_lossy().into_owned();
+    fs::write(
+        root.path().join("space-limits.json"),
+        json!({ &svc_str: 1.5 }).to_string(),
+    )
+    .unwrap();
+
+    let refusal = space_cap_refusal(svc_home.clone()).await.unwrap();
+    assert_eq!(
+        refusal,
+        "This space has used its monthly limit ($3.00 of $1.50). Ask its owner to raise it, or wait for next month."
+    );
 }

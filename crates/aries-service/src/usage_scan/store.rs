@@ -1,12 +1,12 @@
 use super::{
-    caps::{CapSnapshot, LimitsView, data_dir, mtime_ms},
+    caps::{CapSnapshot, LimitsView, RefusalCheck, data_dir, mtime_ms},
     engine::{
         FileState, SeenKeys, aggregate_states, compact_state, drop_seen_for_states, ingest_entry,
         prune_seen_keys,
     },
     lines::{DEFAULT_CHUNK, DEFAULT_LONGEST_LINE, claude_line, codex_line, read_lines},
     model::{DAY_SECS, Price, Report, Source, Spend, local_offset, now_secs},
-    prices::{PriceState, refresh_prices},
+    prices::{PriceState, load_disk_prices_blocking, refresh_prices},
     sessions::SessionCache,
 };
 use serde_json::Value;
@@ -249,6 +249,10 @@ impl UsageStore {
         refresh_prices(self.dir.clone(), self.prices.clone()).await;
     }
 
+    pub(crate) fn load_disk_prices_blocking(&self) {
+        load_disk_prices_blocking(&self.dir, &self.prices);
+    }
+
     pub(crate) fn scan_and_report_blocking(&self, home: &Path) -> Result<Report, String> {
         let roots = log_roots(home);
         let now = now_secs();
@@ -280,8 +284,20 @@ impl UsageStore {
         };
         let mut snap = self.caps.lock().map_err(|_| "Space cap lock poisoned")?;
         let current = snap.sync_caps(&self.dir);
-        if current == stamp || snap.measured_stamp != current {
-            snap.measured = spends;
+        if snap.caps.is_empty() {
+            snap.measured.clear();
+            snap.measured_stamp = current;
+            snap.measured_at = Some(Instant::now());
+        } else if current == stamp || snap.measured_stamp != current {
+            let filtered: BTreeMap<String, Spend> = spends
+                .into_iter()
+                .filter_map(|(k, mut s)| {
+                    let cap = snap.caps.get(&k).copied()?;
+                    s.cap = cap;
+                    Some((k, s))
+                })
+                .collect();
+            snap.measured = filtered;
             snap.measured_stamp = stamp;
             snap.measured_at = Some(Instant::now());
         }
@@ -311,9 +327,11 @@ impl UsageStore {
         snap.update_cap(&self.dir, target_home, cap)
     }
 
-    pub(crate) fn space_cap_refusal(&self, home: &Path) -> Option<String> {
-        let mut snap = self.caps.lock().ok()?;
-        snap.refusal(&self.dir, home)
+    pub(crate) fn check_refusal(&self, home: &Path) -> RefusalCheck {
+        let Ok(mut snap) = self.caps.lock() else {
+            return RefusalCheck::Allow;
+        };
+        snap.check_refusal(&self.dir, home)
     }
 }
 

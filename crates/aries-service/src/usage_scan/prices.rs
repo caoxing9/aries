@@ -94,6 +94,10 @@ async fn download_price_list() -> Option<String> {
         tokio::process::Command::new("curl")
             .args([
                 "-fsSL",
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
                 "--max-time",
                 "15",
                 "-H",
@@ -146,6 +150,28 @@ async fn fetch_and_store_prices(data_dir: PathBuf, state: Arc<Mutex<PriceState>>
     {
         guard.updated_at = now;
         guard.live = Some(Arc::new(prices));
+    }
+}
+
+pub(crate) fn load_disk_prices_blocking(data_dir: &Path, state: &Arc<Mutex<PriceState>>) {
+    if e2e_mode() {
+        return;
+    }
+    let already_has = state
+        .lock()
+        .map(|g| g.loaded || g.live.is_some())
+        .unwrap_or(true);
+    if already_has {
+        return;
+    }
+    let Some((at, prices)) = read_kept_prices(data_dir) else {
+        return;
+    };
+    if let Ok(mut guard) = state.lock()
+        && guard.live.is_none()
+    {
+        guard.live = Some(Arc::new(prices));
+        guard.updated_at = at;
     }
 }
 

@@ -143,6 +143,12 @@ pub(crate) struct CapSnapshot {
     pub(crate) measured: BTreeMap<String, Spend>,
 }
 
+pub(crate) enum RefusalCheck {
+    Allow,
+    Deny(String),
+    NeedsMeasure,
+}
+
 impl CapSnapshot {
     pub(crate) fn sync_caps(&mut self, dir: &Path) -> Option<FileStamp> {
         let stamp = file_stamp(&dir.join("space-limits.json"));
@@ -212,16 +218,22 @@ impl CapSnapshot {
                 .is_none_or(|at| at.elapsed() >= Duration::from_secs(PERIODIC_MEASURE_SECS))
     }
 
-    pub(crate) fn refusal(&mut self, dir: &Path, home: &Path) -> Option<String> {
+    pub(crate) fn check_refusal(&mut self, dir: &Path, home: &Path) -> RefusalCheck {
         self.sync_caps(dir);
         let key = home.to_string_lossy();
-        let cap = self.caps.get(key.as_ref()).copied()?;
-        let spend = self.measured.get(key.as_ref()).copied()?;
-        (spend.spent >= cap).then(|| {
-            format!(
+        let Some(cap) = self.caps.get(key.as_ref()).copied() else {
+            return RefusalCheck::Allow;
+        };
+        let Some(spend) = self.measured.get(key.as_ref()).copied() else {
+            return RefusalCheck::NeedsMeasure;
+        };
+        if spend.spent >= cap {
+            RefusalCheck::Deny(format!(
                 "This space has used its monthly limit (${:.2} of ${:.2}). Ask its owner to raise it, or wait for next month.",
                 spend.spent, cap
-            )
-        })
+            ))
+        } else {
+            RefusalCheck::Allow
+        }
     }
 }

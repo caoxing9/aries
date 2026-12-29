@@ -480,7 +480,7 @@ async fn bridged_usage_access_and_monthly_space_cap_enforcement() {
             let accept_shared = shared.clone();
             let accept_token = token.clone();
             let server_task = tokio::task::spawn_local(async move {
-                for _ in 0..2 {
+                for _ in 0..3 {
                     let (stream, _) = listener.accept().await.unwrap();
                     let s = accept_shared.clone();
                     let t = accept_token.clone();
@@ -519,6 +519,21 @@ async fn bridged_usage_access_and_monthly_space_cap_enforcement() {
                 .await
                 .unwrap();
             let _ = local_ws.next().await.unwrap().unwrap();
+
+            let (mut lent_ws, _) = connect_async(&url).await.unwrap();
+            lent_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                        "lent": "laptop",
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = lent_ws.next().await.unwrap().unwrap();
 
             bridged_ws
                 .send(Message::text(
@@ -692,6 +707,11 @@ async fn bridged_usage_access_and_monthly_space_cap_enforcement() {
                     "create_agent_request",
                     json!({ "workspaceId": "missing" }),
                 ),
+                (
+                    "bc2w",
+                    "workspace.create.request",
+                    json!({ "source": { "kind": "folder", "cwd": "/tmp/ws" } }),
+                ),
             ] {
                 let mut msg = extra;
                 msg["type"] = json!(kind);
@@ -718,6 +738,42 @@ async fn bridged_usage_access_and_monthly_space_cap_enforcement() {
                     "This space has used its monthly limit ($3.00 of $1.00). Ask its owner to raise it, or wait for next month."
                 );
             }
+
+            let place_id = "0123456789abcdef0123456789abcdef";
+            let borrowed_dir = shared.borrow().home.join("borrowed");
+            let borrowed_place = borrowed_dir.join(place_id).join("repo");
+            std::fs::create_dir_all(&borrowed_place).unwrap();
+            std::fs::write(borrowed_dir.join(format!("{place_id}.owner")), b"laptop").unwrap();
+            lent_ws
+                .send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": {
+                            "type": "workspace.create.request",
+                            "requestId": "lent-cap-1",
+                            "source": { "kind": "directory", "path": borrowed_place.to_string_lossy() },
+                            "agent": { "config": { "provider": "claude" }, "initialPrompt": "hi" }
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let lent_resp: Value = serde_json::from_str(
+                timeout(Duration::from_secs(2), lent_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(lent_resp["message"]["type"], "rpc_error");
+            assert_eq!(
+                lent_resp["message"]["payload"]["error"],
+                "This space has used its monthly limit ($3.00 of $1.00). Ask its owner to raise it, or wait for next month."
+            );
 
             for (req_id, kind, extra) in [
                 (
@@ -824,6 +880,7 @@ async fn bridged_usage_access_and_monthly_space_cap_enforcement() {
 
             let _ = bridged_ws.close(None).await;
             let _ = local_ws.close(None).await;
+            let _ = lent_ws.close(None).await;
             server_task.await.unwrap();
         })
         .await;
