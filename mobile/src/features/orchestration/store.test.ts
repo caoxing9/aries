@@ -26,7 +26,14 @@ import { useChat } from '@/features/chat/store'
 import { useActive } from '@/lib/app'
 import { notify } from '@/lib/notice'
 import { formatElapsed, subscribeTick, workerActivitySummary } from './activity'
-import { clearBoard, closeBoardPreview, deleteBoardItem, sendWorkerReplyToMain, useMobileOrch } from './store'
+import {
+  applyWorkerChanges,
+  clearBoard,
+  closeBoardPreview,
+  deleteBoardItem,
+  sendWorkerReplyToMain,
+  useMobileOrch,
+} from './store'
 
 vi.mock('@/lib/app', async () => {
   const { create } = await import('zustand')
@@ -591,6 +598,35 @@ describe('mobile orchestration store adapter', () => {
     expect(sendWorkerReplyToMain('root', worker, 'Extra check')).toBe(true)
     expect(useChat.getState().drafts.root).toBe(
       'From worker: Audit (gpt-5.4)\n\nExtra check\n\nFrom worker: Audit (gpt-5.4)\n\nFound 2 issues',
+    )
+  })
+
+  it('defaults removeWorktree to false when applyWorkerChanges omits it and preserves explicit true', async () => {
+    const request = vi.fn().mockResolvedValue({ diffStat: { additions: 2, deletions: 1 } })
+    useActive.setState({
+      session: {
+        client: { request },
+        store: { getState: () => ({ providers: [], timelines: {}, agents: {} }) },
+      } as unknown as Session,
+    })
+    const worker = makeAgent({ id: 'w-apply' })
+
+    expect(await applyWorkerChanges(worker)).toEqual({ ok: true })
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      'agent.worker.apply.request',
+      { workerId: 'w-apply', removeWorktree: false },
+      90_000,
+    )
+
+    expect(await applyWorkerChanges(worker, { removeWorktree: true, paths: ['src/a.ts'], overwrite: true })).toEqual({
+      ok: true,
+    })
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      'agent.worker.apply.request',
+      { workerId: 'w-apply', removeWorktree: true, paths: ['src/a.ts'], overwrite: true },
+      90_000,
     )
   })
 })

@@ -1,6 +1,10 @@
 import { create } from 'zustand'
 import type { Agent, BoardItem } from '@aries/core/model'
-import { createOrchestrationActions } from '@aries/core/orchestration'
+import {
+  type ApplyWorkerChangesOptions,
+  type ApplyWorkerChangesResult,
+  createOrchestrationActions,
+} from '@aries/core/orchestration'
 import { setDraft, useChat } from '@/features/chat/store'
 import { session } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
@@ -62,7 +66,6 @@ export const {
   dispatchMentionedModels,
   sendToWorker,
   stopWorker,
-  applyWorkerChanges,
   cleanupWorker,
   dismissProblem,
   dismissAllProblems,
@@ -74,6 +77,13 @@ export const {
   clearBoard,
   lastAssistantReply,
 } = actions
+
+export function applyWorkerChanges(
+  worker: Agent,
+  opts: ApplyWorkerChangesOptions = {},
+): Promise<ApplyWorkerChangesResult> {
+  return actions.applyWorkerChanges(worker, { ...opts, removeWorktree: opts.removeWorktree ?? false })
+}
 
 export function sendWorkerReplyToMain(parentId: string, worker: Agent, reply: string): boolean {
   const clean = reply.trim()
