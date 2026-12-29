@@ -426,29 +426,60 @@ pub(crate) fn project(agent: &mut Value) {
     }
 }
 
+fn has_deliverable_isolation(lineage: &Value) -> bool {
+    matches!(
+        lineage["isolation"].as_str(),
+        Some("worktree" | "isolated-dir")
+    )
+}
+
+fn lineage_parent_id<'a>(agent: &'a Value, lineage: &'a Value) -> &'a str {
+    lineage["parentAgentId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .or_else(|| agent["parentAgentId"].as_str().filter(|id| !id.is_empty()))
+        .unwrap_or_default()
+}
+
+pub(crate) fn projects_worker_state(agent: &Value) -> bool {
+    agent
+        .get("lineage")
+        .filter(|value| value.is_object())
+        .is_some_and(|lineage| {
+            lineage["visibility"].as_str() == Some("supervised")
+                || has_deliverable_isolation(lineage)
+        })
+}
+
 pub(crate) fn worker_projection_with_index(
     agent: &Value,
     state: &crate::state::State,
     index: &super::AgentIndex<'_>,
 ) -> Option<Value> {
     let lineage = agent.get("lineage").filter(|value| value.is_object())?;
-    if lineage["visibility"].as_str() != Some("supervised") {
+    if lineage["visibility"].as_str() != Some("supervised") && !has_deliverable_isolation(lineage) {
         return None;
     }
-    let parent_id = lineage["parentAgentId"].as_str().unwrap_or_default();
+    let parent_id = lineage_parent_id(agent, lineage);
     let parent = state.agents.get(parent_id);
     let parent_stranded = parent.is_some_and(|parent| {
         parent["collaborationStopped"] == true
-            || (parent["status"] == "error" && parent["continueAt"].is_null())
+            || (parent["status"] == "error" && !parent["continueAt"].is_string())
     });
     let user_mention_escalated = user_mention_escalated_with_index(agent, state, index);
     let parent_idle_settled = !matches!(agent["status"].as_str(), Some("running" | "initializing"))
         && lineage["settling"].as_bool() != Some(true)
         && parent.is_none_or(|parent| {
-            !matches!(parent["status"].as_str(), Some("running" | "initializing"))
-        })
-        && state.inbox.get(parent_id).is_none_or(Vec::is_empty)
-        && index.active_notifying_workers(state, parent_id) == 0;
+            parent["archivedAt"].is_string()
+                || lineage["notifyParent"] != true
+                || parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0)
+                    >= super::MAX_CONSECUTIVE_FAILURES
+                || (!matches!(parent["status"].as_str(), Some("running" | "initializing"))
+                    && !parent["continueAt"].is_string()
+                    && parent["execution"]["phase"].as_str() != Some("waiting")
+                    && state.inbox.get(parent_id).is_none_or(Vec::is_empty)
+                    && index.active_notifying_workers(state, parent_id) == 0)
+        });
     worker_projection_with_context(
         agent,
         parent_stranded,
@@ -470,7 +501,7 @@ pub(crate) fn user_mention_escalated_with_index(
     let Some(lineage) = agent.get("lineage").filter(|value| value.is_object()) else {
         return false;
     };
-    let parent_id = lineage["parentAgentId"].as_str().unwrap_or_default();
+    let parent_id = lineage_parent_id(agent, lineage);
     let parent = state.agents.get(parent_id);
     lineage["userMention"] == true
         && (lineage["managedBy"] == "agent"
@@ -478,8 +509,11 @@ pub(crate) fn user_mention_escalated_with_index(
         && parent.is_none_or(|parent| {
             parent["archivedAt"].is_string()
                 || lineage["notifyParent"] != true
-                || parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) >= 3
+                || parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0)
+                    >= super::MAX_CONSECUTIVE_FAILURES
                 || (!matches!(parent["status"].as_str(), Some("running" | "initializing"))
+                    && !parent["continueAt"].is_string()
+                    && parent["execution"]["phase"].as_str() != Some("waiting")
                     && state.inbox.get(parent_id).is_none_or(Vec::is_empty)
                     && !index.has_running_lineage_child(parent_id))
         })
@@ -492,14 +526,18 @@ pub(crate) fn worker_projection_with_context(
     parent_idle_settled: bool,
 ) -> Option<Value> {
     let lineage = agent.get("lineage").filter(|value| value.is_object())?;
-    if lineage["visibility"].as_str() != Some("supervised") {
+    if lineage["visibility"].as_str() != Some("supervised") && !has_deliverable_isolation(lineage) {
         return None;
     }
     let execution = ExecutionState::from_agent(agent);
-    let owner = if parent_stranded || user_mention_escalated {
+    let owner = if parent_stranded
+        || user_mention_escalated
+        || lineage["managedBy"].as_str() != Some("agent")
+        || execution.owner == Ownership::User
+    {
         "user"
     } else {
-        execution.owner.as_str()
+        "agent"
     };
     let has_diff = lineage["diffStat"]["files"]
         .as_array()
@@ -520,14 +558,20 @@ pub(crate) fn worker_projection_with_context(
     let settled = lineage["appliedAt"].is_string()
         || lineage["settledAt"].is_string()
         || lineage["worktreeRemoved"] == true;
-    let terminal = matches!(
+    let archived = agent["archivedAt"].is_string();
+    let running = matches!(agent["status"].as_str(), Some("running" | "initializing"));
+    let settling = lineage["settling"].as_bool() == Some(true);
+    let terminal = !matches!(
         execution.phase,
-        ExecutionPhase::Completed
-            | ExecutionPhase::Interrupted
-            | ExecutionPhase::Failed
-            | ExecutionPhase::Canceled
+        ExecutionPhase::Starting
+            | ExecutionPhase::Running
+            | ExecutionPhase::Waiting
+            | ExecutionPhase::Recovering
     );
-    let actionable = terminal
+    let actionable = !archived
+        && !running
+        && !settling
+        && terminal
         && !settled
         && kind != "none"
         && (owner == "user" || parent_stranded || user_mention_escalated || parent_idle_settled);
@@ -830,6 +874,7 @@ mod tests {
                 "role": "worker",
                 "isolation": "worktree",
                 "managedBy": "agent",
+                "notifyParent": true,
                 "diffStat": {"files": ["src/lib.rs"], "additions": 2, "deletions": 0}
             },
             "execution": {
@@ -1017,5 +1062,268 @@ mod tests {
         let idx3 = crate::orchestration::AgentIndex::build(&state);
         assert!(!idx3.has_active_notifying_subtree(&state, "root"));
         assert!(!idx3.has_active_notifying_subtree(&state, "mid"));
+    }
+
+    fn worktree_worker(managed_by: Option<&str>, notify_parent: bool) -> Value {
+        let mut lineage = json!({
+            "parentAgentId": "parent",
+            "visibility": "supervised",
+            "role": "worker",
+            "isolation": "worktree",
+            "notifyParent": notify_parent,
+            "diffStat": {"files": ["src/lib.rs"], "additions": 3, "deletions": 1}
+        });
+        if let Some(owner) = managed_by {
+            lineage["managedBy"] = json!(owner);
+        }
+        json!({
+            "id": "worker",
+            "status": "idle",
+            "lineage": lineage,
+            "execution": {
+                "version": 1,
+                "intent": "implement",
+                "profile": "isolated_write",
+                "phase": "completed",
+                "attempt": 1,
+                "recoveryAttempts": 0,
+                "recoveryLimit": 0,
+                "reason": "completed"
+            }
+        })
+    }
+
+    #[test]
+    fn deliverable_projection_covers_promoted_legacy_and_non_deliverable_agents() {
+        let mut state = crate::state::State::default();
+        state.agents.insert(
+            "parent".into(),
+            json!({"id": "parent", "status": "running"}),
+        );
+
+        let promoted_worktree = json!({
+            "id": "promoted-wt",
+            "status": "idle",
+            "lineage": {
+                "parentAgentId": "parent",
+                "visibility": "promoted",
+                "role": "worker",
+                "isolation": "worktree",
+                "managedBy": "user",
+                "notifyParent": false,
+                "diffStat": {"files": ["src/a.rs"], "additions": 4, "deletions": 0}
+            }
+        });
+        let view = worker_projection(&promoted_worktree, &state).expect("promoted projection");
+        assert_eq!(view["deliverable"]["kind"], "worktree");
+        assert_eq!(view["deliverable"]["owner"], "user");
+        assert_eq!(view["deliverable"]["actionable"], true);
+
+        let legacy_worktree = json!({
+            "id": "legacy-wt",
+            "status": "idle",
+            "lineage": {
+                "parentAgentId": "parent",
+                "role": "worker",
+                "isolation": "worktree",
+                "diffStat": {"files": ["src/b.rs"], "additions": 2, "deletions": 1}
+            }
+        });
+        let legacy_view = worker_projection(&legacy_worktree, &state).expect("legacy projection");
+        assert_eq!(legacy_view["deliverable"]["kind"], "worktree");
+        assert_eq!(legacy_view["deliverable"]["owner"], "user");
+        assert_eq!(legacy_view["deliverable"]["actionable"], true);
+
+        let promoted_handoff = json!({
+            "id": "handoff-1",
+            "status": "idle",
+            "lineage": {
+                "parentAgentId": "parent",
+                "visibility": "promoted",
+                "role": "handoff",
+                "isolation": "shared-rw"
+            }
+        });
+        assert!(worker_projection(&promoted_handoff, &state).is_none());
+    }
+
+    #[test]
+    fn deliverable_actionability_blocks_archived_running_settling_and_active_phases() {
+        let mut state = crate::state::State::default();
+        state
+            .agents
+            .insert("parent".into(), json!({"id": "parent", "status": "idle"}));
+
+        let mut archived = worktree_worker(Some("user"), false);
+        archived["archivedAt"] = json!("2026-12-26T10:00:00Z");
+        let view = worker_projection(&archived, &state).expect("archived projection");
+        assert_eq!(view["deliverable"]["actionable"], false);
+
+        for status in ["running", "initializing"] {
+            let mut active = worktree_worker(Some("user"), false);
+            active["status"] = json!(status);
+            let active_view = worker_projection(&active, &state).expect("active projection");
+            assert_eq!(active_view["deliverable"]["actionable"], false);
+        }
+
+        let mut settling = worktree_worker(Some("user"), false);
+        settling["lineage"]["settling"] = json!(true);
+        let settling_view = worker_projection(&settling, &state).expect("settling projection");
+        assert_eq!(settling_view["deliverable"]["actionable"], false);
+
+        let mut waiting = worktree_worker(Some("user"), false);
+        waiting["execution"]["phase"] = json!("waiting");
+        let waiting_view = worker_projection(&waiting, &state).expect("waiting projection");
+        assert_eq!(waiting_view["deliverable"]["actionable"], false);
+    }
+
+    #[test]
+    fn deliverable_actionability_matches_all_parent_state_conditions() {
+        let mut state = crate::state::State::default();
+        let worker = worktree_worker(Some("agent"), true);
+
+        let orphan = worker_projection(&worker, &state).expect("missing parent projection");
+        assert_eq!(orphan["deliverable"]["owner"], "agent");
+        assert_eq!(orphan["deliverable"]["actionable"], true);
+
+        state.agents.insert(
+            "parent".into(),
+            json!({
+                "id": "parent",
+                "status": "error",
+                "continueAt": "2026-12-26T12:00:00Z"
+            }),
+        );
+        let limited = worker_projection(&worker, &state).expect("continueAt projection");
+        assert_eq!(limited["deliverable"]["owner"], "agent");
+        assert_eq!(limited["deliverable"]["actionable"], false);
+
+        let mut mention = worktree_worker(Some("agent"), true);
+        mention["lineage"]["userMention"] = json!(true);
+        let mention_limited =
+            worker_projection(&mention, &state).expect("mention continueAt projection");
+        assert_eq!(mention_limited["deliverable"]["owner"], "agent");
+        assert_eq!(mention_limited["deliverable"]["actionable"], false);
+
+        state.agents.get_mut("parent").unwrap()["continueAt"] = Value::Null;
+        let errored = worker_projection(&worker, &state).expect("error parent projection");
+        assert_eq!(errored["deliverable"]["owner"], "user");
+        assert_eq!(errored["deliverable"]["actionable"], true);
+
+        state.agents.insert(
+            "parent".into(),
+            json!({
+                "id": "parent",
+                "status": "running",
+                "archivedAt": "2026-12-26T11:00:00Z"
+            }),
+        );
+        let archived_parent =
+            worker_projection(&worker, &state).expect("archived parent projection");
+        assert_eq!(archived_parent["deliverable"]["actionable"], true);
+
+        state.agents.insert(
+            "parent".into(),
+            json!({
+                "id": "parent",
+                "status": "running"
+            }),
+        );
+        let non_notifying = worktree_worker(Some("agent"), false);
+        let non_notifying_view =
+            worker_projection(&non_notifying, &state).expect("non-notifying projection");
+        assert_eq!(non_notifying_view["deliverable"]["actionable"], true);
+
+        state.agents.get_mut("parent").unwrap()["consecutiveWorkerFailures"] = json!(2);
+        let below_breaker =
+            worker_projection(&worker, &state).expect("below circuit breaker projection");
+        assert_eq!(below_breaker["deliverable"]["actionable"], false);
+
+        state.agents.get_mut("parent").unwrap()["consecutiveWorkerFailures"] = json!(3);
+        let tripped_breaker =
+            worker_projection(&worker, &state).expect("tripped circuit breaker projection");
+        assert_eq!(tripped_breaker["deliverable"]["actionable"], true);
+
+        state.agents.insert(
+            "parent".into(),
+            json!({
+                "id": "parent",
+                "status": "idle",
+                "execution": {"phase": "waiting"}
+            }),
+        );
+        let waiting_parent = worker_projection(&worker, &state).expect("waiting parent projection");
+        assert_eq!(waiting_parent["deliverable"]["actionable"], false);
+
+        let mention_waiting =
+            worker_projection(&mention, &state).expect("mention waiting parent projection");
+        assert_eq!(mention_waiting["deliverable"]["owner"], "agent");
+        assert_eq!(mention_waiting["deliverable"]["actionable"], false);
+
+        state.agents.insert(
+            "parent".into(),
+            json!({
+                "id": "parent",
+                "status": "running",
+                "collaborationStopped": true
+            }),
+        );
+        let stopped_parent =
+            worker_projection(&worker, &state).expect("collaborationStopped projection");
+        assert_eq!(stopped_parent["deliverable"]["owner"], "user");
+        assert_eq!(stopped_parent["deliverable"]["actionable"], true);
+    }
+
+    #[test]
+    fn deliverable_projection_handles_isolated_dir_artifacts() {
+        let mut state = crate::state::State::default();
+        state.agents.insert(
+            "parent".into(),
+            json!({"id": "parent", "status": "running"}),
+        );
+
+        let mut worker = json!({
+            "id": "iso-worker",
+            "status": "idle",
+            "lineage": {
+                "parentAgentId": "parent",
+                "visibility": "promoted",
+                "role": "worker",
+                "isolation": "isolated-dir",
+                "managedBy": "agent",
+                "notifyParent": true,
+                "artifacts": [
+                    {
+                        "relativePath": "report.md",
+                        "sizeBytes": 128,
+                        "modifiedAt": "2026-12-26T10:00:00Z"
+                    }
+                ]
+            },
+            "execution": {
+                "version": 1,
+                "intent": "implement",
+                "profile": "isolated_write",
+                "phase": "completed",
+                "attempt": 1,
+                "recoveryAttempts": 0,
+                "recoveryLimit": 0,
+                "reason": "completed"
+            }
+        });
+        let while_running = worker_projection(&worker, &state).expect("running iso projection");
+        assert_eq!(while_running["deliverable"]["kind"], "artifacts");
+        assert_eq!(while_running["deliverable"]["owner"], "agent");
+        assert_eq!(while_running["deliverable"]["actionable"], false);
+
+        state.agents.get_mut("parent").unwrap()["status"] = json!("idle");
+        let after_idle = worker_projection(&worker, &state).expect("idle iso projection");
+        assert_eq!(after_idle["deliverable"]["kind"], "artifacts");
+        assert_eq!(after_idle["deliverable"]["actionable"], true);
+
+        worker["lineage"]["artifacts"] = json!([]);
+        let empty = worker_projection(&worker, &state).expect("empty iso projection");
+        assert_eq!(empty["deliverable"]["kind"], "none");
+        assert_eq!(empty["deliverable"]["actionable"], false);
     }
 }
