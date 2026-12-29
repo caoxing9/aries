@@ -6,6 +6,9 @@ import { useNotice } from '@/store/notice'
 import { defaultSettings, updateSettings, useSettings } from '@/store/settings'
 import { useConversation } from '../conversation/store'
 import {
+  applyWorkerChanges,
+  cleanupWorker,
+  clearBoard,
   closeWorkerView,
   type ContextAttachment,
   configuredOrchestrationTarget,
@@ -13,12 +16,17 @@ import {
   currentReviewProvider,
   defaultHandoffMode,
   defaultWorktreeMode,
+  deleteBoardItem,
   dismissAllProblems,
   dismissProblem,
   globalAttentionSummary,
   modeRank,
+  openBoardItemPreview,
   openChildView,
+  openHandoffDialog,
   openSubagentView,
+  openWorkerDiffDialog,
+  openWorkersCompare,
   openWorkerView,
   parseRoutePreview,
   pickDefaultCompareWorkers,
@@ -26,7 +34,9 @@ import {
   resumeCollaboration,
   setTreeExpanded,
   spawnReviewWorker,
+  submitHandoff,
   toggleCompareWorker,
+  updateBoardItem,
   useOrchestration,
   WORKERS_PANEL_ID,
 } from './store'
@@ -570,5 +580,95 @@ describe('dismissProblem & dismissAllProblems', () => {
     expect(useSettings.getState().showCompletedSubtasks).toBe(true)
     expect(useSettings.getState().sidebarTreeMaxVisible).toBe(5)
     expect(useSettings.getState().subtaskSortOrder).toBe('asc')
+  })
+
+  it('bridges Desktop UI side effects for cleanupWorker, board mutations, applyWorkerChanges, and handoff', async () => {
+    const parent = makeAgent({ id: 'p1', cwd: '/repo', workspaceId: 'w1' })
+    const worker = makeAgent({ id: 'w-clean', parentId: 'p1', cwd: '/repo/wt' })
+    const req = vi.spyOn(client, 'request').mockImplementation(async (type, body) => {
+      if (type === 'agent.worker.apply.request') return { diffStat: { additions: 3, deletions: 1 } }
+      if (type === 'agent.board.update.request') {
+        return {
+          item: {
+            id: 'item-1',
+            kind: 'note',
+            title: 'Updated title',
+            path: 'notes/item-1.md',
+            createdAt: '2026-12-03T00:00:00Z',
+            updatedAt: '2026-12-03T02:00:00Z',
+          },
+        }
+      }
+      if (type === 'agent.handoff.prepare.request') return { brief: 'Prepared summary' }
+      if (type === 'agent.handoff.request') {
+        return {
+          agent: {
+            id: 'a-new',
+            workspaceId: 'w1',
+            title: 'Handed off',
+            provider: String((body as { provider?: string }).provider ?? 'codex'),
+            cwd: '/repo',
+            status: 'idle',
+            requiresAttention: false,
+            pendingPermissions: [],
+            createdAt: '2026-12-03T00:00:00Z',
+            updatedAt: '2026-12-03T00:00:00Z',
+          },
+        }
+      }
+      return {}
+    })
+
+    useApp.setState({ agents: { p1: parent, 'w-clean': worker } })
+    const applied = await applyWorkerChanges(worker, false, ['src/a.ts'], true)
+    expect(applied).toEqual({ ok: true })
+    expect(req).toHaveBeenCalledWith(
+      'agent.worker.apply.request',
+      { workerId: 'w-clean', removeWorktree: false, paths: ['src/a.ts'], overwrite: true },
+      90_000,
+    )
+
+    openWorkerView('p1', 'w-clean')
+    openWorkerDiffDialog(worker)
+    openWorkersCompare('p1', ['w-clean', 'w-other'])
+    expect(await cleanupWorker('w-clean')).toBe(true)
+    expect(useOrchestration.getState().openWorker).toBeNull()
+    expect(useOrchestration.getState().workerDiffDialog).toBeNull()
+    expect(useOrchestration.getState().compareDialog).toEqual({ parentId: 'p1', workerIds: ['w-other'] })
+
+    const note = {
+      id: 'item-1',
+      kind: 'note' as const,
+      title: 'Original',
+      summary: 'Initial note',
+      path: 'notes/item-1.md',
+      createdAt: '2026-12-03T00:00:00Z',
+      updatedAt: '2026-12-03T01:00:00Z',
+    }
+    openBoardItemPreview('p1', note)
+    await updateBoardItem('p1', 'item-1', { title: 'Updated title', content: 'body' })
+    expect(useOrchestration.getState().boardPreview?.item.title).toBe('Updated title')
+
+    await deleteBoardItem('p1', 'item-1')
+    expect(useOrchestration.getState().boardPreview).toBeNull()
+
+    openBoardItemPreview('p1', note)
+    await clearBoard('p1')
+    expect(useOrchestration.getState().boardPreview).toBeNull()
+
+    openHandoffDialog(parent, 'codex', 'gpt-5', 'new_conversation')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(useOrchestration.getState().handoff?.loading).toBe(false)
+    expect(useOrchestration.getState().handoff?.brief).toBe('Prepared summary')
+    expect(await submitHandoff()).toBe(true)
+    expect(useOrchestration.getState().handoff).toBeNull()
+    expect(useApp.getState().view).toEqual({ kind: 'workspace', workspaceId: 'w1', agentId: 'a-new' })
+    expect(await applyWorkerChanges(worker, { removeWorktree: true, paths: ['src/b.ts'] })).toEqual({ ok: true })
+    expect(req).toHaveBeenCalledWith(
+      'agent.worker.apply.request',
+      { workerId: 'w-clean', removeWorktree: true, paths: ['src/b.ts'] },
+      90_000,
+    )
   })
 })

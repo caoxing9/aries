@@ -1,44 +1,67 @@
 import { create } from 'zustand'
-import { t, tf } from '@/i18n'
-import { globalAttentionSummary } from '@aries/core/attention'
-import { cleanModelId, type DirectModelTarget, type MentionInput, sendDirectMentions } from '@aries/core/mentions'
+import { cleanModelId, type DirectModelTarget } from '@aries/core/mentions'
 import {
   type Agent,
-  agentOf,
   type BoardItem,
-  boardItemOf,
-  boardOf,
   isSupervisedWorker,
   type Provider,
   providerAvailable,
   providerDefaultModel,
-  providerFamily,
 } from '@aries/core/model'
+import {
+  type ApplyWorkerChangesOptions,
+  type ApplyWorkerChangesResult,
+  type ContextAttachment,
+  type ContextMode,
+  createOrchestrationActions,
+  defaultHandoffMode,
+  defaultOtherProvider as coreDefaultOtherProvider,
+  type HandoffMode,
+} from '@aries/core/orchestration'
+import { type ChildRef } from '@aries/core/subagents'
+import { t } from '@/i18n'
+import { loadTimeline, notify, openAgent, session, setPinnedWatchAgent, useApp } from '@/store/app'
+import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
+import { viewOf } from '../composer/editor'
+import { closeSubagent, openSubagent, useConversation } from '../conversation/store'
 import { orchestrationTargetOf } from '../pages/agentsLib'
 import { usePages } from '../pages/store'
-import {
-  client,
-  failed,
-  loadTimeline,
-  notify,
-  openAgent,
-  setPinnedWatchAgent,
-  upsertAgent,
-  upsertBoard,
-  useApp,
-} from '@/store/app'
-import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
-import { type ChildRef } from '@aries/core/subagents'
-import { closeSubagent, openSubagent, useConversation } from '../conversation/store'
-import { viewOf } from '../composer/editor'
 import { reloadChanges } from '../review/store'
 import { addQuote } from '../timeline/store'
+
+export { globalAttentionSummary } from '@aries/core/attention'
+export {
+  type ApplyWorkerChangesOptions,
+  type ApplyWorkerChangesResult,
+  type BoardItemReadPayload,
+  type ContextAttachment,
+  type ContextMode,
+  defaultHandoffMode,
+  type DelegateSpawnEntry,
+  type DelegateTargetChoice,
+  defaultWorktreeMode,
+  type HandoffMode,
+  type MentionDispatchResult,
+  modeForRank,
+  modeRank,
+  parseRoutePreview,
+  pickDefaultCompareWorkers,
+  planDelegateSpawns,
+  resolveSelectiveApplyPaths,
+  type RouteCandidatePreview,
+  type RoutePreview,
+  type RouteSpec,
+  type RouteStrategy,
+  toggleCompareWorker,
+  type WorkerArtifactPreview,
+  type WorkerArtifactsPayload,
+  type WorkerContextSpec,
+  type WorkerDiffPayload,
+} from '@aries/core/orchestration'
 
 export const WORKERS_PANEL_ID = 'workers'
 
 export const canDockWorkerRight = (): boolean => typeof window !== 'undefined' && window.innerWidth >= EXPLORER_FITS
-
-export type HandoffMode = 'in_place' | 'new_conversation'
 
 export interface HandoffDraft {
   agent: Agent
@@ -63,56 +86,6 @@ export interface ReviewDialogState {
 export interface SideChatDialogState {
   agent: Agent
   prompt: string
-}
-
-export type RouteStrategy = 'different_provider' | 'different_family' | 'any'
-
-export interface RouteSpec {
-  strategy?: RouteStrategy
-  preferQuota?: boolean
-  requireCapabilities?: string[]
-  excludeProviders?: string[]
-  fallback?: string[]
-}
-
-export interface RouteCandidatePreview {
-  provider: string
-  family?: string
-  label: string
-  model?: string
-  signedIn: boolean
-  remainingQuotaPct?: number
-  eligible: boolean
-  excludedReason?: string
-}
-
-export interface RoutePreview {
-  provider: string
-  family?: string
-  label: string
-  model?: string
-  reason: string
-  usedFallback: boolean
-  candidates: RouteCandidatePreview[]
-}
-
-export type ContextMode = 'clean' | 'brief' | 'attach' | 'diff'
-
-export type ContextAttachment =
-  | { kind: 'message'; text: string; label?: string }
-  | { kind: 'file'; path: string }
-  | { kind: 'board'; itemId: string }
-
-export interface WorkerContextSpec {
-  mode: ContextMode
-  attachments?: ContextAttachment[]
-  includeDiff?: boolean
-}
-
-export interface DelegateTargetChoice {
-  provider: string
-  model?: string
-  modeId?: string
 }
 
 export interface DelegateDialogOptions {
@@ -176,8 +149,96 @@ export const useOrchestration = create<OrchestrationState>(() => ({
 const set = useOrchestration.setState
 const get = useOrchestration.getState
 let handoffPrepareSeq = 0
-const applyingWorkers = new Set<string>()
-const resumingAgents = new Set<string>()
+
+export const openReviewDialog = (agent: Agent, focus = ''): void => set({ reviewDialog: { agent, focus } })
+export const closeReviewDialog = (): void => set({ reviewDialog: null })
+export const openSideChatDialog = (agent: Agent, prompt = ''): void => set({ sideChatDialog: { agent, prompt } })
+export const closeSideChatDialog = (): void => set({ sideChatDialog: null })
+export const closeDelegateDialog = (): void => set({ delegateDialog: null })
+export const openWorkerDiffDialog = (worker: Agent): void => set({ workerDiffDialog: { worker } })
+export const closeWorkerDiffDialog = (): void => set({ workerDiffDialog: null })
+export const openBoardItemPreview = (boardId: string, item: BoardItem): void => set({ boardPreview: { boardId, item } })
+export const closeBoardItemPreview = (): void => set({ boardPreview: null })
+export const openWorkersCompare = (parentId: string, workerIds?: string[]): void =>
+  set({ compareDialog: { parentId, workerIds } })
+export const closeWorkersCompare = (): void => set({ compareDialog: null })
+
+export function openDelegateDialog(agent: Agent, promptOrOpts?: string | DelegateDialogOptions): void {
+  const opts: DelegateDialogOptions = typeof promptOrOpts === 'string' ? { prompt: promptOrOpts } : (promptOrOpts ?? {})
+  set({ delegateDialog: { ...opts, agent, prompt: opts.prompt ?? '' } })
+}
+
+const actions = createOrchestrationActions({
+  getSession: () => session,
+  notify,
+  onWorkerApplied: (worker, parent) => {
+    const cwd = parent?.cwd ?? worker.cwd
+    if (cwd) reloadChanges(cwd)
+  },
+  onWorkerOpened: (parentId, workerId) => openWorkerView(parentId, workerId),
+  onWorkerCleanedUp: (workerId) => {
+    if (get().openWorker?.workerId === workerId) closeWorkerView()
+    if (get().workerDiffDialog?.worker.id === workerId) closeWorkerDiffDialog()
+    const compare = get().compareDialog
+    if (compare?.workerIds?.includes(workerId)) {
+      const next = compare.workerIds.filter((id) => id !== workerId)
+      set({ compareDialog: next.length ? { ...compare, workerIds: next } : null })
+    }
+  },
+  onBoardItemUpdated: (boardId, item) => {
+    if (get().boardPreview?.boardId === boardId && get().boardPreview?.item.id === item.id) {
+      set({ boardPreview: { boardId, item } })
+    }
+  },
+  onBoardItemDeleted: (boardId, itemId) => {
+    if (get().boardPreview?.boardId === boardId && get().boardPreview?.item.id === itemId) {
+      closeBoardItemPreview()
+    }
+  },
+  onBoardCleared: (boardId) => {
+    if (get().boardPreview?.boardId === boardId) closeBoardItemPreview()
+  },
+})
+
+export const {
+  dispatchMentionedModels,
+  sendToWorker,
+  stopWorker,
+  cleanupWorker,
+  reconcileWorkers,
+  cleanupSettledWorkers,
+  dismissProblem,
+  dismissAllProblems,
+  resumeCollaboration,
+  clearWorkerAttention,
+  fetchWorkerDiff,
+  fetchWorkerArtifacts,
+  readBoardItem,
+  updateBoardItem,
+  deleteBoardItem,
+  clearBoard,
+  lastAssistantReply,
+  previewRoute,
+  spawnDelegatedWorkers,
+  spawnReviewWorker,
+} = actions
+
+export function applyWorkerChanges(
+  worker: Agent,
+  removeWorktreeOrOpts?: boolean | ApplyWorkerChangesOptions,
+  paths?: string[],
+  overwrite = false,
+): Promise<ApplyWorkerChangesResult> {
+  const opts: ApplyWorkerChangesOptions =
+    typeof removeWorktreeOrOpts === 'object' && removeWorktreeOrOpts !== null
+      ? removeWorktreeOrOpts
+      : {
+          ...(typeof removeWorktreeOrOpts === 'boolean' ? { removeWorktree: removeWorktreeOrOpts } : {}),
+          ...(paths ? { paths } : {}),
+          ...(overwrite ? { overwrite } : {}),
+        }
+  return actions.applyWorkerChanges(worker, opts)
+}
 
 export function configuredOrchestrationTarget(
   key: 'reviewDefault' | 'sideChatDefault',
@@ -191,81 +252,11 @@ export function configuredOrchestrationTarget(
   return { provider: p.id, model: chosen.model ?? providerDefaultModel(p)?.id }
 }
 
-export function defaultOtherProvider(currentProvider: string): { provider: string; model?: string } | null {
-  const ready = useApp.getState().providers.filter(providerAvailable)
-  const routable = ready.filter((p) => p.allowAutoRoute !== false)
-  const pool = routable.length > 0 ? routable : ready
-  const picked =
-    pool.find((p) => p.id !== currentProvider && p.signedIn) ??
-    pool.find((p) => p.id !== currentProvider) ??
-    pool.find((p) => p.signedIn) ??
-    pool[0]
-  if (!picked) return null
-  const def = providerDefaultModel(picked)
-  return { provider: picked.id, model: def?.id }
-}
-
-export function modeRank(family: string, modeId?: string, provider?: Provider): number {
-  if (!modeId) return 1
-  const declared = provider?.capabilities?.modeRanks?.[modeId]
-  if (declared !== undefined) return declared
-  if (family === 'codex' || family === 'dsh') {
-    if (modeId === 'read-only' || modeId === 'plan') return 0
-    if (modeId === 'auto') return 2
-    if (modeId === 'auto-review') return 3
-    if (modeId === 'full-access') return 4
-    return 1
-  }
-  if (modeId === 'plan') return 0
-  if (modeId === 'default') return 1
-  if (modeId === 'acceptEdits' || modeId === 'autoEdit') return 2
-  if (modeId === 'auto') return 3
-  if (modeId === 'bypassPermissions' || modeId === 'yolo' || modeId === 'full-access') return 4
-  return 1
-}
-
-export function modeForRank(provider: Provider | undefined, maxRank: number): string | undefined {
-  if (!provider?.modes.length) return undefined
-  const fam = providerFamily(provider.id, [provider])
-  let best: { rank: number; id: string } | undefined
-  for (const m of provider.modes) {
-    const rank = modeRank(fam, m.id, provider)
-    if (rank <= maxRank && (!best || rank > best.rank)) {
-      best = { rank, id: m.id }
-    }
-  }
-  return best?.id ?? provider.defaultMode ?? provider.modes[0]?.id
-}
-
-export function defaultWorktreeMode(
-  parent: Agent,
-  target: Provider | undefined,
-  providers: readonly Provider[],
-): string | undefined {
-  if (!target?.modes.length) return undefined
-  const parentFam = providerFamily(parent.provider, providers)
-  const parentProvider = providers.find((p) => p.id === parent.provider)
-  const parentRank = modeRank(parentFam, parent.modeId, parentProvider)
-  return modeForRank(target, Math.max(parentRank, 2))
-}
-
-export function defaultHandoffMode(
-  source: Agent,
-  target: Provider | undefined,
-  handoffMode: HandoffMode,
-  providers: readonly Provider[],
-): string | undefined {
-  if (!target?.modes.length) return undefined
-  const sourceFam = providerFamily(source.provider, providers)
-  const sourceProvider = providers.find((p) => p.id === source.provider)
-  const sourceRank = modeRank(sourceFam, source.modeId, sourceProvider)
-  if (sourceRank >= 2) return modeForRank(target, sourceRank)
-  if (sourceRank === 0 && handoffMode === 'in_place') {
-    const ro = target.capabilities?.readOnlyMode
-    if (ro && target.modes.some((m) => m.id === ro)) return ro
-    return modeForRank(target, 0)
-  }
-  return target.defaultMode ?? target.modes[0]?.id
+export function defaultOtherProvider(
+  currentProvider: string,
+  providers: readonly Provider[] = useApp.getState().providers,
+): { provider: string; model?: string } | null {
+  return coreDefaultOtherProvider(currentProvider, providers)
 }
 
 export function openHandoffDialog(
@@ -276,7 +267,7 @@ export function openHandoffDialog(
   prefillBrief?: string,
 ): void {
   const providers = useApp.getState().providers
-  const fallback = defaultOtherProvider(agent.provider)
+  const fallback = defaultOtherProvider(agent.provider, providers)
   const provider = targetProvider || fallback?.provider || agent.provider
   const providerObj = providers.find((p) => p.id === provider)
   const model =
@@ -305,35 +296,22 @@ export function openHandoffDialog(
   const seq = ++handoffPrepareSeq
   if (hasPrefill) return
 
-  client
-    .request('agent.handoff.prepare.request', { agentId: agent.id }, 30_000)
-    .then((p) => {
+  actions
+    .prepareHandoffBrief(agent.id)
+    .then((brief) => {
       const cur = get().handoff
       if (!cur || cur.agent.id !== agent.id || seq !== handoffPrepareSeq) return
-      set({
-        handoff: {
-          ...cur,
-          brief: typeof p.brief === 'string' ? p.brief : cur.brief,
-          loading: false,
-        },
-      })
+      set({ handoff: { ...cur, brief: brief || cur.brief, loading: false } })
     })
     .catch((err) => {
       const cur = get().handoff
       if (!cur || cur.agent.id !== agent.id || seq !== handoffPrepareSeq) return
-      set({
-        handoff: {
-          ...cur,
-          loading: false,
-          error: (err as Error).message,
-        },
-      })
+      set({ handoff: { ...cur, loading: false, error: (err as Error).message } })
     })
 }
 
-export function patchHandoff(patch: Partial<HandoffDraft>): void {
+export const patchHandoff = (patch: Partial<HandoffDraft>): void =>
   set((s) => (s.handoff ? { handoff: { ...s.handoff, ...patch } } : s))
-}
 
 export function closeHandoffDialog(): void {
   handoffPrepareSeq++
@@ -345,31 +323,18 @@ export async function submitHandoff(): Promise<boolean> {
   if (!h || h.submitting || h.loading) return false
   patchHandoff({ submitting: true, error: undefined })
   try {
-    const payload = await client.request(
-      'agent.handoff.request',
-      {
-        agentId: h.agent.id,
-        provider: h.provider,
-        model: h.model,
-        thinkingOptionId: h.thinkingId,
-        modeId: h.modeId,
-        mode: h.mode,
-        brief: h.brief,
-        initialPrompt: h.initialPrompt.trim() || undefined,
-      },
-      60_000,
-    )
-    const updated = agentOf(payload.agent)
-    if (updated) upsertAgent(updated)
+    const updated = await actions.executeHandoff({
+      agentId: h.agent.id,
+      provider: h.provider,
+      model: h.model,
+      thinkingOptionId: h.thinkingId,
+      modeId: h.modeId,
+      mode: h.mode,
+      brief: h.brief,
+      initialPrompt: h.initialPrompt,
+    })
     set({ handoff: null })
-    const pLabel = useApp.getState().providers.find((p) => p.id === h.provider)?.label ?? h.provider
-    if (h.mode === 'new_conversation' && updated) {
-      openAgent(updated.id)
-      notify(tf('Started clean conversation in {}', pLabel))
-    } else if (updated) {
-      void loadTimeline(updated.id, { quiet: true })
-      notify(tf('Handed off to {}', pLabel))
-    }
+    if (h.mode === 'new_conversation' && updated) openAgent(updated.id)
     return true
   } catch (error) {
     patchHandoff({ submitting: false, error: (error as Error).message })
@@ -393,7 +358,7 @@ export function openWorkerView(parentId: string, workerId: string): void {
   setPinnedWatchAgent(workerId)
   void loadTimeline(workerId)
   if (useApp.getState().agents[workerId]?.requiresAttention) {
-    client.request('clear_agent_attention', { agentId: workerId }).catch(() => {})
+    void actions.clearWorkerAttention(workerId)
   }
   dockRightChildPanel()
 }
@@ -440,355 +405,9 @@ useLayout.subscribe((layout, prev) => {
       set({ openWorker: null })
       setPinnedWatchAgent(null)
     }
-    if (useConversation.getState().openSub) {
-      closeSubagent()
-    }
+    if (useConversation.getState().openSub) closeSubagent()
   }
 })
-
-export function openReviewDialog(agent: Agent, focus = ''): void {
-  set({ reviewDialog: { agent, focus } })
-}
-
-export function closeReviewDialog(): void {
-  set({ reviewDialog: null })
-}
-
-export function openSideChatDialog(agent: Agent, prompt = ''): void {
-  set({ sideChatDialog: { agent, prompt } })
-}
-
-export function closeSideChatDialog(): void {
-  set({ sideChatDialog: null })
-}
-
-export function openDelegateDialog(agent: Agent, promptOrOpts?: string | DelegateDialogOptions): void {
-  const opts: DelegateDialogOptions = typeof promptOrOpts === 'string' ? { prompt: promptOrOpts } : (promptOrOpts ?? {})
-  set({
-    delegateDialog: {
-      ...opts,
-      agent,
-      prompt: opts.prompt ?? '',
-    },
-  })
-}
-
-export function closeDelegateDialog(): void {
-  set({ delegateDialog: null })
-}
-
-export function openWorkerDiffDialog(worker: Agent): void {
-  set({ workerDiffDialog: { worker } })
-}
-
-export function closeWorkerDiffDialog(): void {
-  set({ workerDiffDialog: null })
-}
-
-export function openBoardItemPreview(boardId: string, item: BoardItem): void {
-  set({ boardPreview: { boardId, item } })
-}
-
-export function closeBoardItemPreview(): void {
-  set({ boardPreview: null })
-}
-
-export function openWorkersCompare(parentId: string, workerIds?: string[]): void {
-  set({ compareDialog: { parentId, workerIds } })
-}
-
-export function closeWorkersCompare(): void {
-  set({ compareDialog: null })
-}
-
-export function parseRoutePreview(payload: Record<string, unknown>): RoutePreview | null {
-  const provider = typeof payload.provider === 'string' ? payload.provider : ''
-  if (!provider) return null
-  const rawCandidates = Array.isArray(payload.candidates) ? payload.candidates : []
-  const candidates: RouteCandidatePreview[] = rawCandidates
-    .map((entry): RouteCandidatePreview | null => {
-      if (!entry || typeof entry !== 'object') return null
-      const c = entry as Record<string, unknown>
-      const p = typeof c.provider === 'string' ? c.provider : ''
-      if (!p) return null
-      return {
-        provider: p,
-        family: typeof c.family === 'string' ? c.family : undefined,
-        label: typeof c.label === 'string' && c.label ? c.label : p,
-        model: typeof c.model === 'string' ? c.model : undefined,
-        signedIn: c.signedIn === true,
-        remainingQuotaPct: typeof c.remainingQuotaPct === 'number' ? c.remainingQuotaPct : undefined,
-        eligible: c.eligible === true,
-        excludedReason: typeof c.excludedReason === 'string' ? c.excludedReason : undefined,
-      }
-    })
-    .filter((c): c is RouteCandidatePreview => !!c)
-  return {
-    provider,
-    family: typeof payload.family === 'string' ? payload.family : undefined,
-    label: typeof payload.label === 'string' && payload.label ? payload.label : provider,
-    model: typeof payload.model === 'string' ? payload.model : undefined,
-    reason: typeof payload.reason === 'string' ? payload.reason : '',
-    usedFallback: payload.usedFallback === true,
-    candidates,
-  }
-}
-
-export async function previewRoute(agent: Agent, route: RouteSpec): Promise<RoutePreview> {
-  const payload = await client.request(
-    'agent.orchestration.route.request',
-    {
-      agentId: agent.id,
-      callerProvider: agent.provider,
-      route,
-    },
-    15_000,
-  )
-  const parsed = parseRoutePreview(payload)
-  if (!parsed) throw new Error(t('No matching provider available'))
-  return parsed
-}
-
-export function planDelegateSpawns(opts: {
-  parent: Agent
-  prompt: string
-  label?: string
-  isolation: 'isolated' | 'readonly'
-  notifyParent: boolean
-  context?: WorkerContextSpec
-  targets?: readonly DelegateTargetChoice[]
-  route?: RouteSpec
-  providers?: readonly Provider[]
-  groupIdSeed?: string
-}): Record<string, unknown>[] {
-  const trimmed = opts.prompt.trim()
-  if (!trimmed) return []
-  const isolation = opts.isolation === 'readonly' ? 'shared-readonly' : 'isolated'
-  const contextPayload = opts.context
-    ? {
-        mode: opts.context.mode,
-        ...(opts.context.attachments && opts.context.attachments.length > 0
-          ? { attachments: opts.context.attachments }
-          : {}),
-        ...(opts.context.includeDiff ? { includeDiff: true } : {}),
-      }
-    : undefined
-
-  if (opts.route) {
-    return [
-      {
-        parentAgentId: opts.parent.id,
-        route: opts.route,
-        role: 'worker',
-        isolation,
-        notifyParent: opts.notifyParent,
-        label: opts.label?.trim() || trimmed.slice(0, 42),
-        prompt: trimmed,
-        ...(contextPayload ? { context: contextPayload } : {}),
-      },
-    ]
-  }
-
-  const targets = opts.targets ?? []
-  if (targets.length === 0) return []
-  const multi = targets.length > 1
-  const wakeGroupId = multi ? `grp-${opts.groupIdSeed || Date.now().toString(36)}` : undefined
-  const baseLabel = opts.label?.trim()
-  const labelFor = (providerId: string) => {
-    const pLabel = opts.providers?.find((p) => p.id === providerId)?.label ?? providerId
-    if (!multi) return baseLabel || trimmed.slice(0, 42)
-    return baseLabel ? `${baseLabel} · ${pLabel}` : `${pLabel} · ${trimmed.slice(0, 28)}`
-  }
-
-  return targets.map((target) => ({
-    parentAgentId: opts.parent.id,
-    to: target.model ? `${target.provider}:${target.model}` : target.provider,
-    role: 'worker',
-    isolation,
-    ...(opts.isolation === 'isolated' && target.modeId ? { modeId: target.modeId } : {}),
-    ...(wakeGroupId ? { wakeGroupId } : {}),
-    notifyParent: opts.notifyParent,
-    label: labelFor(target.provider),
-    prompt: trimmed,
-    ...(contextPayload ? { context: contextPayload } : {}),
-  }))
-}
-
-export function pickDefaultCompareWorkers(workers: readonly Agent[], maxCols = 3): string[] {
-  if (workers.length <= maxCols) return workers.map((w) => w.id)
-  const latest = workers[workers.length - 1]
-  const latestGroup = latest?.lineage?.wakeGroupId
-  if (latestGroup) {
-    const cohort = workers.filter((w) => w.lineage?.wakeGroupId === latestGroup)
-    if (cohort.length >= 2) return cohort.slice(-maxCols).map((w) => w.id)
-  }
-  return workers.slice(-maxCols).map((w) => w.id)
-}
-
-export function toggleCompareWorker(selected: readonly string[], workerId: string, maxCols = 3): string[] {
-  if (selected.includes(workerId)) {
-    if (selected.length <= 1) return [...selected]
-    return selected.filter((id) => id !== workerId)
-  }
-  if (selected.length < maxCols) return [...selected, workerId]
-  return [...selected.slice(1), workerId]
-}
-
-export async function spawnDelegatedWorkers(
-  parent: Agent,
-  opts: {
-    prompt: string
-    label?: string
-    isolation: 'isolated' | 'readonly'
-    notifyParent: boolean
-    context?: WorkerContextSpec
-    targets?: readonly DelegateTargetChoice[]
-    route?: RouteSpec
-    openView?: boolean
-  },
-): Promise<Agent[]> {
-  const providers = useApp.getState().providers
-  const requests = planDelegateSpawns({
-    parent,
-    prompt: opts.prompt,
-    label: opts.label,
-    isolation: opts.isolation,
-    notifyParent: opts.notifyParent,
-    context: opts.context,
-    targets: opts.targets,
-    route: opts.route,
-    providers,
-  })
-  if (requests.length === 0) return []
-
-  const results = await Promise.allSettled(
-    requests.map((body) => client.request('agent.worker.spawn.request', body, 60_000)),
-  )
-  const created: Agent[] = []
-  let firstError: unknown = null
-  for (const res of results) {
-    if (res.status === 'fulfilled') {
-      const worker = agentOf(res.value.agent)
-      if (worker) {
-        upsertAgent(worker)
-        created.push(worker)
-      }
-    } else if (!firstError) {
-      firstError = res.reason
-    }
-  }
-  if (created.length > 0) {
-    if (opts.openView !== false) openWorkerView(parent.id, created[0].id)
-    if (created.length === 1) {
-      const pLabel = providers.find((p) => p.id === created[0].provider)?.label ?? created[0].provider
-      notify(tf('Delegated to {}', pLabel))
-    } else {
-      notify(tf('Delegated to {} models', created.length))
-    }
-  }
-  if (firstError) {
-    failed(t('Could not delegate subtask'))(firstError)
-  }
-  return created
-}
-
-export interface MentionDispatchResult {
-  created: Agent[]
-  failedTargets: DirectModelTarget[]
-}
-
-export async function dispatchMentionedModels(
-  parent: Agent,
-  targets: readonly DirectModelTarget[],
-  prompt: string,
-  input?: MentionInput,
-): Promise<MentionDispatchResult> {
-  if (!prompt.trim() || !targets.length) return { created: [], failedTargets: [...targets] }
-  const providers = useApp.getState().providers
-  const { created, failedTargets, firstError } = await sendDirectMentions(
-    client,
-    providers,
-    parent.id,
-    targets,
-    prompt,
-    input,
-  )
-  for (const worker of created) upsertAgent(worker)
-  if (created.length === 1) {
-    const pLabel = providers.find((p) => p.id === created[0].provider)?.label ?? created[0].provider
-    notify(tf('Sent to {}', pLabel))
-  } else if (created.length > 1) {
-    notify(tf('Sent to {} models', created.length))
-  }
-  if (firstError) {
-    failed(t('Send failed'))(firstError)
-  }
-  return { created, failedTargets }
-}
-
-export async function updateBoardItem(
-  boardId: string,
-  itemId: string,
-  opts: { content: string; title?: string; summary?: string; expectedUpdatedAt?: string },
-): Promise<BoardItem | null> {
-  try {
-    const payload = await client.request(
-      'agent.board.update.request',
-      {
-        boardId,
-        itemId,
-        content: opts.content,
-        ...(opts.title?.trim() ? { title: opts.title.trim() } : {}),
-        ...(opts.summary?.trim() ? { summary: opts.summary.trim() } : {}),
-        ...(opts.expectedUpdatedAt ? { expectedUpdatedAt: opts.expectedUpdatedAt } : {}),
-      },
-      30_000,
-    )
-    const board = boardOf(payload.board)
-    if (board) upsertBoard(board)
-    const item = boardItemOf(payload.item)
-    if (item && get().boardPreview?.boardId === boardId && get().boardPreview?.item.id === itemId) {
-      set({ boardPreview: { boardId, item } })
-    }
-    notify(t('Saved changes'))
-    return item
-  } catch (error) {
-    failed(t('Could not update shared note'))(error)
-    return null
-  }
-}
-
-export async function deleteBoardItem(boardId: string, itemId: string): Promise<boolean> {
-  try {
-    const payload = await client.request('agent.board.delete.request', { boardId, itemId }, 30_000)
-    const board = boardOf(payload.board)
-    if (board) upsertBoard(board)
-    if (get().boardPreview?.boardId === boardId && get().boardPreview?.item.id === itemId) {
-      closeBoardItemPreview()
-    }
-    notify(t('Removed from shared notes'))
-    return true
-  } catch (error) {
-    failed(t('Could not remove shared note'))(error)
-    return false
-  }
-}
-
-export async function clearBoard(boardId: string): Promise<boolean> {
-  try {
-    const payload = await client.request('agent.board.delete.request', { boardId, clearAll: true }, 30_000)
-    const board = boardOf(payload.board)
-    if (board) upsertBoard(board)
-    if (get().boardPreview?.boardId === boardId) {
-      closeBoardItemPreview()
-    }
-    notify(t('Cleared shared notes'))
-    return true
-  } catch (error) {
-    failed(t('Could not clear shared notes'))(error)
-    return false
-  }
-}
 
 export function quoteBoardItemToParent(boardId: string, item: BoardItem, content: string): void {
   const clean = content.trim()
@@ -829,59 +448,6 @@ export function currentReviewProvider(
   return provider.signedIn || agent.status !== 'error' ? provider : undefined
 }
 
-export async function spawnReviewWorker(
-  parent: Agent,
-  provider: string,
-  model?: string,
-  focus?: string,
-  paths?: string[],
-  notifyParent = false,
-): Promise<Agent | null> {
-  const scopeNote =
-    paths && paths.length > 0
-      ? `\nFocus files:\n${paths
-          .slice(0, 30)
-          .map((p) => `- ${p}`)
-          .join('\n')}`
-      : ''
-  const focusNote = focus?.trim() ? `\nExtra review focus: ${focus.trim()}` : ''
-  const prompt = [
-    'Review the current uncommitted changes in this workspace.',
-    'Focus on real bugs, logic regressions, edge cases, missing error handling, and security/performance issues.',
-    'Skip nitpicks. Group findings by severity with concrete file paths, line numbers, and concise fix suggestions.',
-    scopeNote,
-    focusNote,
-  ]
-    .filter(Boolean)
-    .join('\n')
-  const pLabel = useApp.getState().providers.find((p) => p.id === provider)?.label ?? provider
-  try {
-    const payload = await client.request(
-      'agent.worker.spawn.request',
-      {
-        parentAgentId: parent.id,
-        to: model ? `${provider}:${model}` : provider,
-        role: 'reviewer',
-        isolation: 'shared-readonly',
-        notifyParent,
-        label: `Review · ${pLabel}`,
-        prompt,
-      },
-      60_000,
-    )
-    const worker = agentOf(payload.agent)
-    if (worker) {
-      upsertAgent(worker)
-      openWorkerView(parent.id, worker.id)
-      notify(tf('Review started in {}', pLabel))
-    }
-    return worker
-  } catch (error) {
-    failed(t('Could not start review'))(error)
-    return null
-  }
-}
-
 export async function spawnSideChat(
   parent: Agent,
   prompt: string,
@@ -899,166 +465,7 @@ export async function spawnSideChat(
     model ??
     (!provider && configured?.model ? configured.model : undefined) ??
     (targetProvider === parent.provider ? parent.model : undefined)
-  try {
-    const payload = await client.request(
-      'agent.worker.spawn.request',
-      {
-        parentAgentId: parent.id,
-        to: targetModel ? `${targetProvider}:${targetModel}` : targetProvider,
-        role: 'side',
-        isolation: 'shared-readonly',
-        notifyParent: false,
-        label: trimmed.slice(0, 48),
-        prompt: trimmed,
-      },
-      60_000,
-    )
-    const worker = agentOf(payload.agent)
-    if (worker) {
-      upsertAgent(worker)
-      openWorkerView(parent.id, worker.id)
-    }
-    return worker
-  } catch (error) {
-    failed(t('Could not start side chat'))(error)
-    return null
-  }
-}
-
-export async function applyWorkerChanges(
-  worker: Agent,
-  removeWorktree?: boolean,
-  paths?: string[],
-  overwrite = false,
-): Promise<{ ok: boolean; error?: string }> {
-  if (applyingWorkers.has(worker.id)) return { ok: false }
-  applyingWorkers.add(worker.id)
-  try {
-    const payload = await client.request(
-      'agent.worker.apply.request',
-      {
-        workerId: worker.id,
-        ...(typeof removeWorktree === 'boolean' ? { removeWorktree } : {}),
-        ...(paths && paths.length > 0 ? { paths } : {}),
-        ...(overwrite ? { overwrite: true } : {}),
-      },
-      90_000,
-    )
-    const parent = worker.parentId ? useApp.getState().agents[worker.parentId] : undefined
-    const cwd = parent?.cwd ?? worker.cwd
-    if (cwd) reloadChanges(cwd)
-    if (payload.isolation === 'isolated-dir' || Array.isArray(payload.copiedFiles)) {
-      const count = Array.isArray(payload.copiedFiles) ? payload.copiedFiles.length : 0
-      notify(tf(count === 1 ? 'Copied {} file to workspace' : 'Copied {} files to workspace', count))
-    } else {
-      const diff = payload.diffStat as { additions?: number; deletions?: number } | undefined
-      const add = diff?.additions ?? 0
-      const del = diff?.deletions ?? 0
-      notify(tf('Applied changes (+{} −{})', add, del))
-    }
-    return { ok: true }
-  } catch (error) {
-    failed(t('Could not apply worker changes'))(error)
-    return { ok: false, error: (error as Error).message }
-  } finally {
-    applyingWorkers.delete(worker.id)
-  }
-}
-
-export async function cleanupWorker(workerId: string, force = false): Promise<boolean> {
-  try {
-    await client.request('agent.worker.cleanup.request', { workerId, force }, 60_000)
-    if (get().openWorker?.workerId === workerId) closeWorkerView()
-    notify(t('Worker archived'))
-    return true
-  } catch (error) {
-    failed(t('Could not clean up worker'))(error)
-    return false
-  }
-}
-
-const reconcilingParents = new Set<string>()
-
-export async function reconcileWorkers(parentAgentId: string): Promise<void> {
-  if (!parentAgentId || reconcilingParents.has(parentAgentId)) return
-  reconcilingParents.add(parentAgentId)
-  try {
-    await client.request('agent.worker.reconcile.request', { parentAgentId }, 20_000)
-  } catch {
-  } finally {
-    reconcilingParents.delete(parentAgentId)
-  }
-}
-
-export async function cleanupSettledWorkers(parentAgentId: string): Promise<number> {
-  try {
-    const res = await client.request('agent.worker.cleanup_settled.request', { parentAgentId }, 60_000)
-    const ids = Array.isArray(res.cleanedWorkerIds) ? res.cleanedWorkerIds : []
-    const failedList = Array.isArray(res.failed) ? (res.failed as { workerId?: string; error?: string }[]) : []
-    if (ids.length > 0) {
-      notify(tf(ids.length === 1 ? 'Cleaned up {} worktree' : 'Cleaned up {} worktrees', ids.length))
-    } else if (failedList.length > 0) {
-      notify(failedList[0]?.error || t('Could not clean up worker'))
-    }
-    return ids.length
-  } catch (error) {
-    failed(t('Could not clean up worker'))(error)
-    return 0
-  }
-}
-
-const dismissingAgents = new Set<string>()
-
-async function dismissProblemOne(agentId: string, silent: boolean): Promise<{ ok: boolean; error?: unknown }> {
-  if (dismissingAgents.has(agentId) || resumingAgents.has(agentId)) return { ok: false }
-  dismissingAgents.add(agentId)
-  try {
-    const payload = await client.request('clear_agent_attention', {
-      agentId,
-      dismissCollaboration: true,
-    })
-    const updated = agentOf(payload.agent)
-    if (updated) upsertAgent(updated)
-    return { ok: true }
-  } catch (error) {
-    if (!silent) failed(t('Could not clear notification'))(error)
-    return { ok: false, error }
-  } finally {
-    dismissingAgents.delete(agentId)
-  }
-}
-
-export async function dismissProblem(agentId: string): Promise<boolean> {
-  return (await dismissProblemOne(agentId, false)).ok
-}
-
-export async function dismissAllProblems(agentIds: string[]): Promise<number> {
-  const unique = [...new Set(agentIds)]
-  if (unique.length === 0) return 0
-  const results = await Promise.all(unique.map((id) => dismissProblemOne(id, true)))
-  const cleared = results.filter((r) => r.ok).length
-  const firstError = results.find((r) => !r.ok && r.error !== undefined)?.error
-  if (firstError !== undefined) {
-    failed(t('Could not clear notification'))(firstError)
-  } else if (cleared > 0) {
-    notify(t('Notifications cleared'))
-  }
-  return cleared
-}
-
-export async function resumeCollaboration(agentId: string): Promise<boolean> {
-  if (resumingAgents.has(agentId) || dismissingAgents.has(agentId)) return false
-  resumingAgents.add(agentId)
-  try {
-    await client.request('agent.inbox.resume.request', { agentId })
-    notify(t('Collaboration resumed'))
-    return true
-  } catch (error) {
-    failed(t('Could not resume collaboration'))(error)
-    return false
-  } finally {
-    resumingAgents.delete(agentId)
-  }
+  return actions.spawnSideChat(parent, trimmed, targetProvider, targetModel)
 }
 
 export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, words: string, closeAfter = false): void {
@@ -1084,27 +491,4 @@ export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, word
   if (closeAfter) closeWorkerView()
   viewOf(parentId)?.focus()
   notify(t('Added to main composer'))
-}
-
-export function lastAssistantReply(agentId: string): string {
-  const items = useApp.getState().timelines[agentId]?.items ?? []
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i]
-    if (it.kind === 'assistant' && it.text.trim()) return it.text.trim()
-  }
-  return ''
-}
-
-export { globalAttentionSummary }
-
-export async function sendToWorker(workerId: string, text: string): Promise<boolean> {
-  const trimmed = text.trim()
-  if (!trimmed) return false
-  try {
-    await client.request('agent.worker.send.request', { workerId, text: trimmed })
-    return true
-  } catch (error) {
-    failed(t('Could not send to worker'))(error)
-    return false
-  }
 }

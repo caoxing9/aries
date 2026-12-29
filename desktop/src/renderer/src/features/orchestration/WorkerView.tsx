@@ -41,7 +41,7 @@ import {
 import { childDistinctBadge, indexUnifiedChildren, workerAsChild } from '@aries/core/subagents'
 import { formatBytes } from '@aries/core/text'
 import { cn } from '@/lib/utils'
-import { client, loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
+import { loadTimeline, setAgentMode, stopAgent, upsertAgent, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { Mark } from '../composer/marks'
 import { StatusDot } from '../StatusDot'
@@ -55,6 +55,7 @@ import {
   applyWorkerChanges,
   cleanupWorker,
   closeWorkerView,
+  fetchWorkerArtifacts,
   lastAssistantReply,
   openWorkerDiffDialog,
   sendToWorker,
@@ -103,11 +104,10 @@ function WorkerArtifactsStrip({
     setPreviewPath(relPath)
     setPreviewLoading(true)
     setPreviewError(null)
-    client
-      .request('agent.worker.artifacts.request', { workerId: worker.id, path: relPath }, 30_000)
+    fetchWorkerArtifacts(worker.id, relPath)
       .then((payload) => {
-        const file = payload.file as { content?: string; truncated?: boolean; isBinary?: boolean } | undefined
-        setPreviewContent(typeof file?.content === 'string' ? file.content : '')
+        const file = payload.file
+        setPreviewContent(file?.content ?? '')
         setPreviewTruncated(file?.truncated === true)
         setPreviewBinary(file?.isBinary === true)
       })

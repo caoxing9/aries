@@ -1,71 +1,39 @@
 import { useEffect, useRef, useState } from 'react'
 import { workerActivitySummary } from '@aries/core/activity'
 import { formatElapsedMs } from '@aries/core/text'
+import { createTicker } from '@aries/core/ticker'
 
 export { workerActivitySummary }
 
-let tickTimer: ReturnType<typeof setInterval> | null = null
-let visibilityAttached = false
-const tickListeners = new Set<() => void>()
+const ticker = createTicker({
+  isActive: () => typeof document === 'undefined' || !document.hidden,
+  subscribeActive: (onChange) => {
+    if (typeof document === 'undefined') return () => {}
+    const handler = () => onChange(!document.hidden)
+    document.addEventListener('visibilitychange', handler)
+    return () => document.removeEventListener('visibilitychange', handler)
+  },
+})
 
-function fireTick(): void {
-  for (const fn of tickListeners) fn()
-}
-
-function startTickTimer(): void {
-  if (tickTimer || tickListeners.size === 0) return
-  if (typeof document !== 'undefined' && document.hidden) return
-  tickTimer = setInterval(fireTick, 1000)
-}
-
-function stopTickTimer(): void {
-  if (!tickTimer) return
-  clearInterval(tickTimer)
-  tickTimer = null
-}
-
-function onTickVisibilityChange(): void {
-  if (typeof document === 'undefined') return
-  if (document.hidden) {
-    stopTickTimer()
-  } else if (tickListeners.size > 0) {
-    fireTick()
-    startTickTimer()
-  }
-}
-
-export function subscribeTick(cb: () => void): () => void {
-  tickListeners.add(cb)
-  if (!visibilityAttached && typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', onTickVisibilityChange)
-    visibilityAttached = true
-  }
-  startTickTimer()
-  return () => {
-    tickListeners.delete(cb)
-    if (tickListeners.size === 0) {
-      stopTickTimer()
-      if (visibilityAttached && typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', onTickVisibilityChange)
-        visibilityAttached = false
-      }
-    }
-  }
-}
+export const subscribeTick = ticker.subscribe
 
 export const formatElapsed = formatElapsedMs
 
-export function useElapsed(active: boolean, sinceIso?: string): string {
+export function useElapsed(active: boolean, sinceIso?: string, anchorKey?: string): string {
   const [, bump] = useState(0)
   const startRef = useRef<number | null>(null)
+  const keyRef = useRef<string | null>(null)
 
+  const currentKey = `${anchorKey ?? ''}|${sinceIso ?? ''}`
   if (active) {
-    if (startRef.current === null) {
+    if (startRef.current === null || keyRef.current !== currentKey) {
       const parsed = sinceIso ? Date.parse(sinceIso) : Number.NaN
       startRef.current = Number.isFinite(parsed) ? parsed : Date.now()
+      keyRef.current = currentKey
     }
   } else if (startRef.current !== null) {
     startRef.current = null
+    keyRef.current = null
   }
 
   useEffect(() => {

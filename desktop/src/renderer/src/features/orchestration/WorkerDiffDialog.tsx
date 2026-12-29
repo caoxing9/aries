@@ -19,11 +19,11 @@ import { formatModelDisplay } from '@aries/core/mentions'
 import { isWorkerActionableForApply } from '@aries/core/model'
 import { boardKindLabel, formatBytes } from '@aries/core/text'
 import { cn } from '@/lib/utils'
-import { client, notify, useApp } from '@/store/app'
+import { notify, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
 import { Mark } from '../composer/marks'
 import { Markdown } from '../timeline/Markdown'
-import { type DiffFile, diffSetOf, oneSided, splitPath, totals } from '../review/diff'
+import { type DiffFile, oneSided, splitPath, totals } from '../review/diff'
 import { DiffFiles } from '../review/DiffFiles'
 import { Segmented, Spinner, Stat } from '../review/parts'
 import {
@@ -32,18 +32,16 @@ import {
   closeBoardItemPreview,
   closeWorkerDiffDialog,
   deleteBoardItem,
+  fetchWorkerDiff,
   quoteBoardItemToParent,
+  readBoardItem,
+  resolveSelectiveApplyPaths,
   updateBoardItem,
   useOrchestration,
   type WorkerDiffDialogState,
 } from './store'
 
-export function resolveWorkerDiffApplyPaths(
-  files: readonly Pick<DiffFile, 'path'>[],
-  selected: ReadonlySet<string>,
-): string[] {
-  return files.filter((f) => selected.has(f.path)).map((f) => f.path)
-}
+export { resolveSelectiveApplyPaths as resolveWorkerDiffApplyPaths } from './store'
 
 function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
   useZh()
@@ -65,18 +63,16 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
     let alive = true
     setLoading(true)
     setLoadError(null)
-    client
-      .request('agent.worker.diff.request', { workerId: worker.id }, 60_000)
+    fetchWorkerDiff(worker.id)
       .then((payload) => {
         if (!alive) return
-        const parsed = diffSetOf(payload)
-        setFiles(parsed.files)
-        setTooLarge(parsed.tooLarge)
-        setFromDirty(payload.fromDirty === true || !!worker.lineage?.fromDirty)
+        setFiles(payload.files)
+        setTooLarge(payload.truncated)
+        setFromDirty(payload.fromDirty || !!worker.lineage?.fromDirty)
         const already = new Set(appliedPathKey ? appliedPathKey.split('\0') : [])
-        const unapplied = parsed.files.filter((f) => !already.has(f.path)).map((f) => f.path)
-        setSelected(new Set(unapplied.length > 0 ? unapplied : parsed.files.map((f) => f.path)))
-        if (parsed.error) setLoadError(parsed.error)
+        const unapplied = payload.files.filter((f) => !already.has(f.path)).map((f) => f.path)
+        setSelected(new Set(unapplied.length > 0 ? unapplied : payload.files.map((f) => f.path)))
+        if (payload.error) setLoadError(payload.error)
       })
       .catch((err) => {
         if (!alive) return
@@ -131,7 +127,7 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
     if (applying || selectedFiles.length === 0) return
     setApplying(true)
     setApplyError(null)
-    const paths = resolveWorkerDiffApplyPaths(files, selected)
+    const paths = resolveSelectiveApplyPaths(files, selected)
     const res = await applyWorkerChanges(worker, false, paths)
     setApplying(false)
     if (res.ok) {
@@ -334,19 +330,16 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
       setEditing(false)
     }
     setError(null)
-    client
-      .request('agent.board.read.request', { boardId, itemId: state.item.id }, 30_000)
+    readBoardItem(boardId, state.item.id)
       .then((payload) => {
         if (!alive) return
-        const body = typeof payload.content === 'string' ? payload.content : ''
-        const itemPayload = payload.item as { updatedAt?: string; createdAt?: string } | undefined
-        const rev = itemPayload?.updatedAt || itemPayload?.createdAt || liveRev
-        setContent(body)
-        setDraftContent(body)
+        const rev = payload.item.updatedAt || payload.item.createdAt || liveRev
+        setContent(payload.content)
+        setDraftContent(payload.content)
         setLoadedRev(rev)
-        setAbsolutePath(typeof payload.absolutePath === 'string' ? payload.absolutePath : '')
-        setTruncated(payload.truncated === true)
-        setIsBinary(payload.isBinary === true)
+        setAbsolutePath(payload.absolutePath)
+        setTruncated(payload.truncated)
+        setIsBinary(payload.isBinary)
       })
       .catch((err) => {
         if (!alive) return
