@@ -160,6 +160,20 @@ fn handle_inner(
             );
             json!({})
         }
+        "push.register.request" => {
+            let reply = host.push.register_request(request)?;
+            if host.push.needs_gateway_refresh() {
+                effects.refresh_push_gateway = true;
+            }
+            reply
+        }
+        "push.sync_auth.request" => {
+            let reply = host.push.sync_auth_request(request)?;
+            if host.push.needs_gateway_refresh() {
+                effects.refresh_push_gateway = true;
+            }
+            reply
+        }
         _ => return Ok(None),
     };
     Ok(Some(Reply::Payload(payload)))
