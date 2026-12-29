@@ -5,7 +5,7 @@ import type { Item } from '@aries/core/timeline'
 import { batchDiffLines } from './diffBlocks'
 import { stabilizeTimelineRows, toolSubagentIds } from './timelineRows'
 import { markdownChunks } from '@/features/files/markdownChunks'
-import { cachedStableAttentionSummary, clearOrchestrationSelectorCaches } from '@/features/orchestration/helpers'
+import { cachedStableAttentionSummary, clearOrchestrationSelectorCaches } from '@aries/core/orchestrationSelectors'
 
 const storedChipFiles = new Map<string, string>()
 let deferredChipWrites: { uri: string; resolve: () => void; reject: (err: Error) => void }[] | null = null

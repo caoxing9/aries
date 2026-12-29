@@ -11,7 +11,7 @@ import { bindSession } from '@/features/chat/store'
 import { clearChangesCache } from '@/features/changes/store'
 import { setGithubTransport } from '@/features/github/api'
 import { clearGitHubCache } from '@/features/github/store'
-import { clearOrchestrationSelectorCaches } from '@/features/orchestration/helpers'
+import { clearOrchestrationSelectorCaches } from '@aries/core/orchestrationSelectors'
 import { noteConn, noteLatency, resetLink, setOnline } from './link'
 import { notify } from './notice'
 

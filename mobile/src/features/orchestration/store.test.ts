@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { globalAttentionCount, globalAttentionSummary } from '@aries/core/attention'
-import { type Agent, supervisedWorkersOf } from '@aries/core/model'
-import { rowStatus } from '@aries/core/sidebar'
-import { formatBytes } from '@aries/core/text'
-import type { Item } from '@aries/core/timeline'
-import { useActive } from '@/lib/app'
-import { formatElapsed, subscribeTick, workerActivitySummary } from './activity'
+import { type Agent, type BoardItem, supervisedWorkersOf } from '@aries/core/model'
+import { resolveSelectiveApplyPaths } from '@aries/core/orchestration'
 import {
   cachedAttentionCount,
   cachedBubbledPending,
@@ -15,19 +11,40 @@ import {
   conciseReplyExcerpt,
   formatOrchStats,
   indexSupervisedWorkers,
-  resolveSelectiveApplyPaths,
   resolveWorkerPrimaryAction,
   rowStatusFromWorkers,
   sortWorkersForDisplay,
   summarizeSquadFromWorkers,
   workerHasUnappliedArtifacts,
   workerHasUnappliedDiff,
-} from './helpers'
+} from '@aries/core/orchestrationSelectors'
+import type { Session } from '@aries/core/session'
+import { rowStatus } from '@aries/core/sidebar'
+import { formatBytes } from '@aries/core/text'
+import type { Item } from '@aries/core/timeline'
+import { useChat } from '@/features/chat/store'
+import { useActive } from '@/lib/app'
+import { notify } from '@/lib/notice'
+import { formatElapsed, subscribeTick, workerActivitySummary } from './activity'
+import { clearBoard, closeBoardPreview, deleteBoardItem, sendWorkerReplyToMain, useMobileOrch } from './store'
 
 vi.mock('@/lib/app', async () => {
   const { create } = await import('zustand')
-  return { useActive: create(() => ({ session: null, onScreen: null, foreground: true })) }
+  const useActive = create<{ session: Session | null; onScreen: string | null; foreground: boolean }>(() => ({
+    session: null,
+    onScreen: null,
+    foreground: true,
+  }))
+  return { useActive, session: () => useActive.getState().session }
 })
+
+vi.mock('@/lib/i18n', async () => {
+  const core = await import('@aries/core/i18n')
+  return { t: core.t, tf: core.tf, tn: core.tn, isZh: core.isZh }
+})
+
+vi.mock('@/lib/notice', () => ({ notify: vi.fn() }))
+vi.mock('@/lib/pictures', () => ({ keepPictures: () => {} }))
 
 const makeAgent = (over: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -498,5 +515,82 @@ describe('mobile shared 1 s ticker', () => {
     vi.advanceTimersByTime(1000)
     expect(cb).toHaveBeenCalledTimes(2)
     release()
+  })
+})
+
+describe('mobile orchestration store adapter', () => {
+  const sampleItem: BoardItem = {
+    id: 'item-1',
+    title: 'Spec',
+    kind: 'note',
+    summary: 'Spec notes',
+    path: 'spec.md',
+    createdAt: '2026-12-04T00:00:00Z',
+    updatedAt: '2026-12-04T00:00:00Z',
+    sizeBytes: 42,
+  }
+
+  afterEach(() => {
+    vi.mocked(notify).mockReset()
+    useActive.setState({ session: null })
+    useChat.setState({ drafts: {} })
+    closeBoardPreview()
+  })
+
+  it('closes boardPreview when deleteBoardItem or clearBoard removes the previewed board item', async () => {
+    const request = vi.fn().mockResolvedValue({})
+    const upsertBoard = vi.fn()
+    useActive.setState({
+      session: {
+        client: { request },
+        upsertBoard,
+        store: { getState: () => ({ providers: [], timelines: {}, agents: {} }) },
+      } as unknown as Session,
+    })
+
+    useMobileOrch.setState({ boardPreview: { boardId: 'b1', item: sampleItem } })
+    expect(await deleteBoardItem('b1', 'other-item')).toBe(true)
+    expect(useMobileOrch.getState().boardPreview?.item.id).toBe('item-1')
+
+    expect(await deleteBoardItem('b1', 'item-1')).toBe(true)
+    expect(useMobileOrch.getState().boardPreview).toBeNull()
+
+    useMobileOrch.setState({ boardPreview: { boardId: 'b1', item: sampleItem } })
+    expect(await clearBoard('b2')).toBe(true)
+    expect(useMobileOrch.getState().boardPreview?.boardId).toBe('b1')
+
+    expect(await clearBoard('b1')).toBe(true)
+    expect(useMobileOrch.getState().boardPreview).toBeNull()
+  })
+
+  it('writes formatted worker replies into the main chat draft', () => {
+    useActive.setState({
+      session: {
+        store: {
+          getState: () => ({
+            providers: [{ id: 'codex', label: 'Codex' }],
+            timelines: {},
+            agents: {},
+          }),
+        },
+      } as unknown as Session,
+    })
+    const worker = makeAgent({
+      id: 'w1',
+      provider: 'codex',
+      model: 'gpt-5.4',
+      lineage: { label: 'Audit' },
+    })
+
+    expect(sendWorkerReplyToMain('root', worker, '   ')).toBe(false)
+    expect(notify).toHaveBeenCalledWith('No reply from this worker yet')
+
+    expect(sendWorkerReplyToMain('root', worker, 'Found 2 issues')).toBe(true)
+    expect(useChat.getState().drafts.root).toBe('From worker: Audit (gpt-5.4)\n\nFound 2 issues')
+
+    expect(sendWorkerReplyToMain('root', worker, 'Extra check')).toBe(true)
+    expect(useChat.getState().drafts.root).toBe(
+      'From worker: Audit (gpt-5.4)\n\nExtra check\n\nFrom worker: Audit (gpt-5.4)\n\nFound 2 issues',
+    )
   })
 })

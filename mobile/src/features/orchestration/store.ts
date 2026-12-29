@@ -1,33 +1,21 @@
 import { create } from 'zustand'
-import { globalAttentionSummary } from '@aries/core/attention'
-import { type DirectModelTarget, type MentionInput, sendDirectMentions } from '@aries/core/mentions'
-import { type Agent, agentOf, type BoardItem, boardItemOf, boardOf, type WorkerArtifact } from '@aries/core/model'
-import { type DiffFile, diffFileOf } from '@/features/changes/diff'
+import type { Agent, BoardItem } from '@aries/core/model'
+import { createOrchestrationActions } from '@aries/core/orchestration'
 import { setDraft, useChat } from '@/features/chat/store'
 import { session } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import {
+
+export { globalAttentionSummary } from '@aries/core/attention'
+export {
   type BoardItemReadPayload,
-  cachedAttentionCount,
-  cachedBubbledPending,
-  cachedStableAttentionSummary,
-  cachedSupervisedIndex,
-  cachedSupervisedWorkers,
-  cachedWorkspaceAgents,
-  formatOrchStats,
-  indexSupervisedWorkers,
+  type MentionDispatchResult,
   resolveSelectiveApplyPaths,
-  resolveWorkerPrimaryAction,
-  rowStatusFromWorkers,
-  summarizeSquadFromWorkers,
   type WorkerArtifactPreview,
   type WorkerArtifactsPayload,
   type WorkerDiffPayload,
-} from './helpers'
-
+} from '@aries/core/orchestration'
 export {
-  type BoardItemReadPayload,
   cachedAttentionCount,
   cachedBubbledPending,
   cachedStableAttentionSummary,
@@ -35,15 +23,11 @@ export {
   cachedSupervisedWorkers,
   cachedWorkspaceAgents,
   formatOrchStats,
-  globalAttentionSummary,
   indexSupervisedWorkers,
-  resolveSelectiveApplyPaths,
   resolveWorkerPrimaryAction,
   rowStatusFromWorkers,
   summarizeSquadFromWorkers,
-  type WorkerArtifactsPayload,
-  type WorkerDiffPayload,
-}
+} from '@aries/core/orchestrationSelectors'
 
 export interface BoardPreviewState {
   boardId: string
@@ -58,312 +42,38 @@ export const useMobileOrch = create<MobileOrchState>(() => ({
   boardPreview: null,
 }))
 
-const failed = (what: string) => (error: unknown) => notify(`${what}: ${(error as Error).message}`, 'error')
-
 export function closeBoardPreview(): void {
   useMobileOrch.setState({ boardPreview: null })
 }
 
-export interface MentionDispatchResult {
-  created: Agent[]
-  failedTargets: DirectModelTarget[]
-}
-
-export async function dispatchMentionedModels(
-  parent: Agent,
-  targets: readonly DirectModelTarget[],
-  prompt: string,
-  input?: MentionInput,
-): Promise<MentionDispatchResult> {
-  const active = session()
-  if (!active || !prompt.trim() || !targets.length) return { created: [], failedTargets: [...targets] }
-  const providers = active.store.getState().providers
-  const { created, failedTargets, firstError } = await sendDirectMentions(
-    active.client,
-    providers,
-    parent.id,
-    targets,
-    prompt,
-    input,
-  )
-  for (const worker of created) active.upsertAgent(worker)
-  if (created.length === 1) {
-    const pLabel = providers.find((p) => p.id === created[0].provider)?.label ?? created[0].provider
-    notify(tf('Sent to {}', pLabel))
-  } else if (created.length > 1) {
-    notify(tf('Sent to {} models', created.length))
-  }
-  if (firstError) {
-    failed(t('Send failed'))(firstError)
-  }
-  return { created, failedTargets }
-}
-
-export async function sendToWorker(workerId: string, text: string): Promise<boolean> {
-  const s = session()
-  const trimmed = text.trim()
-  if (!s || !trimmed) return false
-  try {
-    await s.client.request('agent.worker.send.request', { workerId, text: trimmed })
-    return true
-  } catch (error) {
-    failed(t('Could not send to worker'))(error)
-    return false
-  }
-}
-
-export async function stopWorker(workerId: string): Promise<boolean> {
-  const s = session()
-  if (!s) return false
-  try {
-    await s.client.request('agent.worker.cancel.request', { workerId })
-    return true
-  } catch (error) {
-    failed(t('Could not stop'))(error)
-    return false
-  }
-}
-
-const applyingWorkers = new Set<string>()
-
-export async function applyWorkerChanges(
-  worker: Agent,
-  opts: { removeWorktree?: boolean; paths?: string[]; overwrite?: boolean } = {},
-): Promise<{ ok: boolean; error?: string }> {
-  const s = session()
-  if (!s || applyingWorkers.has(worker.id)) return { ok: false }
-  applyingWorkers.add(worker.id)
-  try {
-    const payload = await s.client.request(
-      'agent.worker.apply.request',
-      {
-        workerId: worker.id,
-        removeWorktree: opts.removeWorktree ?? false,
-        ...(opts.paths && opts.paths.length > 0 ? { paths: opts.paths } : {}),
-        ...(opts.overwrite ? { overwrite: true } : {}),
-      },
-      90_000,
-    )
-    if (payload.isolation === 'isolated-dir' || Array.isArray(payload.copiedFiles)) {
-      const count = Array.isArray(payload.copiedFiles) ? payload.copiedFiles.length : 0
-      notify(tf(count === 1 ? 'Copied {} file to workspace' : 'Copied {} files to workspace', count))
-    } else {
-      const diff = payload.diffStat as { additions?: number; deletions?: number } | undefined
-      const add = diff?.additions ?? 0
-      const del = diff?.deletions ?? 0
-      notify(tf('Applied changes (+{} −{})', add, del))
-    }
-    return { ok: true }
-  } catch (error) {
-    const message = (error as Error).message
-    failed(t('Could not apply worker changes'))(error)
-    return { ok: false, error: message }
-  } finally {
-    applyingWorkers.delete(worker.id)
-  }
-}
-
-export async function cleanupWorker(workerId: string, force = false): Promise<boolean> {
-  const s = session()
-  if (!s) return false
-  try {
-    await s.client.request('agent.worker.cleanup.request', { workerId, force }, 60_000)
-    notify(t('Worker archived'))
-    return true
-  } catch (error) {
-    failed(t('Could not clean up worker'))(error)
-    return false
-  }
-}
-
-const dismissingAgents = new Set<string>()
-const resumingAgents = new Set<string>()
-
-async function dismissProblemOne(agentId: string, silent: boolean): Promise<{ ok: boolean; error?: unknown }> {
-  const s = session()
-  if (!s || dismissingAgents.has(agentId) || resumingAgents.has(agentId)) return { ok: false }
-  dismissingAgents.add(agentId)
-  try {
-    const payload = await s.client.request('clear_agent_attention', {
-      agentId,
-      dismissCollaboration: true,
-    })
-    const updated = agentOf(payload.agent)
-    if (updated) s.upsertAgent(updated)
-    return { ok: true }
-  } catch (error) {
-    if (!silent) failed(t('Could not clear notification'))(error)
-    return { ok: false, error }
-  } finally {
-    dismissingAgents.delete(agentId)
-  }
-}
-
-export async function dismissProblem(agentId: string): Promise<boolean> {
-  return (await dismissProblemOne(agentId, false)).ok
-}
-
-export async function dismissAllProblems(agentIds: string[]): Promise<number> {
-  const unique = [...new Set(agentIds)]
-  if (unique.length === 0) return 0
-  const results = await Promise.all(unique.map((id) => dismissProblemOne(id, true)))
-  const cleared = results.filter((r) => r.ok).length
-  const firstError = results.find((r) => !r.ok && r.error !== undefined)?.error
-  if (firstError !== undefined) {
-    failed(t('Could not clear notification'))(firstError)
-  } else if (cleared > 0) {
-    notify(t('Notifications cleared'))
-  }
-  return cleared
-}
-
-export async function resumeCollaboration(agentId: string): Promise<boolean> {
-  const s = session()
-  if (!s || resumingAgents.has(agentId) || dismissingAgents.has(agentId)) return false
-  resumingAgents.add(agentId)
-  try {
-    await s.client.request('agent.inbox.resume.request', { agentId })
-    notify(t('Collaboration resumed'))
-    return true
-  } catch (error) {
-    failed(t('Could not resume collaboration'))(error)
-    return false
-  } finally {
-    resumingAgents.delete(agentId)
-  }
-}
-
-export async function fetchWorkerDiff(workerId: string): Promise<WorkerDiffPayload> {
-  const s = session()
-  if (!s) throw new Error(t('Not connected'))
-  const payload = await s.client.request('agent.worker.diff.request', { workerId }, 60_000)
-  const files: DiffFile[] = (Array.isArray(payload.files) ? payload.files : [])
-    .map(diffFileOf)
-    .filter((f): f is DiffFile => !!f)
-  return {
-    workerId: typeof payload.workerId === 'string' ? payload.workerId : workerId,
-    fromDirty: payload.fromDirty === true,
-    files,
-    truncated: payload.truncated === true,
-    totalFiles: typeof payload.totalFiles === 'number' ? payload.totalFiles : files.length,
-    additions: typeof payload.additions === 'number' ? payload.additions : files.reduce((n, f) => n + f.additions, 0),
-    deletions: typeof payload.deletions === 'number' ? payload.deletions : files.reduce((n, f) => n + f.deletions, 0),
-  }
-}
-
-export async function fetchWorkerArtifacts(workerId: string, path?: string): Promise<WorkerArtifactsPayload> {
-  const s = session()
-  if (!s) throw new Error(t('Not connected'))
-  const payload = await s.client.request(
-    'agent.worker.artifacts.request',
-    { workerId, ...(path ? { path } : {}) },
-    30_000,
-  )
-  const rawArtifacts = Array.isArray(payload.artifacts) ? payload.artifacts : []
-  const artifacts: WorkerArtifact[] = rawArtifacts
-    .map((entry): WorkerArtifact | null => {
-      if (!entry || typeof entry !== 'object') return null
-      const e = entry as Record<string, unknown>
-      if (typeof e.relativePath !== 'string' || !e.relativePath) return null
-      return {
-        relativePath: e.relativePath,
-        sizeBytes: typeof e.sizeBytes === 'number' ? e.sizeBytes : 0,
-        modifiedAt: typeof e.modifiedAt === 'string' ? e.modifiedAt : '',
-      }
-    })
-    .filter((a): a is WorkerArtifact => !!a)
-
-  let file: WorkerArtifactPreview | undefined
-  if (payload.file && typeof payload.file === 'object') {
-    const f = payload.file as Record<string, unknown>
-    if (typeof f.relativePath === 'string') {
-      file = {
-        relativePath: f.relativePath,
-        absolutePath: typeof f.absolutePath === 'string' ? f.absolutePath : '',
-        content: typeof f.content === 'string' ? f.content : '',
-        truncated: f.truncated === true,
-        isBinary: f.isBinary === true,
-        sizeBytes: typeof f.sizeBytes === 'number' ? f.sizeBytes : 0,
-      }
-    }
-  }
-  return {
-    workerId: typeof payload.workerId === 'string' ? payload.workerId : workerId,
-    runDir: typeof payload.runDir === 'string' ? payload.runDir : '',
-    workspaceDir: typeof payload.workspaceDir === 'string' ? payload.workspaceDir : '',
-    artifacts,
-    file,
-  }
-}
-
-export async function readBoardItem(boardId: string, itemId: string): Promise<BoardItemReadPayload> {
-  const s = session()
-  if (!s) throw new Error(t('Not connected'))
-  const payload = await s.client.request('agent.board.read.request', { boardId, itemId }, 30_000)
-  const item = boardItemOf(payload.item)
-  if (!item) throw new Error(t('Unknown board item'))
-  return {
-    boardId: typeof payload.boardId === 'string' ? payload.boardId : boardId,
-    item,
-    absolutePath: typeof payload.absolutePath === 'string' ? payload.absolutePath : '',
-    content: typeof payload.content === 'string' ? payload.content : '',
-    truncated: payload.truncated === true,
-    isBinary: payload.isBinary === true,
-    sizeBytes: typeof payload.sizeBytes === 'number' ? payload.sizeBytes : 0,
-  }
-}
-
-export async function deleteBoardItem(boardId: string, itemId: string): Promise<boolean> {
-  const s = session()
-  if (!s) {
-    notify(t('Not connected'), 'error')
-    return false
-  }
-  try {
-    const payload = await s.client.request('agent.board.delete.request', { boardId, itemId }, 30_000)
-    const board = boardOf(payload.board)
-    if (board) s.upsertBoard(board)
+const actions = createOrchestrationActions({
+  getSession: () => session(),
+  notify,
+  onBoardItemDeleted: (boardId, itemId) => {
     const cur = useMobileOrch.getState().boardPreview
-    if (cur?.boardId === boardId && cur.item.id === itemId) {
-      closeBoardPreview()
-    }
-    notify(t('Removed from shared notes'))
-    return true
-  } catch (error) {
-    failed(t('Could not remove shared note'))(error)
-    return false
-  }
-}
+    if (cur?.boardId === boardId && cur.item.id === itemId) closeBoardPreview()
+  },
+  onBoardCleared: (boardId) => {
+    if (useMobileOrch.getState().boardPreview?.boardId === boardId) closeBoardPreview()
+  },
+})
 
-export async function clearBoard(boardId: string): Promise<boolean> {
-  const s = session()
-  if (!s) {
-    notify(t('Not connected'), 'error')
-    return false
-  }
-  try {
-    const payload = await s.client.request('agent.board.delete.request', { boardId, clearAll: true }, 30_000)
-    const board = boardOf(payload.board)
-    if (board) s.upsertBoard(board)
-    if (useMobileOrch.getState().boardPreview?.boardId === boardId) {
-      closeBoardPreview()
-    }
-    notify(t('Cleared shared notes'))
-    return true
-  } catch (error) {
-    failed(t('Could not clear shared notes'))(error)
-    return false
-  }
-}
-
-export function lastAssistantReply(agentId: string): string {
-  const items = session()?.store.getState().timelines[agentId]?.items ?? []
-  for (let i = items.length - 1; i >= 0; i--) {
-    const it = items[i]
-    if (it.kind === 'assistant' && it.text.trim()) return it.text.trim()
-  }
-  return ''
-}
+export const {
+  dispatchMentionedModels,
+  sendToWorker,
+  stopWorker,
+  applyWorkerChanges,
+  cleanupWorker,
+  dismissProblem,
+  dismissAllProblems,
+  resumeCollaboration,
+  fetchWorkerDiff,
+  fetchWorkerArtifacts,
+  readBoardItem,
+  deleteBoardItem,
+  clearBoard,
+  lastAssistantReply,
+} = actions
 
 export function sendWorkerReplyToMain(parentId: string, worker: Agent, reply: string): boolean {
   const clean = reply.trim()
