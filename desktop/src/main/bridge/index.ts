@@ -411,7 +411,10 @@ export function startHosts(): void {
       forgetComputer(gone.id)
       stopProxy(gone.url)
     }
-    if (home) void daemon('stop', home).catch(() => {})
+    if (home) {
+      void daemon('stop', home).catch(() => {})
+      void bridge?.syncPushes()
+    }
     if (wasCurrent) switchTo(null)
     else send({ type: 'hosts' })
   })
@@ -424,6 +427,7 @@ export function startHosts(): void {
       const home = await makeSpaceHome(name)
       await daemon('start', home)
       addHost(name, `space:${home}`, '')
+      void bridge?.syncPushes()
       switchTo(currentHost()?.id ?? null)
       return { ok: true }
     } catch (error) {
@@ -526,6 +530,9 @@ function startBridge(): void {
   })
   for (const s of spaces()) {
     const home = spaceHomeOf(s.url)
-    if (home) void daemon('start', home).catch(() => {})
+    if (home)
+      void daemon('start', home)
+        .then(() => bridge?.syncPushes())
+        .catch(() => {})
   }
 }

@@ -81,7 +81,7 @@ describe('what was paired before there were two kinds', () => {
       p2pRelay: null,
     }
     writeFileSync(file, JSON.stringify(before))
-    const bridge = new Bridge({ host: '127.0.0.1', bonjour: false, pushEvery: 3_600_000 })
+    const bridge = new Bridge({ host: '127.0.0.1', bonjour: false })
     expect(bridge.devices().map((d) => d.use)).toEqual(['all', 'all'])
     const link = await bridge.agentsLink()
     expect(parsePairingLink(link!)?.use).toBe('agents')
