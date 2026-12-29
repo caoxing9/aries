@@ -483,3 +483,450 @@ fn handles_utf8_names_backfill_truncated_json_error_merge_and_meta() {
     );
     assert!(peer_empty_wait["detail"].get("orchWorkers").is_none());
 }
+
+#[test]
+fn stamps_canonical_tool_orch_brief_for_mcp_and_shell_actions() {
+    let long_utf8_prompt = format!("\n   \n{}\nsecond line", "测".repeat(80));
+    let delegated = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({
+            "action": "spawn",
+            "to": "codex:gpt-5.4",
+            "label": "Fix auth",
+            "role": "reviewer",
+            "prompt": long_utf8_prompt
+        }),
+        json!({"workerId": "w-del-1", "isolation": "worktree"}),
+    ));
+    let expected_hint = format!("{}…", "测".repeat(71));
+    assert_eq!(expected_hint.chars().count(), 72);
+    assert_eq!(
+        delegated["detail"]["orch"],
+        json!({
+            "actions": ["delegate"],
+            "primaryAction": "delegate",
+            "docked": true,
+            "isEvidence": true,
+            "isSettle": false,
+            "isError": false,
+            "peer": false,
+            "workerId": "w-del-1",
+            "provider": "codex",
+            "label": "Fix auth",
+            "role": "reviewer",
+            "summaryHint": expected_hint,
+            "workersCount": 1
+        })
+    );
+
+    let mcp_send = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "send", "workerId": "w-2", "prompt": "  \n ", "text": "  Check logs\nnext"}),
+        json!({"workerId": "w-2", "delivery": "dispatched"}),
+    ));
+    assert_eq!(mcp_send["detail"]["orch"]["docked"], json!(true));
+    assert_eq!(mcp_send["detail"]["orch"]["isEvidence"], json!(true));
+    assert_eq!(
+        mcp_send["detail"]["orch"]["summaryHint"],
+        json!("Check logs")
+    );
+    assert_eq!(mcp_send["detail"]["orch"]["workerId"], json!("w-2"));
+
+    let mcp_apply = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "apply", "workerId": "w-3", "path": "src/main.rs"}),
+        json!({"workerId": "w-3", "applied": true}),
+    ));
+    assert_eq!(mcp_apply["detail"]["orch"]["docked"], json!(true));
+    assert_eq!(mcp_apply["detail"]["orch"]["isEvidence"], json!(true));
+    assert_eq!(mcp_apply["detail"]["orch"]["isSettle"], json!(true));
+    assert_eq!(
+        mcp_apply["detail"]["orch"]["summaryHint"],
+        json!("src/main.rs")
+    );
+
+    let mcp_cleanup = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "cleanup", "workerId": "w-3"}),
+        json!({"cleaned": true}),
+    ));
+    assert_eq!(mcp_cleanup["detail"]["orch"]["docked"], json!(false));
+    assert_eq!(mcp_cleanup["detail"]["orch"]["isEvidence"], json!(false));
+    assert_eq!(mcp_cleanup["detail"]["orch"]["isSettle"], json!(true));
+
+    let mcp_artifacts = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "artifacts", "workerId": "w-3", "path": "report.md"}),
+        json!({"workerId": "w-3", "runDir": "/tmp", "artifacts": []}),
+    ));
+    assert_eq!(mcp_artifacts["detail"]["orch"]["docked"], json!(false));
+    assert_eq!(
+        mcp_artifacts["detail"]["orch"]["summaryHint"],
+        json!("report.md")
+    );
+
+    let mcp_status_running = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "status"}),
+        json!({"workers": [{"workerId": "w1", "status": "initializing"}, {"workerId": "w2", "status": "idle"}]}),
+    ));
+    assert_eq!(
+        mcp_status_running["detail"]["orch"],
+        json!({
+            "actions": ["status"],
+            "primaryAction": "status",
+            "docked": false,
+            "isEvidence": false,
+            "isSettle": false,
+            "isError": false,
+            "peer": false,
+            "workersCount": 2,
+            "hasRunningWorker": true
+        })
+    );
+
+    let mcp_status_idle = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "status"}),
+        json!({"workers": [{"workerId": "w1", "status": "idle"}]}),
+    ));
+    assert_eq!(mcp_status_idle["detail"]["orch"]["workersCount"], json!(1));
+    assert!(
+        mcp_status_idle["detail"]["orch"]
+            .get("hasRunningWorker")
+            .is_none()
+    );
+
+    let mcp_wait_multi = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "wait"}),
+        json!({
+            "completed": [{"workerId": "w1", "phase": "completed"}],
+            "waitingOnHuman": [{"workerId": "w2"}],
+            "stillRunning": [{"workerId": "w3"}]
+        }),
+    ));
+    assert_eq!(mcp_wait_multi["detail"]["orch"]["workersCount"], json!(3));
+    assert!(mcp_wait_multi["detail"]["orch"].get("workerId").is_none());
+    assert_eq!(mcp_wait_multi["detail"]["orch"]["docked"], json!(true));
+    assert_eq!(mcp_wait_multi["detail"]["orch"]["isEvidence"], json!(true));
+
+    let mcp_streaming = enrich_item(&mcp("aries_orch", "running", json!({}), Value::Null));
+    assert_eq!(
+        mcp_streaming["detail"]["orch"],
+        json!({
+            "actions": [],
+            "docked": true,
+            "isEvidence": false,
+            "isSettle": false,
+            "isError": false,
+            "peer": false
+        })
+    );
+
+    let mcp_err = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "wait", "workerId": "w1"}),
+        json!({"isError": true, "content": [{"type": "text", "text": "boom"}]}),
+    ));
+    assert_eq!(mcp_err["detail"]["orch"]["isError"], json!(true));
+    assert_eq!(mcp_err["detail"]["orch"]["docked"], json!(false));
+
+    for (item, want_action) in [
+        (
+            mcp(
+                "aries_orch",
+                "completed",
+                json!({"action": "subagents"}),
+                json!({}),
+            ),
+            "subagents",
+        ),
+        (
+            mcp(
+                "aries_orch",
+                "completed",
+                json!({"action": "subagents", "op": "list"}),
+                json!({"subagents": []}),
+            ),
+            "subagents_list",
+        ),
+        (
+            mcp(
+                "aries_orch",
+                "completed",
+                json!({"action": "subagents", "op": "delete"}),
+                json!({"parentAgentId": "p1", "deletedIds": ["s1"]}),
+            ),
+            "subagents_delete",
+        ),
+        (
+            mcp(
+                "aries_orch",
+                "completed",
+                json!({"action": "subagents", "op": "cleanup"}),
+                json!({"parentAgentId": "p1", "deletedIds": []}),
+            ),
+            "subagents_delete",
+        ),
+        (
+            mcp(
+                "aries_orch",
+                "completed",
+                json!({"action": "subagents_list"}),
+                json!({}),
+            ),
+            "subagents_list",
+        ),
+        (
+            mcp(
+                "aries_orch",
+                "completed",
+                json!({"action": "subagents_delete"}),
+                json!({}),
+            ),
+            "subagents_delete",
+        ),
+        (
+            sh("completed", "aries subagent list --json", json!("")),
+            "subagents_list",
+        ),
+        (
+            sh("completed", "aries subagent delete sub-1", json!("")),
+            "subagents_delete",
+        ),
+        (
+            sh("completed", "aries subagent cleanup --all", json!("")),
+            "subagents_delete",
+        ),
+        (
+            sh("completed", "aries subagent rm sub-1", json!("")),
+            "subagents_delete",
+        ),
+    ] {
+        let got = enrich_item(&item);
+        assert_eq!(got["detail"]["orch"]["actions"], json!([want_action]));
+        assert_eq!(got["detail"]["orch"]["primaryAction"], json!(want_action));
+        assert_eq!(got["detail"]["orch"]["docked"], json!(false));
+        assert_eq!(got["detail"]["orch"]["isEvidence"], json!(false));
+        assert_eq!(got["detail"]["orch"]["isSettle"], json!(false));
+    }
+
+    let shell_send = enrich_item(&sh(
+        "completed",
+        "aries worker send w1 \"hello\"",
+        json!("Sent to worker w1 (dispatched)\n"),
+    ));
+    assert_eq!(shell_send["detail"]["orch"]["docked"], json!(false));
+    assert_eq!(shell_send["detail"]["orch"]["isEvidence"], json!(true));
+    assert_eq!(shell_send["detail"]["orch"]["workerId"], json!("w1"));
+
+    let shell_apply = enrich_item(&sh(
+        "completed",
+        "aries worker apply w1 --path src/a.rs",
+        json!("Applied worker w1\n"),
+    ));
+    assert_eq!(shell_apply["detail"]["orch"]["docked"], json!(false));
+    assert_eq!(shell_apply["detail"]["orch"]["isEvidence"], json!(true));
+    assert_eq!(shell_apply["detail"]["orch"]["isSettle"], json!(true));
+    assert_eq!(
+        shell_apply["detail"]["orch"]["summaryHint"],
+        json!("src/a.rs")
+    );
+
+    let shell_board = enrich_item(&sh(
+        "completed",
+        "aries board publish --title \"Architecture\" --summary \"Overview\"",
+        json!(""),
+    ));
+    assert_eq!(shell_board["detail"]["orch"]["docked"], json!(false));
+    assert_eq!(
+        shell_board["detail"]["orch"]["summaryHint"],
+        json!("Architecture")
+    );
+
+    let mcp_board_fallback = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "board", "op": "update", "summary": "Short summary"}),
+        json!({"boardId": "b1"}),
+    ));
+    assert_eq!(
+        mcp_board_fallback["detail"]["orch"]["summaryHint"],
+        json!("Short summary")
+    );
+
+    let mcp_board_op = enrich_item(&mcp(
+        "aries_orch",
+        "completed",
+        json!({"action": "board", "op": "list"}),
+        json!({"boardId": "b1", "items": []}),
+    ));
+    assert_eq!(mcp_board_op["detail"]["orch"]["summaryHint"], json!("list"));
+
+    let persisted_legacy = json!({
+        "type": "tool_call",
+        "callId": "c-legacy-persisted",
+        "name": "shell",
+        "status": "completed",
+        "detail": {
+            "type": "shell",
+            "command": "aries worker wait w-old",
+            "output": "clipped",
+            "orchActions": ["wait"],
+            "orchWorkers": [{"workerId": "w-old", "label": "Legacy", "provider": "codex", "phase": "completed", "sourceAction": "wait", "hasOutcome": true}],
+            "orchMeta": {"workerId": "w-old", "label": "Legacy"}
+        }
+    });
+    let restamped = enrich_item(&persisted_legacy);
+    assert_eq!(
+        restamped["detail"]["orchActions"],
+        persisted_legacy["detail"]["orchActions"]
+    );
+    assert_eq!(
+        restamped["detail"]["orchWorkers"],
+        persisted_legacy["detail"]["orchWorkers"]
+    );
+    assert_eq!(
+        restamped["detail"]["orchMeta"],
+        persisted_legacy["detail"]["orchMeta"]
+    );
+    assert_eq!(
+        restamped["detail"]["orch"],
+        json!({
+            "actions": ["wait"],
+            "primaryAction": "wait",
+            "docked": true,
+            "isEvidence": true,
+            "isSettle": false,
+            "isError": false,
+            "peer": false,
+            "workerId": "w-old",
+            "provider": "codex",
+            "label": "Legacy",
+            "workersCount": 1
+        })
+    );
+}
+
+#[test]
+fn backfills_legacy_orchestration_deliveries_and_native_subagent_ids() {
+    let single = enrich_item(&json!({
+        "type": "user_message",
+        "source": "orchestration",
+        "text": "worker result: Fix (auth) (codex, FAILED)\nExtra details"
+    }));
+    assert_eq!(
+        single["orchestration"],
+        json!({
+            "workers": [{
+                "workerId": "",
+                "label": "Fix (auth)",
+                "provider": "codex",
+                "status": "failed"
+            }]
+        })
+    );
+
+    let coalesced = enrich_item(&json!({
+        "type": "user_message",
+        "source": "orchestration",
+        "text": "Coalesced results from 4 workers\n- Alpha (codex) · completed\n- Beta (claude/claude-opus-4-6) · interrupted\n- Gamma (openrouter/anthropic/claude-sonnet-4-6) · failed\n- Delta (codex/) · canceled\nignored line"
+    }));
+    assert_eq!(
+        coalesced["orchestration"],
+        json!({
+            "workers": [
+                {"workerId": "", "label": "Alpha", "provider": "codex", "status": "completed"},
+                {"workerId": "", "label": "Beta", "provider": "claude", "model": "claude-opus-4-6", "status": "interrupted"},
+                {"workerId": "", "label": "Gamma", "provider": "openrouter", "model": "claude-sonnet-4-6", "status": "failed"},
+                {"workerId": "", "label": "Delta", "provider": "codex", "status": "canceled"}
+            ]
+        })
+    );
+
+    let fallback = enrich_item(&json!({
+        "type": "user_message",
+        "source": "orchestration",
+        "text": "\n  Worker callback finished  \nMore lines"
+    }));
+    assert_eq!(
+        fallback["orchestration"],
+        json!({
+            "workers": [{
+                "workerId": "",
+                "label": "Worker callback finished",
+                "provider": "",
+                "status": "completed"
+            }]
+        })
+    );
+
+    let recovery = json!({
+        "type": "user_message",
+        "source": "orchestration",
+        "text": "Policy denied command.",
+        "orchestration": {"kind": "execution_recovery", "reason": "policy_denied", "attempt": 1}
+    });
+    assert_eq!(enrich_item(&recovery), recovery);
+
+    let structured = json!({
+        "type": "user_message",
+        "source": "orchestration",
+        "text": "Worker result: Fix (codex, completed)",
+        "orchestration": {"workers": [{"workerId": "w-real", "label": "Fix", "provider": "codex", "status": "completed"}]}
+    });
+    assert_eq!(enrich_item(&structured), structured);
+
+    let plain_user = json!({
+        "type": "user_message",
+        "text": "Worker result: Fix (codex, completed)"
+    });
+    assert_eq!(enrich_item(&plain_user), plain_user);
+
+    let legacy_claude_task = enrich_item(&json!({
+        "type": "tool_call",
+        "callId": "toolu_123",
+        "name": "Task",
+        "status": "completed",
+        "detail": {"type": "sub_agent", "subAgentType": "Explore", "description": "Find files", "log": ""}
+    }));
+    assert_eq!(
+        legacy_claude_task["detail"]["subagentIds"],
+        json!(["toolu_123"])
+    );
+
+    let legacy_agy_sub = enrich_item(&json!({
+        "type": "tool_call",
+        "callId": "call_sub_9",
+        "name": "Subagent",
+        "status": "completed",
+        "detail": {"type": "sub_agent", "subAgentType": "research", "description": "Audit", "log": ""}
+    }));
+    assert_eq!(
+        legacy_agy_sub["detail"]["subagentIds"],
+        json!(["call_sub_9"])
+    );
+
+    let codex_empty = json!({
+        "type": "tool_call",
+        "callId": "col-2",
+        "name": "agent",
+        "status": "running",
+        "detail": {"type": "sub_agent", "description": "Start", "log": ""}
+    });
+    assert!(
+        enrich_item(&codex_empty)["detail"]
+            .get("subagentIds")
+            .is_none()
+    );
+}

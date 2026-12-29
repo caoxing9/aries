@@ -285,7 +285,7 @@ fn provider_subagent_timeline(host: &mut Host, request: &Value) -> Result<Value,
         let from = items.len().saturating_sub(limit);
         let rows: Vec<Value> = items[from..]
             .iter()
-            .map(|item| json!({"item": item}))
+            .map(|item| json!({"item": crate::orchestration::brief::enrich_item(item)}))
             .collect();
         Ok(json!({
             "parentAgentId": parent,

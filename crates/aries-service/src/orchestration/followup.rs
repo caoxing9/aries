@@ -930,5 +930,18 @@ mod tests {
         assert_eq!(enriched["detail"]["orchActions"], json!(["send"]));
         assert_eq!(enriched["detail"]["peer"], json!(true));
         assert!(enriched["detail"].get("orchWorkers").is_none());
+        assert_eq!(
+            enriched["detail"]["orch"],
+            json!({
+                "actions": ["send"],
+                "primaryAction": "send",
+                "docked": false,
+                "isEvidence": false,
+                "isSettle": false,
+                "isError": false,
+                "peer": true,
+                "workerId": "peer-conv-1"
+            })
+        );
     }
 }

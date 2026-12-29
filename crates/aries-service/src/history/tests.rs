@@ -917,3 +917,86 @@ fn since_preserves_codex_paragraph_join_and_claude_whitespace_guard() {
     let thinking_tail = r#"{"type":"assistant","message":{"model":"claude","content":[{"type":"thinking","thinking":"  "},{"type":"thinking","thinking":"deep thought"}]}}"#;
     assert!(!claude_tail_self_contained(&format!("{thinking_tail}\n")));
 }
+
+#[test]
+fn claude_and_antigravity_history_stamp_subagent_ids_and_orch_brief() {
+    let claude_record = [
+        json!({
+            "type": "assistant",
+            "message": {
+                "model": "claude-opus-4-6",
+                "content": [{
+                    "type": "tool_use",
+                    "id": "toolu_hist_1",
+                    "name": "Task",
+                    "input": {"subagent_type": "Explore", "description": "Read files"}
+                }]
+            }
+        }),
+        json!({
+            "type": "user",
+            "message": {
+                "content": [{
+                    "type": "tool_result",
+                    "tool_use_id": "toolu_hist_1",
+                    "content": "Found 2 files",
+                    "is_error": false
+                }]
+            }
+        }),
+    ]
+    .map(|entry| entry.to_string())
+    .join("\n");
+    let claude_out = claude(&claude_record);
+    assert_eq!(claude_out.len(), 2);
+    assert_eq!(
+        claude_out[0]["detail"]["subagentIds"],
+        json!(["toolu_hist_1"])
+    );
+    assert_eq!(
+        claude_out[1]["detail"]["subagentIds"],
+        json!(["toolu_hist_1"])
+    );
+
+    let agy_record = [
+        json!({
+            "step_index": 0,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "tool_calls": [
+                {
+                    "id": "call_explicit_1",
+                    "name": "default_api:invoke_subagent",
+                    "args": {"TypeName": "\"research\"", "Role": "\"Inspector\""}
+                },
+                {
+                    "name": "invoke_subagent",
+                    "args": {"TypeName": "\"explore\"", "Prompt": "\"Check logs\""}
+                },
+                {
+                    "name": "run_command",
+                    "args": {"CommandLine": "\"aries subagent list --json\""}
+                }
+            ]
+        }),
+        json!({"step_index": 1, "type": "GENERIC", "status": "DONE", "content": "ok"}),
+        json!({"step_index": 2, "type": "GENERIC", "status": "DONE", "content": "ok"}),
+        json!({"step_index": 3, "type": "GENERIC", "status": "DONE", "content": "{\"subagents\":[]}"}),
+    ]
+    .map(|entry| entry.to_string())
+    .join("\n");
+    let agy_out = antigravity(&agy_record);
+    assert_eq!(agy_out[0]["callId"], "call_explicit_1");
+    assert_eq!(
+        agy_out[0]["detail"]["subagentIds"],
+        json!(["call_explicit_1"])
+    );
+    assert_eq!(agy_out[1]["callId"], "step-0-1");
+    assert_eq!(agy_out[1]["detail"]["subagentIds"], json!(["step-0-1"]));
+    assert_eq!(
+        agy_out[2]["detail"]["orch"]["actions"],
+        json!(["subagents_list"])
+    );
+    assert_eq!(agy_out[2]["detail"]["orch"]["docked"], json!(false));
+    assert_eq!(agy_out[2]["detail"]["orch"]["isEvidence"], json!(false));
+}

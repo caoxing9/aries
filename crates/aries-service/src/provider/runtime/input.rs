@@ -71,6 +71,15 @@ pub(crate) fn tool(
     mut detail: Value,
     error: Option<&str>,
 ) -> Value {
+    if detail["type"] == "sub_agent"
+        && matches!(name, "Task" | "Agent")
+        && detail.get("subagentIds").is_none()
+    {
+        let trimmed = call.trim();
+        if !trimmed.is_empty() {
+            detail["subagentIds"] = json!([trimmed]);
+        }
+    }
     crate::orchestration::brief::enrich_tool_detail(name, status, &mut detail);
     let detail = super::super::diff::normalize_tool_detail(detail);
     json!({"type":"tool_call","callId":call,"name":name,"status":status,"detail":detail,"error":error})
