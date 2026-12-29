@@ -19,6 +19,8 @@ mod teardown;
 mod tests;
 mod timeouts;
 mod tree;
+#[cfg_attr(not(test), allow(dead_code))]
+mod turn_subagents;
 mod wake;
 mod wiring;
 
@@ -80,6 +82,12 @@ pub(crate) use tree::depth_of;
 pub(crate) use tree::{
     AgentIndex, active_workers_compaction_summary, agent_by_token, has_active_notifying_subtree,
     is_ancestor, is_collaboration_stopped, is_notifying_worker, root_of, workers_under,
+};
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(crate) use turn_subagents::{
+    DockCrownMode, LiveSubagentsProjection, SubagentDockPhase, TurnSubagent, TurnSubagentKind,
+    TurnSubagentOrigin, TurnSubagentStatus, TurnSubagentsGroup, TurnSubagentsSnapshot,
+    filter_snapshot_for_seq_range, has_turn_subagents_signal, project_turn_subagents,
 };
 pub(crate) use wake::maybe_flush_inbox;
 #[cfg(test)]
