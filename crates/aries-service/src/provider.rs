@@ -8,6 +8,7 @@ pub(crate) mod contract;
 pub(crate) mod diff;
 pub(crate) mod dsh;
 pub(crate) mod elicitation;
+pub(crate) mod gemini;
 pub(crate) mod grok;
 pub(crate) mod install;
 pub(crate) mod registry;

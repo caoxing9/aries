@@ -187,20 +187,7 @@ fn rows(item: &Value) -> Vec<Value> {
             .map(|(index, change)| {
                 let raw = change["diff"].as_str().unwrap_or_default();
                 let detail = match change["kind"]["type"].as_str() {
-                    Some("add") => {
-                        if diff::looks_like_unified_diff(raw) {
-                            let (added, removed) = diff::count_unified_diff(raw);
-                            json!({
-                                "type": "write",
-                                "filePath": change["path"],
-                                "unifiedDiff": diff::clip(raw),
-                                "addedLines": added,
-                                "removedLines": removed,
-                            })
-                        } else {
-                            diff::write_detail(change["path"].clone(), raw)
-                        }
-                    }
+                    Some("add") => diff::write_from_add(change["path"].clone(), raw),
                     Some("delete") => diff::edit_from_delete(change["path"].clone(), raw),
                     _ => diff::edit_from_diff(change["path"].clone(), raw),
                 };

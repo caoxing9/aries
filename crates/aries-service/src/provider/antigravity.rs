@@ -2272,42 +2272,8 @@ const COMMANDS: [(&str, &str); 7] = [
 
 /// Normalizes an ACP `available_commands_update` payload into Aries's slash
 /// command list, appending Aries's own UI shortcuts that are not already listed.
-pub(super) fn acp_commands(update: &Value, family: &str) -> Option<Value> {
-    let entries = update["availableCommands"].as_array()?;
-    let mut list = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for entry in entries {
-        let Some(name) = entry["name"]
-            .as_str()
-            .map(|s| s.trim().trim_start_matches('/'))
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        if !seen.insert(name.to_ascii_lowercase()) {
-            continue;
-        }
-        let description = entry["description"].as_str().unwrap_or_default().trim();
-        let mut item = json!({"name": name, "description": description});
-        if let Some(hint) = entry
-            .pointer("/input/hint")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            item["argumentHint"] = json!(hint);
-        }
-        list.push(item);
-    }
-    if family == "gemini" {
-        return Some(Value::Array(list));
-    }
-    for (name, description) in COMMANDS {
-        if seen.insert(name.to_ascii_lowercase()) {
-            list.push(json!({"name": name, "description": description}));
-        }
-    }
-    Some(Value::Array(list))
+fn acp_commands(update: &Value) -> Option<Value> {
+    super::acp::wire::normalize_commands(update, &COMMANDS)
 }
 
 fn default_commands() -> Value {
@@ -2341,7 +2307,7 @@ async fn acp_command_answer(
         if message["method"] == "session/update" {
             let update = &message["params"]["update"];
             if update["sessionUpdate"] == "available_commands_update"
-                && let Some(list) = acp_commands(update, "antigravity")
+                && let Some(list) = acp_commands(update)
             {
                 *found = Some(list);
             }
@@ -2461,7 +2427,7 @@ pub async fn commands(
                     if message["method"] == "session/update" {
                         let update = &message["params"]["update"];
                         if update["sessionUpdate"] == "available_commands_update"
-                            && let Some(list) = acp_commands(update, "antigravity")
+                            && let Some(list) = acp_commands(update)
                         {
                             found = Some(list);
                             break;
@@ -6438,7 +6404,7 @@ impl Antigravity {
                 self.item(shown);
             }
             Some("available_commands_update") => {
-                if let Some(list) = acp_commands(update, "antigravity") {
+                if let Some(list) = acp_commands(update) {
                     self.compaction.set(&list);
                     (self.emit)(Event::SessionCommands(Some(list)));
                 }

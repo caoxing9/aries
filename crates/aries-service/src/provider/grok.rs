@@ -6,10 +6,21 @@
 //! sign-in with a code (`grok login --device-auth`) and its sign-out
 //! (`grok logout`), and never reads or passes on its credentials.
 
-use super::Process;
+use super::{
+    AccessPolicy, Event, FailureKind, Outcome, Process, Start,
+    acp::{
+        engine::{AcpAsk, AcpCtx, AcpHooks, Sent, ToolAction},
+        open::{AcpCapabilities, apply_config_options, available_modes},
+        wire::{config_option, config_option_values, content_text, status},
+    },
+    runtime::{
+        catalog::ProfileModelCache,
+        rpc::{RpcClient, RpcError},
+    },
+    tool,
+};
 use serde_json::{Value, json};
 use std::{
-    cell::RefCell,
     collections::HashMap,
     io,
     path::{Path, PathBuf},
@@ -23,74 +34,22 @@ use tokio::{
 
 pub(super) const DEFAULT_MODEL: &str = "default";
 pub(super) const SIGN_IN: &str = "Sign in on the host with `grok login`, then try again";
-/// The first Grok Build of the stable channel whose `grok acp` serves ACP.
-/// An older one has no `acp` command and takes the word for a prompt to
-/// start a session on, so it is never run.
 const ACP_SINCE: [u64; 3] = [1, 0, 100];
 pub(crate) const UPDATE: &str =
     "Aries requires Grok Build 1.0.100 or later on the host: update it with `grok update`";
 
 thread_local! {
-    /// The models each profile's sign-in offered when a session last
-    /// opened, loaded from (and kept in) `STORE` so a restarted service
-    /// still lists them before Grok Build is asked again.
-    static MODELS: RefCell<Option<HashMap<String, Vec<Value>>>> = const { RefCell::new(None) };
-    #[cfg(test)]
-    static TEST_STORE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static CACHE: ProfileModelCache =
+        const { ProfileModelCache::new("grok", ".aries/providers/grok/models.json") };
 }
 
-/// Where the models are kept, by profile: `~/.aries/providers/grok/models.json`.
-fn store() -> Option<PathBuf> {
-    #[cfg(test)]
-    return TEST_STORE.with_borrow(Clone::clone);
-    #[cfg(not(test))]
-    Some(PathBuf::from(std::env::var_os("HOME")?).join(".aries/providers/grok/models.json"))
-}
-
-/// A Grok Build profile (its CLI, command and environment), as a key that
-/// stays the same across runs and keeps no value of the environment.
 pub(crate) fn profile(settings: &Value) -> String {
-    let said = format!(
-        "{:?}\0{}\0{}",
-        super::executable("grok", settings),
-        settings["command"],
-        settings["env"]
-    );
-    // FNV-1a: std's hasher may change between releases.
-    let hash = said.bytes().fold(0xcbf29ce484222325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-    });
-    format!("{hash:016x}")
-}
-
-fn with_models<T>(f: impl FnOnce(&mut HashMap<String, Vec<Value>>) -> T) -> T {
-    MODELS.with_borrow_mut(|models| {
-        let models = models.get_or_insert_with(|| {
-            store()
-                .and_then(|path| std::fs::read(path).ok())
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default()
-        });
-        f(models)
-    })
-}
-
-fn keep(models: &HashMap<String, Vec<Value>>) {
-    let Some(path) = store() else { return };
-    let Ok(bytes) = serde_json::to_vec_pretty(models) else {
-        return;
-    };
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let staged = path.with_extension("json.tmp");
-    if std::fs::write(&staged, bytes).is_ok() {
-        let _ = std::fs::rename(&staged, &path);
-    }
+    CACHE.with(|cache| cache.profile(settings))
 }
 
 pub fn models(settings: &Value) -> Vec<Value> {
-    with_models(|models| models.get(&profile(settings)).cloned())
+    CACHE
+        .with(|cache| cache.get(settings))
         .unwrap_or_else(|| vec![json!({"id":DEFAULT_MODEL,"label":"CLI default","isDefault":true})])
 }
 
@@ -291,40 +250,22 @@ pub(super) fn tidy(call: &Value) -> Value {
     call
 }
 
-pub(super) fn choice<'a>(session: &'a Value, kind: &str) -> Option<&'a Value> {
-    session["configOptions"].as_array()?.iter().find(|option| {
-        option["category"] == kind
-            || option["id"] == kind
-            || (kind == "thought_level" && option["id"] == "reasoning_effort")
-    })
-}
-
-pub(super) fn values(option: &Value) -> impl Iterator<Item = &Value> {
-    option["options"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|option| {
-            option["options"]
-                .as_array()
-                .map(Vec::as_slice)
-                .unwrap_or_else(|| std::slice::from_ref(option))
-        })
-}
-
 pub(super) fn remember(settings: &Value, session: &Value, refresh: bool) -> bool {
-    let Some(model) = choice(session, "model") else {
+    let Some(model) = config_option(session, "model") else {
         return false;
     };
-    let effort = choice(session, "thought_level");
-    let mut list: Vec<_> = values(model)
+    let effort = config_option(session, "thought_level");
+    let mut list: Vec<_> = config_option_values(model)
         .filter_map(|entry| {
             let id = entry["value"].as_str()?;
             let current = model["currentValue"] == id;
             if !current && !included(id) {
                 return None;
             }
-            let thinking: Vec<_> = effort.filter(|_| current).into_iter().flat_map(values)
+            let thinking: Vec<_> = effort
+                .filter(|_| current)
+                .into_iter()
+                .flat_map(config_option_values)
                 .filter_map(|choice| {
                     let id = choice["value"].as_str()?;
                     Some(json!({"id":id,"label":choice["name"].as_str().unwrap_or(id),"description":choice["description"]}))
@@ -338,86 +279,474 @@ pub(super) fn remember(settings: &Value, session: &Value, refresh: bool) -> bool
     if list.is_empty() {
         return false;
     }
-    with_models(|models| {
-        let key = profile(settings);
-        if let Some(previous) = models.get(&key) {
-            let default = previous.iter().find(|model| model["isDefault"] == true);
-            let keep_default = !refresh
-                && default
-                    .is_some_and(|default| list.iter().any(|model| model["id"] == default["id"]));
-            for current in &mut list {
-                if keep_default {
-                    current["isDefault"] =
-                        json!(default.is_some_and(|model| model["id"] == current["id"]));
-                }
-                if model["currentValue"] != current["id"]
-                    && let Some(known) = previous.iter().find(|known| known["id"] == current["id"])
-                {
-                    current["thinkingOptions"] = known["thinkingOptions"].clone();
-                    current["defaultThinkingOptionId"] = known["defaultThinkingOptionId"].clone();
+    CACHE.with(|cache| {
+        cache.update(settings, |previous| {
+            if let Some(previous) = previous {
+                let default = previous.iter().find(|model| model["isDefault"] == true);
+                let keep_default = !refresh
+                    && default.is_some_and(|default| {
+                        list.iter().any(|model| model["id"] == default["id"])
+                    });
+                for current in &mut list {
+                    if keep_default {
+                        current["isDefault"] =
+                            json!(default.is_some_and(|model| model["id"] == current["id"]));
+                    }
+                    if model["currentValue"] != current["id"]
+                        && let Some(known) =
+                            previous.iter().find(|known| known["id"] == current["id"])
+                    {
+                        current["thinkingOptions"] = known["thinkingOptions"].clone();
+                        current["defaultThinkingOptionId"] =
+                            known["defaultThinkingOptionId"].clone();
+                    }
                 }
             }
-            if *previous == list {
-                return false;
-            }
-        }
-        models.insert(key, list);
-        keep(models);
-        true
+            Some(list)
+        })
     })
 }
 
-async fn reply(
-    process: &mut Option<Process>,
-    id: u64,
-    method: &str,
-    params: Value,
-) -> io::Result<Value> {
-    process
-        .as_mut()
-        .expect("Grok process")
-        .send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
-        .await?;
-    while let Some(line) = super::line(process).await {
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if message["id"] == id && message["method"].is_null() {
-            if message["error"]["code"] == -32000 {
-                return Err(io::Error::other(SIGN_IN));
-            }
-            if let Some(error) = message["error"]["message"].as_str() {
-                return Err(io::Error::other(error));
-            }
-            return Ok(message["result"].clone());
-        }
-        if message["method"].is_string() && !message["id"].is_null() {
-            process
-                .as_mut()
-                .expect("Grok process")
-                .send(&json!({"jsonrpc":"2.0","id":message["id"],
-                "error":{"code":-32601,"message":"Not supported during provider discovery"}}))
-                .await?;
+fn map_rpc_error(error: RpcError) -> io::Error {
+    if error.code == -32000 {
+        io::Error::other(SIGN_IN)
+    } else {
+        io::Error::other(error.message)
+    }
+}
+
+fn attach_grok_rules(
+    params: &mut Value,
+    append_system_prompt: Option<&str>,
+    fallback_context: Option<&str>,
+) {
+    if let Some(rules) = super::join_instructions(append_system_prompt, fallback_context) {
+        params["_meta"]["rules"] = json!(rules);
+    }
+}
+
+fn grok_load_params(mut params: Value, session: &str, start: &Start) -> Value {
+    params["sessionId"] = json!(session);
+    attach_grok_rules(&mut params, start.append_system_prompt.as_deref(), None);
+    params
+}
+
+fn grok_new_params(mut params: Value, start: &Start) -> Value {
+    attach_grok_rules(
+        &mut params,
+        start.append_system_prompt.as_deref(),
+        start.fork_fallback_context.as_deref(),
+    );
+    params
+}
+
+pub(super) enum GrokAsk {
+    Plan,
+    Question { questions: Vec<String> },
+}
+
+pub(super) struct GrokHooks {
+    options: Value,
+    client: String,
+    mode: String,
+}
+
+impl GrokHooks {
+    pub(super) fn new() -> Self {
+        Self {
+            options: Value::Null,
+            client: format!("aries:{}", crate::state::id()),
+            mode: String::new(),
         }
     }
-    let why = process.take().expect("Grok process").ended().await;
-    Err(io::Error::other(format!("Grok Build stopped ({why})")))
+
+    async fn rpc_call(ctx: &mut AcpCtx<'_>, method: &str, params: Value) -> io::Result<Value> {
+        ctx.call_acp(method, params, Self::CLI_NAME)
+            .await?
+            .map_err(map_rpc_error)
+    }
+
+    fn publish_models(options: &Value, ctx: &mut AcpCtx<'_>) {
+        ctx.publish_models(|settings| remember(settings, options, false));
+    }
+
+    async fn set_grok_mode(&mut self, ctx: &mut AcpCtx<'_>) -> io::Result<()> {
+        let wanted = session_mode(&ctx.start.mode);
+        if ctx.session.is_none()
+            || self.mode == wanted
+            || !ctx.modes.iter().any(|mode| mode == wanted)
+        {
+            return Ok(());
+        }
+        self.mode = wanted.to_owned();
+        let params = json!({"sessionId":ctx.session,"modeId":wanted});
+        ctx.rpc
+            .request("session/set_mode", params, Sent::Other)
+            .await
+            .map(drop)
+    }
+
+    fn ask_question(
+        request: &Value,
+        params: &Value,
+        ctx: &mut AcpCtx<'_>,
+        asks: &mut HashMap<String, AcpAsk<GrokAsk>>,
+    ) {
+        let asked: Vec<&Value> = params["questions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .collect();
+        let questions: Vec<Value> = asked
+            .iter()
+            .map(|question| {
+                let text = question["question"].as_str().unwrap_or_default();
+                json!({"id":text,"header":text,"question":text,
+                    "options":question["options"].as_array().cloned().unwrap_or_default(),
+                    "multiSelect":question["multiSelect"] == true})
+            })
+            .collect();
+        let texts: Vec<String> = asked
+            .iter()
+            .filter_map(|question| question["question"].as_str().map(str::to_owned))
+            .collect();
+        let id = crate::state::id();
+        let mut payload = json!({"id":id,"provider":"grok","name":"AskUserQuestion","kind":"question",
+            "title":"Question","input":{"questions":questions},"detail":Value::Null,"actions":[]});
+        let planning = params["mode"] == "plan" || ctx.start.mode == "plan";
+        if !planning {
+            payload["autoResolveAt"] = json!(super::auto_resolve_at());
+        }
+        (ctx.emit)(Event::Asked(payload));
+        asks.insert(
+            id,
+            AcpAsk::Custom {
+                request: request.clone(),
+                extra: GrokAsk::Question { questions: texts },
+            },
+        );
+    }
+}
+
+impl AcpHooks for GrokHooks {
+    type AskExtra = GrokAsk;
+    const CLI_NAME: &'static str = "Grok Build";
+
+    async fn open(&mut self, ctx: &mut AcpCtx<'_>) -> io::Result<()> {
+        let env: Vec<_> = ctx
+            .start
+            .env
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        let mut settings = ctx.start.settings.clone();
+        if let Some(enabled) = ctx.experiments.settings.get().background_compaction {
+            settings["env"]["GROK_TWO_PASS_COMPACTION"] = json!(enabled.to_string());
+        }
+        ctx.rpc
+            .attach(spawn(&settings, &ctx.start.cwd, &env).await?);
+        let cwd = ctx.start.cwd.clone();
+        let client = self.client.clone();
+        let opening = async {
+            let initialized = Self::rpc_call(ctx, "initialize", initialize()).await?;
+            let caps = AcpCapabilities::from_initialize(&initialized);
+            let mcp_servers = super::acp_orch_mcp_servers(ctx.start);
+            let params = json!({"cwd":cwd,"mcpServers":mcp_servers,
+                "_meta":session_meta(&client, &ctx.start.mode)});
+            let (session, opened, context_mode) = if let Some(session) = ctx.session.clone() {
+                if !caps.load_session {
+                    return Err(io::Error::other(
+                        "This Grok Build CLI cannot reload the conversation",
+                    ));
+                }
+                let load_params = grok_load_params(params, &session, ctx.start);
+                let opened = Self::rpc_call(ctx, "session/load", load_params).await?;
+                (session, opened, None)
+            } else if let Some(parent) = ctx.start.fork_from.clone().filter(|_| caps.fork) {
+                let mut fork_params = params.clone();
+                fork_params["sessionId"] = json!(parent);
+                match Self::rpc_call(ctx, "session/fork", fork_params).await {
+                    Ok(opened) => {
+                        let session = opened["sessionId"]
+                            .as_str()
+                            .filter(|id| !id.is_empty())
+                            .ok_or_else(|| io::Error::other("Grok Build opened no session"))?;
+                        (session.to_owned(), opened, Some("fork"))
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "grok: session/fork from {parent} failed ({error}); falling back to portable context"
+                        );
+                        let has_brief = ctx.start.fork_fallback_context.is_some();
+                        let new_params = grok_new_params(params, ctx.start);
+                        let opened = Self::rpc_call(ctx, "session/new", new_params).await?;
+                        let session = opened["sessionId"]
+                            .as_str()
+                            .filter(|id| !id.is_empty())
+                            .ok_or_else(|| io::Error::other("Grok Build opened no session"))?;
+                        (session.to_owned(), opened, has_brief.then_some("brief"))
+                    }
+                }
+            } else {
+                let has_brief = ctx.start.fork_fallback_context.is_some();
+                let new_params = grok_new_params(params, ctx.start);
+                let opened = Self::rpc_call(ctx, "session/new", new_params).await?;
+                let session = opened["sessionId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| io::Error::other("Grok Build opened no session"))?;
+                (session.to_owned(), opened, has_brief.then_some("brief"))
+            };
+            Ok::<_, io::Error>((session, opened, context_mode))
+        };
+        let (session, opened, context_mode) =
+            tokio::time::timeout(Duration::from_secs(45), opening)
+                .await
+                .map_err(|_| io::Error::other("Grok Build did not start in time"))??;
+        self.options = opened;
+        let modes = available_modes(&self.options);
+        ctx.finalize_session(session, context_mode, None, modes);
+        self.mode = self.options["modes"]["currentModeId"]
+            .as_str()
+            .unwrap_or("default")
+            .to_owned();
+        Self::publish_models(&self.options, ctx);
+        self.set_grok_mode(ctx).await
+    }
+
+    fn on_close(&mut self) {
+        self.options = Value::Null;
+    }
+
+    async fn before_prompt(&mut self, ctx: &mut AcpCtx<'_>) -> io::Result<()> {
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            apply_config_options(
+                ctx,
+                &mut self.options,
+                DEFAULT_MODEL,
+                Self::CLI_NAME,
+                map_rpc_error,
+                Self::publish_models,
+            ),
+        )
+        .await
+        .map_err(|_| {
+            io::Error::other(format!(
+                "{} did not apply session settings in time",
+                Self::CLI_NAME
+            ))
+        })?
+    }
+
+    async fn on_mode(&mut self, mode: &str, ctx: &mut AcpCtx<'_>) -> io::Result<bool> {
+        ctx.rpc
+            .send(&permissions_changed(&self.client, mode))
+            .await?;
+        self.set_grok_mode(ctx).await?;
+        Ok(true)
+    }
+
+    async fn on_server_request(
+        &mut self,
+        method: &str,
+        request: &Value,
+        params: &Value,
+        ctx: &mut AcpCtx<'_>,
+        asks: &mut HashMap<String, AcpAsk<Self::AskExtra>>,
+    ) -> io::Result<bool> {
+        if matches!(method, "_x.ai/exit_plan_mode" | "x.ai/exit_plan_mode") {
+            if ctx.start.access_policy == AccessPolicy::ReadOnly {
+                ctx.rpc
+                    .respond(
+                        request,
+                        json!({
+                            "outcome":"cancelled",
+                            "feedback":"Read-only side/review session: reply directly with your findings in text instead of calling ExitPlanMode."
+                        }),
+                    )
+                    .await?;
+                return Ok(true);
+            }
+            let plan = plan_text(params["planContent"].as_str().unwrap_or_default());
+            let asked = crate::state::id();
+            (ctx.emit)(Event::Asked(
+                json!({"id":asked,"provider":"grok","name":"ExitPlanMode",
+                "kind":"plan","title":"Plan","input":{"plan":plan},
+                "detail":{"type":"plan","text":plan},
+                "actions":[{"id":"reject","label":"Reject","behavior":"deny"},
+                    {"id":"implement","label":"Implement","behavior":"allow"}]}),
+            ));
+            asks.insert(
+                asked,
+                AcpAsk::Custom {
+                    request: request.clone(),
+                    extra: GrokAsk::Plan,
+                },
+            );
+            return Ok(true);
+        }
+        if matches!(method, "_x.ai/ask_user_question" | "x.ai/ask_user_question") {
+            Self::ask_question(request, params, ctx, asks);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    async fn on_answer_custom(
+        &mut self,
+        id: String,
+        request: Value,
+        extra: Self::AskExtra,
+        response: &Value,
+        ctx: &mut AcpCtx<'_>,
+    ) -> io::Result<()> {
+        let allowed = response["behavior"] == "allow";
+        let result = match extra {
+            GrokAsk::Question { questions } => {
+                let given = &response["updatedInput"]["answers"];
+                let mut answers = serde_json::Map::new();
+                for question in questions.iter().filter(|_| allowed) {
+                    if let Some(answer) = given[question].as_str().filter(|a| !a.trim().is_empty())
+                    {
+                        answers.insert(question.clone(), json!(answer));
+                    }
+                }
+                if answers.is_empty() {
+                    json!({"outcome":"cancelled"})
+                } else {
+                    json!({"outcome":"accepted","answers":answers})
+                }
+            }
+            GrokAsk::Plan => {
+                let mut result = json!({"outcome": if allowed { "approved" } else { "cancelled" }});
+                if let Some(said) = response["message"]
+                    .as_str()
+                    .filter(|said| !allowed && !said.trim().is_empty())
+                {
+                    result["feedback"] = json!(said);
+                }
+                result
+            }
+        };
+        (ctx.emit)(Event::Settled(id));
+        ctx.rpc.respond(&request, result).await
+    }
+
+    fn tidy_permission_call(&self, call: Value) -> Value {
+        tidy(&call)
+    }
+
+    fn handle_tool_update(
+        &mut self,
+        _kind: &str,
+        id: &str,
+        call: &Value,
+        _ctx: &mut AcpCtx<'_>,
+    ) -> ToolAction {
+        if hidden(call) {
+            return ToolAction::Skip;
+        }
+        if call["title"] == "CreatePlan" {
+            let plan = plan_text(&content_text(call));
+            return ToolAction::Emit(tool(
+                id,
+                "ExitPlanMode",
+                status(call),
+                json!({"type":"plan","text":plan}),
+                None,
+            ));
+        }
+        ToolAction::Row(tidy(call))
+    }
+
+    fn on_update(&mut self, kind: &str, update: &Value, ctx: &mut AcpCtx<'_>) -> bool {
+        match kind {
+            "config_option_update" => {
+                self.options["configOptions"] = update["configOptions"].clone();
+                Self::publish_models(&self.options, ctx);
+                true
+            }
+            "session_info_update" => {
+                if let Some(title) = update["title"].as_str().filter(|title| !title.is_empty()) {
+                    (ctx.emit)(Event::Title(title.to_owned()));
+                }
+                true
+            }
+            "current_mode_update" => {
+                let Some(mode) = update["currentModeId"].as_str() else {
+                    return true;
+                };
+                self.mode = mode.to_owned();
+                if ctx.start.access_policy == AccessPolicy::ReadOnly {
+                    return true;
+                }
+                let shown = match (mode, ctx.start.mode.as_str()) {
+                    ("plan", current) if current != "plan" => Some("plan"),
+                    (other, "plan") if other != "plan" => Some("default"),
+                    _ => None,
+                };
+                if let Some(shown) = shown {
+                    ctx.start.sync_mode(shown);
+                    (ctx.emit)(Event::Mode(shown.to_owned()));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn classify_prompt_error(&self, code: i64, error: &str) -> Outcome {
+        if code == -32000 {
+            Outcome::failed_with(FailureKind::Auth, error)
+        } else {
+            Outcome::failed(error)
+        }
+    }
+
+    fn on_prompt_result(&mut self, message: &Value, ctx: &mut AcpCtx<'_>) {
+        if let Some(used) = message["result"]["_meta"]["totalTokens"].as_u64() {
+            let model = message["result"]["_meta"]["modelId"].as_str();
+            let window = context_window(&self.options, model);
+            (ctx.emit)(Event::Usage(
+                json!({"contextWindowUsedTokens":used,"contextWindowMaxTokens":window}),
+            ));
+        }
+    }
+
+    async fn on_prompt_finished(
+        &mut self,
+        message: &Value,
+        can_suggest: bool,
+        ctx: &mut AcpCtx<'_>,
+    ) -> io::Result<()> {
+        if can_suggest && ctx.experiments.should_predict() {
+            let generation = message["id"].as_u64().unwrap_or_default();
+            let params = json!({"sessionId":ctx.session,"generation":generation});
+            let _ = ctx
+                .rpc
+                .request("_x.ai/suggestPrompt", params, Sent::Suggestion(generation))
+                .await;
+        }
+        Ok(())
+    }
 }
 
 pub async fn refresh(settings: &Value, cwd: &str) -> io::Result<bool> {
     tokio::time::timeout(Duration::from_secs(25), async {
-        let mut process = Some(spawn(settings, cwd, &[]).await?);
-        reply(&mut process, 1, "initialize", initialize()).await?;
-        let opened = reply(
-            &mut process,
-            2,
-            "session/new",
-            json!({"cwd":cwd,"mcpServers":[]}),
-        )
-        .await?;
-        if !process.as_ref().is_some_and(Process::current)
-            || !choice(&opened, "model")
-                .is_some_and(|model| values(model).any(|entry| entry["value"].is_string()))
+        let process = spawn(settings, cwd, &[]).await?;
+        let mut rpc = RpcClient::new(process, "Grok Build");
+        rpc.call_result("initialize", initialize())
+            .await?
+            .map_err(map_rpc_error)?;
+        let opened = rpc
+            .call_result("session/new", json!({"cwd":cwd,"mcpServers":[]}))
+            .await?
+            .map_err(map_rpc_error)?;
+        if !rpc.process().is_some_and(Process::current)
+            || !config_option(&opened, "model").is_some_and(|model| {
+                config_option_values(model).any(|entry| entry["value"].is_string())
+            })
         {
             return Err(io::Error::other(
                 "Grok Build did not return a current model list",
@@ -709,11 +1038,7 @@ pub async fn logout(settings: &Value) -> Result<(), String> {
     .map_err(|_| "Grok Build did not sign out in time".to_owned())?
     .map_err(|error| error.to_string())?;
     if out.status.success() {
-        with_models(|models| {
-            if models.remove(&profile(settings)).is_some() {
-                keep(models);
-            }
-        });
+        CACHE.with(|cache| cache.remove(settings));
         return Ok(());
     }
     let text = format!(
@@ -945,21 +1270,65 @@ mod tests {
     fn the_models_outlive_the_service() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("grok").join("models.json");
-        TEST_STORE.set(Some(path.clone()));
-        MODELS.set(None);
+        CACHE.with(|cache| cache.set_test_store(Some(path.clone())));
         let settings = json!({"command":"outlive-test","env":{"XAI_API_KEY":"secret"}});
         let session = json!({"configOptions":[{"id":"model","category":"model","currentValue":"grok-4.7",
             "options":[{"value":"default","name":"Auto"},{"value":"grok-4.7","name":"Grok 4.7"}]}]});
         assert!(remember(&settings, &session, true));
         let kept = std::fs::read_to_string(&path).unwrap();
         assert!(!kept.contains("secret"));
-        // A new service reads them back before Grok Build is asked.
-        MODELS.set(None);
+        CACHE.with(|cache| cache.reset_memory());
         let ids: Vec<_> = models(&settings).iter().map(|m| m["id"].clone()).collect();
         assert_eq!(ids, [json!("default"), json!("grok-4.7")]);
         assert_eq!(profile(&settings), profile(&settings.clone()));
-        TEST_STORE.set(None);
-        MODELS.set(None);
+        CACHE.with(|cache| cache.set_test_store(None));
+    }
+
+    #[test]
+    fn grok_load_and_new_params_preserve_system_prompt_rules() {
+        let mut start = Start {
+            family: "grok",
+            cwd: "/repo".into(),
+            settings: json!({}),
+            session: None,
+            model: None,
+            thinking: None,
+            mode: "default".into(),
+            cost: 0.0,
+            env: Vec::new(),
+            plugins: Vec::new(),
+            record: None,
+            append_system_prompt: Some("  root orchestration rules  ".into()),
+            additional_directories: Vec::new(),
+            features: json!({}),
+            fork_from: None,
+            fork_fallback_context: Some("portable brief".into()),
+            access_policy: AccessPolicy::Standard,
+            orchestration: super::super::OrchestrationPolicy::default(),
+            computer: None,
+            skydive: None,
+        };
+        let base = json!({
+            "cwd": "/repo",
+            "mcpServers": [],
+            "_meta": session_meta("aries:test", "auto"),
+        });
+
+        let loaded = grok_load_params(base.clone(), "sess-42", &start);
+        assert_eq!(loaded["sessionId"], "sess-42");
+        assert_eq!(loaded["_meta"]["rules"], "root orchestration rules");
+        assert_eq!(loaded["_meta"]["autoMode"], true);
+
+        let created = grok_new_params(base.clone(), &start);
+        assert_eq!(
+            created["_meta"]["rules"],
+            "root orchestration rules\n\nportable brief"
+        );
+
+        start.append_system_prompt = Some("   ".into());
+        let loaded_empty = grok_load_params(base, "sess-42", &start);
+        assert_eq!(loaded_empty["sessionId"], "sess-42");
+        assert!(loaded_empty["_meta"].get("rules").is_none());
     }
 
     #[test]

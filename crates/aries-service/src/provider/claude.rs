@@ -276,24 +276,15 @@ pub(crate) fn detail(name: &str, input: &Value) -> Value {
         }
         "MultiEdit" => {
             if let Some(edits) = input["edits"].as_array().filter(|list| !list.is_empty()) {
-                let mut combined = String::new();
-                let mut total_added = 0u64;
-                let mut total_removed = 0u64;
-                for edit in edits {
-                    let old = edit["old_string"].as_str().unwrap_or_default();
-                    let new = edit["new_string"].as_str().unwrap_or_default();
-                    let (chunk, added, removed) = diff::unified_diff(old, new);
-                    total_added += added;
-                    total_removed += removed;
-                    combined.push_str(&chunk);
-                }
-                json!({
-                    "type": "edit",
-                    "filePath": field("file_path"),
-                    "unifiedDiff": clip(&combined),
-                    "addedLines": total_added,
-                    "removedLines": total_removed,
-                })
+                diff::edit_from_blocks(
+                    field("file_path"),
+                    edits.iter().map(|edit| {
+                        (
+                            edit["old_string"].as_str().unwrap_or_default(),
+                            edit["new_string"].as_str().unwrap_or_default(),
+                        )
+                    }),
+                )
             } else {
                 let old = input["old_string"].as_str();
                 let new = input["new_string"].as_str();

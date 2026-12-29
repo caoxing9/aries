@@ -12,76 +12,49 @@
 //! (`DSH_PERMISSION_MODE`, the process's for its life), and it asks only
 //! when the model wants one operation run outside it.
 
-use super::Process;
+use super::{
+    AccessPolicy, Outcome, Process,
+    acp::{
+        engine::{AcpCtx, AcpHooks, ToolAction},
+        open::{AcpCapabilities, apply_config_options},
+        wire::{config_option, config_option_values, initial_prompt_prefix},
+    },
+    runtime::{
+        catalog::ProfileModelCache,
+        rpc::{RpcClient, RpcError},
+    },
+};
 use serde_json::{Value, json};
-use std::{cell::RefCell, collections::HashMap, io, path::PathBuf, time::Duration};
+use std::{io, path::PathBuf, time::Duration};
 
 pub(super) const NAME: &str = "DeepSeek Harness";
 pub(super) const DEFAULT_MODEL: &str = "default";
 
 thread_local! {
-    /// The models each profile offered when a session last opened, kept
-    /// in `store` so a restarted service lists them before `dsh` is asked.
-    static MODELS: RefCell<Option<HashMap<String, Vec<Value>>>> = const { RefCell::new(None) };
-    #[cfg(test)]
-    static TEST_STORE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static CACHE: ProfileModelCache =
+        const { ProfileModelCache::new("dsh", ".aries/providers/dsh/models.json") };
 }
 
-/// Where the models are kept, by profile: `~/.aries/providers/dsh/models.json`.
-fn store() -> Option<PathBuf> {
-    #[cfg(test)]
-    return TEST_STORE.with_borrow(Clone::clone);
-    #[cfg(not(test))]
-    Some(PathBuf::from(std::env::var_os("HOME")?).join(".aries/providers/dsh/models.json"))
-}
-
-/// A `dsh` profile (its CLI, command and environment's names and home),
-/// as a key that stays the same across runs.
 pub(crate) fn profile(settings: &Value) -> String {
-    let said = format!(
-        "{:?}\0{}\0{}",
-        super::executable("dsh", settings),
-        settings["command"],
-        settings["env"]
-    );
-    // FNV-1a: std's hasher may change between releases.
-    let hash = said.bytes().fold(0xcbf29ce484222325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-    });
-    format!("{hash:016x}")
-}
-
-fn with_models<T>(f: impl FnOnce(&mut HashMap<String, Vec<Value>>) -> T) -> T {
-    MODELS.with_borrow_mut(|models| {
-        let models = models.get_or_insert_with(|| {
-            store()
-                .and_then(|path| std::fs::read(path).ok())
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default()
-        });
-        f(models)
-    })
+    CACHE.with(|cache| cache.profile(settings))
 }
 
 pub fn models(settings: &Value) -> Vec<Value> {
-    with_models(|models| models.get(&profile(settings)).cloned()).unwrap_or_else(|| {
+    CACHE.with(|cache| cache.get(settings)).unwrap_or_else(|| {
         vec![
             json!({"id":DEFAULT_MODEL,"label":"CLI default","isDefault":true,"thinkingOptions":[]}),
         ]
     })
 }
 
-/// Keeps the models a session's options offer, each with the efforts the
-/// session offers (it names them for the model it is on; DeepSeek's
-/// models take the same). Whether that changed what is listed.
 pub(super) fn remember(settings: &Value, session: &Value) -> bool {
-    let Some(model) = super::grok::choice(session, "model") else {
+    let Some(model) = config_option(session, "model") else {
         return false;
     };
-    let effort = super::grok::choice(session, "thought_level");
+    let effort = config_option(session, "thought_level");
     let thinking: Vec<Value> = effort
         .into_iter()
-        .flat_map(super::grok::values)
+        .flat_map(config_option_values)
         .filter_map(|choice| {
             let id = choice["value"].as_str()?;
             Some(
@@ -91,7 +64,7 @@ pub(super) fn remember(settings: &Value, session: &Value) -> bool {
         })
         .collect();
     let level = effort.and_then(|option| option["currentValue"].as_str());
-    let list: Vec<Value> = super::grok::values(model)
+    let mut list: Vec<Value> = config_option_values(model)
         .filter_map(|entry| {
             let id = entry["value"].as_str()?;
             Some(json!({"id":id,"label":entry["name"].as_str().unwrap_or(id),
@@ -102,36 +75,18 @@ pub(super) fn remember(settings: &Value, session: &Value) -> bool {
     if list.is_empty() {
         return false;
     }
-    with_models(|models| {
-        let key = profile(settings);
-        let mut list = list;
-        // The default stays the one first listed as it, while it is offered:
-        // a session on another model does not move it.
-        let default = models
-            .get(&key)
-            .and_then(|known| known.iter().find(|model| model["isDefault"] == true))
-            .map(|model| model["id"].clone())
-            .filter(|id| list.iter().any(|model| model["id"] == *id))
-            .unwrap_or_else(|| model["currentValue"].clone());
-        for entry in &mut list {
-            entry["isDefault"] = json!(entry["id"] == default);
-        }
-        if models.get(&key) == Some(&list) {
-            return false;
-        }
-        models.insert(key, list);
-        let Some(path) = store() else { return true };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let staged = path.with_extension("json.tmp");
-        if serde_json::to_vec_pretty(models)
-            .ok()
-            .is_some_and(|bytes| std::fs::write(&staged, bytes).is_ok())
-        {
-            let _ = std::fs::rename(&staged, &path);
-        }
-        true
+    CACHE.with(|cache| {
+        cache.update(settings, |previous| {
+            let default = previous
+                .and_then(|known| known.iter().find(|model| model["isDefault"] == true))
+                .map(|model| model["id"].clone())
+                .filter(|id| list.iter().any(|model| model["id"] == *id))
+                .unwrap_or_else(|| model["currentValue"].clone());
+            for entry in &mut list {
+                entry["isDefault"] = json!(entry["id"] == default);
+            }
+            Some(list)
+        })
     })
 }
 
@@ -262,59 +217,181 @@ pub(super) fn tidy(call: &Value) -> Value {
     call
 }
 
-async fn reply(
-    process: &mut Option<Process>,
-    id: u64,
-    method: &str,
-    params: Value,
-) -> io::Result<Value> {
-    process
-        .as_mut()
-        .expect("dsh process")
-        .send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}))
-        .await?;
-    while let Some(line) = super::line(process).await {
-        let Ok(message) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if message["id"] == id && message["method"].is_null() {
-            if let Some(error) = message["error"]["message"].as_str() {
-                return Err(io::Error::other(error));
-            }
-            return Ok(message["result"].clone());
-        }
-    }
-    let why = process.take().expect("dsh process").ended().await;
-    Err(io::Error::other(format!("{NAME} stopped ({why})")))
+fn map_rpc_error(error: RpcError) -> io::Error {
+    io::Error::other(explained(&error.message).map_or(error.message, str::to_owned))
 }
 
-/// Asks `dsh` what it offers now, through a session opened in `cwd` and
-/// closed again. Whether that changed what is listed.
+pub(super) struct DshHooks {
+    options: Value,
+    sandbox: &'static str,
+}
+
+impl DshHooks {
+    pub(super) fn new() -> Self {
+        Self {
+            options: Value::Null,
+            sandbox: "",
+        }
+    }
+
+    async fn rpc_call(ctx: &mut AcpCtx<'_>, method: &str, params: Value) -> io::Result<Value> {
+        ctx.call_acp(method, params, Self::CLI_NAME)
+            .await?
+            .map_err(map_rpc_error)
+    }
+
+    fn publish_models(options: &Value, ctx: &mut AcpCtx<'_>) {
+        ctx.publish_models(|settings| remember(settings, options));
+    }
+}
+
+impl AcpHooks for DshHooks {
+    type AskExtra = ();
+    const CLI_NAME: &'static str = NAME;
+
+    async fn open(&mut self, ctx: &mut AcpCtx<'_>) -> io::Result<()> {
+        let read_only = ctx.start.access_policy == AccessPolicy::ReadOnly;
+        let sandbox = permission(&ctx.start.mode, read_only);
+        let mut env: Vec<_> = ctx
+            .start
+            .env
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        env.push(("DSH_PERMISSION_MODE", sandbox));
+        ctx.rpc
+            .attach(spawn(&ctx.start.settings, &ctx.start.cwd, &env)?);
+        self.sandbox = sandbox;
+        let cwd = ctx.start.cwd.clone();
+        let wanted = ctx.session.clone();
+        let opening = async {
+            let initialized = Self::rpc_call(ctx, "initialize", initialize()).await?;
+            let caps = AcpCapabilities::from_initialize(&initialized);
+            let mcp_servers = super::acp_orch_mcp_servers(ctx.start);
+            let told = initial_prompt_prefix(ctx.start);
+            let mode = ctx.start.fork_fallback_context.is_some().then_some("brief");
+            let params = json!({"cwd":cwd,"mcpServers":mcp_servers});
+            if let Some(session) = wanted.filter(|_| caps.resume) {
+                let mut resume = params.clone();
+                resume["sessionId"] = json!(session);
+                match ctx
+                    .call_acp("session/resume", resume, Self::CLI_NAME)
+                    .await?
+                {
+                    Ok(opened) => return Ok((session, opened, None, None, caps.images)),
+                    Err(error) => {
+                        eprintln!(
+                            "dsh: session {session} could not be resumed ({}): a new one",
+                            error.message
+                        );
+                    }
+                }
+                let earlier =
+                    super::earlier_conversation_handoff(ctx.start.record.as_deref(), 60_000);
+                let prefix = super::join_instructions(told.as_deref(), earlier.as_deref());
+                let opened = Self::rpc_call(ctx, "session/new", params).await?;
+                let session = opened["sessionId"].as_str().unwrap_or_default().to_owned();
+                return Ok((session, opened, None, prefix, caps.images));
+            }
+            let opened = Self::rpc_call(ctx, "session/new", params).await?;
+            let session = opened["sessionId"].as_str().unwrap_or_default().to_owned();
+            Ok::<_, io::Error>((session, opened, mode, told, caps.images))
+        };
+        let (session, opened, context_mode, prefix, images) =
+            tokio::time::timeout(Duration::from_secs(60), opening)
+                .await
+                .map_err(|_| io::Error::other("DeepSeek Harness did not start in time"))??;
+        if session.is_empty() {
+            return Err(io::Error::other("DeepSeek Harness opened no session"));
+        }
+        *ctx.images = images;
+        ctx.finalize_session(session, context_mode, prefix, Vec::new());
+        self.options = opened;
+        Self::publish_models(&self.options, ctx);
+        Ok(())
+    }
+
+    fn on_close(&mut self) {
+        self.options = Value::Null;
+    }
+
+    async fn before_prompt(&mut self, ctx: &mut AcpCtx<'_>) -> io::Result<()> {
+        tokio::time::timeout(
+            Duration::from_secs(20),
+            apply_config_options(
+                ctx,
+                &mut self.options,
+                DEFAULT_MODEL,
+                Self::CLI_NAME,
+                map_rpc_error,
+                Self::publish_models,
+            ),
+        )
+        .await
+        .map_err(|_| {
+            io::Error::other(format!(
+                "{} did not apply session settings in time",
+                Self::CLI_NAME
+            ))
+        })?
+    }
+
+    async fn on_mode(&mut self, mode: &str, ctx: &mut AcpCtx<'_>) -> io::Result<bool> {
+        let read_only = ctx.start.access_policy == AccessPolicy::ReadOnly;
+        if permission(mode, read_only) != self.sandbox {
+            ctx.core.restart = true;
+        }
+        Ok(true)
+    }
+
+    fn tidy_permission_call(&self, call: Value) -> Value {
+        tidy(&call)
+    }
+
+    fn handle_tool_update(
+        &mut self,
+        kind: &str,
+        _id: &str,
+        call: &Value,
+        _ctx: &mut AcpCtx<'_>,
+    ) -> ToolAction {
+        if let Some(todo) = todos(call) {
+            if kind == "tool_call" {
+                return ToolAction::Emit(todo);
+            }
+            return ToolAction::Skip;
+        }
+        ToolAction::Row(tidy(call))
+    }
+
+    fn on_update(&mut self, kind: &str, update: &Value, ctx: &mut AcpCtx<'_>) -> bool {
+        if kind == "config_option_update" {
+            self.options["configOptions"] = update["configOptions"].clone();
+            Self::publish_models(&self.options, ctx);
+            return true;
+        }
+        false
+    }
+
+    fn classify_prompt_error(&self, _code: i64, error: &str) -> Outcome {
+        Outcome::failed(explained(error).unwrap_or(error))
+    }
+}
+
 pub async fn refresh(settings: &Value, cwd: &str) -> io::Result<bool> {
     tokio::time::timeout(Duration::from_secs(40), async {
-        let mut process = Some(spawn(
-            settings,
-            cwd,
-            &[("DSH_PERMISSION_MODE", "read-only")],
-        )?);
-        reply(&mut process, 1, "initialize", initialize()).await?;
-        let opened = reply(
-            &mut process,
-            2,
-            "session/new",
-            json!({"cwd":cwd,"mcpServers":[]}),
-        )
-        .await?;
+        let process = spawn(settings, cwd, &[("DSH_PERMISSION_MODE", "read-only")])?;
+        let mut rpc = RpcClient::new(process, NAME);
+        rpc.call("initialize", initialize()).await?;
+        let opened = rpc
+            .call("session/new", json!({"cwd":cwd,"mcpServers":[]}))
+            .await?;
         if let Some(session) = opened["sessionId"].as_str() {
-            let _ = reply(
-                &mut process,
-                3,
-                "session/close",
-                json!({"sessionId":session}),
-            )
-            .await;
+            let _ = rpc
+                .call("session/close", json!({"sessionId":session}))
+                .await;
         }
-        if !process.as_ref().is_some_and(Process::current) {
+        if !rpc.process().is_some_and(Process::current) {
             return Err(io::Error::other(
                 "DeepSeek Harness changed while it was asked",
             ));
@@ -342,15 +419,13 @@ mod tests {
     #[test]
     fn the_models_a_session_offers_are_kept_with_its_efforts() {
         let dir = tempfile::tempdir().unwrap();
-        TEST_STORE.set(Some(dir.path().join("dsh").join("models.json")));
-        MODELS.set(None);
+        CACHE.with(|cache| cache.set_test_store(Some(dir.path().join("dsh").join("models.json"))));
         let settings = json!({});
         assert_eq!(models(&settings)[0]["id"], DEFAULT_MODEL);
         let flash = "[\"deepseek-official\",\"deepseek-flash\"]";
         let pro = "[\"deepseek-official\",\"deepseek-v4-pro\"]";
         assert!(remember(&settings, &session(flash)));
         assert!(!remember(&settings, &session(flash)), "nothing changed");
-        // A session on another model does not move the default.
         assert!(!remember(&settings, &session(pro)));
         let list = models(&settings);
         assert_eq!(list.len(), 2);
@@ -359,11 +434,49 @@ mod tests {
         assert_eq!(list[1]["isDefault"], false);
         assert_eq!(list[1]["thinkingOptions"][1]["id"], "high");
         assert_eq!(list[1]["defaultThinkingOptionId"], "high");
-        // Kept for a service started again.
-        MODELS.set(None);
+        CACHE.with(|cache| cache.reset_memory());
         assert_eq!(models(&settings), list);
-        TEST_STORE.set(None);
-        MODELS.set(None);
+        CACHE.with(|cache| cache.set_test_store(None));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refresh_refuses_server_requests_without_deadlocking() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("fake-dsh.sh");
+        let body = r#"#!/bin/sh
+read -r _init
+printf '{"jsonrpc":"2.0","id":1,"result":{}}\n'
+read -r _new
+printf '{"jsonrpc":"2.0","id":99,"method":"fs/read_text_file","params":{}}\n'
+read -r refusal
+case "$refusal" in
+  *'"id":99'*) ;;
+  *) exit 1 ;;
+esac
+case "$refusal" in
+  *'-32601'*) ;;
+  *) exit 1 ;;
+esac
+printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","configOptions":[{"id":"model","category":"model","currentValue":"m1","options":[{"value":"m1","name":"Model One"}]}]}}\n'
+read -r _close
+printf '{"jsonrpc":"2.0","id":3,"result":{}}\n'
+"#;
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        CACHE.with(|cache| cache.set_test_store(Some(dir.path().join("dsh").join("models.json"))));
+        let settings = json!({"command": [script.display().to_string()]});
+        let changed = refresh(&settings, dir.path().to_str().unwrap())
+            .await
+            .unwrap();
+        assert!(changed);
+        let list = models(&settings);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["id"], "m1");
+        CACHE.with(|cache| cache.set_test_store(None));
     }
 
     #[test]

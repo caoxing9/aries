@@ -1,7 +1,75 @@
-use super::super::contract::{Emit, Event, Start};
+use super::super::contract::{Emit, Event, Outcome, Start};
 use crate::policy::AccessPolicy;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{collections::HashMap, path::Path};
+
+pub(crate) struct SessionCore {
+    pub(crate) busy: bool,
+    pub(crate) stopping: bool,
+    pub(crate) restart: bool,
+    pub(crate) outcome: Outcome,
+    pub(crate) spoke: bool,
+    pub(crate) fresh: bool,
+    pub(crate) retries: u32,
+}
+
+impl SessionCore {
+    pub(crate) fn new() -> Self {
+        Self {
+            busy: false,
+            stopping: false,
+            restart: false,
+            outcome: Outcome::Completed,
+            spoke: false,
+            fresh: false,
+            retries: 0,
+        }
+    }
+
+    pub(crate) fn item(&mut self, emit: &mut Emit, item: Value) {
+        emit_item(emit, &mut self.spoke, item);
+    }
+
+    pub(crate) fn reply(&mut self, emit: &mut Emit, text: &str) {
+        emit_reply(emit, &mut self.fresh, &mut self.spoke, text);
+    }
+
+    pub(crate) fn begin(&mut self, emit: &mut Emit) {
+        self.busy = true;
+        self.stopping = false;
+        self.outcome = Outcome::Completed;
+        self.retries = 0;
+        emit(Event::Busy);
+    }
+
+    pub(crate) fn finish_idle<A>(
+        &mut self,
+        emit: &mut Emit,
+        asks: &mut HashMap<String, A>,
+    ) -> bool {
+        if !self.busy {
+            return false;
+        }
+        self.busy = false;
+        self.spoke = false;
+        for id in std::mem::take(asks).into_keys() {
+            emit(Event::Settled(id));
+        }
+        emit(Event::Idle(std::mem::replace(
+            &mut self.outcome,
+            Outcome::Completed,
+        )));
+        true
+    }
+
+    pub(crate) fn outcome_on_stop(&self, cli_name: &str, why: &str) -> Outcome {
+        if self.stopping {
+            Outcome::Canceled
+        } else {
+            Outcome::failed(format!("{cli_name} stopped ({why})"))
+        }
+    }
+}
 
 pub(crate) fn emit_item(emit: &mut Emit, spoke: &mut bool, item: Value) {
     *spoke = false;

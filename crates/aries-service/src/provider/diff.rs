@@ -460,6 +460,55 @@ pub(crate) fn write_detail(path: Value, content: &str) -> Value {
     })
 }
 
+pub(crate) fn write_from_add(path: Value, raw: &str) -> Value {
+    if looks_like_unified_diff(raw) {
+        let (added, removed) = count_unified_diff(raw);
+        json!({
+            "type": "write",
+            "filePath": path,
+            "unifiedDiff": clip(raw),
+            "addedLines": added,
+            "removedLines": removed,
+        })
+    } else {
+        write_detail(path, raw)
+    }
+}
+
+pub(crate) fn edit_from_blocks<'a>(
+    path: Value,
+    blocks: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Value {
+    edit_from_file_blocks(path, blocks.into_iter().map(|(old, new)| (None, old, new)))
+}
+
+pub(crate) fn edit_from_file_blocks<'a>(
+    path: Value,
+    blocks: impl IntoIterator<Item = (Option<&'a str>, &'a str, &'a str)>,
+) -> Value {
+    let mut combined = String::new();
+    let mut total_added = 0u64;
+    let mut total_removed = 0u64;
+    for (file_header, old, new) in blocks {
+        let (chunk, added, removed) = unified_diff(old, new);
+        total_added += added;
+        total_removed += removed;
+        if !chunk.is_empty() {
+            if let Some(file_path) = file_header {
+                combined.push_str(&format!("--- a/{file_path}\n+++ b/{file_path}\n"));
+            }
+            combined.push_str(&chunk);
+        }
+    }
+    json!({
+        "type": "edit",
+        "filePath": path,
+        "unifiedDiff": clip(&combined),
+        "addedLines": total_added,
+        "removedLines": total_removed,
+    })
+}
+
 /// Canonical `edit` detail built from before/after texts (whether full-file
 /// from ACP or local snippets from Claude Code). Persists only the clipped
 /// `unifiedDiff` and exact pre-clip line counts.
@@ -859,5 +908,71 @@ mod tests {
             let (diff, added, removed) = unified_diff(&old, &new);
             assert_eq!(count_unified_diff(&diff), (added, removed), "diff:\n{diff}");
         }
+    }
+
+    #[test]
+    fn edit_from_blocks_and_file_blocks_aggregate_chunks_and_counts() {
+        let single = edit_from_blocks(
+            json!("/w/a.rs"),
+            [
+                ("k1\nv1\n", "k1\nv2\n"),
+                ("same\n", "same\n"),
+                ("k2\nv3\n", "k2\nv4\nv5\n"),
+            ],
+        );
+        assert_eq!(single["type"], "edit");
+        assert_eq!(single["filePath"], "/w/a.rs");
+        assert_eq!(single["addedLines"], 3);
+        assert_eq!(single["removedLines"], 2);
+        let single_diff = single["unifiedDiff"].as_str().unwrap();
+        assert_eq!(
+            single_diff,
+            "@@ -1,2 +1,2 @@\n k1\n-v1\n+v2\n@@ -1,2 +1,3 @@\n k2\n-v3\n+v4\n+v5\n"
+        );
+
+        let multi = edit_from_file_blocks(
+            json!("/w/one.rs"),
+            [
+                (Some("/w/one.rs"), "a\nb\n", "a\nc\n"),
+                (Some("/w/same.rs"), "x\n", "x\n"),
+                (Some("/w/two.rs"), "", "x\ny\n"),
+            ],
+        );
+        assert_eq!(multi["type"], "edit");
+        assert_eq!(multi["filePath"], "/w/one.rs");
+        assert_eq!(multi["addedLines"], 3);
+        assert_eq!(multi["removedLines"], 1);
+        let multi_diff = multi["unifiedDiff"].as_str().unwrap();
+        assert!(multi_diff.contains("--- a//w/one.rs\n+++ b//w/one.rs\n"));
+        assert!(!multi_diff.contains("/w/same.rs"));
+        assert!(multi_diff.contains("--- a//w/two.rs\n+++ b//w/two.rs\n"));
+    }
+
+    #[test]
+    fn write_from_add_distinguishes_raw_content_from_unified_diff() {
+        let raw = write_from_add(json!("/w/new.txt"), "hello\nworld\n");
+        assert_eq!(
+            raw,
+            json!({
+                "type": "write",
+                "filePath": "/w/new.txt",
+                "content": "hello\nworld\n",
+                "addedLines": 2,
+                "removedLines": 0,
+            })
+        );
+
+        let diff_text = "--- /dev/null\n+++ b/w/new.txt\n@@ -0,0 +1,2 @@\n+hello\n+world\n";
+        let from_diff = write_from_add(json!("/w/new.txt"), diff_text);
+        assert_eq!(
+            from_diff,
+            json!({
+                "type": "write",
+                "filePath": "/w/new.txt",
+                "unifiedDiff": diff_text,
+                "addedLines": 2,
+                "removedLines": 0,
+            })
+        );
     }
 }

@@ -56,7 +56,7 @@ fn providers<'a>(config: &'a Value, family: &'a str) -> Vec<(String, Value)> {
 fn file_of(family: &str, settings: &Value) -> Option<PathBuf> {
     Some(match family {
         "codex" => crate::models::kept(settings, "CODEX_HOME", ".codex").join("config.toml"),
-        "gemini" => crate::provider::acp::folder(settings)?.join(".env"),
+        "gemini" => crate::provider::gemini::folder(settings)?.join(".env"),
         _ => crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join("settings.json"),
     })
 }
