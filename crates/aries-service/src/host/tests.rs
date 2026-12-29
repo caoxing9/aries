@@ -2115,3 +2115,158 @@ fn lens_scopes_turn_subagents_rpc_and_events_to_owned_lent_agents() {
     assert!(crate::lens::event(&shared, &laptop, &mine_frame).is_none());
     assert!(crate::lens::event(&shared, &tablet, &mine_frame).is_none());
 }
+
+#[test]
+fn asked_permission_normalizes_edit_and_write_diff_details_before_storing_and_publishing() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let cwd = home.display().to_string();
+    let mut state = State::default();
+    state.agents.insert(
+        "a1".into(),
+        json!({
+            "id": "a1",
+            "workspaceId": "ws1",
+            "provider": "claude",
+            "cwd": cwd,
+            "status": "running",
+            "pendingPermissions": [],
+            "archivedAt": Value::Null,
+        }),
+    );
+
+    let mut host = Host::new(home.to_owned(), state).unwrap();
+    let mut rx = host.events.subscribe();
+
+    host.heard(
+        "a1",
+        Event::Asked(json!({
+            "id": "perm-edit-1",
+            "kind": "tool",
+            "name": "Edit",
+            "detail": {
+                "type": "edit",
+                "filePath": "/w/app.rs",
+                "oldString": "ctx\nold\nend\n",
+                "newString": "ctx\nnew1\nnew2\nend\n",
+            }
+        })),
+    );
+
+    host.heard(
+        "a1",
+        Event::Asked(json!({
+            "id": "perm-write-1",
+            "kind": "tool",
+            "name": "Write",
+            "detail": {
+                "type": "write",
+                "filePath": "/w/new.rs",
+                "content": "a\nb\nc\n",
+            }
+        })),
+    );
+
+    let pending = host.state.agents["a1"]["pendingPermissions"]
+        .as_array()
+        .unwrap();
+    assert_eq!(pending.len(), 2);
+
+    let edit_detail = &pending[0]["detail"];
+    assert_eq!(edit_detail["addedLines"], 2);
+    assert_eq!(edit_detail["removedLines"], 1);
+    assert!(edit_detail.get("oldString").is_none());
+    assert!(edit_detail.get("newString").is_none());
+    assert!(
+        edit_detail["unifiedDiff"]
+            .as_str()
+            .unwrap()
+            .contains("-old\n+new1\n+new2\n")
+    );
+
+    let write_detail = &pending[1]["detail"];
+    assert_eq!(write_detail["addedLines"], 3);
+    assert_eq!(write_detail["removedLines"], 0);
+    assert_eq!(write_detail["content"], "a\nb\nc\n");
+
+    let mut asked_events = Vec::new();
+    while let Ok(frame) = rx.try_recv() {
+        let parsed: Value = serde_json::from_str(frame.text.as_str()).unwrap();
+        if parsed.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
+            && parsed
+                .pointer("/message/payload/event/type")
+                .and_then(Value::as_str)
+                == Some("permission_requested")
+        {
+            asked_events.push(parsed["message"]["payload"]["event"]["request"].clone());
+        }
+    }
+    assert_eq!(asked_events.len(), 2);
+    assert_eq!(asked_events[0]["id"], "perm-edit-1");
+    assert_eq!(asked_events[0]["detail"]["addedLines"], 2);
+    assert_eq!(asked_events[0]["detail"]["removedLines"], 1);
+    assert!(asked_events[0]["detail"].get("oldString").is_none());
+    assert!(asked_events[0]["detail"].get("newString").is_none());
+    assert!(
+        asked_events[0]["detail"]["unifiedDiff"]
+            .as_str()
+            .unwrap()
+            .contains("-old\n+new1\n+new2\n")
+    );
+    assert_eq!(asked_events[1]["id"], "perm-write-1");
+    assert_eq!(asked_events[1]["detail"]["addedLines"], 3);
+    assert_eq!(asked_events[1]["detail"]["removedLines"], 0);
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let local = tokio::task::LocalSet::new();
+    rt.block_on(local.run_until(async move {
+        let shared: Shared = Rc::new(RefCell::new(host));
+        let task = tokio::task::spawn_local(std::future::pending::<()>());
+        let (tx, _cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        shared.borrow_mut().sessions.live.insert(
+            "a1".into(),
+            LiveSession {
+                experiments: Default::default(),
+                commands: tx,
+                session_commands: None,
+                task,
+                generation: 1,
+            },
+        );
+        handle_event(
+            &shared,
+            "a1",
+            1,
+            Event::Asked(json!({
+                "id": "perm-handle-1",
+                "kind": "tool",
+                "name": "Edit",
+                "detail": {
+                    "type": "edit",
+                    "filePath": "/w/via_handle.rs",
+                    "oldString": "before\n",
+                    "newString": "after1\nafter2\n",
+                }
+            })),
+        );
+        let host = shared.borrow();
+        let last = host.state.agents["a1"]["pendingPermissions"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap();
+        assert_eq!(last["id"], "perm-handle-1");
+        assert_eq!(last["detail"]["addedLines"], 2);
+        assert_eq!(last["detail"]["removedLines"], 1);
+        assert!(last["detail"].get("oldString").is_none());
+        assert!(
+            last["detail"]["unifiedDiff"]
+                .as_str()
+                .unwrap()
+                .contains("-before\n+after1\n+after2\n")
+        );
+    }));
+}

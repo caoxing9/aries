@@ -1177,45 +1177,81 @@ fn agy_tool_detail(name: &str, args: &Value) -> (&'static str, Value) {
             }),
         ),
         "edit_file" | "replace_file_content" | "multi_replace_file_content" => {
-            let first_edit = args["Edits"]
-                .as_array()
-                .or_else(|| args["edits"].as_array())
-                .and_then(|list| list.first());
-            let old_str = field(&["Target", "TargetContent", "old_string"]).or_else(|| {
-                first_edit.and_then(|e| {
-                    e["Target"]
-                        .as_str()
-                        .or_else(|| e["target"].as_str())
-                        .filter(|s| !s.is_empty())
-                })
-            });
-            let new_str =
-                field(&["Replacement", "ReplacementContent", "new_string"]).or_else(|| {
-                    first_edit.and_then(|e| {
-                        e["Replacement"]
-                            .as_str()
-                            .or_else(|| e["replacement"].as_str())
-                            .filter(|s| !s.is_empty())
+            let file_path =
+                json!(field(&["Path", "TargetFile", "file_path", "path"]).unwrap_or_default());
+            let edits = ["Edits", "edits", "ReplacementChunks", "replacement_chunks"]
+                .iter()
+                .find_map(|k| args[*k].as_array())
+                .filter(|list| !list.is_empty());
+            let detail = if let Some(edits) = edits {
+                let blocks: Vec<(&str, &str)> = edits
+                    .iter()
+                    .filter_map(|e| {
+                        let old = [
+                            "Target",
+                            "target",
+                            "TargetContent",
+                            "target_content",
+                            "old_string",
+                            "oldString",
+                        ]
+                        .iter()
+                        .find_map(|k| e[*k].as_str());
+                        let new = [
+                            "Replacement",
+                            "replacement",
+                            "ReplacementContent",
+                            "replacement_content",
+                            "new_string",
+                            "newString",
+                        ]
+                        .iter()
+                        .find_map(|k| e[*k].as_str());
+                        (old.is_some() || new.is_some())
+                            .then(|| (old.unwrap_or_default(), new.unwrap_or_default()))
                     })
-                });
-            (
-                "edit",
-                json!({
-                    "type": "edit",
-                    "filePath": field(&["Path", "TargetFile", "file_path", "path"]).unwrap_or_default(),
-                    "oldString": old_str,
-                    "newString": new_str,
-                }),
-            )
+                    .collect();
+                if blocks.is_empty() {
+                    json!({"type": "edit", "filePath": file_path})
+                } else {
+                    crate::provider::diff::edit_from_blocks(file_path, blocks)
+                }
+            } else {
+                let old = ["Target", "TargetContent", "old_string", "oldString"]
+                    .iter()
+                    .find_map(|k| args[*k].as_str());
+                let new = [
+                    "Replacement",
+                    "ReplacementContent",
+                    "new_string",
+                    "newString",
+                ]
+                .iter()
+                .find_map(|k| args[*k].as_str());
+                if old.is_some() || new.is_some() {
+                    crate::provider::diff::edit_from_texts(
+                        file_path,
+                        old.unwrap_or_default(),
+                        new.unwrap_or_default(),
+                    )
+                } else {
+                    json!({"type": "edit", "filePath": file_path})
+                }
+            };
+            ("edit", detail)
         }
-        "write_file" | "write_to_file" => (
-            "write",
-            json!({
-                "type": "write",
-                "filePath": field(&["Path", "TargetFile", "file_path", "path"]).unwrap_or_default(),
-                "content": field(&["Content", "CodeContent", "content"]).map(clip_output),
-            }),
-        ),
+        "write_file" | "write_to_file" => {
+            let file_path =
+                json!(field(&["Path", "TargetFile", "file_path", "path"]).unwrap_or_default());
+            let detail = match ["Content", "CodeContent", "content"]
+                .iter()
+                .find_map(|k| args[*k].as_str())
+            {
+                Some(content) => crate::provider::diff::write_detail(file_path, content),
+                None => json!({"type": "write", "filePath": file_path}),
+            };
+            ("write", detail)
+        }
         "search_web" | "grep_search" | "find_by_name" | "list_dir" => (
             "search",
             json!({

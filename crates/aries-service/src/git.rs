@@ -149,15 +149,162 @@ fn unshown(path: &str, status: &str, additions: u64, deletions: u64) -> Value {
         "additions":additions,"deletions":deletions,"status":status})
 }
 
-fn hunk_range(value: &str) -> (u64, u64) {
-    let (start, count) = value
-        .trim_start_matches(['+', '-'])
-        .split_once(',')
-        .unwrap_or((value.trim_start_matches(['+', '-']), "1"));
-    (
-        start.parse().unwrap_or_default(),
-        count.parse().unwrap_or_default(),
-    )
+fn parse_hunk_header(line: &str) -> Option<(u64, u64, u64, u64)> {
+    let rest = line.strip_prefix("@@ ")?;
+    let body = rest.split(" @@").next()?;
+    let mut fields = body.split_whitespace();
+    let old = fields.next()?.strip_prefix('-')?;
+    let new = fields.next()?.strip_prefix('+')?;
+    let parse_range = |raw: &str| -> Option<(u64, u64)> {
+        match raw.split_once(',') {
+            Some((start, count)) => Some((start.parse().ok()?, count.parse().ok()?)),
+            None => Some((raw.parse().ok()?, 1)),
+        }
+    };
+    let (old_start, old_count) = parse_range(old)?;
+    let (new_start, new_count) = parse_range(new)?;
+    Some((old_start, old_count, new_start, new_count))
+}
+
+fn unquote_git_path(raw: &str) -> String {
+    let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return raw.to_owned();
+    };
+    let bytes = inner.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 1;
+            match bytes[i] {
+                b'\\' => out.push(b'\\'),
+                b'"' => out.push(b'"'),
+                b'a' => out.push(0x07),
+                b'b' => out.push(0x08),
+                b'f' => out.push(0x0c),
+                b'n' => out.push(b'\n'),
+                b'r' => out.push(b'\r'),
+                b't' => out.push(b'\t'),
+                b'v' => out.push(0x0b),
+                b'0'..=b'7' => {
+                    let mut val = (bytes[i] - b'0') as u16;
+                    let mut consumed = 1;
+                    while consumed < 3
+                        && i + consumed < bytes.len()
+                        && matches!(bytes[i + consumed], b'0'..=b'7')
+                    {
+                        val = val * 8 + (bytes[i + consumed] - b'0') as u16;
+                        consumed += 1;
+                    }
+                    out.push(val as u8);
+                    i += consumed - 1;
+                }
+                other => {
+                    out.push(b'\\');
+                    out.push(other);
+                }
+            }
+        } else {
+            out.push(bytes[i]);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn scan_quoted_prefix(s: &str) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return None;
+    }
+    let mut i = 1;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            return Some((&s[..=i], &s[i + 1..]));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn strip_git_prefix(raw: &str, prefix: &str) -> String {
+    let unquoted = unquote_git_path(raw);
+    unquoted
+        .strip_prefix(prefix)
+        .unwrap_or(&unquoted)
+        .to_owned()
+}
+
+fn parse_diff_git_header(line: &str) -> (Option<String>, String) {
+    let rest = line.strip_prefix("diff --git ").unwrap_or(line);
+    if let Some((left, after)) = scan_quoted_prefix(rest)
+        && let Some(right) = after.strip_prefix(' ')
+    {
+        return (
+            Some(strip_git_prefix(left, "a/")),
+            strip_git_prefix(right, "b/"),
+        );
+    }
+    if rest.ends_with('"') {
+        for (idx, _) in rest.match_indices(" \"") {
+            let right = &rest[idx + 1..];
+            if let Some((_, tail)) = scan_quoted_prefix(right)
+                && tail.is_empty()
+            {
+                let left = &rest[..idx];
+                return (
+                    Some(strip_git_prefix(left, "a/")),
+                    strip_git_prefix(right, "b/"),
+                );
+            }
+        }
+    }
+    if rest.len() % 2 == 1 {
+        let mid = rest.len() / 2;
+        if rest.as_bytes()[mid] == b' '
+            && let (Some(left), Some(right)) = (
+                rest[..mid].strip_prefix("a/"),
+                rest[mid + 1..].strip_prefix("b/"),
+            )
+            && left == right
+        {
+            return (Some(left.to_owned()), right.to_owned());
+        }
+    }
+    if let Some(after_a) = rest.strip_prefix("a/")
+        && let Some(sep) = after_a.rfind(" b/")
+    {
+        return (
+            Some(after_a[..sep].to_owned()),
+            after_a[sep + 3..].to_owned(),
+        );
+    }
+    (None, rest.to_owned())
+}
+
+fn split_patch_sections(output: &str) -> Vec<(&str, &str)> {
+    let mut sections = Vec::new();
+    let mut cur_header: Option<&str> = None;
+    let mut cur_start = 0usize;
+    let mut offset = 0usize;
+    for line in output.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            if let Some(header) = cur_header {
+                sections.push((header, &output[cur_start..offset]));
+            }
+            cur_header = Some(line.trim_end_matches(['\r', '\n']));
+            cur_start = offset;
+        }
+        offset += line.len();
+    }
+    if let Some(header) = cur_header {
+        sections.push((header, &output[cur_start..]));
+    }
+    sections
 }
 
 /// Adds a worktree of `project` on a new branch, as `source` asks, and
@@ -276,43 +423,102 @@ async fn refresh(root: &str, base: &str) {
     .await;
 }
 
-fn diff(path: &str, patch: &str) -> Value {
-    let mut hunks = Vec::new();
-    let mut additions = 0;
-    let mut deletions = 0;
-    let mut new = false;
-    let mut deleted = false;
+fn parse_file_patch(initial_path: &str, initial_old_path: Option<&str>, patch: &str) -> Value {
+    let mut path = initial_path.to_owned();
+    let mut old_path = initial_old_path.map(str::to_owned);
+    let mut hunks: Vec<Value> = Vec::new();
+    let mut additions = 0u64;
+    let mut deletions = 0u64;
+    let mut is_new = false;
+    let mut is_deleted = false;
+    let mut status = "ok";
+    let mut old_rem = 0u64;
+    let mut new_rem = 0u64;
+
     for line in patch.lines() {
-        if let Some(rest) = line.strip_prefix("@@ ") {
-            let mut fields = rest.split_whitespace();
-            let (old, old_count) = hunk_range(fields.next().unwrap_or_default());
-            let (new, new_count) = hunk_range(fields.next().unwrap_or_default());
-            hunks.push(json!({"oldStart":old,"oldCount":old_count,"newStart":new,"newCount":new_count,"lines":[]}));
-        } else if let Some(lines) = hunks
-            .last_mut()
-            .and_then(|hunk| hunk["lines"].as_array_mut())
-        {
-            if let Some((prefix, content)) = line.split_at_checked(1) {
-                let kind = match prefix {
+        if let Some((old_start, old_count, new_start, new_count)) = parse_hunk_header(line) {
+            hunks.push(json!({
+                "oldStart": old_start,
+                "oldCount": old_count,
+                "newStart": new_start,
+                "newCount": new_count,
+                "lines": [],
+            }));
+            old_rem = old_count;
+            new_rem = new_count;
+        } else if old_rem > 0 || new_rem > 0 {
+            if let Some(lines) = hunks
+                .last_mut()
+                .and_then(|hunk| hunk["lines"].as_array_mut())
+                && let Some((prefix, content)) = line.split_at_checked(1)
+            {
+                match prefix {
                     "+" => {
                         additions += 1;
-                        "add"
+                        new_rem = new_rem.saturating_sub(1);
+                        lines.push(json!({"type": "add", "content": content}));
                     }
                     "-" => {
                         deletions += 1;
-                        "remove"
+                        old_rem = old_rem.saturating_sub(1);
+                        lines.push(json!({"type": "remove", "content": content}));
                     }
-                    " " => "context",
-                    _ => continue,
-                };
-                lines.push(json!({"type":kind,"content":content}));
+                    " " => {
+                        old_rem = old_rem.saturating_sub(1);
+                        new_rem = new_rem.saturating_sub(1);
+                        lines.push(json!({"type": "context", "content": content}));
+                    }
+                    _ => {}
+                }
             }
-        } else {
-            new |= line.starts_with("new file mode ");
-            deleted |= line.starts_with("deleted file mode ");
+        } else if hunks.is_empty() {
+            if line.starts_with("new file") {
+                is_new = true;
+            } else if line.starts_with("deleted file") {
+                is_deleted = true;
+            } else if line.starts_with("Binary files") || line == "GIT binary patch" {
+                status = "binary";
+            } else if let Some(rest) = line
+                .strip_prefix("rename from ")
+                .or_else(|| line.strip_prefix("copy from "))
+            {
+                old_path = Some(unquote_git_path(rest));
+            } else if let Some(rest) = line
+                .strip_prefix("rename to ")
+                .or_else(|| line.strip_prefix("copy to "))
+            {
+                path = unquote_git_path(rest);
+            }
         }
     }
-    json!({"path":path,"hunks":hunks,"isNew":new,"isDeleted":deleted,"additions":additions,"deletions":deletions})
+
+    let mut out = json!({
+        "path": path,
+        "hunks": hunks,
+        "isNew": is_new,
+        "isDeleted": is_deleted,
+        "additions": additions,
+        "deletions": deletions,
+        "status": status,
+    });
+    if let Some(old) = old_path.filter(|old| old != &path) {
+        out["oldPath"] = json!(old);
+    }
+    out
+}
+
+pub(crate) fn parse_patch(patch: &str) -> Vec<Value> {
+    split_patch_sections(patch)
+        .into_iter()
+        .map(|(header, section)| {
+            let (old_path, path) = parse_diff_git_header(header);
+            parse_file_patch(&path, old_path.as_deref(), section)
+        })
+        .collect()
+}
+
+fn diff(path: &str, patch: &str) -> Value {
+    parse_file_patch(path, None, patch)
 }
 
 /// A checkout's branch (empty when detached) and its uncommitted lines,
@@ -480,7 +686,18 @@ pub async fn execute(kind: &str, cwd: &str, request: &Value) -> Result<Value, St
             payload["sha"] = json!(sha);
             payload["path"] = json!(path);
             payload["file"] = match patch {
-                Some(patch) => diff(path, &patch),
+                Some(patch) => match parse_patch(&patch).into_iter().next() {
+                    Some(mut file) => {
+                        file["path"] = json!(path);
+                        if file["oldPath"].as_str() == Some(path)
+                            && let Some(obj) = file.as_object_mut()
+                        {
+                            obj.remove("oldPath");
+                        }
+                        file
+                    }
+                    None => diff(path, &patch),
+                },
                 None => unshown(path, "too_large", 0, 0),
             };
         }
@@ -630,25 +847,14 @@ pub(crate) async fn bench_diff_files_against(
 /// Splits a batched `git diff` stdout into `(header_line -> patch_slice)` chunks.
 /// Inside unified diff hunks every content line starts with `' '`, `'+'`, `'-'`, or `'\\'`,
 /// so a column-0 `"diff --git "` line is an unambiguous file boundary.
-fn split_batched_diff(output: &str) -> std::collections::HashMap<&str, &str> {
-    let mut map = std::collections::HashMap::new();
-    let mut cur_header: Option<&str> = None;
-    let mut cur_start = 0usize;
-    let mut offset = 0usize;
-    for line in output.split_inclusive('\n') {
-        if line.starts_with("diff --git ") {
-            if let Some(header) = cur_header {
-                map.insert(header, &output[cur_start..offset]);
-            }
-            cur_header = Some(line.trim_end_matches(['\r', '\n']));
-            cur_start = offset;
-        }
-        offset += line.len();
-    }
-    if let Some(header) = cur_header {
-        map.insert(header, &output[cur_start..]);
-    }
-    map
+fn split_batched_diff(output: &str) -> std::collections::HashMap<String, &str> {
+    split_patch_sections(output)
+        .into_iter()
+        .map(|(header, section)| {
+            let (_, path) = parse_diff_git_header(header);
+            (path, section)
+        })
+        .collect()
 }
 
 /// Builds the structured `DiffFile[]` array (tracked changes vs `base` plus
@@ -719,12 +925,7 @@ async fn diff_files_against(cwd: &str, base: &str) -> Result<(Vec<Value>, bool),
         let patch: Option<String> = if added + removed > LINES || budget == 0 {
             None
         } else if batched_output.is_some() {
-            let header = format!("diff --git a/{path} b/{path}");
-            let quoted = format!("diff --git \"a/{path}\" \"b/{path}\"");
-            let found = batched_map
-                .get(header.as_str())
-                .or_else(|| batched_map.get(quoted.as_str()))
-                .copied();
+            let found = batched_map.get(&path).copied();
             match found {
                 Some(slice) if slice.len() <= PATCH.min(budget) => Some(slice.to_owned()),
                 Some(_) => None,

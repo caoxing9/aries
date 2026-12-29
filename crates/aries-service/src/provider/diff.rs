@@ -370,6 +370,12 @@ pub(crate) fn count_unified_diff(diff: &str) -> (u64, u64) {
     let mut in_uncounted_hunk = false;
 
     for line in split_lines(diff) {
+        if line.starts_with("diff --git ") {
+            old_rem = 0;
+            new_rem = 0;
+            in_uncounted_hunk = false;
+            continue;
+        }
         if old_rem > 0 || new_rem > 0 {
             if line.starts_with('\\') {
                 continue;
@@ -974,5 +980,306 @@ mod tests {
                 "removedLines": 0,
             })
         );
+    }
+
+    struct Lcg(u32);
+
+    impl Lcg {
+        fn new(seed: u32) -> Self {
+            Self(seed)
+        }
+
+        fn next(&mut self) -> usize {
+            self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            self.0 as usize
+        }
+
+        fn range(&mut self, max_inclusive: usize) -> usize {
+            self.next() % (max_inclusive + 1)
+        }
+    }
+
+    fn apply_unified_hunks(old_lines: &[&str], diff: &str) -> Vec<String> {
+        if diff.is_empty() {
+            return old_lines.iter().map(|s| (*s).to_owned()).collect();
+        }
+        let diff_lines = split_lines(diff);
+        let mut out = Vec::new();
+        let mut old_idx = 0usize;
+        let mut i = 0usize;
+        while i < diff_lines.len() {
+            let line = diff_lines[i];
+            if !line.starts_with("@@ -") {
+                i += 1;
+                continue;
+            }
+            let rest = line.strip_prefix("@@ -").unwrap();
+            let old_part = rest.split_whitespace().next().unwrap();
+            let mut parts = old_part.split(',');
+            let old_start: usize = parts.next().unwrap().parse().unwrap();
+            let old_count: usize = parts.next().map(|s| s.parse().unwrap()).unwrap_or(1);
+            let target_old = if old_count == 0 {
+                old_start
+            } else {
+                old_start - 1
+            };
+            while old_idx < target_old {
+                out.push(old_lines[old_idx].to_owned());
+                old_idx += 1;
+            }
+            i += 1;
+            while i < diff_lines.len() && !diff_lines[i].starts_with("@@") {
+                let dl = diff_lines[i];
+                if let Some(body) = dl.strip_prefix(' ') {
+                    assert_eq!(old_lines[old_idx], body);
+                    out.push(body.to_owned());
+                    old_idx += 1;
+                } else if let Some(body) = dl.strip_prefix('-') {
+                    assert_eq!(old_lines[old_idx], body);
+                    old_idx += 1;
+                } else if let Some(body) = dl.strip_prefix('+') {
+                    out.push(body.to_owned());
+                }
+                i += 1;
+            }
+        }
+        while old_idx < old_lines.len() {
+            out.push(old_lines[old_idx].to_owned());
+            old_idx += 1;
+        }
+        out
+    }
+
+    #[test]
+    fn split_lines_and_line_count_satisfy_posix_and_crlf_invariance() {
+        let alphabet = [
+            "a",
+            "b",
+            "c",
+            "",
+            "+plus",
+            "-minus",
+            "+++ b/x",
+            "--- a/x",
+            "@@ -1,1 +1,1 @@",
+            "  ctx",
+            "中文行",
+        ];
+        let mut rng = Lcg::new(1005);
+        assert_eq!(line_count(""), 0);
+        assert!(split_lines("").is_empty());
+        for _ in 0..250 {
+            let n = rng.range(12);
+            let lines: Vec<&str> = (0..n)
+                .map(|_| alphabet[rng.next() % alphabet.len()])
+                .collect();
+            let lf = lines.join("\n");
+            let crlf = lines.join("\r\n");
+            assert_eq!(line_count(&lf), line_count(&crlf));
+            assert_eq!(split_lines(&lf), split_lines(&crlf));
+            if !lf.is_empty() && !lf.ends_with('\n') {
+                assert_eq!(line_count(&format!("{lf}\n")), line_count(&lf));
+                assert_eq!(line_count(&format!("{crlf}\r\n")), line_count(&crlf));
+            }
+        }
+    }
+
+    #[test]
+    fn unified_diff_reconstructs_new_text_and_preserves_conservation_law() {
+        let alphabet = [
+            "a",
+            "b",
+            "c",
+            "",
+            "+plus",
+            "-minus",
+            "+++ b/x",
+            "--- a/x",
+            "@@ -1,1 +1,1 @@",
+            "  ctx",
+            "中文行",
+        ];
+        let mut rng = Lcg::new(1006);
+        for _ in 0..250 {
+            let old_len = rng.range(20);
+            let new_len = rng.range(20);
+            let old_arr: Vec<&str> = (0..old_len)
+                .map(|_| alphabet[rng.next() % alphabet.len()])
+                .collect();
+            let new_arr: Vec<&str> = (0..new_len)
+                .map(|_| alphabet[rng.next() % alphabet.len()])
+                .collect();
+            let old_text = if old_arr.is_empty() {
+                String::new()
+            } else {
+                format!("{}\n", old_arr.join("\n"))
+            };
+            let new_text = if new_arr.is_empty() {
+                String::new()
+            } else {
+                format!("{}\n", new_arr.join("\n"))
+            };
+
+            let (diff, added, removed) = unified_diff(&old_text, &new_text);
+            if old_text == new_text {
+                assert!(diff.is_empty());
+                assert_eq!((added, removed), (0, 0));
+            } else {
+                assert_eq!(
+                    apply_unified_hunks(&split_lines(&old_text), &diff),
+                    split_lines(&new_text)
+                );
+                assert_eq!(
+                    added as i64 - removed as i64,
+                    line_count(&new_text) as i64 - line_count(&old_text) as i64
+                );
+                let with_headers = format!("diff --git a/f b/f\n--- a/f\n+++ b/f\n{diff}");
+                assert_eq!(count_unified_diff(&with_headers), (added, removed));
+            }
+        }
+    }
+
+    #[test]
+    fn myers_matches_exact_lcs_optimality_and_diff_git_resets_hunk_counting() {
+        let mut all_strings: Vec<Vec<&str>> = vec![Vec::new()];
+        for len in 1..=4usize {
+            for mask in 0..(1usize << len) {
+                let mut arr = Vec::with_capacity(len);
+                for bit in 0..len {
+                    arr.push(if (mask & (1 << bit)) != 0 { "B" } else { "A" });
+                }
+                all_strings.push(arr);
+            }
+        }
+        let lcs_len = |a: &[&str], b: &[&str]| -> usize {
+            let mut dp = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+            for i in 1..=a.len() {
+                for j in 1..=b.len() {
+                    dp[i][j] = if a[i - 1] == b[j - 1] {
+                        dp[i - 1][j - 1] + 1
+                    } else {
+                        dp[i - 1][j].max(dp[i][j - 1])
+                    };
+                }
+            }
+            dp[a.len()][b.len()]
+        };
+        for a in &all_strings {
+            for b in &all_strings {
+                let old_text = if a.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}\n", a.join("\n"))
+                };
+                let new_text = if b.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}\n", b.join("\n"))
+                };
+                let (_, added, removed) = unified_diff(&old_text, &new_text);
+                let optimal = (a.len() + b.len() - 2 * lcs_len(a, b)) as u64;
+                assert_eq!(added + removed, optimal);
+            }
+        }
+
+        let truncated_multi = "\
+diff --git a/a.ts b/a.ts
+--- a/a.ts
++++ b/a.ts
+@@ -1,5 +1,5 @@
+-old
+diff --git a/b.ts b/b.ts
+--- a/b.ts
++++ b/b.ts
+@@ -1,1 +1,1 @@
++new
+";
+        assert_eq!(count_unified_diff(truncated_multi), (1, 1));
+    }
+
+    #[test]
+    fn unified_diff_handles_edge_cases_context_crlf_and_budget_fallback() {
+        assert_eq!(unified_diff("", ""), (String::new(), 0, 0));
+        assert_eq!(unified_diff("a\nb", "a\nb\n"), (String::new(), 0, 0));
+
+        let (crlf_diff, added, removed) = unified_diff("a\r\nb\r\n", "a\r\nc\r\n");
+        assert_eq!((added, removed), (1, 1));
+        assert!(!crlf_diff.contains('\r'));
+        assert_eq!(crlf_diff, "@@ -1,2 +1,2 @@\n a\n-b\n+c\n");
+
+        let old_lines: Vec<String> = (0..120).map(|i| format!("row-{i}")).collect();
+        let mut new_lines = old_lines.clone();
+        new_lines[10] = "row-10-changed".into();
+        new_lines.drain(50..52);
+        new_lines.splice(
+            88..88,
+            ["added-a".into(), "added-b".into(), "added-c".into()],
+        );
+        let old_text = format!("{}\n", old_lines.join("\n"));
+        let new_text = format!("{}\n", new_lines.join("\n"));
+        let (multi_diff, added, removed) = unified_diff(&old_text, &new_text);
+        assert_eq!((added, removed), (4, 3));
+        assert_eq!(count_unified_diff(&multi_diff), (4, 3));
+        assert_eq!(
+            multi_diff.lines().filter(|l| l.starts_with("@@ ")).count(),
+            3
+        );
+        assert_eq!(
+            apply_unified_hunks(&split_lines(&old_text), &multi_diff),
+            split_lines(&new_text)
+        );
+
+        let a_huge = format!(
+            "{}\n",
+            (0..1200)
+                .map(|i| format!("old-{i}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let b_huge = format!(
+            "{}\n",
+            (0..1200)
+                .map(|i| format!("new-{i}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        let (fallback_diff, f_add, f_rem) = unified_diff(&a_huge, &b_huge);
+        assert_eq!((f_add, f_rem), (1200, 1200));
+        assert_eq!(count_unified_diff(&fallback_diff), (1200, 1200));
+        assert_eq!(
+            apply_unified_hunks(&split_lines(&a_huge), &fallback_diff),
+            split_lines(&b_huge)
+        );
+
+        let overwrite_write = normalize_tool_detail(json!({
+            "type": "write",
+            "filePath": "/w/a.ts",
+            "content": "l1\nl2\nl3\n",
+            "unifiedDiff": "@@ -1,3 +1,3 @@\n l1\n-old\n+l2\n l3\n",
+        }));
+        assert_eq!(overwrite_write["addedLines"], 1);
+        assert_eq!(overwrite_write["removedLines"], 1);
+
+        let clipped_precomputed = normalize_tool_detail(json!({
+            "type": "edit",
+            "filePath": "/w/big.ts",
+            "unifiedDiff": "@@ -1,1 +1,1 @@\n-a\n+b…",
+            "addedLines": 420,
+            "removedLines": 180,
+        }));
+        assert_eq!(clipped_precomputed["addedLines"], 420);
+        assert_eq!(clipped_precomputed["removedLines"], 180);
+
+        let noop_edit = normalize_tool_detail(json!({
+            "type": "edit",
+            "filePath": "/w/a.ts",
+            "oldString": "same\n",
+            "newString": "same\n",
+        }));
+        assert_eq!(noop_edit["unifiedDiff"], "");
+        assert_eq!(noop_edit["addedLines"], 0);
+        assert_eq!(noop_edit["removedLines"], 0);
+        assert!(noop_edit.get("oldString").is_none());
+        assert!(noop_edit.get("newString").is_none());
     }
 }

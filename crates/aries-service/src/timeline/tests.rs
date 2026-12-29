@@ -838,3 +838,150 @@ fn turn_key_helpers_and_subagent_row_detection_handle_orphans_injected_and_mid_t
     );
     assert_eq!(log.leading_turn_key("ep1", 999), None);
 }
+
+#[test]
+fn normalizes_legacy_jsonl_edit_and_write_diffs_on_read_without_rewriting_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy-diffs.jsonl");
+    let raw_lines = [
+        json!({
+            "s": 1,
+            "e": 1,
+            "i": {
+                "type": "tool_call",
+                "callId": "legacy-edit-raw",
+                "name": "Edit",
+                "status": "completed",
+                "detail": {
+                    "type": "edit",
+                    "filePath": "/w/a.rs",
+                    "oldString": "one\ntwo\n",
+                    "newString": "one\nTWO\nthree\n"
+                }
+            }
+        }),
+        json!({
+            "s": 2,
+            "e": 2,
+            "i": {
+                "type": "tool_call",
+                "callId": "legacy-edit-uncounted",
+                "name": "Edit",
+                "status": "completed",
+                "detail": {
+                    "type": "edit",
+                    "filePath": "/w/b.rs",
+                    "unifiedDiff": "@@ -1,2 +1,2 @@\n keep\n-old\n+new\n"
+                }
+            }
+        }),
+        json!({
+            "s": 3,
+            "e": 3,
+            "i": {
+                "type": "tool_call",
+                "callId": "legacy-write-raw",
+                "name": "Write",
+                "status": "completed",
+                "detail": {
+                    "type": "write",
+                    "filePath": "/w/c.rs",
+                    "content": "alpha\nbeta\ngamma\n"
+                }
+            }
+        }),
+        json!({
+            "s": 4,
+            "e": 4,
+            "i": {
+                "type": "tool_call",
+                "callId": "legacy-write-diff",
+                "name": "Write",
+                "status": "completed",
+                "detail": {
+                    "type": "write",
+                    "filePath": "/w/d.rs",
+                    "unifiedDiff": "@@ -1,1 +1,2 @@\n-old\n+new1\n+new2\n"
+                }
+            }
+        }),
+    ]
+    .iter()
+    .map(|row| format!("{row}\n"))
+    .collect::<String>();
+    fs::write(&path, &raw_lines).unwrap();
+
+    let loaded = Timeline::load(path.clone()).unwrap();
+    assert!(!loaded.has_unsaved());
+    assert_eq!(fs::read_to_string(&path).unwrap(), raw_lines);
+
+    for is_brief in [true, false] {
+        let page = loaded.page("ep", &json!({"brief": is_brief}));
+        let entries = page["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 4);
+
+        let e0 = &entries[0]["item"]["detail"];
+        assert_eq!(e0["addedLines"], 2);
+        assert_eq!(e0["removedLines"], 1);
+        assert!(e0.get("oldString").is_none());
+        assert!(e0.get("newString").is_none());
+        assert!(
+            e0["unifiedDiff"]
+                .as_str()
+                .unwrap()
+                .contains("-two\n+TWO\n+three\n")
+        );
+
+        let e1 = &entries[1]["item"]["detail"];
+        assert_eq!(e1["addedLines"], 1);
+        assert_eq!(e1["removedLines"], 1);
+
+        let e2 = &entries[2]["item"]["detail"];
+        assert_eq!(e2["addedLines"], 3);
+        assert_eq!(e2["removedLines"], 0);
+
+        let e3 = &entries[3]["item"]["detail"];
+        assert_eq!(e3["addedLines"], 2);
+        assert_eq!(e3["removedLines"], 1);
+    }
+
+    let called = loaded.call("legacy-edit-raw").unwrap();
+    assert_eq!(called["detail"]["addedLines"], 2);
+    assert_eq!(called["detail"]["removedLines"], 1);
+    assert!(called["detail"].get("oldString").is_none());
+
+    let read_back = Timeline::read_items(&path).unwrap();
+    assert_eq!(read_back.len(), 4);
+    assert_eq!(read_back[0]["detail"]["addedLines"], 2);
+    assert_eq!(read_back[0]["detail"]["removedLines"], 1);
+    assert!(read_back[0]["detail"].get("oldString").is_none());
+    assert_eq!(read_back[1]["detail"]["addedLines"], 1);
+    assert_eq!(read_back[1]["detail"]["removedLines"], 1);
+    assert_eq!(read_back[2]["detail"]["addedLines"], 3);
+    assert_eq!(read_back[2]["detail"]["removedLines"], 0);
+    assert_eq!(read_back[3]["detail"]["addedLines"], 2);
+    assert_eq!(read_back[3]["detail"]["removedLines"], 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), raw_lines);
+
+    let briefed_edit = brief(&json!({
+        "type": "tool_call",
+        "callId": "raw-brief",
+        "name": "Edit",
+        "status": "completed",
+        "detail": {
+            "type": "edit",
+            "filePath": "/w/z.rs",
+            "oldString": "a\n",
+            "newString": "b\nc\n"
+        }
+    }));
+    assert_eq!(briefed_edit["detail"]["addedLines"], 2);
+    assert_eq!(briefed_edit["detail"]["removedLines"], 1);
+    assert!(briefed_edit["detail"].get("oldString").is_none());
+    assert!(
+        briefed_edit["detail"]["unifiedDiff"]
+            .as_str()
+            .unwrap()
+            .contains("-a\n+b\n+c\n")
+    );
+}
