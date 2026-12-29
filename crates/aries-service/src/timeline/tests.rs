@@ -772,3 +772,69 @@ fn normalizes_legacy_jsonl_orch_brief_and_deliveries_on_load_and_brief() {
         json!("Audit")
     );
 }
+
+#[test]
+fn turn_key_helpers_and_subagent_row_detection_handle_orphans_injected_and_mid_turn_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = timeline(&dir);
+    assert!(log.rows().is_empty());
+    assert!(!log.has_subagent_rows());
+    assert_eq!(log.current_turn_key("ep1"), None);
+    assert_eq!(log.leading_turn_key("ep1", 1), None);
+
+    let s1 = log.push(&json!({"type": "assistant_message", "text": "orphan intro"}));
+    assert_eq!(log.rows().len(), 1);
+    assert!(!log.has_subagent_rows());
+    assert_eq!(log.current_turn_key("ep1").as_deref(), Some("head"));
+    assert_eq!(log.leading_turn_key("ep1", s1).as_deref(), Some("head"));
+
+    let s2 = log.push(&json!({"type": "user_message", "messageId": "m1", "text": "first"}));
+    let s3 = log.push(&json!({
+        "type": "tool_call",
+        "callId": "c1",
+        "name": "Subagent",
+        "status": "completed",
+        "detail": {"type": "sub_agent", "description": "Scan"}
+    }));
+    let s4 = log.push(&json!({
+        "type": "user_message",
+        "messageId": "del1",
+        "source": "orchestration",
+        "text": "Worker result: Audit (codex, completed)"
+    }));
+    let s5 = log.push(&json!({
+        "type": "user_message",
+        "messageId": "peer1",
+        "source": "peer",
+        "text": "peer note"
+    }));
+    let s6 = log.push(&json!({
+        "type": "user_message",
+        "messageId": "lim1",
+        "source": "limit",
+        "text": "limit resumed"
+    }));
+    let s7 = log.push(&json!({"type": "assistant_message", "text": "turn 1 done"}));
+    assert!(log.has_subagent_rows());
+    assert_eq!(log.current_turn_key("ep1").as_deref(), Some("u:m1"));
+    assert_eq!(log.leading_turn_key("ep1", s2), None);
+    assert_eq!(log.leading_turn_key("ep1", s3).as_deref(), Some("u:m1"));
+    assert_eq!(log.leading_turn_key("ep1", s4).as_deref(), Some("u:m1"));
+    assert_eq!(log.leading_turn_key("ep1", s5).as_deref(), Some("u:m1"));
+    assert_eq!(log.leading_turn_key("ep1", s6).as_deref(), Some("u:m1"));
+    assert_eq!(log.leading_turn_key("ep1", s7).as_deref(), Some("u:m1"));
+
+    let s8 = log.push(&json!({"type": "user_message", "text": "no message id"}));
+    let s9 = log.push(&json!({"type": "assistant_message", "text": "turn 2 done"}));
+    let expected_t2 = format!("s:ep1:{s8}");
+    assert_eq!(
+        log.current_turn_key("ep1").as_deref(),
+        Some(expected_t2.as_str())
+    );
+    assert_eq!(log.leading_turn_key("ep1", s8), None);
+    assert_eq!(
+        log.leading_turn_key("ep1", s9).as_deref(),
+        Some(expected_t2.as_str())
+    );
+    assert_eq!(log.leading_turn_key("ep1", 999), None);
+}

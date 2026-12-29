@@ -246,6 +246,54 @@ impl Timeline {
         self.rows.len()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn has_subagent_rows(&self) -> bool {
+        self.rows.iter().any(row_has_subagent_signal)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn current_turn_key(&self, epoch: &str) -> Option<String> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        Some(
+            self.rows
+                .iter()
+                .rev()
+                .find(|row| is_human_user_message(&row.item))
+                .map_or_else(
+                    || "head".to_owned(),
+                    |row| turn_key_for_human_row(row, epoch),
+                ),
+        )
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn leading_turn_key(&self, epoch: &str, first_row_start: u64) -> Option<String> {
+        let idx = self
+            .rows
+            .binary_search_by_key(&first_row_start, |row| row.start)
+            .ok()?;
+        if is_human_user_message(&self.rows[idx].item) {
+            return None;
+        }
+        Some(
+            self.rows[..idx]
+                .iter()
+                .rev()
+                .find(|row| is_human_user_message(&row.item))
+                .map_or_else(
+                    || "head".to_owned(),
+                    |row| turn_key_for_human_row(row, epoch),
+                ),
+        )
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -933,6 +981,49 @@ fn tool_target_preview(detail: &Value) -> Option<String> {
             .filter(|s| !s.is_empty())
             .map(|s| clip_chars(s, 120)),
         _ => None,
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn is_human_user_message(item: &Value) -> bool {
+    item["type"].as_str() == Some("user_message")
+        && !matches!(
+            item["source"].as_str(),
+            Some("orchestration" | "peer" | "limit")
+        )
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn turn_key_for_human_row(row: &Row, epoch: &str) -> String {
+    if let Some(mid) = row.item["messageId"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        format!("u:{mid}")
+    } else {
+        format!("s:{epoch}:{}", row.start)
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn row_has_subagent_signal(row: &Row) -> bool {
+    match row.item["type"].as_str() {
+        Some("user_message") => row.item["source"].as_str() == Some("orchestration"),
+        Some("tool_call") => {
+            let detail = &row.item["detail"];
+            detail["type"].as_str() == Some("sub_agent")
+                || detail.get("orch").is_some_and(Value::is_object)
+                || detail
+                    .get("orchWorkers")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| !arr.is_empty())
+                || detail
+                    .get("orchActions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| !arr.is_empty())
+        }
+        _ => false,
     }
 }
 
