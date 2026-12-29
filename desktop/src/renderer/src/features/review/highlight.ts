@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { loadHighlighterForLanguage } from '@/lib/shiki'
-import { type DiffFile, sideText } from './diff'
+import { type DiffFile, sideText } from '@aries/core/diffRows'
 
 export interface Token {
   content: string

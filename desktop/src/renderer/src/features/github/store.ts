@@ -1,69 +1,56 @@
 import { create } from 'zustand'
 import type { PullRequestRef, PullRequestTab } from '@aries/core/github'
-import { client, notify, onConnected, openAgent, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
-import { share } from '@/store/share'
-import { closeExplorerTab, EXPLORER_FITS, openPanel } from '@/store/layout'
-import { viewOf } from '../composer/editor'
 import {
+  createGithubStore,
+  createServiceGithubTransport,
+  emptyGithubCore,
+  type GithubCoreState,
+  type GithubReadOptions,
+  pruneGithubData,
+} from '@aries/core/githubStore'
+import {
+  checksKey,
+  diffKey,
   type GithubAnswer,
   type GithubOp,
-  INBOX_PAGE,
-  inboxOf,
+  githubOpKey,
+  type InboxFilters,
+  inboxItems,
+  inboxKey,
   type InboxItem,
+  narrowed,
+  NO_FILTERS,
   type PrAction,
-  STATES,
+  repoKey,
+  shows,
+  statesOf,
+  unseen,
+  viewKey,
 } from '@aries/core/pr'
+import { client, notify, onConnected, openAgent, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
+import { closeExplorerTab, EXPLORER_FITS, openPanel } from '@/store/layout'
+import { share } from '@/store/share'
+import { viewOf } from '../composer/editor'
 import { closePane, showPane, usePanes } from '../tabs/store'
 
-export const PR_PANEL = 'pull-request'
-
-export interface Filters {
-  status: [boolean, boolean, boolean, boolean]
-  hidden: string[]
-  time: 'all' | 'day' | 'week' | 'month'
-  reviewOnly: boolean
-  query: string
+export {
+  checksKey,
+  diffKey,
+  githubOpKey as keyOf,
+  inboxItems,
+  inboxKey,
+  narrowed,
+  NO_FILTERS,
+  repoKey,
+  shows,
+  statesOf,
+  unseen,
+  viewKey,
 }
-
-export const NO_FILTERS: Filters = {
-  status: [false, false, false, false],
-  hidden: [],
-  time: 'all',
-  reviewOnly: false,
-  query: '',
-}
-
-export const narrowed = (f: Filters): boolean =>
-  f.status.some(Boolean) || f.hidden.length > 0 || f.time !== 'all' || f.reviewOnly
-
-export function statesOf(f: Filters): string[] {
-  const [open, draft, merged, closed] = f.status
-  if (!(open || draft || merged || closed)) return [...STATES]
-  return [...(open || draft ? ['open'] : []), ...(merged ? ['merged'] : []), ...(closed ? ['closed'] : [])]
-}
-
-export function shows(f: Filters, item: InboxItem, now = Date.now()): boolean {
-  const [open, draft, merged, closed] = f.status
-  if (open || draft || merged || closed) {
-    const ok = item.state === 'merged' ? merged : item.state === 'closed' ? closed : item.draft ? draft : open
-    if (!ok) return false
-  }
-  if (f.hidden.some((r) => r.toLowerCase() === item.repo.toLowerCase()) || (f.reviewOnly && !item.reviewRequested))
-    return false
-  const span = { day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000, all: 0 }[f.time]
-  const at = Date.parse(item.updatedAt)
-  if (span && Number.isFinite(at) && now - at > span) return false
-  const q = f.query.trim().toLowerCase()
-  return (
-    !q ||
-    item.title.toLowerCase().includes(q) ||
-    item.repo.toLowerCase().includes(q) ||
-    `#${item.number}`.includes(q) ||
-    item.author.toLowerCase().includes(q)
-  )
-}
-
+export type Filters = InboxFilters
 export type Answer = GithubAnswer
+
+export const PR_PANEL = 'pull-request'
 
 export interface OpenPrTarget {
   repo: string
@@ -75,14 +62,9 @@ export interface OpenPrTarget {
   openedAt: number
 }
 
-interface InboxState {
-  data: Record<string, Answer>
-  loading: Record<string, boolean>
+interface InboxState extends GithubCoreState {
   filters: Filters
   selected: [string, number] | null
-  limits: Record<string, number>
-  seen: Record<string, string>
-  mine: boolean
   panelPr: OpenPrTarget | null
   panelHistory: OpenPrTarget[]
 }
@@ -91,34 +73,9 @@ const CACHE = 'aries.github-inbox'
 const SEEN = 'aries.github-seen'
 const MINE = 'aries.github-mine'
 const MAX_HISTORY = 20
-const MAX_DIFF_ENTRIES = 10
-const MAX_VIEW_ENTRIES = 60
-const MAX_CHECKS_ENTRIES = 60
-const MAX_REPO_ENTRIES = 20
-
-const BUCKET_LIMITS: [string, number][] = [
-  ['diff:', MAX_DIFF_ENTRIES],
-  ['view:', MAX_VIEW_ENTRIES],
-  ['checks:', MAX_CHECKS_ENTRIES],
-  ['repo:', MAX_REPO_ENTRIES],
-]
 
 export function pruneInboxData(data: Record<string, Answer>, protectedKeys?: Set<string>): Record<string, Answer> {
-  const keys = Object.keys(data)
-  let next: Record<string, Answer> | null = null
-  for (const [prefix, limit] of BUCKET_LIMITS) {
-    const matched = keys.filter((k) => k.startsWith(prefix))
-    let excess = matched.length - limit
-    if (excess <= 0) continue
-    for (const k of matched) {
-      if (excess <= 0) break
-      if (protectedKeys?.has(k)) continue
-      if (!next) next = { ...data }
-      delete next[k]
-      excess -= 1
-    }
-  }
-  return next ?? data
+  return pruneGithubData(data, { kind: 'bucketed' }, protectedKeys)
 }
 
 function protectedPrKeys(st: Pick<InboxState, 'selected' | 'panelPr'>): Set<string> {
@@ -131,14 +88,6 @@ function protectedPrKeys(st: Pick<InboxState, 'selected' | 'panelPr'>): Set<stri
   if (st.selected) add(st.selected[0], st.selected[1])
   if (st.panelPr) add(st.panelPr.repo, st.panelPr.number)
   return out
-}
-
-function touchDataKey(key: string): void {
-  set((st) => {
-    if (!(key in st.data)) return st
-    const { [key]: value, ...rest } = st.data
-    return { data: { ...rest, [key]: value } }
-  })
 }
 
 const read = <T>(key: string, fallback: T): T => {
@@ -158,13 +107,9 @@ const write = (key: string, value: unknown): void => {
 }
 
 export const useInbox = create<InboxState>(() => ({
-  data: read<Record<string, Answer>>(CACHE, {}),
-  loading: {},
+  ...emptyGithubCore(),
   filters: NO_FILTERS,
   selected: null,
-  limits: {},
-  seen: read<Record<string, string>>(SEEN, {}),
-  mine: read<boolean>(MINE, false) === true,
   panelPr: null,
   panelHistory: [],
 }))
@@ -172,113 +117,61 @@ export const useInbox = create<InboxState>(() => ({
 const get = useInbox.getState
 const set = useInbox.setState
 
+const gh = createGithubStore({
+  store: useInbox,
+  transport: createServiceGithubTransport(() => (useApp.getState().conn.status === 'open' ? client : null)),
+  connectionStatus: () => useApp.getState().conn.status,
+  getRoots: () =>
+    Object.values(useApp.getState().projects)
+      .map((p) => p.rootPath)
+      .filter(Boolean),
+  notify,
+  protectedKeys: () => protectedPrKeys(get()),
+  activeInboxStates: () => statesOf(get().filters),
+  cachePolicy: { kind: 'bucketed' },
+  storage: {
+    loadInitial: () => ({
+      data: read<Record<string, Answer>>(CACHE, {}),
+      seen: read<Record<string, string>>(SEEN, {}),
+      mine: read<boolean>(MINE, false) === true,
+    }),
+    saveInboxCache: (data) => write(CACHE, data),
+    saveSeen: (seen) => write(SEEN, seen),
+    saveMine: (mine) => write(MINE, mine),
+  },
+  postActRefreshDelayMs: 0,
+  onClear: () => set({ selected: null, panelPr: null, panelHistory: [] }),
+})
+
 share('pull-requests', useInbox, { keys: ['seen', 'mine'] })
 
-export const keyOf = (op: GithubOp): string =>
-  op.op === 'inbox'
-    ? `inbox:${op.state}`
-    : op.op === 'repo'
-      ? repoKey(op.root, op.state, op.mine)
-      : `${op.op === 'act' || op.op === 'comment' ? 'view' : op.op}:${op.repo}#${op.number}`
-
-export const repoKey = (root: string, state: string, mine = false): string =>
-  `repo:${root}#${state}${mine ? ':mine' : ''}`
-export const viewKey = (repo: string, number: number): string => `view:${repo}#${number}`
-export const checksKey = (repo: string, number: number): string => `checks:${repo}#${number}`
-export const diffKey = (repo: string, number: number): string => `diff:${repo}#${number}`
-
-interface FetchOptions {
-  keepOnError?: boolean
-  notifyOnError?: boolean
-}
-
-let generation = 0
-let persistInboxCache = true
-const pendingReads = new Map<string, { op: GithubOp; options: FetchOptions }>()
-
-export function resetInboxCache(persistCache = true): void {
-  generation += 1
-  persistInboxCache = persistCache
-  pendingReads.clear()
-  set({
-    data: {},
-    loading: {},
-    selected: null,
-    limits: {},
-    panelPr: null,
-    panelHistory: [],
-  })
-}
-
-async function requestOp(op: GithubOp): Promise<Answer> {
-  if (useApp.getState().conn.status !== 'open') return { ok: false, error: 'Not connected' }
-  try {
-    const value = await client.request('github.run.request', op, op.op === 'act' ? 150_000 : 90_000)
-    return { ok: true, value }
-  } catch (err) {
-    return { ok: false, error: (err as Error).message }
-  }
-}
-
-export async function fetchOp(op: GithubOp, options: FetchOptions = {}): Promise<boolean> {
-  const key = keyOf(op)
-  const isRead = op.op === 'inbox' || op.op === 'repo' || op.op === 'view' || op.op === 'checks' || op.op === 'diff'
-  if (isRead && useApp.getState().conn.status === 'connecting') {
-    pendingReads.set(key, { op, options })
-    return false
-  }
-  if (isRead && get().loading[key]) return false
-  const gen = generation
-  set((st) => ({ loading: { ...st.loading, [key]: true } }))
-  const answer = await requestOp(op)
-  if (gen !== generation) return false
-  set((st) => {
-    const hadOk = st.data[key]?.ok === true
-    const keepCached = !answer.ok && hadOk && (options.keepOnError || op.op === 'act' || op.op === 'comment')
-    const { [key]: existing, ...rest } = st.data
-    const merged = {
-      ...rest,
-      [key]: keepCached && existing ? existing : answer,
-    }
-    const data = pruneInboxData(merged, protectedPrKeys(st))
-    if (keepCached && (options.notifyOnError || op.op === 'act' || op.op === 'comment')) {
-      notify(answer.error, 'error')
-    }
-    return { data, loading: { ...st.loading, [key]: false } }
-  })
-  if (persistInboxCache && key.startsWith('inbox:') && answer.ok) {
-    const kept = Object.fromEntries(Object.entries(get().data).filter(([k, v]) => k.startsWith('inbox:') && v.ok))
-    write(CACHE, kept)
-  }
-  return answer.ok
-}
-
 onConnected(() => {
-  const queued = [...pendingReads.values()]
-  pendingReads.clear()
-  for (const { op, options } of queued) void fetchOp(op, options)
+  const { replayed } = gh.onConnected({ refreshLoaded: false })
   const view = useApp.getState().view
-  if (view.kind === 'page' && view.page === 'inbox' && !queued.some(({ op }) => op.op === 'inbox')) {
+  if (view.kind === 'page' && view.page === 'inbox' && !replayed.some((key) => key.startsWith('inbox:'))) {
     refreshInbox()
   }
 })
 
-const roots = () => Object.values(useApp.getState().projects).map((p) => p.rootPath)
+export function resetInboxCache(persistCache = true): void {
+  gh.reset(persistCache)
+}
+
+export function fetchOp(op: GithubOp, options: GithubReadOptions = {}): Promise<boolean> {
+  return gh.fetchOp(op, options)
+}
 
 export function refreshInbox(): void {
-  for (const state of statesOf(get().filters))
-    void fetchOp(
-      { op: 'inbox', roots: roots(), state, limit: get().limits[state] ?? INBOX_PAGE },
-      { keepOnError: true },
-    )
+  for (const state of statesOf(get().filters)) {
+    void gh.loadInbox(state, { keepOnError: true, notifyOnError: false })
+  }
 }
 
 export function setFilters(f: (old: Filters) => Filters): void {
   set((st) => ({ filters: f(st.filters) }))
   for (const state of statesOf(get().filters)) {
-    const key = `inbox:${state}`
-    if (!get().data[key] && !get().loading[key])
-      void fetchOp({ op: 'inbox', roots: roots(), state, limit: get().limits[state] ?? INBOX_PAGE })
+    const key = inboxKey(state)
+    if (!get().data[key] && !get().loading[key]) void gh.loadInbox(state)
   }
 }
 
@@ -286,31 +179,8 @@ export function setInboxQuery(query: string): void {
   set((st) => ({ filters: { ...st.filters, query } }))
 }
 
-export function inboxItems(st: Pick<InboxState, 'data' | 'filters'> = get()): InboxItem[] {
-  const out: InboxItem[] = []
-  for (const state of statesOf(st.filters)) {
-    const a = st.data[`inbox:${state}`]
-    if (!a?.ok) continue
-    for (const item of inboxOf(a.value).items) {
-      const it = item.state ? item : { ...item, state }
-      if (!out.some((i) => i.repo === it.repo && i.number === it.number)) out.push(it)
-    }
-  }
-  return out.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-}
-
-export const unseen = (seen: Record<string, string>, item: InboxItem): boolean => {
-  const at = seen[`${item.repo}#${item.number}`]
-  return !at || at < item.updatedAt
-}
-
 export function markSeen(items: InboxItem[]): void {
-  set((st) => {
-    const seen = { ...st.seen }
-    for (const i of items) seen[`${i.repo}#${i.number}`] = i.updatedAt
-    write(SEEN, seen)
-    return { seen }
-  })
+  gh.markSeenItems(items)
 }
 
 export function refreshPullRequest(
@@ -318,20 +188,16 @@ export function refreshPullRequest(
   number: number,
   options: { diff?: boolean; notifyOnError?: boolean } = {},
 ): void {
-  void fetchOp({ op: 'view', repo, number }, { keepOnError: true, notifyOnError: options.notifyOnError })
-  void fetchOp({ op: 'checks', repo, number }, { keepOnError: true })
+  const notifyOnError = options.notifyOnError ?? false
+  void gh.loadPullRequest(repo, number, { keepOnError: true, notifyOnError })
+  void gh.loadChecks(repo, number, { keepOnError: true, notifyOnError: false })
   if (options.diff) {
-    void fetchOp({ op: 'diff', repo, number }, { keepOnError: true, notifyOnError: options.notifyOnError })
+    void gh.loadDiff(repo, number, true, { keepOnError: true, notifyOnError })
   }
 }
 
 export function loadPullRequestDiff(repo: string, number: number, force = false): void {
-  const key = diffKey(repo, number)
-  if (!force && get().data[key]?.ok) {
-    touchDataKey(key)
-    return
-  }
-  void fetchOp({ op: 'diff', repo, number }, { keepOnError: force, notifyOnError: force })
+  void gh.loadDiff(repo, number, force)
 }
 
 export function select(repo: string, number: number): void {
@@ -342,26 +208,23 @@ export function select(repo: string, number: number): void {
 }
 
 export function act(repo: string, number: number, action: PrAction): void {
-  void fetchOp({ op: 'act', repo, number, action }).then((ok) => {
-    if (!ok) return
-    void fetchOp({ op: 'checks', repo, number }, { keepOnError: true })
-    if (STATES.some((s) => get().data[`inbox:${s}`]?.ok)) refreshInbox()
-  })
+  void gh.act(repo, number, action)
 }
 
 export function commentOnPr(repo: string, number: number, body: string): Promise<boolean> {
-  return fetchOp({ op: 'comment', repo, number, body })
+  return gh.comment(repo, number, body)
 }
 
 export function localRoot(repo: string): string | undefined {
-  for (const state of STATES) {
-    const a = get().data[`inbox:${state}`]
-    if (!a?.ok) continue
-    const { local } = inboxOf(a.value)
-    const found = Object.entries(local).find(([r]) => r.toLowerCase() === repo.toLowerCase())
-    if (found) return found[1]
-  }
-  return undefined
+  return gh.localRoot(repo)
+}
+
+export function refreshRepoPrs(root: string, state: string, mine = false): void {
+  void gh.loadRepo(root, state, { mine, keepOnError: true, notifyOnError: false })
+}
+
+export function setMine(mine: boolean): void {
+  gh.setMine(mine)
 }
 
 export function sendPrPromptToAgent(
@@ -521,15 +384,6 @@ export function dockPrToPanel(
   })
   openPanel(PR_PANEL, 'right')
   closePane(cwd)
-}
-
-export function refreshRepoPrs(root: string, state: string, mine = false): void {
-  void fetchOp({ op: 'repo', root, state, limit: INBOX_PAGE, mine }, { keepOnError: true })
-}
-
-export function setMine(mine: boolean): void {
-  set({ mine })
-  write(MINE, mine)
 }
 
 export function showPrInPanel(

@@ -16,7 +16,7 @@ import {
   type UnifiedRow,
   unifiedRows,
   wordMarks,
-} from './diff'
+} from '@aries/core/diffRows'
 import { type Token, useTokens } from './highlight'
 
 export interface LineRange {

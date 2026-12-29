@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { t } from '@/i18n'
 import type { Workspace } from '@aries/core/model'
 import { showPane } from '../tabs/store'
-import { splitPath } from './diff'
+import { splitPath } from '@aries/core/diffView'
 import { useReview, watchChanges } from './store'
 
 export const useChangedFiles = create<{ open: boolean }>(() => ({ open: false }))

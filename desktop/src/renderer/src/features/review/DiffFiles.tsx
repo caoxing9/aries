@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
-import type { DiffFile, LineComment } from './diff'
+import type { DiffFile, LineComment } from '@aries/core/diffRows'
 import { DiffView, type LineRange } from './DiffView'
 
 const FOLD_LINES = 800

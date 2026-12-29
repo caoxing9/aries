@@ -1,45 +1,45 @@
 import { create } from 'zustand'
+import {
+  type Changes,
+  type ChangesCoreState,
+  createChangesStore,
+  emptyChangesCore,
+  pruneChangesMap,
+} from '@aries/core/changesStore'
+import { errorOf, type LineComment, reviewMessage, type Side } from '@aries/core/diffRows'
 import { parsePullRequestUrl } from '@aries/core/github'
 import type { Workspace } from '@aries/core/model'
 import { t, tf } from '@/i18n'
-import { agentsOfWorkspace, client, notify, onConnected, onServiceEvent, sendMessage, useApp } from '@/store/app'
-import { openPullRequestInApp } from '../github/store'
-import { quoteInComposer } from '../conversation/MessageActions'
+import { agentsOfWorkspace, client, notify, sendMessage, session, useApp } from '@/store/app'
 import { viewOf } from '../composer/editor'
-import { type DiffFile, diffSetOf, errorOf, type LineComment, reviewMessage, type Side } from './diff'
+import { quoteInComposer } from '../conversation/MessageActions'
+import { openPullRequestInApp } from '../github/store'
 import { type GitStatus, gitStatusOf, type PullRequest, pullRequestOf } from './git'
 
 type Json = Record<string, unknown>
 
-export interface Changes {
-  loaded: boolean
-  files: DiffFile[]
-  tooLarge: boolean
-  error?: string
-}
+export type { Changes }
+export { pruneChangesMap as pruneReviewChanges }
 
 export type Dialog = { kind: 'commit'; cwd: string } | { kind: 'branch'; cwd: string }
 
-interface ReviewState {
-  changes: Record<string, Changes>
+interface ReviewState extends ChangesCoreState {
   status: Record<string, GitStatus>
   prs: Record<string, PullRequest | null>
   busy: Record<string, string>
   comments: Record<string, LineComment[]>
   notes: Record<string, string>
   dialog: Dialog | null
-  watching: string | null
 }
 
 export const useReview = create<ReviewState>(() => ({
-  changes: {},
+  ...emptyChangesCore(),
   status: {},
   prs: {},
   busy: {},
   comments: {},
   notes: {},
   dialog: null,
-  watching: null,
 }))
 
 const set = useReview.setState
@@ -55,174 +55,37 @@ async function ask(type: string, body: Json, timeoutMs?: number): Promise<Json> 
   return payload
 }
 
-let watched: string | null = null
-let watchers = 0
-const MAX_CHANGES_CWDS = 6
-const UNWATCHED_EVICT_MS = 60_000
-const evictTimers = new Map<string, ReturnType<typeof setTimeout>>()
-
-export function pruneReviewChanges(
-  changes: Record<string, Changes>,
-  activeCwd: string | null,
-  max = MAX_CHANGES_CWDS,
-): Record<string, Changes> {
-  const keys = Object.keys(changes)
-  if (keys.length <= max) return changes
-  let excess = keys.length - max
-  const next = { ...changes }
-  for (const k of keys) {
-    if (excess <= 0) break
-    if (activeCwd && k === activeCwd) continue
-    delete next[k]
-    excess -= 1
-  }
-  return next
-}
-
-export function evictChanges(cwd: string): void {
-  const timer = evictTimers.get(cwd)
-  if (timer) {
-    clearTimeout(timer)
-    evictTimers.delete(cwd)
-  }
-  set((s) => {
-    if (!(cwd in s.changes)) return s
-    const { [cwd]: _gone, ...changes } = s.changes
-    return { changes }
-  })
-}
-
-function storeChanges(cwd: string, value: Changes): void {
-  set((s) => {
-    const { [cwd]: _old, ...rest } = s.changes
-    return { changes: pruneReviewChanges({ ...rest, [cwd]: value }, watched, MAX_CHANGES_CWDS) }
-  })
-}
-
-function setChanges(cwd: string, payload: Json): void {
-  const d = diffSetOf(payload)
-  storeChanges(cwd, { loaded: true, files: d.files, tooLarge: d.tooLarge, error: d.error })
-}
-
-function subscribe(cwd: string): void {
-  client
-    .request('subscribe_checkout_diff_request', { cwd, compare: { mode: 'uncommitted' } }, 120_000)
-    .then((p) => {
-      if (watched === cwd) setChanges(cwd, p)
+const changes = createChangesStore({
+  store: useReview,
+  maxEntries: 6,
+  unwatchedEvictMs: 60_000,
+  onDiffUpdate: (cwd) => refreshStatus(cwd),
+  onWorkspacesRemoved: (removedDirs) => {
+    set((st) => {
+      let status: Record<string, GitStatus> | null = null
+      let prs: Record<string, PullRequest | null> | null = null
+      for (const dir of removedDirs) {
+        if (dir in st.status) {
+          status ??= { ...st.status }
+          delete status[dir]
+        }
+        if (dir in st.prs) {
+          prs ??= { ...st.prs }
+          delete prs[dir]
+        }
+      }
+      if (!status && !prs) return st
+      return {
+        ...(status ? { status } : {}),
+        ...(prs ? { prs } : {}),
+      }
     })
-    .catch((error: Error) => {
-      if (watched === cwd)
-        storeChanges(cwd, {
-          ...(get().changes[cwd] ?? { files: [], tooLarge: false }),
-          loaded: true,
-          error: error.message,
-        })
-    })
-}
-
-function scheduleEvict(cwd: string): void {
-  const prev = evictTimers.get(cwd)
-  if (prev) clearTimeout(prev)
-  evictTimers.set(
-    cwd,
-    setTimeout(() => {
-      evictTimers.delete(cwd)
-      if (watched !== cwd) evictChanges(cwd)
-    }, UNWATCHED_EVICT_MS),
-  )
-}
-
-export function watchChanges(cwd: string): () => void {
-  const pending = evictTimers.get(cwd)
-  if (pending) {
-    clearTimeout(pending)
-    evictTimers.delete(cwd)
-  }
-  if (watched === cwd) watchers++
-  else {
-    const previous = watched
-    if (previous) scheduleEvict(previous)
-    watched = cwd
-    watchers = 1
-    set({ watching: cwd })
-    if (client.state.status === 'open') subscribe(cwd)
-  }
-  return () => {
-    if (watched !== cwd || --watchers > 0) return
-    watched = null
-    set({ watching: null })
-    client.request('unsubscribe_checkout_diff_request', { subscriptionId: cwd }).catch(() => {})
-    scheduleEvict(cwd)
-  }
-}
-
-useApp.subscribe((s, prev) => {
-  if (s.workspaces === prev.workspaces) return
-  const liveDirs = new Set(Object.values(s.workspaces).map((w) => w.directory))
-  const removedDirs = new Set<string>()
-  for (const w of Object.values(prev.workspaces)) {
-    if (!liveDirs.has(w.directory)) removedDirs.add(w.directory)
-  }
-  if (removedDirs.size === 0) return
-  const st = get()
-  let changes = st.changes
-  let changesChanged = false
-  let status = st.status
-  let statusChanged = false
-  let prs = st.prs
-  let prsChanged = false
-  for (const dir of removedDirs) {
-    if (dir === watched) continue
-    const timer = evictTimers.get(dir)
-    if (timer) {
-      clearTimeout(timer)
-      evictTimers.delete(dir)
-    }
-    if (dir in changes) {
-      if (!changesChanged) {
-        changes = { ...changes }
-        changesChanged = true
-      }
-      delete changes[dir]
-    }
-    if (dir in status) {
-      if (!statusChanged) {
-        status = { ...status }
-        statusChanged = true
-      }
-      delete status[dir]
-    }
-    if (dir in prs) {
-      if (!prsChanged) {
-        prs = { ...prs }
-        prsChanged = true
-      }
-      delete prs[dir]
-    }
-  }
-  if (!changesChanged && !statusChanged && !prsChanged) return
-  set({
-    ...(changesChanged ? { changes } : {}),
-    ...(statusChanged ? { status } : {}),
-    ...(prsChanged ? { prs } : {}),
-  })
+  },
 })
 
-export function reloadChanges(cwd: string): void {
-  storeChanges(cwd, { ...(get().changes[cwd] ?? { files: [], tooLarge: false }), loaded: false, error: undefined })
-  subscribe(cwd)
-}
+changes.bindSession(session)
 
-onServiceEvent('checkout_diff_update', (p) => {
-  const cwd = typeof p.cwd === 'string' ? p.cwd : ''
-  if (!cwd) return
-  setChanges(cwd, p)
-  refreshStatus(cwd)
-})
-
-onConnected(() => {
-  if (watched) subscribe(watched)
-})
+export const { watchChanges, reloadChanges, evictChanges } = changes
 
 const statusAt: Record<string, number> = {}
 const statusLater: Record<string, ReturnType<typeof setTimeout>> = {}
@@ -344,7 +207,7 @@ export async function runGit(cwd: string, action: GitAction): Promise<boolean> {
       return { busy }
     })
     refreshGit(cwd, true)
-    if (watched === cwd) subscribe(cwd)
+    changes.refreshChanges(cwd)
   }
 }
 

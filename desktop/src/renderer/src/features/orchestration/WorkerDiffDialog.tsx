@@ -23,7 +23,7 @@ import { notify, useApp } from '@/store/app'
 import { updateSettings, useSettings } from '@/store/settings'
 import { Mark } from '../composer/marks'
 import { Markdown } from '../timeline/Markdown'
-import { type DiffFile, oneSided, splitPath, totals } from '../review/diff'
+import { type DiffFile, oneSided, splitPath, totals } from '@aries/core/diffRows'
 import { DiffFiles } from '../review/DiffFiles'
 import { Segmented, Spinner, Stat } from '../review/parts'
 import {
