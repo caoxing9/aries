@@ -1129,3 +1129,216 @@ fn antigravity_edits_multi_replace_and_writes_emit_canonical_unified_diff_and_co
     assert!(kept_content.ends_with('…'));
     assert!(kept_content.len() <= crate::provider::diff::KEPT + '…'.len_utf8());
 }
+
+#[test]
+fn codex_pictures_matches_id_normalized_text_archived_and_skips_large_noise() {
+    let dir = tempfile::tempdir().unwrap();
+    let codex_home = dir.path().join("codex");
+    let day_dir = codex_home
+        .join("sessions")
+        .join("2026")
+        .join("01")
+        .join("02");
+    let archived_dir = codex_home.join("archived_sessions");
+    fs::create_dir_all(&day_dir).unwrap();
+    fs::create_dir_all(&archived_dir).unwrap();
+
+    let session_a = "00000000-0000-4000-8000-0000000000aa";
+    let path_a = day_dir.join(format!(
+        "rollout-2026-01-02-{}.jsonl",
+        session_a.to_uppercase()
+    ));
+    let huge_noise = json!({
+        "type": "event_msg",
+        "payload": {"type": "noise", "blob": "x".repeat(512 * 1024)}
+    });
+    let line_by_id = json!({
+        "payload": {
+            "role": "user",
+            "id": "msg-by-id",
+            "content": [
+                {"type": "input_text", "text": "describe this"},
+                {"type": "input_image", "image_url": "data:image/png;base64,SUQ="},
+                {"type": "input_image", "image_url": "https://example.com/ignored.png"},
+                {"type": "input_image", "image_url": "data:text/plain;base64,Tk8="}
+            ]
+        }
+    });
+    let line_old_text = json!({
+        "payload": {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "<image> inspect   layout </image>"},
+                {"type": "input_image", "image_url": "data:image/png;base64,T0xE"}
+            ]
+        }
+    });
+    let line_new_text = json!({
+        "payload": {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "<image>"},
+                {"type": "input_text", "text": "inspect\nlayout"},
+                {"type": "input_text", "text": "</image>"},
+                {"type": "input_image", "image_url": "data:image/jpeg;base64,TkVX"}
+            ]
+        }
+    });
+    fs::write(
+        &path_a,
+        format!("{huge_noise}\n{line_by_id}\n{line_old_text}\n{line_new_text}\n"),
+    )
+    .unwrap();
+
+    let session_b = "00000000-0000-4000-8000-0000000000bb";
+    let path_b = archived_dir.join(format!("{session_b}.jsonl"));
+    fs::write(
+        &path_b,
+        format!(
+            "{}\n",
+            json!({
+                "payload": {
+                    "role": "user",
+                    "id": "archived-msg",
+                    "content": [
+                        {"type": "input_image", "image_url": "data:image/webp;base64,QVJD"}
+                    ]
+                }
+            })
+        ),
+    )
+    .unwrap();
+
+    let settings = json!({"env": {"CODEX_HOME": codex_home}});
+    assert_eq!(record("codex", &settings, session_a), Some(path_a));
+    assert_eq!(record("codex", &settings, session_b), Some(path_b));
+    assert_eq!(record("codex", &settings, "../escape"), None);
+
+    let by_id = codex_pictures(&settings, session_a, "msg-by-id", "");
+    assert_eq!(
+        by_id,
+        vec![json!({"mimeType": "image/png", "data": "SUQ="})]
+    );
+
+    let by_text = codex_pictures(&settings, session_a, "", "inspect layout");
+    assert_eq!(
+        by_text,
+        vec![json!({"mimeType": "image/jpeg", "data": "TkVX"})]
+    );
+
+    let archived = codex_pictures(&settings, session_b, "archived-msg", "");
+    assert_eq!(
+        archived,
+        vec![json!({"mimeType": "image/webp", "data": "QVJD"})]
+    );
+}
+
+#[test]
+fn record_for_cwd_and_stamps_handle_claude_codex_profiles_and_cache_lifecycle() {
+    let dir = tempfile::tempdir().unwrap();
+    let claude_a = dir.path().join("claude-a");
+    let claude_b = dir.path().join("claude-b");
+    let codex_home = dir.path().join("codex");
+    let cwd = "/tmp/my_repo/app";
+    let claude_folder = "-tmp-my-repo-app";
+    let claude_session = "claude-sess-1";
+    let claude_file = claude_b
+        .join("projects")
+        .join(claude_folder)
+        .join(format!("{claude_session}.jsonl"));
+    fs::create_dir_all(claude_file.parent().unwrap()).unwrap();
+    fs::write(&claude_file, b"{\"type\":\"user\"}\n").unwrap();
+
+    let codex_session = "11111111-2222-4333-8444-555555555555";
+    let codex_day = codex_home
+        .join("sessions")
+        .join("2026")
+        .join("01")
+        .join("02");
+    fs::create_dir_all(&codex_day).unwrap();
+    let codex_file = codex_day.join(format!("rollout-2026-{codex_session}.jsonl"));
+    fs::write(&codex_file, b"{\"type\":\"session_meta\"}\n").unwrap();
+
+    let claude_dirs = format!("{},{}", claude_a.display(), claude_b.display());
+    let config = json!({
+        "providers": {
+            "claude": {"env": {"CLAUDE_CONFIG_DIR": claude_dirs}},
+            "claude-work": {"extends": "claude", "env": {"CLAUDE_CONFIG_DIR": claude_dirs}},
+            "codex": {"env": {"CODEX_HOME": codex_home}},
+        }
+    });
+
+    assert_eq!(
+        record_for_cwd(
+            "claude",
+            &config["providers"]["claude"],
+            cwd,
+            claude_session
+        ),
+        Some(claude_file.clone())
+    );
+    assert_eq!(
+        record_for_cwd(
+            "claude",
+            &config["providers"]["claude"],
+            "/other",
+            claude_session
+        ),
+        Some(claude_file.clone())
+    );
+    assert_eq!(
+        record_for_cwd("claude", &config["providers"]["claude"], cwd, "../bad"),
+        None
+    );
+
+    let missing_session = "claude-later-2";
+    let items = vec![
+        (
+            "claude-work".to_owned(),
+            cwd.to_owned(),
+            claude_session.to_owned(),
+        ),
+        ("codex".to_owned(), cwd.to_owned(), codex_session.to_owned()),
+        (
+            "claude".to_owned(),
+            cwd.to_owned(),
+            missing_session.to_owned(),
+        ),
+    ];
+    let first = stamps(&config, &items);
+    assert_eq!(first[0].map(|(s, _)| s), Some(16));
+    assert!(first[0].unwrap().1 > 0);
+    assert_eq!(first[1].map(|(s, _)| s), Some(24));
+    assert!(first[2].is_none());
+
+    let later_file = claude_b
+        .join("projects")
+        .join(claude_folder)
+        .join(format!("{missing_session}.jsonl"));
+    fs::write(&later_file, b"{\"ok\":true}\n").unwrap();
+
+    let still_cached_negative = stamps(&config, &items);
+    assert!(still_cached_negative[2].is_none());
+
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    let after_ttl =
+        super::stamps::stamps_with_ttl(&config, &items, std::time::Duration::from_millis(10));
+    assert_eq!(after_ttl[2].map(|(s, _)| s), Some(12));
+
+    let archived_dir = codex_home.join("archived_sessions");
+    fs::create_dir_all(&archived_dir).unwrap();
+    let moved_codex = archived_dir.join(format!("{codex_session}.jsonl"));
+    fs::rename(&codex_file, &moved_codex).unwrap();
+    fs::write(
+        &moved_codex,
+        b"{\"type\":\"session_meta\",\"moved\":true}\n",
+    )
+    .unwrap();
+
+    let after_move = stamps(&config, &items);
+    assert_eq!(after_move[1].map(|(s, _)| s), Some(37));
+
+    fs::remove_file(&moved_codex).unwrap();
+    let after_delete = stamps(&config, &items);
+    assert!(after_delete[1].is_none());
+}

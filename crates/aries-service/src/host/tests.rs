@@ -2384,3 +2384,301 @@ fn lens_denies_push_rpcs_and_hides_push_forgotten_from_lent_connections() {
     assert!(crate::lens::event(&shared, &lent, &forgotten).is_none());
     assert!(crate::lens::event(&shared, &local, &forgotten).is_some());
 }
+
+#[test]
+fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("service");
+    let legacy_dir = root.path().join("sent-pictures");
+    let codex_home = root.path().join("codex");
+    let claude_dir = root.path().join("claude");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+
+    let codex_session = "22222222-3333-4444-8555-666666666666";
+    let codex_day = codex_home
+        .join("sessions")
+        .join("2026")
+        .join("01")
+        .join("02");
+    std::fs::create_dir_all(&codex_day).unwrap();
+    std::fs::write(
+        codex_day.join(format!("rollout-2026-{codex_session}.jsonl")),
+        format!(
+            "{}\n",
+            json!({
+                "payload": {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": "<image> check ui </image>"},
+                        {"type": "input_image", "image_url": "data:image/png;base64,Q09ERVg="}
+                    ]
+                }
+            })
+        ),
+    )
+    .unwrap();
+
+    let claude_session = "claude-pic-1";
+    let claude_proj = claude_dir.join("projects").join("-tmp-proj-a");
+    std::fs::create_dir_all(&claude_proj).unwrap();
+    std::fs::write(
+        claude_proj.join(format!("{claude_session}.jsonl")),
+        format!(
+            "{}\n",
+            json!({
+                "type": "user",
+                "uuid": "claude-msg-1",
+                "message": {
+                    "content": [{
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": "image/jpeg",
+                            "data": "Q0xBVURF"
+                        }
+                    }]
+                }
+            })
+        ),
+    )
+    .unwrap();
+
+    crate::config::update(
+        &home,
+        &json!({
+            "providers": {
+                "codex": {"env": {"CODEX_HOME": codex_home}},
+                "claude": {"env": {"CLAUDE_CONFIG_DIR": claude_dir}},
+            }
+        }),
+    )
+    .unwrap();
+
+    let mut state = State::default();
+    state.agents.insert(
+        "agent-codex".into(),
+        json!({
+            "id": "agent-codex",
+            "provider": "codex",
+            "cwd": "/tmp/proj-codex",
+            "updatedAt": "2026-01-02T00:00:00Z",
+            "persistence": {"sessionId": codex_session},
+        }),
+    );
+    state.agents.insert(
+        "agent-claude".into(),
+        json!({
+            "id": "agent-claude",
+            "provider": "claude",
+            "cwd": "/tmp/proj-a",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "persistence": {"sessionId": claude_session},
+        }),
+    );
+    let place_id = "0123456789abcdef0123456789abcdef";
+    let borrowed_place = home.join("borrowed").join(place_id).join("repo");
+    std::fs::create_dir_all(&borrowed_place).unwrap();
+    std::fs::write(
+        home.join("borrowed").join(format!("{place_id}.owner")),
+        b"laptop",
+    )
+    .unwrap();
+    state.agents.insert(
+        "agent-lent".into(),
+        json!({
+            "id": "agent-lent",
+            "provider": "claude",
+            "cwd": borrowed_place.to_string_lossy(),
+            "updatedAt": "2026-01-03T00:00:00Z",
+        }),
+    );
+
+    let host = Host::new(home.clone(), state).unwrap();
+    let shared: Shared = Rc::new(RefCell::new(host));
+
+    use base64::Engine;
+    let kept_a = base64::engine::general_purpose::STANDARD.encode(b"from-codex-agent");
+    let kept_b = base64::engine::general_purpose::STANDARD.encode(b"from-claude-agent");
+    crate::pictures::keep(
+        &home,
+        "agent-codex",
+        "shared-msg",
+        &[json!({"data": kept_a, "mimeType": "image/png"})],
+    );
+    crate::pictures::keep(
+        &home,
+        "agent-claude",
+        "shared-msg",
+        &[json!({"data": kept_b, "mimeType": "image/png"})],
+    );
+    std::fs::write(
+        legacy_dir.join("legacy-only.json"),
+        serde_json::to_vec(&json!(["data:image/webp;base64,TEVHQUNZ"])).unwrap(),
+    )
+    .unwrap();
+
+    let from_kept = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.pictures.request",
+            "requestId": "p1",
+            "agentId": "agent-codex",
+            "messageId": "shared-msg",
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        from_kept["message"]["payload"]["pictures"],
+        json!([{"mimeType": "image/png", "data": kept_a}])
+    );
+
+    let from_codex_text = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.pictures.request",
+            "requestId": "p2",
+            "agentId": "agent-codex",
+            "text": "check ui",
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        from_codex_text["message"]["payload"]["pictures"],
+        json!([{"mimeType": "image/png", "data": "Q09ERVg="}])
+    );
+
+    let from_claude = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.pictures.request",
+            "requestId": "p3",
+            "agentId": "agent-claude",
+            "messageId": "claude-msg-1",
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        from_claude["message"]["payload"]["pictures"],
+        json!([{"mimeType": "image/jpeg", "data": "Q0xBVURF"}])
+    );
+
+    let from_legacy = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.pictures.request",
+            "requestId": "p4",
+            "agentId": "agent-codex",
+            "messageId": "legacy-only",
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        from_legacy["message"]["payload"]["pictures"],
+        json!([{"mimeType": "image/webp", "data": "TEVHQUNZ"}])
+    );
+
+    let lent_cannot_read_legacy = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.pictures.request",
+            "requestId": "p4b",
+            "agentId": "agent-lent",
+            "messageId": "legacy-only",
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        lent_cannot_read_legacy["message"]["payload"]["pictures"],
+        json!([])
+    );
+
+    let find_cwd_preferred = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.pictures.find_legacy.request",
+            "requestId": "f1",
+            "cwd": "/tmp/proj-a",
+            "messageId": "shared-msg",
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        find_cwd_preferred["message"]["payload"]["pictures"],
+        json!([format!("data:image/png;base64,{kept_b}")])
+    );
+
+    let find_legacy_file = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.pictures.find_legacy.request",
+            "requestId": "f2",
+            "messageId": "legacy-only",
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        find_legacy_file["message"]["payload"]["pictures"],
+        json!(["data:image/webp;base64,TEVHQUNZ"])
+    );
+
+    let find_provider = dispatch(
+        &shared,
+        &json!({
+            "type": "agent.pictures.find_legacy.request",
+            "requestId": "f3",
+            "cwd": "/tmp/proj-codex",
+            "text": "check ui",
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        find_provider["message"]["payload"]["pictures"],
+        json!(["data:image/png;base64,Q09ERVg="])
+    );
+
+    let stored = dispatch(
+        &shared,
+        &json!({"type": "pictures.storage.request", "requestId": "s1"}),
+    )
+    .unwrap();
+    assert_eq!(stored["message"]["payload"]["count"], 3);
+    assert!(stored["message"]["payload"]["bytes"].as_u64().unwrap() > 0);
+
+    let cleared = dispatch(
+        &shared,
+        &json!({"type": "pictures.clear.request", "requestId": "c1"}),
+    )
+    .unwrap();
+    assert_eq!(cleared["message"]["payload"]["ok"], true);
+    let stored_after = dispatch(
+        &shared,
+        &json!({"type": "pictures.storage.request", "requestId": "s2"}),
+    )
+    .unwrap();
+    assert_eq!(stored_after["message"]["payload"]["count"], 0);
+    assert_eq!(stored_after["message"]["payload"]["bytes"], 0);
+
+    let lent = crate::borrow::Connection::new(Some("laptop".into()));
+    let local = crate::borrow::Connection::new(None);
+    for request in [
+        json!({"type": "pictures.storage.request", "requestId": "l1"}),
+        json!({"type": "pictures.clear.request", "requestId": "l2"}),
+        json!({"type": "agent.pictures.find_legacy.request", "requestId": "l3", "messageId": "m"}),
+        json!({"type": "agent.history.stamps.request", "requestId": "l4", "items": []}),
+    ] {
+        assert!(crate::lens::admit(&shared, &lent, &request).is_err());
+        assert!(crate::lens::admit(&shared, &local, &request).is_ok());
+    }
+    let allowed_lent = crate::lens::admit(
+        &shared,
+        &lent,
+        &json!({
+            "type": "agent.pictures.request",
+            "requestId": "l5",
+            "agentId": "agent-lent",
+            "messageId": "m1",
+        }),
+    );
+    assert!(allowed_lent.is_ok());
+}

@@ -140,12 +140,18 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
     if ctx.bridged
         && matches!(
             kind,
-            "push.register.request" | "push.sync_auth.request" | "aries.push.usage.request"
+            "push.register.request"
+                | "push.sync_auth.request"
+                | "aries.push.usage.request"
+                | "pictures.storage.request"
+                | "pictures.clear.request"
+                | "agent.pictures.find_legacy.request"
+                | "agent.history.stamps.request"
         )
     {
         return RequestOutcome::Reply(rpc_error(
             req_id,
-            "Push management RPCs are not available over bridged connections",
+            "This RPC is not available over bridged connections",
         ));
     }
     match kind {
@@ -271,6 +277,43 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                 .await
                 .map(|p| response_envelope("agent.artifacts.response", &r["requestId"], p))
         }),
+        "agent.history.stamps.request" => {
+            let (home, req) = (ctx.home(), request.clone());
+            ctx.spawn_reply(req_id, async move {
+                let items: Vec<(String, String, String)> = req["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|item| {
+                        (
+                            item["provider"].as_str().unwrap_or_default().to_owned(),
+                            item["cwd"].as_str().unwrap_or_default().to_owned(),
+                            item["session"].as_str().unwrap_or_default().to_owned(),
+                        )
+                    })
+                    .collect();
+                let stamps = tokio::task::spawn_blocking(move || {
+                    let config = crate::config::read(&home).unwrap_or_default();
+                    crate::history::stamps(&config, &items)
+                })
+                .await
+                .map_err(|error| error.to_string())?;
+                let payload = Value::Array(
+                    stamps
+                        .into_iter()
+                        .map(|entry| match entry {
+                            Some((size, modified)) => json!({"size": size, "modified": modified}),
+                            None => Value::Null,
+                        })
+                        .collect(),
+                );
+                Ok(response_envelope(
+                    "agent.history.stamps.response",
+                    &req["requestId"],
+                    json!({"stamps": payload}),
+                ))
+            })
+        }
         kind if kind == "file_explorer_request" || kind.starts_with("fs.") => {
             workspace::handle_files(ctx, kind, request)
         }

@@ -13,6 +13,12 @@
 //! Only by the session id a conversation here has: nothing is looked
 //! for, or listed, that this service was not already given.
 
+mod records;
+mod stamps;
+
+pub use records::{codex_pictures, record_for_cwd};
+pub use stamps::stamps;
+
 use crate::provider::{
     ops::transcript::{
         antigravity_app_data_dir, claude_answered_named, claude_detail, claude_said,
@@ -522,19 +528,7 @@ fn find(dir: &Path, depth: usize, named: &dyn Fn(&str) -> bool) -> Option<PathBu
 
 /// Claude Code's record of `session`, where it is.
 fn claude_record(settings: &Value, session: &str) -> Option<PathBuf> {
-    if session.is_empty()
-        || !session
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-    {
-        return None;
-    }
-    let name = format!("{session}.jsonl");
-    find(
-        &crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join("projects"),
-        1,
-        &|found| found == name,
-    )
+    records::claude_record(settings, session)
 }
 
 /// What an agent that `session` started said, by the call that started
@@ -1818,6 +1812,9 @@ pub fn antigravity_subagent(settings: &Value, conversation_id: &str) -> Option<V
 /// (its uuid, the id the message was sent with), as `{mimeType, data}`:
 /// for messages whose pictures this service did not keep itself.
 pub fn claude_pictures(settings: &Value, session: &str, message: &str) -> Vec<Value> {
+    if message.is_empty() {
+        return Vec::new();
+    }
     let Some(record) =
         claude_record(settings, session).and_then(|path| fs::read_to_string(path).ok())
     else {
@@ -1885,21 +1882,8 @@ pub fn cut(settings: &Value, session: &str, message: &str) -> Result<Option<Stri
 /// its record of `session`, if it is on this host.
 pub fn record(family: &str, settings: &Value, session: &str) -> Option<PathBuf> {
     match family {
-        "claude" => claude_record(settings, session),
-        // An id, as the CLIs make them: not a path to anywhere.
-        "codex"
-            if !session.is_empty()
-                && session
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-') =>
-        {
-            let tail = format!("-{session}.jsonl");
-            find(
-                &crate::models::kept(settings, "CODEX_HOME", ".codex").join("sessions"),
-                3,
-                &|name| name.starts_with("rollout-") && name.ends_with(&tail),
-            )
-        }
+        "claude" => records::claude_record(settings, session),
+        "codex" => records::codex_record(settings, session),
         _ => None,
     }
 }

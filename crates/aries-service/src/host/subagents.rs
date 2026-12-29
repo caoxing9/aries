@@ -231,7 +231,7 @@ impl Host {
         }
     }
 
-    pub(super) fn claude_pictures(&self, agent: &str, message: &str) -> Vec<Value> {
+    pub(super) fn provider_pictures(&self, agent: &str, message: &str, text: &str) -> Vec<Value> {
         let Some(record) = self.state.agents.get(agent) else {
             return Vec::new();
         };
@@ -247,10 +247,13 @@ impl Host {
             return Vec::new();
         };
         let settings = &config["providers"][provider];
-        if provider::family(provider, settings) != Some("claude") {
-            return Vec::new();
+        match provider::family(provider, settings) {
+            Some("claude") if !message.is_empty() => {
+                history::claude_pictures(settings, session, message)
+            }
+            Some("codex") => history::codex_pictures(settings, session, message, text),
+            _ => Vec::new(),
         }
-        history::claude_pictures(settings, session, message)
     }
 
     pub(super) fn is_subagent_dismissed(

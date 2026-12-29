@@ -237,3 +237,167 @@ async fn bridged_sessions_cannot_invoke_push_rpcs_or_receive_push_forgotten() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn bridged_sessions_cannot_invoke_pictures_or_history_stamps_rpcs_while_local_can() {
+    use super::serve_connection;
+    use crate::{
+        host::{Host, Shared},
+        state::State,
+    };
+    use futures_util::{SinkExt, StreamExt};
+    use serde_json::Value;
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+    use tokio::{net::TcpListener, time::timeout};
+    use tokio_tungstenite::connect_async;
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join("service");
+            let claude_dir = dir.path().join("claude");
+            let claude_file = claude_dir
+                .join("projects")
+                .join("-tmp-ws")
+                .join("sess-ws-1.jsonl");
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::create_dir_all(claude_file.parent().unwrap()).unwrap();
+            std::fs::write(&claude_file, b"{\"type\":\"user\"}\n").unwrap();
+            crate::config::update(
+                &home,
+                &json!({
+                    "providers": {
+                        "claude": {"env": {"CLAUDE_CONFIG_DIR": claude_dir}},
+                    }
+                }),
+            )
+            .unwrap();
+
+            let host = Host::new(home, State::default()).unwrap();
+            let shared: Shared = Rc::new(RefCell::new(host));
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let token = Rc::new("secret-cred".to_owned());
+
+            let accept_shared = shared.clone();
+            let accept_token = token.clone();
+            let server_task = tokio::task::spawn_local(async move {
+                for _ in 0..2 {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    let s = accept_shared.clone();
+                    let t = accept_token.clone();
+                    tokio::task::spawn_local(async move {
+                        let _ = serve_connection(stream, s, t).await;
+                    });
+                }
+            });
+
+            let url = format!("ws://{addr}");
+            let (mut bridged_ws, _) = connect_async(&url).await.unwrap();
+            bridged_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                        "bridged": true,
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = bridged_ws.next().await.unwrap().unwrap();
+
+            let (mut local_ws, _) = connect_async(&url).await.unwrap();
+            local_ws
+                .send(Message::text(
+                    json!({
+                        "type": "hello",
+                        "protocolVersion": 1,
+                        "auth": { "kind": "localCredential", "token": "secret-cred" },
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let _ = local_ws.next().await.unwrap().unwrap();
+
+            for (req_id, kind, extra) in [
+                ("bp1", "pictures.storage.request", json!({})),
+                ("bp2", "pictures.clear.request", json!({})),
+                (
+                    "bp3",
+                    "agent.pictures.find_legacy.request",
+                    json!({"messageId": "m1"}),
+                ),
+                (
+                    "bp4",
+                    "agent.history.stamps.request",
+                    json!({"items": [{"provider": "claude", "cwd": "/tmp/ws", "session": "sess-ws-1"}]}),
+                ),
+            ] {
+                let mut msg = extra;
+                msg["type"] = json!(kind);
+                msg["requestId"] = json!(req_id);
+                bridged_ws
+                    .send(Message::text(
+                        json!({"type": "session", "message": msg}).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                let resp: Value = serde_json::from_str(
+                    timeout(Duration::from_secs(2), bridged_ws.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                        .to_text()
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(resp["message"]["type"], "rpc_error", "for {kind}");
+                assert_eq!(resp["message"]["payload"]["requestId"], req_id);
+            }
+
+            local_ws
+                .send(Message::text(
+                    json!({
+                        "type": "session",
+                        "message": {
+                            "type": "agent.history.stamps.request",
+                            "requestId": "ls1",
+                            "items": [
+                                {"provider": "claude", "cwd": "/tmp/ws", "session": "sess-ws-1"},
+                                {"provider": "claude", "cwd": "/tmp/ws", "session": "missing-sess"}
+                            ]
+                        }
+                    })
+                    .to_string(),
+                ))
+                .await
+                .unwrap();
+            let stamps_resp: Value = serde_json::from_str(
+                timeout(Duration::from_secs(2), local_ws.next())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .to_text()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(stamps_resp["message"]["type"], "agent.history.stamps.response");
+            assert_eq!(stamps_resp["message"]["payload"]["requestId"], "ls1");
+            let stamps = stamps_resp["message"]["payload"]["stamps"].as_array().unwrap();
+            assert_eq!(stamps.len(), 2);
+            assert_eq!(stamps[0]["size"], 16);
+            assert!(stamps[0]["modified"].as_u64().unwrap() > 0);
+            assert!(stamps[1].is_null());
+
+            let _ = bridged_ws.close(None).await;
+            let _ = local_ws.close(None).await;
+            server_task.await.unwrap();
+        })
+        .await;
+}
