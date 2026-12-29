@@ -1,14 +1,19 @@
 import { create } from 'zustand'
 import type { PullRequestRef, PullRequestTab } from '@aries/core/github'
-import { notify, openAgent, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
+import { client, notify, openAgent, setDraft, showNewWorkspace, showPage, useApp } from '@/store/app'
 import { share } from '@/store/share'
 import { closeExplorerTab, EXPLORER_FITS, openPanel } from '@/store/layout'
-import type { GithubOp } from '../../../../shared/github'
 import { viewOf } from '../composer/editor'
-import { INBOX_PAGE, inboxOf, type InboxItem, STATES } from '@aries/core/pr'
+import {
+  type GithubAnswer,
+  type GithubOp,
+  INBOX_PAGE,
+  inboxOf,
+  type InboxItem,
+  type PrAction,
+  STATES,
+} from '@aries/core/pr'
 import { closePane, showPane, usePanes } from '../tabs/store'
-
-type Json = Record<string, unknown>
 
 export const PR_PANEL = 'pull-request'
 
@@ -58,7 +63,7 @@ export function shows(f: Filters, item: InboxItem, now = Date.now()): boolean {
   )
 }
 
-export type Answer = { ok: true; value: Json } | { ok: false; error: string }
+export type Answer = GithubAnswer
 
 export interface OpenPrTarget {
   repo: string
@@ -187,15 +192,22 @@ interface FetchOptions {
   notifyOnError?: boolean
 }
 
+async function requestOp(op: GithubOp): Promise<Answer> {
+  if (useApp.getState().conn.status !== 'open') return { ok: false, error: 'Not connected' }
+  try {
+    const value = await client.request('github.run.request', op, op.op === 'act' ? 150_000 : 90_000)
+    return { ok: true, value }
+  } catch (err) {
+    return { ok: false, error: (err as Error).message }
+  }
+}
+
 export async function fetchOp(op: GithubOp, options: FetchOptions = {}): Promise<boolean> {
   const key = keyOf(op)
   const isRead = op.op === 'inbox' || op.op === 'repo' || op.op === 'view' || op.op === 'checks' || op.op === 'diff'
   if (isRead && get().loading[key]) return false
   set((st) => ({ loading: { ...st.loading, [key]: true } }))
-  const answer: Answer =
-    typeof window !== 'undefined' && window.aries?.github
-      ? await window.aries.github(op)
-      : { ok: false, error: 'GitHub is not available here' }
+  const answer = await requestOp(op)
   set((st) => {
     const hadOk = st.data[key]?.ok === true
     const keepCached = !answer.ok && hadOk && (options.keepOnError || op.op === 'act' || op.op === 'comment')
@@ -295,7 +307,7 @@ export function select(repo: string, number: number): void {
   refreshPullRequest(repo, number)
 }
 
-export function act(repo: string, number: number, action: string): void {
+export function act(repo: string, number: number, action: PrAction): void {
   void fetchOp({ op: 'act', repo, number, action }).then((ok) => {
     if (!ok) return
     void fetchOp({ op: 'checks', repo, number }, { keepOnError: true })

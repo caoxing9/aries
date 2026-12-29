@@ -1,16 +1,9 @@
-import type { PrAction } from '@aries/core/pr'
+import type { GithubOp, PrAction } from '@aries/core/pr'
 import { t } from '@/lib/i18n'
 
 type Json = Record<string, unknown>
 
-export type GithubOp =
-  | { op: 'inbox'; roots: string[]; state: string; limit: number }
-  | { op: 'repo'; root: string; state: string; limit: number; mine?: boolean }
-  | { op: 'view'; repo: string; number: number }
-  | { op: 'diff'; repo: string; number: number }
-  | { op: 'checks'; repo: string; number: number }
-  | { op: 'act'; repo: string; number: number; action: PrAction }
-  | { op: 'comment'; repo: string; number: number; body: string }
+export type { GithubOp }
 
 export function keyOf(op: GithubOp): string {
   switch (op.op) {

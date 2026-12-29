@@ -177,6 +177,43 @@ describe('a device kept to a folder', () => {
     expect(refuse(req({ type: 'read_file_request', cwd: F, path: 'src/a.rs' }), F)).toBeNull()
     expect(refuse(req({ type: 'read_file_request', cwd: F, path: '../../.ssh/id_rsa' }), F)).not.toBeNull()
     expect(refuse(JSON.stringify({ type: 'aries_pictures_request', cwd: '/etc' }), F)).not.toBeNull()
+    const inboxRefusal = JSON.parse(
+      refuse(
+        req({
+          type: 'github.run.request',
+          requestId: 'gh-1',
+          op: 'inbox',
+          roots: [F, '/Users/me/other'],
+          state: 'open',
+          limit: 80,
+        }),
+        F,
+      )!,
+    )
+    expect(inboxRefusal.message.payload).toEqual({ requestId: 'gh-1', error: `This device can only use ${F}` })
+    expect(
+      refuse(
+        req({
+          type: 'github.run.request',
+          requestId: 'gh-2',
+          op: 'inbox',
+          roots: [F, `${F}/sub`],
+          state: 'open',
+          limit: 80,
+        }),
+        F,
+      ),
+    ).toBeNull()
+    expect(
+      refuse(
+        JSON.stringify({
+          type: 'aries_github_request',
+          key: 'inbox:open',
+          request: { op: 'inbox', roots: ['/Users/me/other'], state: 'open', limit: 80 },
+        }),
+        F,
+      ),
+    ).not.toBeNull()
     const frame = (type: string, payload: unknown) => JSON.stringify({ type: 'session', message: { type, payload } })
     const agents = JSON.parse(
       scope(

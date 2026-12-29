@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Workspace } from '@aries/core/model'
-import { useApp } from '@/store/app'
+import { client, useApp } from '@/store/app'
 import { useLayout } from '@/store/layout'
 import { usePanes } from '../tabs/store'
 import { PR_FOLD_LINES, shouldFoldPrDiff } from './PullRequestView'
@@ -60,6 +60,7 @@ const agent: Agent = {
 describe('github PR navigation and store', () => {
   beforeEach(() => {
     useApp.setState({
+      conn: { status: 'connecting', attempt: 0 },
       workspaces: { [workspace.id]: workspace },
       agents: { [agent.id]: agent },
       projects: {},
@@ -250,52 +251,66 @@ describe('github PR navigation and store', () => {
     expect(useApp.getState().view).toEqual({ kind: 'workspace', workspaceId: workspace.id, agentId: agent.id })
   })
 
+  it('returns Not connected without calling client.request when disconnected', async () => {
+    const req = vi.spyOn(client, 'request')
+    try {
+      const ok = await fetchOp({ op: 'view', repo: 'caoxing9/aries', number: 198 })
+      expect(ok).toBe(false)
+      expect(req).not.toHaveBeenCalled()
+      expect(useInbox.getState().data[viewKey('caoxing9/aries', 198)]).toEqual({
+        ok: false,
+        error: 'Not connected',
+      })
+    } finally {
+      req.mockRestore()
+    }
+  })
+
   it('keeps cached PR data when a background stale-while-revalidate refresh fails', async () => {
     const key = viewKey('caoxing9/aries', 198)
     const cached = { ok: true as const, value: { number: 198, title: 'Cached PR' } }
     useInbox.setState({ data: { [key]: cached } })
+    useApp.setState({ conn: { status: 'open', hostname: 'test', version: '1' } })
 
-    const prevWindow = globalThis.window
-    Object.defineProperty(globalThis, 'window', {
-      configurable: true,
-      value: {
-        aries: {
-          github: vi.fn().mockResolvedValue({ ok: false, error: 'offline' }),
-        },
-      },
-    })
+    const req = vi.spyOn(client, 'request').mockRejectedValueOnce(new Error('offline'))
     try {
       const ok = await fetchOp({ op: 'view', repo: 'caoxing9/aries', number: 198 }, { keepOnError: true })
       expect(ok).toBe(false)
+      expect(req).toHaveBeenCalledWith(
+        'github.run.request',
+        { op: 'view', repo: 'caoxing9/aries', number: 198 },
+        90_000,
+      )
       expect(useInbox.getState().data[key]).toEqual(cached)
     } finally {
-      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
+      req.mockRestore()
     }
   })
 
   it("keeps a folder's own pull requests apart from everyone's", async () => {
     const root = workspace.directory
-    const github = vi.fn(async (op: { mine?: boolean }) => ({
-      ok: true,
-      value: { items: op.mine ? ['a'] : ['a', 'b'] },
+    useApp.setState({ conn: { status: 'open', hostname: 'test', version: '1' } })
+    const req = vi.spyOn(client, 'request').mockImplementation(async (_type, body) => ({
+      items: body?.mine ? ['a'] : ['a', 'b'],
     }))
-    const prevWindow = globalThis.window
-    Object.defineProperty(globalThis, 'window', { configurable: true, value: { aries: { github } } })
     try {
       refreshRepoPrs(root, 'open')
       refreshRepoPrs(root, 'open', true)
       await vi.waitFor(() => expect(Object.keys(useInbox.getState().data)).toHaveLength(2))
-      expect(github.mock.calls.map(([op]) => op.mine)).toEqual([false, true])
+      expect(req.mock.calls.map(([type, body]) => [type, body?.mine])).toEqual([
+        ['github.run.request', false],
+        ['github.run.request', true],
+      ])
       const { data } = useInbox.getState()
       expect(data[repoKey(root, 'open')]).toEqual({ ok: true, value: { items: ['a', 'b'] } })
       expect(data[repoKey(root, 'open', true)]).toEqual({ ok: true, value: { items: ['a'] } })
     } finally {
-      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWindow })
+      req.mockRestore()
     }
   })
 
   it('evicts oldest PR diff entries beyond LRU cap while protecting inbox and active PR', () => {
-    const ok: Answer = { ok: true, value: { patch: '' } }
+    const ok: Answer = { ok: true, value: { files: [], truncated: false } }
     const data: Record<string, Answer> = { 'inbox:open': ok }
     for (let i = 1; i <= 14; i++) {
       data[diffKey('org/repo', i)] = ok

@@ -4,6 +4,17 @@ type Json = Record<string, unknown>
 
 export type PrAction = 'merge' | 'squash' | 'rebase' | 'draft' | 'ready' | 'close' | 'reopen'
 
+export type GithubOp =
+  | { op: 'inbox'; roots: string[]; state: string; limit: number }
+  | { op: 'repo'; root: string; state: string; limit: number; mine?: boolean }
+  | { op: 'view'; repo: string; number: number }
+  | { op: 'diff'; repo: string; number: number }
+  | { op: 'checks'; repo: string; number: number }
+  | { op: 'act'; repo: string; number: number; action: PrAction }
+  | { op: 'comment'; repo: string; number: number; body: string }
+
+export type GithubAnswer = { ok: true; value: Record<string, unknown> } | { ok: false; error: string }
+
 export const INBOX_PAGE = 80
 export const INBOX_MAX = 500
 export const STATES = ['open', 'merged', 'closed'] as const

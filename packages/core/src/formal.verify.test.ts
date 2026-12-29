@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { alertsBetween } from './attention'
 import { uploadName } from './conversation'
 import { classifyUnifiedDiff, countUnifiedDiff, diffEntriesOf, editCountsOf } from './diff'
-import { parsePatch } from './diffView'
 import { made } from './fold'
 import { parseLeadingModelMentions, splitModelMentions } from './mentions'
 import { type Agent, agentOf, type Provider } from './model'
@@ -183,24 +182,7 @@ describe('Formal verification: @aries/core invariants (C1–C7)', () => {
     expect(editCountsOf({ unifiedDiff: multi.join('\n'), addedLines: 9, removedLines: 4 }, 'edit')).toEqual([9, 4])
   })
 
-  it('Review regressions (P1-9, P1-10, P1-11, P2-1): parsePatch, made Office exts, Unicode & long mentions', () => {
-    const patch = [
-      'diff --git a/doc.md b/doc.md',
-      '--- a/doc.md',
-      '+++ b/doc.md',
-      '@@ -1,1 +1,1 @@',
-      '---old',
-      '+++new',
-    ].join('\n')
-    const parsed = parsePatch(patch)
-    expect(parsed).toHaveLength(1)
-    expect(parsed[0].deletions).toBe(1)
-    expect(parsed[0].additions).toBe(1)
-    expect(parsed[0].hunks[0].lines).toEqual([
-      { kind: 'remove', content: '--old' },
-      { kind: 'add', content: '++new' },
-    ])
-
+  it('Review regressions (P1-10, P1-11, P2-1): made Office exts, Unicode & long mentions', () => {
     for (const file of ['report.docx', 'budget.xlsx', 'deck.pptx']) {
       const items: Item[] = [
         {

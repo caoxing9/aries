@@ -25,6 +25,7 @@ interface MockService {
   legacyPicturesError: string | null
   usageReport: Record<string, unknown>
   usageError: string | null
+  githubError: string | null
   nextId: string
   gateway: string
   tls: boolean
@@ -61,6 +62,7 @@ async function startMockService(
       files: 2,
     },
     usageError: null,
+    githubError: null,
     nextId: options.id ?? 'svc-id-1',
     gateway: options.relay?.endpoint ?? '',
     tls: options.relay?.useTls ?? false,
@@ -123,6 +125,39 @@ async function startMockService(
             },
           }),
         )
+        return
+      }
+      if (type === 'github.run.request') {
+        if (state.githubError) {
+          ws.send(
+            JSON.stringify({
+              type: 'session',
+              message: {
+                type: 'rpc_error',
+                payload: { requestId, error: state.githubError },
+              },
+            }),
+          )
+        } else {
+          const payload =
+            msg.op === 'diff'
+              ? {
+                  requestId,
+                  files: [],
+                  truncated: false,
+                  ...(msg.includePatch === true ? { patch: 'diff --git a/x b/x\n' } : {}),
+                }
+              : { requestId, items: [], local: {} }
+          ws.send(
+            JSON.stringify({
+              type: 'session',
+              message: {
+                type: 'github.run.response',
+                payload,
+              },
+            }),
+          )
+        }
         return
       }
       if (type === 'usage.local.request') {
@@ -705,6 +740,25 @@ describe('bridge push SSOT cutover', () => {
       expect(usageOk.message.type).toBe('usage.local.response')
       expect(usageOk.message.payload.requestId).toBe('ok-usage')
       expect(usageOk.message.payload.report).toEqual(svc.usageReport)
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'session',
+            message: {
+              type: 'github.run.request',
+              requestId: 'ok-gh',
+              op: 'inbox',
+              roots: [],
+              state: 'open',
+              limit: 80,
+            },
+          }),
+        ),
+      )
+      const ghOk = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(ghOk.message.type).toBe('github.run.response')
+      expect(ghOk.message.payload).toEqual({ requestId: 'ok-gh', items: [], local: {} })
     } finally {
       phone.close()
     }
@@ -738,6 +792,85 @@ describe('bridge push SSOT cutover', () => {
       phone.send(sender.seal(JSON.stringify({ type: 'aries_usage_request' })))
       const fallback = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
       expect(fallback).toEqual({ type: 'aries_usage' })
+    } finally {
+      phone.close()
+    }
+  })
+
+  it('proxies aries_github_request to github.run.request via SpaceLink, adds includePatch for diff, strips requestId, and propagates errors', async () => {
+    const { serviceHome } = setupDirs()
+    const svc = await startMockService(serviceHome)
+    services.push(svc)
+
+    const bridge = new Bridge({ host: '127.0.0.1', bonjour: false })
+    bridges.push(bridge)
+    await bridge.start()
+
+    const info = (await bridge.info())!
+    const { socket: phone, sender, receiver } = await connectPhone(bridge.port, bridge.publicKey)
+    try {
+      phone.send(sender.seal(JSON.stringify({ type: 'aries_bridge_auth', token: info.token, device: 'Phone' })))
+      phone.send(sender.seal(JSON.stringify({ type: 'hello', protocolVersion: 1 })))
+      expect(JSON.parse(String(receiver.open((await phone.recv(3_000))!))).message.payload.status).toBe('server_info')
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'aries_github_request',
+            key: 'inbox:open',
+            request: { op: 'inbox', roots: ['/repo'], state: 'open', limit: 80 },
+          }),
+        ),
+      )
+      const inbox = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(inbox).toEqual({
+        type: 'aries_github',
+        key: 'inbox:open',
+        ok: true,
+        data: { items: [], local: {} },
+      })
+      expect('requestId' in inbox.data).toBe(false)
+      const inboxRpc = svc.rpcs.find((r) => r.type === 'github.run.request' && r.message.op === 'inbox')!
+      expect(inboxRpc.message).toMatchObject({ op: 'inbox', roots: ['/repo'], state: 'open', limit: 80 })
+      expect(inboxRpc.message.includePatch).toBeUndefined()
+
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'aries_github_request',
+            key: 'diff:o/r#7',
+            request: { op: 'diff', repo: 'o/r', number: 7 },
+          }),
+        ),
+      )
+      const diff = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(diff).toEqual({
+        type: 'aries_github',
+        key: 'diff:o/r#7',
+        ok: true,
+        data: { files: [], truncated: false, patch: 'diff --git a/x b/x\n' },
+      })
+      expect('requestId' in diff.data).toBe(false)
+      const diffRpc = svc.rpcs.find((r) => r.type === 'github.run.request' && r.message.op === 'diff')!
+      expect(diffRpc.message).toMatchObject({ op: 'diff', repo: 'o/r', number: 7, includePatch: true })
+
+      svc.githubError = 'gh not signed in'
+      phone.send(
+        sender.seal(
+          JSON.stringify({
+            type: 'aries_github_request',
+            key: 'view:o/r#7',
+            request: { op: 'view', repo: 'o/r', number: 7 },
+          }),
+        ),
+      )
+      const failed = JSON.parse(String(receiver.open((await phone.recv(3_000))!)))
+      expect(failed).toEqual({
+        type: 'aries_github',
+        key: 'view:o/r#7',
+        ok: false,
+        error: 'gh not signed in',
+      })
     } finally {
       phone.close()
     }

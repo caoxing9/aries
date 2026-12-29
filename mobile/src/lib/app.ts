@@ -163,17 +163,10 @@ useActive.subscribe((a, before) => {
 })
 
 export function startApp(): Promise<void> {
-  setGithubTransport(async (op, key) => {
+  setGithubTransport(async (op) => {
     const s = useActive.getState().session
     if (!s) throw new Error('Not connected')
-    const reply = await s.client.ask(
-      { type: 'aries_github_request', key, request: op },
-      'aries_github',
-      (r) => r.key === key,
-      150_000,
-    )
-    if (reply.ok !== true) throw new Error(typeof reply.error === 'string' ? reply.error : 'GitHub did not answer')
-    return (reply.data ?? {}) as Record<string, unknown>
+    return s.client.request('github.run.request', op, 150_000)
   })
   let unlisten: (() => void)[] = []
   const use = (session: Session | null) => {

@@ -10,7 +10,7 @@ import { Icon } from '@/components/Icon'
 import { Markdown } from '@/components/Markdown'
 import { t, tf, useZh } from '@/lib/i18n'
 import { notify } from '@/lib/notice'
-import { parsePatch } from '@/features/changes/diff'
+import { diffSetOf } from '@/features/changes/diff'
 import { DiffView, summaryOf } from '@/features/changes/DiffView'
 import { HeaderButton } from '@/features/changes/parts'
 import { fixWithAgent } from './agent'
@@ -557,10 +557,7 @@ function CommentBox({ repo, number }: { repo: string; number: number }) {
 
 function Code({ repo, number }: { repo: string; number: number }) {
   const answer = useGitHub((s) => s.data[diffKey(repo, number)])
-  const files = useMemo(
-    () => (answer?.ok ? parsePatch(typeof answer.data.patch === 'string' ? answer.data.patch : '') : []),
-    [answer],
-  )
+  const files = useMemo(() => (answer?.ok ? diffSetOf(answer.data).files : []), [answer])
   if (!answer) {
     return (
       <View className="flex-1 items-center justify-center gap-3 pb-24">

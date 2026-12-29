@@ -38,7 +38,7 @@ import { isZh, plural, t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { notify } from '@/store/app'
 import { WorkingMark } from '@/features/shell/Mark'
-import { parsePatch } from '@aries/core/diffView'
+import { diffSetOf } from '@aries/core/diffView'
 import { type CheckRow, checksOf, type Detail, detailOf, fixPrompt, type PrAction, prActionCopy } from '@aries/core/pr'
 import { agoLong } from '../pages/dialogLib'
 import type { DiffFile } from '../review/diff'
@@ -56,9 +56,6 @@ import {
   useInbox,
   viewKey,
 } from './store'
-
-type Json = Record<string, unknown>
-const s = (v: unknown, k: string): string => (typeof (v as Json)?.[k] === 'string' ? ((v as Json)[k] as string) : '')
 
 const VIOLET = 'text-[#8250df] dark:text-[#a78bfa]'
 
@@ -711,7 +708,7 @@ function Code({
     setFolded({})
     loadPullRequestDiff(repo, number)
   }, [repo, number])
-  const files = useMemo(() => (answer?.ok ? parsePatch(s(answer.value, 'patch')) : []), [answer])
+  const files = useMemo(() => (answer?.ok ? diffSetOf(answer.value).files : []), [answer])
   if (!answer) return <Message>{t('Loading changes…')}</Message>
   if (!answer.ok) {
     return (

@@ -12,7 +12,6 @@ import { setUpDiagnostics } from './diagnostics'
 import { installedEditors, openFolder } from './editors'
 import { registerFiles } from './files'
 import { setUpFrame } from './frame'
-import { registerGithub } from './github'
 import { registerLanguage } from './i18n'
 import { setUpIsland } from './island'
 import { setUpLid } from './lid'
@@ -112,7 +111,6 @@ function start(): void {
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
   registerFiles()
-  registerGithub()
   registerUpgrade()
   registerSettings()
   registerComposer()

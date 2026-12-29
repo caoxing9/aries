@@ -8,6 +8,7 @@ const PATH_KEYS = [
   'dir',
   'rootPath',
   'root',
+  'roots',
   'filePath',
   'workspaceDirectory',
   'projectRootPath',
@@ -17,10 +18,10 @@ const PATH_KEYS = [
 const PATH_KEY_SET = new Set(PATH_KEYS)
 
 const PATH_HINT =
-  /"(?:cwd|path|paths|directory|dir|rootPath|root|filePath|workspaceDirectory|projectRootPath|target)"|\\u/
+  /"(?:cwd|path|paths|directory|dir|rootPath|root|roots|filePath|workspaceDirectory|projectRootPath|target)"|\\u/
 
 const SCOPE_HINT =
-  /"(?:cwd|path|paths|directory|dir|rootPath|root|filePath|workspaceDirectory|projectRootPath|target|project\.list\.response|fetch_workspaces_response|fetch_agents_response)"|\\u/
+  /"(?:cwd|path|paths|directory|dir|rootPath|root|roots|filePath|workspaceDirectory|projectRootPath|target|project\.list\.response|fetch_workspaces_response|fetch_agents_response)"|\\u/
 
 const isObject = (v: Json): v is Record<string, Json> => typeof v === 'object' && v !== null && !Array.isArray(v)
 

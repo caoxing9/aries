@@ -2,7 +2,6 @@ import type { AppIconId } from '@aries/core/appIcons'
 import type { BorrowBridge } from './borrow'
 import type { HostsBridge } from './hosts'
 import type { IslandAsk, IslandState, MenuBarSide } from './island'
-import type { GithubAnswer, GithubOp } from './github'
 import type { McpServer } from './mcp'
 import type { EndpointModels } from './endpointModels'
 
@@ -134,7 +133,6 @@ export interface AriesBridge {
   saveDownload(name: string, data: Uint8Array): Promise<string | null>
   carriedServiceVersion(): Promise<string | null>
   stopServiceForUpgrade(): Promise<{ ok: true } | { ok: false; error: string }>
-  github(op: GithubOp): Promise<GithubAnswer>
   claudeBackgroundSessions(): Promise<string[]>
   claudeStop(session: string): Promise<{ ok: true } | { ok: false; error: string }>
   computer?: {
