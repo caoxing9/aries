@@ -6,6 +6,14 @@ This document defines the unified cross-layer contract for Aries multi-agent orc
 
 > The primary conversation is the single human narrative axis; multi-agent orchestration is an execution capability inside a human turn. Sub-agents remain discoverable after completion by default (`showCompletedSubtasks: true`) so users can always inspect what ran, while users who prefer a minimal live-only workspace can opt in to auto-hiding settled sub-agents once finished. Completed orchestration work in the timeline still settles into phased, drill-down summaries.
 
+## Saved agent roles
+
+A role in `orchestration.roles` stores an `id`, a unique mention `name`, a `provider` account ID and optional `model`, `modeId`, `thinkingOptionId`, `icon`, `description` and `instructions`. The list starts empty. Accounts keep their own credentials and MCP settings.
+
+Clients use `agentRoleId` in the new conversation's agent config or in `agent.worker.mention.request` and `agent.worker.spawn.request`. The CLI and MCP accept the name as a target, for example `aries delegate --to @reviewer "Check the migration"`. Provider snapshots and target listings omit the instructions. The service resolves the role on creation, pins the account and copies the instructions into the session. Editing or deleting a role only affects future selections. A missing or disabled account fails the request without trying another account.
+
+The selected provider handles approvals as in a regular conversation. Working in a worktree does not grant additional permissions. Agent-initiated requests respect the parent permission ceiling and account routing policy. Explicit read-only review and side chat keep their existing restrictions.
+
 ## 0. Execution Contract
 
 Every supervised agent now carries an `execution` object with schema version `1`.

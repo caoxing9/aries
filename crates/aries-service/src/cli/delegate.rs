@@ -39,9 +39,9 @@ pub(super) async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), cra
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: aries delegate [--to <provider|provider:model> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP]... [--exclude PROVIDER]... [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE|board:ITEM_ID]... [--notify|--no-notify] [--group ID] [--label NAME] [--effort LEVEL] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                    "Usage: aries delegate [--to <@role|provider|provider:model> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP]... [--exclude PROVIDER]... [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff] [--attach FILE|board:ITEM_ID]... [--notify|--no-notify] [--group ID] [--label NAME] [--effort LEVEL] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
                      Without `--to` or `--route`, an authenticated agent delegates to a ready provider from another family.\n\
-                     Use `aries delegate --list [--json]` to list ready providers, models, capabilities, and cached quota.\n\
+                     Use `aries delegate --list [--json]` to list saved roles, providers, models, capabilities, and cached quota.\n\
                      Reads prompt from stdin when piped."
                 );
                 return Ok(());
@@ -140,6 +140,11 @@ pub(super) async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), cra
                 models.join(", ")
             };
             println!("{prov}\t[{status}]\t{summary}");
+            for role in p["roles"].as_array().into_iter().flatten() {
+                let name = role["name"].as_str().unwrap_or_default();
+                let description = role["description"].as_str().unwrap_or_default();
+                println!("  @{name}\t{description}");
+            }
         }
         return Ok(());
     }

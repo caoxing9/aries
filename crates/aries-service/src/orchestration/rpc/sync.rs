@@ -82,7 +82,11 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let raw_route = request.get("route").filter(|v| !v.is_null());
+            let role = crate::roles::resolve(&config, request["agentRoleId"].as_str(), raw_to)?;
+            let raw_to = role.as_ref().map(|r| r.provider.as_str()).or(raw_to);
+            let raw_route = request
+                .get("route")
+                .filter(|v| !v.is_null() && role.is_none());
             let res = if raw_to.is_none() {
                 let route_val = agent_route_or_default(raw_route, raw_to, agent_initiated)
                     .unwrap_or_else(|| json!({}));
@@ -101,7 +105,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                     provider,
                     family,
                     label,
-                    model,
+                    model: role.and_then(|r| r.model).or(model),
                     reason: route_reason.unwrap_or_else(|| "explicit target".to_owned()),
                     used_fallback,
                     candidates,

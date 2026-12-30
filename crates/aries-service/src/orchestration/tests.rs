@@ -327,34 +327,6 @@ fn mode_for_rank_inherits_parent_permission_tier_across_providers() {
     assert_eq!(provider::mode_for_rank("codex", 0), "read-only");
     assert_eq!(provider::mode_for_rank("claude", 0), "plan");
 
-    // Worktree delegation from Antigravity/Gemini `default` (rank 1) must NOT collapse
-    // Codex to `read-only` or leave Claude/ACP at rank 1 without worktree edit autonomy.
-    assert_eq!(
-        provider::worktree_mode_for_parent("codex", 1, false),
-        "auto"
-    );
-    assert_eq!(
-        provider::worktree_mode_for_parent("claude", 1, false),
-        "acceptEdits"
-    );
-    assert_eq!(
-        provider::worktree_mode_for_parent("antigravity", 1, false),
-        "acceptEdits"
-    );
-    assert_eq!(
-        provider::worktree_mode_for_parent("grok", 1, false),
-        "acceptEdits"
-    );
-    assert_eq!(
-        provider::worktree_mode_for_parent("gemini", 1, false),
-        "autoEdit"
-    );
-    assert_eq!(
-        provider::worktree_mode_for_parent("codex", 0, false),
-        "read-only"
-    );
-    assert_eq!(provider::worktree_mode_for_parent("codex", 0, true), "auto");
-
     // Handoff preserves permission tier >= 2 across providers instead of dropping to default.
     assert_eq!(
         provider::inherit_handoff_mode("antigravity", 3, false),
@@ -377,7 +349,7 @@ fn mode_for_rank_inherits_parent_permission_tier_across_providers() {
 }
 
 #[test]
-fn auto_answer_permission_enforces_deterministic_readonly_and_worktree_guards() {
+fn read_only_reviews_remain_restricted_and_worktrees_keep_provider_approvals() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = State::default();
     state.agents.insert(
@@ -483,44 +455,14 @@ fn auto_answer_permission_enforces_deterministic_readonly_and_worktree_guards() 
         .is_none()
     );
 
-    // Worktree worker: edits & safe dev/test commands inside worktreeDir auto-allow;
-    // edits outside worktreeDir or risky commands (`git push`) still ask.
-    assert_eq!(
-        auto_answer_permission_in(
-            dir.path(),
-            &state,
-            "wt",
-            &json!({"kind":"tool","name":"Edit","detail":{"type":"edit","filePath":"/wt/1/src/a.ts"}})
-        )
-        .unwrap()["behavior"],
-        "allow"
-    );
-    assert_eq!(
-        auto_answer_permission_in(
-            dir.path(),
-            &state,
-            "wt",
-            &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"cargo test --workspace","cwd":"/wt/1"}})
-        )
-        .unwrap()["behavior"],
-        "allow"
-    );
-    assert!(auto_answer_permission_in(
-        dir.path(),
-        &state,
-        "wt",
-        &json!({"kind":"tool","name":"Edit","detail":{"type":"edit","filePath":"/repo/outside.ts"}})
-    )
-    .is_none());
-    assert!(
-        auto_answer_permission_in(
-            dir.path(),
-            &state,
-            "wt",
-            &json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"git push origin main","cwd":"/wt/1"}})
-        )
-        .is_none()
-    );
+    for request in [
+        json!({"kind":"tool","name":"Edit","detail":{"type":"edit","filePath":"/wt/1/src/a.ts"}}),
+        json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"cargo test --workspace","cwd":"/wt/1"}}),
+        json!({"kind":"tool","name":"Edit","detail":{"type":"edit","filePath":"/repo/outside.ts"}}),
+        json!({"kind":"tool","name":"Bash","detail":{"type":"shell","command":"git push origin main","cwd":"/wt/1"}}),
+    ] {
+        assert!(auto_answer_permission_in(dir.path(), &state, "wt", &request).is_none());
+    }
 }
 
 #[test]

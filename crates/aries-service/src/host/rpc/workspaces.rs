@@ -352,6 +352,12 @@ fn create_workspace_or_agent(
     let family = family_of(&host.home, input)?;
     let config = &input["config"];
     let provider = text(config, "provider")?;
+    let role = if let Some(id) = config["agentRoleId"].as_str() {
+        let settings = crate::config::read(&host.home).map_err(|err| err.to_string())?;
+        crate::roles::resolve(&settings, Some(id), Some(provider))?
+    } else {
+        None
+    };
     let (workspace, activated_project) = if kind == "create_agent_request" {
         let workspace_id = text(request, "workspaceId")?.to_owned();
         if !host.state.workspaces.contains_key(&workspace_id) {
@@ -410,6 +416,18 @@ fn create_workspace_or_agent(
         "currentModeId":provider::mode(family, config["modeId"].as_str()),
         "availableModes":provider::modes(family),"pendingPermissions":[],
         "title":prompt.chars().take(72).collect::<String>(),"createdAt":created,"updatedAt":created});
+    if let Some(role) = role {
+        if let Some(model) = role.model.as_deref() {
+            agent["model"] = json!(model);
+        }
+        if let Some(mode) = role.mode_id.as_deref() {
+            agent["currentModeId"] = json!(mode);
+        }
+        if let Some(effort) = role.thinking_option_id.as_deref() {
+            agent["thinkingOptionId"] = json!(effort);
+        }
+        role.attach(&mut agent);
+    }
     if feature_values
         .as_object()
         .is_some_and(|map| !map.is_empty())

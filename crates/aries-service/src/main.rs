@@ -39,6 +39,7 @@ mod policy;
 mod projects;
 mod provider;
 mod push;
+mod roles;
 mod schedule;
 mod server;
 mod shell;

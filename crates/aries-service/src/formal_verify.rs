@@ -547,13 +547,7 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
     let run_str = run_dir.display().to_string();
     let ws_str = outside_dir.display().to_string();
 
-    let isolated_policy = AccessPolicy::IsolatedDir {
-        run_dir: run_str.clone(),
-        workspace_dir: ws_str.clone(),
-        board_shared_dir: None,
-        git_dir: None,
-        autonomous: true,
-    };
+    let isolated_policy = AccessPolicy::IsolatedDir { git_dir: None };
     let isolated_orch = OrchestrationPolicy {
         can_orchestrate: true,
         can_message: false,
@@ -598,7 +592,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             name: "Write",
             detail_type: "write",
             command: None,
-            command_cwd: None,
             file_paths: vec![abs_escape.as_str()],
         };
         assert_ne!(
@@ -612,7 +605,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             name: "Write",
             detail_type: "write",
             command: None,
-            command_cwd: None,
             file_paths: vec!["escape_link/pwned.txt"],
         };
         assert_ne!(
@@ -630,7 +622,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             name: "Write",
             detail_type: "write",
             command: None,
-            command_cwd: None,
             file_paths: vec![dangling_abs.as_str()],
         };
         assert_ne!(
@@ -643,7 +634,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             name: "Write",
             detail_type: "write",
             command: None,
-            command_cwd: None,
             file_paths: vec!["dangling_escape"],
         };
         assert_ne!(
@@ -702,7 +692,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             name: "Bash",
             detail_type: "shell",
             command: Some(cmd.into()),
-            command_cwd: Some(run_str.as_str()),
             file_paths: vec![],
         };
         assert_ne!(
@@ -723,7 +712,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             name: "Bash",
             detail_type: "shell",
             command: Some(cmd.as_str().into()),
-            command_cwd: Some(run_str.as_str()),
             file_paths: vec![],
         };
         assert_ne!(
@@ -763,7 +751,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
                     name: "Bash",
                     detail_type: "shell",
                     command: Some(cmd.into()),
-                    command_cwd: Some(cwd),
                     file_paths: vec![],
                 };
                 assert_ne!(
@@ -774,7 +761,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             }
         }
     }
-    // Strictly read-only `sed` inside `run_dir` remains allowed
     let ro_sed_cmd = format!("sed -n '1,10p' {}", run_dir.join("ok.txt").display());
     assert_eq!(
         evaluate(
@@ -784,11 +770,10 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
                 name: "Bash",
                 detail_type: "shell",
                 command: Some(ro_sed_cmd.as_str().into()),
-                command_cwd: Some(run_str.as_str()),
                 file_paths: vec![],
             },
         ),
-        Decision::Allow
+        Decision::Ask
     );
     let _ = fs::remove_dir_all(&tmp_aries_root);
 
@@ -814,7 +799,6 @@ fn bmc5_policy_adversarial_bypass_grammar_never_allows() {
             name: "Bash",
             detail_type: "shell",
             command: Some(cmd.into()),
-            command_cwd: Some(ws_str.as_str()),
             file_paths: vec![],
         };
         assert_eq!(

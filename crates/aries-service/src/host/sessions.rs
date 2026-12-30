@@ -364,8 +364,7 @@ pub(super) fn session(
         && crate::orchestration::can_orchestrate_in(Some(&host.home), &host.state, agent_id);
     let can_message =
         !borrowed && crate::orchestration::can_message_in(Some(&host.home), &host.state, agent_id);
-    let access_policy =
-        crate::orchestration::access_policy_for(&host.home, &config, &host.state, agent);
+    let access_policy = crate::orchestration::access_policy_for(agent);
     let may_act = !borrowed && !matches!(access_policy, provider::AccessPolicy::ReadOnly);
     let computer = may_act
         .then(|| crate::computer::for_session(&host.home, &config))

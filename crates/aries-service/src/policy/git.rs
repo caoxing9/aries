@@ -1,19 +1,13 @@
-use super::paths::path_within_any;
-use std::path::Path;
-
-fn is_safe_git_config_override(kv: &str, allow_identity: bool) -> bool {
+fn is_safe_git_config_override(kv: &str) -> bool {
     let key = kv
         .split_once('=')
         .map_or(kv, |(k, _)| k)
         .to_ascii_lowercase();
-    key.starts_with("color.")
-        || key.starts_with("advice.")
-        || key == "core.quotepath"
-        || (allow_identity && matches!(key.as_str(), "user.name" | "user.email"))
+    key.starts_with("color.") || key.starts_with("advice.") || key == "core.quotepath"
 }
 
-pub(super) fn is_safe_readonly_git(args: &[&str], allow_identity: bool) -> bool {
-    let Some((sub, rest)) = parse_git_subcommand(args, allow_identity) else {
+pub(super) fn is_safe_readonly_git(args: &[&str]) -> bool {
+    let Some((sub, rest)) = parse_git_subcommand(args) else {
         return false;
     };
     if rest.iter().any(|a| {
@@ -110,10 +104,7 @@ pub(super) fn is_safe_readonly_git(args: &[&str], allow_identity: bool) -> bool 
     }
 }
 
-fn parse_git_subcommand<'a>(
-    args: &'a [&'a str],
-    allow_identity: bool,
-) -> Option<(&'a str, &'a [&'a str])> {
+fn parse_git_subcommand<'a>(args: &'a [&'a str]) -> Option<(&'a str, &'a [&'a str])> {
     let mut i = 0;
     while i < args.len() {
         let a = args[i];
@@ -128,14 +119,14 @@ fn parse_git_subcommand<'a>(
         }
         if a == "-c" {
             let kv = *args.get(i + 1)?;
-            if !is_safe_git_config_override(kv, allow_identity) {
+            if !is_safe_git_config_override(kv) {
                 return None;
             }
             i += 2;
             continue;
         }
         if let Some(kv) = a.strip_prefix("-c").filter(|s| !s.is_empty()) {
-            if !is_safe_git_config_override(kv, allow_identity) {
+            if !is_safe_git_config_override(kv) {
                 return None;
             }
             i += 1;
@@ -161,47 +152,4 @@ fn parse_git_subcommand<'a>(
         return Some((a, &args[i + 1..]));
     }
     None
-}
-
-pub(super) fn is_safe_worktree_git(args: &[&str], wt: &Path) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "-C" {
-            let Some(dir) = args.get(i + 1) else {
-                return false;
-            };
-            if !path_within_any(dir, &[wt], true) {
-                return false;
-            }
-            i += 2;
-            continue;
-        }
-        if let Some(dir) = args[i].strip_prefix("-C").filter(|s| !s.is_empty()) {
-            if !path_within_any(dir, &[wt], true) {
-                return false;
-            }
-            i += 1;
-            continue;
-        }
-        if matches!(args[i], "--git-dir" | "--work-tree")
-            || args[i].starts_with("--git-dir=")
-            || args[i].starts_with("--work-tree=")
-        {
-            return false;
-        }
-        i += 1;
-    }
-    if is_safe_readonly_git(args, true) {
-        return true;
-    }
-    let Some((sub, rest)) = parse_git_subcommand(args, true) else {
-        return false;
-    };
-    match sub {
-        "add" | "commit" | "restore" | "stash" | "apply" | "rm" | "mv" | "cherry-pick"
-        | "revert" | "check-ignore" => true,
-        "checkout" => !rest.iter().any(|a| matches!(*a, "-f" | "--force")),
-        "reset" => !rest.contains(&"--hard"),
-        _ => false,
-    }
 }

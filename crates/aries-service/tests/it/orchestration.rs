@@ -514,6 +514,150 @@ async fn handoff_to_a_new_conversation_keeps_a_name_the_user_chose() {
 }
 
 #[tokio::test]
+async fn saved_agent_roles_pin_the_account_and_reuse_its_mode_in_new_chats_and_workers() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    let home = service.0.path();
+    let codex_log = home.join("codex.log");
+    install_mock_codex(home, &codex_log);
+    install_mock_claude(home, &home.join("claude.log"));
+    service.start();
+    let mut sock = service.connect().await;
+    let role = json!({
+        "id":"test-role", "name":"审查员", "icon":"🪼", "description":"Review changes",
+        "provider":"review-account", "model":"chosen-model", "modeId":"auto-review",
+        "thinkingOptionId":"high", "instructions":"Use the team review checklist"
+    });
+    let saved = ask(
+        &mut sock,
+        json!({
+            "type":"set_daemon_config_request", "config":{
+                "providers":{"review-account":{"extends":"codex","command":[home.join("codex")]}},
+                "orchestration":{"roles":[role], "peerMessageLimit":9}
+            }
+        }),
+    )
+    .await;
+    assert_eq!(
+        saved["payload"]["config"]["orchestration"]["roles"][0], role,
+        "{saved}"
+    );
+    let targets = ask(
+        &mut sock,
+        json!({"type":"agent.orchestration.targets.request"}),
+    )
+    .await;
+    let account = targets["payload"]["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["provider"] == "review-account")
+        .unwrap();
+    assert_eq!(account["roles"][0]["name"], "审查员");
+    assert!(account["roles"][0].get("instructions").is_none());
+    let route = ask(
+        &mut sock,
+        json!({
+            "type":"agent.orchestration.route.request", "to":"@审查员"
+        }),
+    )
+    .await;
+    assert_eq!(route["payload"]["provider"], "review-account", "{route}");
+    assert_eq!(route["payload"]["model"], "chosen-model");
+    assert_eq!(route["payload"]["usedFallback"], false);
+    let config = json!({
+        "agentRoleId":"test-role", "provider":"review-account",
+        "modeId":"full-access", "thinkingOptionId":"low", "model":"wrong"
+    });
+    let created = ask(
+        &mut sock,
+        json!({
+            "type":"workspace.create.request",
+            "source":{"kind":"directory","path":repo.path()},
+            "agent":{"config":config, "initialPrompt":"Review the module"}
+        }),
+    )
+    .await;
+    let parent = &created["payload"]["agent"];
+    let parent_id = parent["id"].as_str().unwrap();
+    wait_turn_done(&mut sock, parent_id).await;
+    let mention = json!({
+        "type":"agent.worker.mention.request", "parentAgentId":parent_id,
+        "to":"review-account", "agentRoleId":"test-role","model":"wrong", "modeId":"full-access",
+        "isolation":"isolated", "task":"check", "prompt":"Check the diff"
+    });
+    let mut stale = mention.clone();
+    stale["to"] = json!("claude");
+    assert_eq!(ask(&mut sock, stale).await["type"], "rpc_error");
+    let worker = ask(&mut sock, mention.clone()).await;
+    assert_eq!(worker["type"], "agent.worker.mention.response", "{worker}");
+    wait_turn_done(&mut sock, parent_id).await;
+    let delegated = ask(
+        &mut sock,
+        json!({
+            "type":"agent.worker.spawn.request", "parentAgentId":parent_id, "to":"@审查员",
+            "notifyParent":false,"prompt":"Check an isolated change", "isolation":"worktree"
+        }),
+    )
+    .await;
+    assert_eq!(
+        delegated["type"], "agent.worker.spawn.response",
+        "{delegated}"
+    );
+    let child = &delegated["payload"]["agent"];
+    wait_turn_done(&mut sock, child["id"].as_str().unwrap()).await;
+    for agent in [parent, &worker["payload"]["agent"], child] {
+        assert_eq!(agent["agentRoleId"], "test-role");
+        assert_eq!(agent["agentRoleName"], "审查员");
+        assert_eq!(agent["provider"], "review-account");
+        assert_eq!(agent["model"], "chosen-model");
+        assert_eq!(agent["currentModeId"], "auto-review");
+        assert_eq!(agent["thinkingOptionId"], "high");
+        assert!(agent.get("workerInstructions").is_none());
+    }
+    let calls = fs::read_to_string(codex_log.with_extension("log.rpc")).unwrap();
+    let starts: Vec<Value> = calls
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|msg| msg["method"] == "thread/start" && msg["params"]["ephemeral"] != true)
+        .collect();
+    assert!(starts.len() >= 3, "{calls}");
+    for start in starts {
+        let params = &start["params"];
+        assert_eq!(params["model"], "chosen-model");
+        assert_eq!(params["sandbox"], "workspace-write");
+        assert_eq!(params["approvalPolicy"], "on-request");
+        assert_eq!(params["approvalsReviewer"], "auto_review");
+        assert!(
+            params["developerInstructions"]
+                .as_str()
+                .unwrap()
+                .contains("Use the team review checklist")
+        );
+    }
+    let removed = ask(
+        &mut sock,
+        json!({
+            "type":"set_daemon_config_request", "config":{"orchestration":{"roles":[]}}
+        }),
+    )
+    .await;
+    assert_eq!(
+        removed["payload"]["config"]["orchestration"]["peerMessageLimit"],
+        9
+    );
+    assert_eq!(ask(&mut sock, mention).await["type"], "rpc_error");
+    let fetched = ask(
+        &mut sock,
+        json!({"type":"fetch_agent_request","agentId":parent_id}),
+    )
+    .await;
+    assert_eq!(fetched["payload"]["agent"]["agentRoleName"], "审查员");
+    assert_eq!(fetched["payload"]["agent"]["currentModeId"], "auto-review");
+}
+
+#[tokio::test]
 async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lead() {
     let service = Service(tempfile::tempdir().unwrap());
     let repo = tempfile::tempdir().unwrap();
@@ -643,24 +787,28 @@ async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lea
         "{manual}"
     );
     wait_turn_done(&mut sock, parent_id).await;
-    for mode in ["default", "plan"] {
-        let changed = ask(
-            &mut sock,
-            json!({
-                "type": "set_agent_mode_request", "agentId": parent_id, "modeId": mode
-            }),
-        )
-        .await;
-        assert_ne!(changed["type"], "rpc_error", "{changed}");
-        let denied = ask(&mut sock, write.clone()).await;
-        assert_eq!(denied["type"], "rpc_error", "{denied}");
-        assert!(
-            denied["payload"]["error"]
-                .as_str()
-                .unwrap()
-                .contains("read-only")
-        );
-    }
+    let mut change = json!({
+        "type": "set_agent_mode_request", "agentId": parent_id, "modeId": "default"
+    });
+    let changed = ask(&mut sock, change.clone()).await;
+    assert_ne!(changed["type"], "rpc_error", "{changed}");
+    let delegated = ask(&mut sock, write.clone()).await;
+    assert_eq!(
+        delegated["payload"]["agent"]["currentModeId"], "auto",
+        "{delegated}"
+    );
+    wait_turn_done(&mut sock, parent_id).await;
+    change["modeId"] = json!("plan");
+    let changed = ask(&mut sock, change).await;
+    assert_ne!(changed["type"], "rpc_error", "{changed}");
+    let denied = ask(&mut sock, write).await;
+    assert_eq!(denied["type"], "rpc_error", "{denied}");
+    assert!(
+        denied["payload"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("read-only")
+    );
     let parent = ask(
         &mut sock,
         json!({"type":"fetch_agent_request", "agentId":parent_id}),
@@ -1209,7 +1357,7 @@ async fn wait_turn_done_zero_popups(socket: &mut Socket, agent_id: &str) {
 }
 
 #[tokio::test]
-async fn unified_permission_policy_eliminates_popups_across_all_providers() {
+async fn readonly_reviews_stay_scoped_and_worktree_agents_use_provider_permissions() {
     let svc = Service(tempfile::tempdir().unwrap());
     let repo = tempfile::tempdir().unwrap();
     let repo_dir = repo.path().canonicalize().unwrap();
@@ -1558,9 +1706,6 @@ done
         "{gem_recorded}"
     );
 
-    // Step E: Antigravity (`default`, rank 1) delegates to Codex via `aries delegate`:
-    // Codex MUST get `auto` (NOT `read-only`!), kernel `workspace-write` + `approvalPolicy="never"`,
-    // and `sandboxPolicy.writableRoots` including `.git/worktrees/`.
     ask(
         &mut sock,
         json!({
@@ -1574,13 +1719,20 @@ done
     // Wait for delegated Codex worker to finish and deliver back to Antigravity parent.
     wait_turn_done_zero_popups(&mut sock, &agy_parent_id).await;
     let codex_recorded = fs::read_to_string(&codex_log).unwrap();
+    let delegated = codex_recorded
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|msg| msg["method"] == "thread/start" && msg["params"]["ephemeral"] != true)
+        .expect("Codex started");
+    assert_eq!(delegated["params"]["sandbox"], "read-only");
+    assert_eq!(delegated["params"]["approvalPolicy"], "on-request");
     assert!(
-        codex_recorded.contains("\"sandbox\":\"workspace-write\"")
-            && codex_recorded.contains("\"approvalPolicy\":\"never\"")
-            && codex_recorded.contains("\"sandboxPolicy\"")
-            && codex_recorded.contains("worktrees"),
-        "expected Codex worktree worker to run workspace-write + approvalPolicy=never + writableRoots: {codex_recorded}"
+        delegated["params"]["cwd"]
+            .as_str()
+            .unwrap()
+            .contains("worktrees")
     );
+    assert!(!codex_recorded.contains("\"writableRoots\""));
     let workers = ask(
         &mut sock,
         json!({"type": "agent.worker.list.request", "parentAgentId": agy_parent_id}),
@@ -1592,10 +1744,8 @@ done
         .iter()
         .find(|w| w["provider"] == "codex")
         .expect("codex worker");
-    assert_eq!(codex_worker["currentModeId"], "auto");
+    assert_eq!(codex_worker["currentModeId"], "read-only");
 
-    // Step F: Claude worktree worker spawned from Antigravity (`default`, rank 1):
-    // gets `acceptEdits`, auto-allows worktree Edit + `cargo test`, and STILL pops up for `git push`.
     let claude_wt = ask(
         &mut sock,
         json!({
@@ -1605,51 +1755,47 @@ done
             "role": "worker",
             "isolation": "worktree",
             "notifyParent": false,
+            "modeId": "default",
             "prompt": "WT_PROBE"
         }),
     )
     .await;
-    assert_eq!(
-        claude_wt["payload"]["agent"]["currentModeId"],
-        "acceptEdits"
-    );
+    assert_eq!(claude_wt["payload"]["agent"]["currentModeId"], "default");
     let claude_wt_id = claude_wt["payload"]["workerId"]
         .as_str()
         .unwrap()
         .to_owned();
-    let push_perm_id = loop {
-        let frame = read(&mut sock).await;
-        if frame.pointer("/message/type").and_then(Value::as_str) == Some("agent_stream")
-            && frame
-                .pointer("/message/payload/agentId")
-                .and_then(Value::as_str)
-                == Some(claude_wt_id.as_str())
-            && frame
-                .pointer("/message/payload/event/type")
-                .and_then(Value::as_str)
-                == Some("permission_requested")
-        {
-            let req = &frame["message"]["payload"]["event"]["request"];
-            assert_eq!(
-                req["detail"]["command"], "git push origin main",
-                "only git push should pop up, not Edit or cargo test: {req}"
-            );
-            break req["id"].as_str().unwrap().to_owned();
-        }
-    };
-    send(
-        &mut sock,
-        json!({
-            "type": "session",
-            "message": {
-                "type": "agent_permission_response",
-                "agentId": claude_wt_id,
-                "requestId": push_perm_id,
-                "response": {"behavior": "deny", "message": "no push"}
+    for (command, behavior) in [
+        (None, "allow"),
+        (Some("cargo test --workspace"), "allow"),
+        (Some("git push origin main"), "deny"),
+    ] {
+        let request = loop {
+            let frame = read(&mut sock).await;
+            let event = &frame["message"]["payload"];
+            if event["agentId"] == claude_wt_id && event["event"]["type"] == "permission_requested"
+            {
+                break event["event"]["request"].clone();
             }
-        }),
-    )
-    .await;
+        };
+        assert_eq!(request["detail"]["command"].as_str(), command, "{request}");
+        if command.is_none() {
+            assert!(request.to_string().contains("hello.txt"), "{request}");
+        }
+        send(
+            &mut sock,
+            json!({
+                "type": "session",
+                "message": {
+                    "type": "agent_permission_response",
+                    "agentId": claude_wt_id,
+                    "requestId": request["id"],
+                    "response": {"behavior": behavior}
+                }
+            }),
+        )
+        .await;
+    }
     wait_turn_done(&mut sock, &claude_wt_id).await;
     let claude_recorded = fs::read_to_string(&claude_log).unwrap();
     assert!(
@@ -1823,11 +1969,7 @@ async fn delegated_reviewer_wakes_parent_and_single_worker_cancel_unblocks_cohor
         let fast = ws.iter().find(|w| w["lineage"]["label"] == "fast");
         let slow = ws.iter().find(|w| w["lineage"]["label"] == "slow");
         if let (Some(f), Some(s)) = (fast, slow) {
-            // Also verify worktree coding worker from default-mode (rank 1) parent gets Codex `auto`, NOT `read-only`!
-            assert_eq!(
-                f["currentModeId"], "auto",
-                "worktree worker from default parent must not clamp to read-only"
-            );
+            assert_eq!(f["currentModeId"], "read-only");
             if f["status"] == "idle" && f["lineage"]["settling"] != true && s["status"] == "running"
             {
                 break s["id"].as_str().unwrap().to_owned();

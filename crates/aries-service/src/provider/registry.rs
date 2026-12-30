@@ -498,13 +498,6 @@ pub fn cap_mode(family: &str, wanted: Option<&str>, max_rank: u8) -> String {
     mode_for_rank(family, max_rank)
 }
 
-pub fn worktree_mode_for_parent(family: &str, parent_rank: u8, human_initiated: bool) -> String {
-    if !human_initiated && parent_rank == 0 {
-        return read_only_mode(family).to_owned();
-    }
-    mode_for_rank(family, parent_rank.max(2))
-}
-
 pub fn inherit_handoff_mode(
     target_family: &str,
     source_rank: u8,
@@ -689,7 +682,14 @@ pub(crate) fn names(config: &Value) -> BTreeSet<&str> {
     providers
 }
 
+pub(crate) fn snapshot_label<'a>(provider: &str, settings: &'a Value) -> Option<&'a str> {
+    settings["label"]
+        .as_str()
+        .or_else(|| spec_by_name(provider).and_then(|spec| spec.snapshot_label))
+}
+
 pub fn snapshot(config: &Value) -> Value {
+    let roles = crate::roles::configured(config);
     let entries: Vec<_> = names(config)
         .into_iter()
         .map(|provider| {
@@ -734,9 +734,7 @@ pub fn snapshot(config: &Value) -> Value {
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let label = settings["label"]
-                .as_str()
-                .or_else(|| spec_by_name(provider).and_then(|spec| spec.snapshot_label));
+            let label = snapshot_label(provider, settings);
             let caps = family.map(capabilities);
             let mut entry = json!({
                 "provider": provider,
@@ -751,6 +749,10 @@ pub fn snapshot(config: &Value) -> Value {
                 "allowAutoRoute": allow_auto_route,
                 "status": if ready { "ready" } else { "unavailable" },
             });
+            let assigned: Vec<_> = roles.iter().filter(|r| r.provider == provider).collect();
+            if !assigned.is_empty() {
+                entry["roles"] = json!(assigned);
+            }
             if let Some(dm) = default_model {
                 entry["defaultModel"] = json!(dm);
             }

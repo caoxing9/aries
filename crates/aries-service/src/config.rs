@@ -119,7 +119,13 @@ pub fn update(home: &Path, patch: &Value) -> io::Result<Value> {
             }
         }
     }
+    let prior_roles = changes
+        .pointer("/orchestration/roles")
+        .map(|_| config["orchestration"]["roles"].clone());
     merge(&mut config, &changes);
+    if let Some(previous) = prior_roles {
+        crate::roles::validate(&config, &previous).map_err(io::Error::other)?;
+    }
     crate::state::write(home, "config.json", &serde_json::to_vec_pretty(&config)?)?;
     let path = home.join("config.json");
     cache()

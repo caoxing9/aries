@@ -112,6 +112,9 @@ pub(crate) fn list_targets(config: &Value) -> Value {
                 "models": models,
                 "capabilities": e["capabilities"],
             });
+            if e["roles"].is_array() {
+                item["roles"] = e["roles"].clone();
+            }
             if let Some(note) = e["orchestrationNote"].as_str().filter(|s| !s.is_empty()) {
                 item["note"] = json!(note);
             }

@@ -4,7 +4,7 @@ use super::*;
 pub(crate) fn mcp_tool_schema() -> Value {
     json!({
         "name": "aries_orch",
-        "description": "Cross-provider async: targets=models; follow next; no scripts; native.",
+        "description": "Cross-provider async. targets=models,@roles. Follow next. No scripts. Native.",
         "inputSchema": {
             "type": "object",
             "properties": {

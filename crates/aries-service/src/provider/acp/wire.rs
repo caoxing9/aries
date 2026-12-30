@@ -520,7 +520,6 @@ pub(crate) fn tool_request<'a>(
             name,
             detail_type,
             command: None,
-            command_cwd: None,
             file_paths: Vec::new(),
         };
     }
@@ -530,14 +529,6 @@ pub(crate) fn tool_request<'a>(
         .or_else(|| crate::shell::extract_command(input.get("CommandLine")))
         .or_else(|| crate::shell::extract_command(input.get("command_line")))
         .or_else(|| crate::shell::extract_command(input.get("commandLine")));
-    let command_cwd = detail["cwd"]
-        .as_str()
-        .or_else(|| input["cwd"].as_str())
-        .or_else(|| input["Cwd"].as_str())
-        .or_else(|| input["dir_path"].as_str())
-        .or_else(|| input["directory"].as_str())
-        .filter(|s| !s.trim().is_empty());
-
     let mut file_paths = Vec::new();
     for loc in known["locations"].as_array().into_iter().flatten() {
         if let Some(p) = loc["path"]
@@ -571,7 +562,6 @@ pub(crate) fn tool_request<'a>(
         name,
         detail_type,
         command,
-        command_cwd,
         file_paths,
     }
 }

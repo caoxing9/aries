@@ -130,53 +130,20 @@ async fn rpc_client_handles_responses_errors_interleaved_requests_and_eof() {
 }
 
 #[test]
-fn resolved_extra_dirs_deduplicates_and_applies_isolated_dir_rules() {
-    let non_git = sample_start(
+fn only_explicit_workspace_roots_are_granted_to_the_provider() {
+    let mut start = sample_start(
         "/tmp/run",
         vec![
-            " ".to_owned(),
-            "/tmp/run".to_owned(),
-            " /tmp/extra ".to_owned(),
-            "/tmp/extra".to_owned(),
+            " ".into(),
+            "/tmp/run".into(),
+            " /tmp/extra ".into(),
+            "/tmp/extra".into(),
         ],
-        AccessPolicy::IsolatedDir {
-            run_dir: "/tmp/run".to_owned(),
-            workspace_dir: "/tmp/workspace".to_owned(),
-            board_shared_dir: Some("/tmp/shared".to_owned()),
-            git_dir: None,
-            autonomous: true,
-        },
+        AccessPolicy::Standard,
     );
-    assert_eq!(
-        resolved_extra_dirs(&non_git),
-        vec!["/tmp/extra", "/tmp/workspace", "/tmp/shared"]
-    );
-
-    let with_git = sample_start(
-        "/tmp/run",
-        vec!["/tmp/shared".to_owned()],
-        AccessPolicy::IsolatedDir {
-            run_dir: "/tmp/run".to_owned(),
-            workspace_dir: "/tmp/workspace".to_owned(),
-            board_shared_dir: Some("/tmp/shared".to_owned()),
-            git_dir: Some("/tmp/workspace/.git".to_owned()),
-            autonomous: true,
-        },
-    );
-    assert_eq!(resolved_extra_dirs(&with_git), vec!["/tmp/shared"]);
-
-    let same_dir = sample_start(
-        "/tmp/run",
-        Vec::new(),
-        AccessPolicy::IsolatedDir {
-            run_dir: "/tmp/run".to_owned(),
-            workspace_dir: "/tmp/run".to_owned(),
-            board_shared_dir: Some("/tmp/run".to_owned()),
-            git_dir: None,
-            autonomous: false,
-        },
-    );
-    assert!(resolved_extra_dirs(&same_dir).is_empty());
+    assert_eq!(resolved_extra_dirs(&start), vec!["/tmp/extra"]);
+    start.access_policy = AccessPolicy::IsolatedDir { git_dir: None };
+    assert!(resolved_extra_dirs(&start).is_empty());
 }
 
 #[test]

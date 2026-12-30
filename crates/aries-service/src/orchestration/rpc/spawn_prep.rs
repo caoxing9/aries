@@ -52,7 +52,8 @@ pub(super) struct SpawnPlan {
     pub(super) route_reason: Option<String>,
     pub(super) used_fallback: bool,
     pub(super) requested_thinking: Option<String>,
-    pub(super) requested_mode: Option<String>,
+    pub(super) child_mode: String,
+    pub(super) agent_role: Option<crate::roles::AgentRole>,
     pub(super) resolved_attachments: Vec<String>,
 }
 
@@ -202,35 +203,6 @@ fn prepare_child_dirs(
         .unwrap_or(&plan.parent_cwd)
         .to_owned();
     Ok((board_shared, isolated_run_dir, child_cwd))
-}
-
-fn resolve_child_mode(isolation: &str, plan: &SpawnPlan) -> String {
-    let (fam, rank, wanted) = (
-        plan.target_family,
-        plan.parent_rank,
-        plan.requested_mode.as_deref(),
-    );
-    if isolation == "shared-readonly" {
-        provider::read_only_mode(fam).to_owned()
-    } else if plan.mention {
-        provider::mode_for_rank(fam, rank)
-    } else if !plan.agent_initiated {
-        wanted.map_or_else(
-            || provider::worktree_mode_for_parent(fam, rank, true),
-            |w| provider::mode(fam, Some(w)),
-        )
-    } else if matches!(isolation, "worktree" | "isolated-dir") {
-        let ceiling = if rank >= 1 { rank.max(2) } else { 0 };
-        wanted.map_or_else(
-            || provider::worktree_mode_for_parent(fam, rank, false),
-            |w| provider::cap_mode(fam, Some(w), ceiling),
-        )
-    } else {
-        wanted.map_or_else(
-            || provider::mode_for_rank(fam, rank),
-            |w| provider::cap_mode(fam, Some(w), rank),
-        )
-    }
 }
 
 fn build_lineage(
@@ -505,7 +477,7 @@ pub(super) fn prepare_child_agent(
         "model": plan.target_model,
         "thinkingOptionId": resolve_effective_thinking(host, plan),
         "labels": {},
-        "currentModeId": resolve_child_mode(prepared.isolation, plan),
+        "currentModeId": if prepared.isolation == "shared-readonly" { provider::read_only_mode(plan.target_family) } else { &plan.child_mode },
         "availableModes": provider::modes(plan.target_family),
         "pendingPermissions": [],
         "title": plan.label.clone().unwrap_or_else(|| truncate_chars(&plan.prompt, 64)),
@@ -540,6 +512,9 @@ pub(super) fn prepare_child_agent(
         if let Some(val) = v {
             child[k] = json!(val);
         }
+    }
+    if let Some(role) = &plan.agent_role {
+        role.attach(&mut child);
     }
     if plan.role == "reviewer" && prepared.wants_review_diff {
         child["reviewScope"] = json!(

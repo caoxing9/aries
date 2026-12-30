@@ -91,6 +91,9 @@ pub(crate) fn emit_reply(emit: &mut Emit, fresh: &mut bool, spoke: &mut bool, te
 }
 
 pub(crate) fn resolved_extra_dirs(start: &Start) -> Vec<String> {
+    if matches!(start.access_policy, AccessPolicy::IsolatedDir { .. }) {
+        return Vec::new();
+    }
     let mut dirs = Vec::new();
     let mut push_dir = |dir: &str| {
         let trimmed = dir.trim();
@@ -103,21 +106,6 @@ pub(crate) fn resolved_extra_dirs(start: &Start) -> Vec<String> {
     };
     for dir in &start.additional_directories {
         push_dir(dir);
-    }
-    if let AccessPolicy::IsolatedDir {
-        run_dir,
-        workspace_dir,
-        board_shared_dir,
-        git_dir,
-        ..
-    } = &start.access_policy
-    {
-        if git_dir.is_none() && !workspace_dir.is_empty() && workspace_dir != run_dir {
-            push_dir(workspace_dir);
-        }
-        if let Some(shared) = board_shared_dir.as_deref() {
-            push_dir(shared);
-        }
     }
     dirs
 }

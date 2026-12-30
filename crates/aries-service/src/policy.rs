@@ -1,7 +1,6 @@
 mod aries_cli;
 mod classify;
 mod git;
-mod isolated;
 mod paths;
 mod readonly;
 mod sed;
@@ -11,7 +10,6 @@ mod tests;
 
 pub use aries_cli::is_safe_aries_orch_cli;
 pub use classify::{is_read_tool, is_write_tool};
-pub use isolated::is_safe_isolated_shell;
 pub use readonly::is_safe_readonly_shell;
 
 use crate::shell::extract_command;
@@ -24,14 +22,7 @@ pub enum AccessPolicy {
     Standard,
     ReadOnly,
     IsolatedDir {
-        run_dir: String,
-        workspace_dir: String,
-        board_shared_dir: Option<String>,
         git_dir: Option<String>,
-        autonomous: bool,
-    },
-    SharedWorkspace {
-        workspace_dir: String,
     },
 }
 
@@ -82,7 +73,6 @@ pub struct ToolRequest<'a> {
     pub name: &'a str,
     pub detail_type: &'a str,
     pub command: Option<Cow<'a, str>>,
-    pub command_cwd: Option<&'a str>,
     pub file_paths: Vec<&'a str>,
 }
 
@@ -99,14 +89,6 @@ impl<'a> ToolRequest<'a> {
             .or_else(|| extract_command(input.get("CommandLine")))
             .or_else(|| extract_command(input.get("command_line")))
             .or_else(|| extract_command(input.get("commandLine")));
-
-        let command_cwd = detail["cwd"]
-            .as_str()
-            .or_else(|| input["cwd"].as_str())
-            .or_else(|| input["Cwd"].as_str())
-            .or_else(|| input["dir_path"].as_str())
-            .or_else(|| input["directory"].as_str())
-            .filter(|s| !s.trim().is_empty());
 
         let mut file_paths = Vec::new();
         for candidate in [
@@ -132,7 +114,6 @@ impl<'a> ToolRequest<'a> {
             name,
             detail_type,
             command,
-            command_cwd,
             file_paths,
         }
     }
@@ -204,25 +185,7 @@ pub fn evaluate(ctx: &PolicyContext<'_>, req: &ToolRequest<'_>) -> Decision {
 
     match ctx.access_policy {
         AccessPolicy::ReadOnly => evaluate_readonly(req),
-        AccessPolicy::IsolatedDir {
-            run_dir,
-            workspace_dir,
-            board_shared_dir,
-            git_dir,
-            autonomous,
-        } => evaluate_isolated_dir(
-            ctx,
-            req,
-            run_dir,
-            workspace_dir,
-            board_shared_dir.as_deref(),
-            git_dir.is_some(),
-            *autonomous,
-        ),
-        AccessPolicy::SharedWorkspace { workspace_dir } => {
-            evaluate_shared_workspace(ctx, req, workspace_dir)
-        }
-        AccessPolicy::Standard => {
+        AccessPolicy::Standard | AccessPolicy::IsolatedDir { .. } => {
             if ctx.is_acp {
                 evaluate_acp_standard(ctx, req)
             } else {
@@ -271,72 +234,6 @@ fn evaluate_readonly(req: &ToolRequest<'_>) -> Decision {
     }
 }
 
-fn evaluate_isolated_dir(
-    ctx: &PolicyContext<'_>,
-    req: &ToolRequest<'_>,
-    run_dir: &str,
-    workspace_dir: &str,
-    board_shared_dir: Option<&str>,
-    is_git_worktree: bool,
-    autonomous: bool,
-) -> Decision {
-    if is_read_tool(req) {
-        return Decision::Allow;
-    }
-    if ctx.mode_rank >= 4 {
-        return Decision::Allow;
-    }
-    if !autonomous || ctx.mode_rank < 2 {
-        return Decision::Ask;
-    }
-    if is_write_tool(req) {
-        if paths::writes_within_roots(req, run_dir, &[]) {
-            return Decision::Allow;
-        }
-        return Decision::Ask;
-    }
-    if classify::is_shell_tool(req) {
-        if req.command.as_deref().is_some_and(|cmd| {
-            is_safe_isolated_shell(
-                cmd,
-                req.command_cwd,
-                run_dir,
-                workspace_dir,
-                board_shared_dir,
-                is_git_worktree,
-                ctx.orchestration.aries_home.as_deref(),
-            )
-        }) {
-            return Decision::Allow;
-        }
-        return Decision::Ask;
-    }
-    Decision::Ask
-}
-
-fn evaluate_shared_workspace(
-    ctx: &PolicyContext<'_>,
-    req: &ToolRequest<'_>,
-    workspace_dir: &str,
-) -> Decision {
-    if is_read_tool(req) {
-        return Decision::Allow;
-    }
-    if ctx.mode_rank >= 4 {
-        return Decision::Allow;
-    }
-    if ctx.mode_rank >= 2 && is_write_tool(req) {
-        if paths::writes_within_roots(req, workspace_dir, ctx.additional_directories) {
-            return Decision::Allow;
-        }
-        return Decision::Ask;
-    }
-    if classify::is_shell_tool(req) && req.command.as_deref().is_some_and(is_safe_readonly_shell) {
-        return Decision::Allow;
-    }
-    Decision::Ask
-}
-
 fn evaluate_acp_standard(ctx: &PolicyContext<'_>, req: &ToolRequest<'_>) -> Decision {
     if is_read_tool(req) {
         return Decision::Allow;
@@ -345,11 +242,16 @@ fn evaluate_acp_standard(ctx: &PolicyContext<'_>, req: &ToolRequest<'_>) -> Deci
         return Decision::Allow;
     }
     if ctx.mode_rank >= 2 && is_write_tool(req) && !req.file_paths.is_empty() {
-        let roots = paths::allowed_roots(ctx.cwd, ctx.additional_directories);
+        let extra = if matches!(ctx.access_policy, AccessPolicy::IsolatedDir { .. }) {
+            &[][..]
+        } else {
+            ctx.additional_directories
+        };
+        let roots = paths::allowed_roots(ctx.cwd, extra);
         if req
             .file_paths
             .iter()
-            .all(|p| paths::path_within_any(p, &roots, false))
+            .all(|p| paths::path_within_any(p, &roots))
         {
             return Decision::Allow;
         }

@@ -249,7 +249,11 @@ fn validate_and_reserve_step1(
         .or_else(|| request["provider"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let raw_route = request.get("route").filter(|v| !v.is_null());
+    let agent_role = crate::roles::resolve(&config, request["agentRoleId"].as_str(), raw_to)?;
+    let raw_to = agent_role.as_ref().map(|r| r.provider.as_str()).or(raw_to);
+    let raw_route = request
+        .get("route")
+        .filter(|v| !v.is_null() && agent_role.is_none());
     let route_for_resolve = agent_route_or_default(raw_route, raw_to, agent_initiated);
     let (prov, family, _label, resolved_model, route_reason, used_fallback, _candidates) =
         resolve_target_or_route_with_quota(
@@ -260,27 +264,56 @@ fn validate_and_reserve_step1(
             agent_initiated,
             crate::account::cached_quota,
         )?;
-    if mention && (used_fallback || raw_to != Some(prov.as_str())) {
+    if (mention || agent_role.is_some()) && (used_fallback || raw_to != Some(prov.as_str())) {
         return Err("The mentioned provider is not available".into());
     }
-    let explicit_model = (!used_fallback)
-        .then(|| trimmed_opt(&request["model"]))
-        .flatten()
+    let selection = |key: &str| {
+        (!used_fallback && agent_role.is_none())
+            .then(|| trimmed_opt(&request[key]))
+            .flatten()
+    };
+    let explicit_model = agent_role
+        .as_ref()
+        .and_then(|r| r.model.clone())
+        .or_else(|| selection("model"))
         .or(resolved_model);
-    let parent_family =
-        provider::family(parent_prov, &config["providers"][parent_prov]).unwrap_or("claude");
-    let parent_mode = parent["currentModeId"].as_str().unwrap_or("default");
+    let requested_thinking = agent_role
+        .as_ref()
+        .and_then(|r| r.thinking_option_id.clone())
+        .or_else(|| selection("thinkingOptionId"));
+    let parent_family = provider::family(parent_prov, &config["providers"][parent_prov])
+        .ok_or("Unknown parent provider")?;
+    let parent_mode = parent["currentModeId"]
+        .as_str()
+        .unwrap_or_else(|| provider::offered_mode(parent_family));
     let parent_rank = provider::mode_rank(parent_family, parent_mode);
-    if mention {
-        if raw_isolation == Some("shared-readonly") {
-            if provider::capabilities(family)["enforcesReadOnly"] != true {
-                return Err("This model cannot enforce read-only access".into());
-            }
-        } else if parent["lineage"]["isolation"] == "shared-readonly"
-            || provider::mode_rank(family, &provider::mode_for_rank(family, parent_rank)) == 0
-        {
-            return Err("This model is read-only with the current permissions. Request a review or choose a compatible model".into());
-        }
+    let wanted = agent_role
+        .as_ref()
+        .and_then(|r| r.mode_id.clone())
+        .or_else(|| (!mention).then(|| selection("modeId")).flatten());
+    let default_mode = if parent_prov == prov && agent_role.is_none() {
+        parent_mode
+    } else {
+        provider::offered_mode(family)
+    };
+    let mode = wanted.as_deref().unwrap_or(default_mode);
+    let child_mode = if agent_initiated {
+        provider::cap_mode(family, Some(mode), parent_rank)
+    } else {
+        provider::mode(family, Some(mode))
+    };
+    if mention
+        && raw_isolation == Some("shared-readonly")
+        && provider::capabilities(family)["enforcesReadOnly"] != true
+    {
+        return Err("This model cannot enforce read-only access".into());
+    }
+    if mention
+        && raw_isolation != Some("shared-readonly")
+        && (parent["lineage"]["isolation"] == "shared-readonly" || parent_rank == 0)
+        && provider::mode_rank(family, &child_mode) > 0
+    {
+        return Err("The current conversation is read-only".into());
     }
     let parent_session_id = parent
         .pointer("/persistence/sessionId")
@@ -334,12 +367,9 @@ fn validate_and_reserve_step1(
             target_model: explicit_model,
             route_reason,
             used_fallback,
-            requested_thinking: (!used_fallback)
-                .then(|| trimmed_opt(&request["thinkingOptionId"]))
-                .flatten(),
-            requested_mode: (!used_fallback)
-                .then(|| trimmed_opt(&request["modeId"]))
-                .flatten(),
+            requested_thinking,
+            child_mode,
+            agent_role,
             resolved_attachments,
         },
         spawn_reservation,
@@ -356,12 +386,14 @@ fn verify_step3_invariants(host: &Host, plan: &SpawnPlan) -> Result<(), String> 
     if !parent_now["archivedAt"].is_null() {
         return Err("Parent conversation is archived".into());
     }
-    if plan.mention {
+    if plan.mention || plan.agent_initiated {
         let config = crate::config::read(&host.home).map_err(|err| err.to_string())?;
         let pp = plan.parent_provider.as_str();
         let family =
             provider::family(pp, &config["providers"][pp]).ok_or("Unknown parent provider")?;
-        let mode = parent_now["currentModeId"].as_str().unwrap_or("default");
+        let mode = parent_now["currentModeId"]
+            .as_str()
+            .unwrap_or_else(|| provider::offered_mode(family));
         if parent_now["provider"] != pp || provider::mode_rank(family, mode) < plan.parent_rank {
             return Err("Parent provider or permissions changed, please retry".into());
         }

@@ -4,7 +4,7 @@ use super::super::{
     emit_policy_denied, evaluate_asked, image, line, pieces, retry_item,
     runtime::turn::SessionCore, send, tool,
 };
-use super::cli::{build_cli_args, claude_isolated_ro_guarded, effective_cli_mode};
+use super::cli::build_cli_args;
 use super::protocol::{
     EARLY_CALLS, answered_named, answers, detail, elicitation_params, granted_key, said,
 };
@@ -451,8 +451,7 @@ impl Claude {
             Command::Mode(mode) => {
                 self.start.sync_mode(&mode);
                 (self.emit)(Event::Mode(mode.clone()));
-                let cli_mode = effective_cli_mode(&self.start).to_owned();
-                self.control(json!({"subtype":"set_permission_mode","mode":cli_mode}))
+                self.control(json!({"subtype":"set_permission_mode","mode":mode}))
                     .await
             }
             Command::Model(model) => {
@@ -508,23 +507,6 @@ impl Claude {
         let reported = mode.as_str()?;
         if reported == self.start.mode {
             return None;
-        }
-        if reported == "default" && claude_isolated_ro_guarded(&self.start) {
-            return None;
-        }
-        if reported == "default"
-            && self.start.mode == "auto"
-            && matches!(
-                self.start.access_policy,
-                AccessPolicy::IsolatedDir {
-                    autonomous: true,
-                    ..
-                }
-            )
-        {
-            self.start.sync_mode("acceptEdits");
-            (self.emit)(Event::Mode("acceptEdits".to_owned()));
-            return Some(effective_cli_mode(&self.start).to_owned());
         }
         if self.start.access_policy == AccessPolicy::ReadOnly && reported != "plan" {
             return Some("plan".to_owned());

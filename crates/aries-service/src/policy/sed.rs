@@ -1,6 +1,3 @@
-use super::paths::path_within_any;
-use std::path::Path;
-
 pub(super) fn sed_file_operands<'a>(rest: &[&'a str]) -> Vec<&'a str> {
     let mut paths = Vec::new();
     let mut has_e = false;
@@ -181,35 +178,4 @@ fn is_safe_readonly_sed_expr(expr: &str) -> bool {
         }
     }
     saw_cmd
-}
-
-pub(super) fn is_safe_sed_in_roots(
-    rest: &[&str],
-    effective_cwd: &Path,
-    read_roots: &[&Path],
-) -> bool {
-    if !is_safe_readonly_sed(rest) {
-        return false;
-    }
-    sed_file_operands(rest).into_iter().all(|arg| {
-        if arg == "/dev/null" {
-            return true;
-        }
-        if arg.starts_with("~/")
-            || arg == "~"
-            || arg.contains("../")
-            || arg == ".."
-            || arg.ends_with("/..")
-        {
-            return false;
-        }
-        let p = Path::new(arg);
-        if p.is_absolute() {
-            path_within_any(arg, read_roots, false)
-        } else {
-            let joined = effective_cwd.join(p);
-            let joined_str = joined.to_string_lossy();
-            path_within_any(&joined_str, read_roots, false)
-        }
-    })
 }
