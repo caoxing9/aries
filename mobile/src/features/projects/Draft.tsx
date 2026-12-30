@@ -166,7 +166,7 @@ export function Draft({
     setPending(messageOf(NEW_DRAFT).trim() || first.prompt)
     sent()
     void KeyboardController.dismiss()
-    const input = { ...selected, ...first }
+    const input = { ...selected, ...first, agentRoleId: direct?.targets[0]?.role?.id }
     const id = asWorktree
       ? await createInProject(repo, input, { base: from })
       : workspace

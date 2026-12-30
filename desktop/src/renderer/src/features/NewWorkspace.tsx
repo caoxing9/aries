@@ -255,6 +255,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     const ok = await createWorkspace({
       ...activeChoice,
       ...first,
+      agentRoleId: direct?.targets[0]?.role?.id,
       project: target,
       worktree: asWorktree,
       baseBranch: asWorktree ? from : undefined,

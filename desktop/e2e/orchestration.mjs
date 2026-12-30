@@ -215,7 +215,7 @@ try {
     if (await page.getByTestId('delegate-dialog').count()) throw new Error('Unexpected delegation dialog')
   })
 
-  await step('@codex reviews a fix read-only and reports back to the main conversation', async () => {
+  await step('@codex uses the provider mode even when the prompt asks for a review', async () => {
     const box = composer()
     const task = 'Review this fix for stale cache entries'
     await box.fill(`@codex ${task}`)
@@ -227,9 +227,37 @@ try {
     if (mentions.length !== 1 || worker.provider !== 'codex' || worker.lineage.mentionTask !== task) {
       throw new Error('Expected one Codex worker with the original task')
     }
-    if (worker.lineage.isolation !== 'shared-readonly' || !worker.lineage.notifyParent) {
-      throw new Error('Expected a read-only mention with automatic delivery')
+    if (worker.lineage.isolation !== 'worktree' || worker.currentModeId !== 'auto' || !worker.lineage.notifyParent) {
+      throw new Error('Expected the normal Codex permission mode with automatic delivery')
     }
+  })
+
+  await step('a saved role selects the configured account and permission mode from @', async () => {
+    const role = {
+      id: 'code-review',
+      name: 'reviewer',
+      icon: '🪼',
+      provider: 'codex',
+      modeId: 'read-only',
+      description: 'Review changes and report regressions',
+    }
+    await t.request('set_daemon_config_request', { config: { orchestration: { roles: [role] } } })
+    const box = composer()
+    await box.fill('@rev')
+    const option = page.getByText('@reviewer', { exact: true }).first()
+    await option.waitFor({ timeout: 7000 })
+    await shot('mention-saved-role')
+    await option.click()
+    if ((await box.textContent()).trim() !== '@reviewer') throw new Error('Role was not inserted')
+    await box.fill('@reviewer Review this fix for stale cache entries')
+    await box.press('Enter')
+    await page.getByText('I verified the Codex cache expiry finding.').nth(1).waitFor({ timeout: 30_000 })
+    const { entries } = await t.request('fetch_agents_request', { page: { limit: 50 } })
+    const worker = entries.find((agent) => agent.lineage?.userMention && agent.agentRoleId === role.id)
+    if (worker?.provider !== role.provider || worker.currentModeId !== role.modeId) {
+      throw new Error('Expected the saved Codex role and its read-only mode')
+    }
+    await t.request('set_daemon_config_request', { config: { orchestration: { roles: [] } } })
   })
 
   await step('/btw side chat in right workspace + quote to main', async () => {

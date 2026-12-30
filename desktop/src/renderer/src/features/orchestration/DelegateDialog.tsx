@@ -22,18 +22,18 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { t, tf, useZh } from '@/i18n'
-import { providerAvailable, providerDefaultModel, providerFamily } from '@aries/core/model'
+import { providerAvailable, providerDefaultModel } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
+import { resolveDefaultMode } from '../composer/controls'
+import { useSettings } from '@/store/settings'
 import { refreshGit, useReview } from '../review/store'
 import {
   closeDelegateDialog,
   type ContextMode,
   type DelegateDialogState,
   defaultOtherProvider,
-  defaultWorktreeMode,
-  modeRank,
   previewRoute,
   type RoutePreview,
   spawnDelegatedWorkers,
@@ -116,13 +116,9 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     }
     return init
   })
-  const [modesByProvider, setModesByProvider] = useState<Record<string, string | undefined>>(() => {
-    const init: Record<string, string | undefined> = {}
-    for (const p of ordered) {
-      init[p.id] = defaultWorktreeMode(state.agent, p, providers)
-    }
-    return init
-  })
+  const [roleId, setRoleId] = useState('')
+  const roles = ordered.flatMap((p) => p.roles ?? [])
+  const activeRole = roles.find((role) => role.id === roleId)
 
   const attachments = state.attachments ?? []
   const hasAttachments = attachments.length > 0
@@ -168,6 +164,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const effectiveContextMode: ContextMode = contextMode === 'diff' && !hasGitChanges ? 'clean' : contextMode
 
   const toggleProvider = (id: string) => {
+    setRoleId('')
     setAutoRoute(false)
     setPinnedTargets(null)
     setSelectedProviders((prev) => {
@@ -182,15 +179,12 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const primaryProvider = ordered.find((p) => p.id === selectedProviders[0]) ?? ordered[0]
   const singleMode = !autoRoute && selectedProviders.length === 1 && !!primaryProvider
   const singleModels = singleMode ? primaryProvider.models : []
-  const singleFam = primaryProvider ? providerFamily(primaryProvider.id, providers) : ''
-  const singleWorktreeModes = singleMode
-    ? primaryProvider.modes.filter((m) => modeRank(singleFam, m.id, primaryProvider) >= 1)
-    : []
   const rootBoardId = state.agent.lineage?.rootAgentId || state.agent.id
   const board = boards[rootBoardId]
 
   const canSubmit =
     !!prompt.trim() &&
+    (!roleId || !!activeRole) &&
     !submitting &&
     (autoRoute ? !routeLoading && !!routePreview && !routeError : selectedProviders.length > 0)
 
@@ -205,7 +199,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     }
     const created = await spawnDelegatedWorkers(state.agent, {
       prompt: q,
-      label: label.trim() || undefined,
+      label: label.trim() || (activeRole ? activeRole.name + ' · ' + q.slice(0, 42) : undefined),
       isolation,
       notifyParent,
       context,
@@ -217,7 +211,15 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
             ).map((target) => ({
               provider: target.provider,
               model: target.model ?? modelsByProvider[target.provider],
-              modeId: isolation === 'isolated' ? modesByProvider[target.provider] : undefined,
+              agentRoleId: activeRole?.id,
+              modeId: activeRole
+                ? undefined
+                : target.provider === state.agent.provider
+                  ? state.agent.modeId
+                  : resolveDefaultMode(
+                      providers.find((p) => p.id === target.provider),
+                      useSettings.getState().defaultPermission,
+                    ),
             })),
           }),
     })
@@ -275,10 +277,42 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
 
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-1">
           <div className="flex flex-col gap-2">
+            {roles.length > 0 && (
+              <div className="flex items-center gap-2">
+                <label className="text-sm text-muted-foreground" htmlFor="delegate-role">
+                  {t('Role')}
+                </label>
+                <select
+                  id="delegate-role"
+                  className="h-8 min-w-0 flex-1 rounded-lg border bg-background px-2 text-sm"
+                  value={roleId}
+                  onChange={(event) => {
+                    const id = event.currentTarget.value
+                    const role = roles.find((r) => r.id === id)
+                    setRoleId(id)
+                    if (role) {
+                      setPinnedTargets(null)
+                      setAutoRoute(false)
+                      setSelectedProviders([role.provider])
+                    }
+                  }}
+                >
+                  <option value="">{t('No role')}</option>
+                  {roles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.icon} @{r.name} · {ordered.find((p) => p.id === r.provider)?.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => setAutoRoute((v) => !v)}
+                onClick={() => {
+                  setRoleId('')
+                  setAutoRoute((v) => !v)
+                }}
                 data-testid="delegate-autoroute-toggle"
                 className={cn(
                   'flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors',
@@ -565,55 +599,43 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-end gap-2.5">
-                    {singleMode && singleModels.length > 0 && (
-                      <div className="flex flex-col gap-1">
-                        <label htmlFor="delegate-model" className="text-xs font-medium text-muted-foreground">
-                          {t('Model')}
-                        </label>
-                        <select
-                          id="delegate-model"
-                          aria-label={t('Model')}
-                          value={modelsByProvider[primaryProvider.id] ?? ''}
-                          onChange={(e) =>
-                            setModelsByProvider((prev) => ({
-                              ...prev,
-                              [primaryProvider.id]: e.target.value || undefined,
-                            }))
-                          }
-                          className="h-8 max-w-[240px] rounded-lg border bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary/60"
-                        >
-                          {singleModels.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-                    {isolation === 'isolated' && singleMode && singleWorktreeModes.length > 0 && (
-                      <div className="flex flex-col gap-1">
-                        <label htmlFor="delegate-mode" className="text-xs font-medium text-muted-foreground">
-                          {t('Permissions')}
-                        </label>
-                        <select
-                          id="delegate-mode"
-                          aria-label={t('Permissions')}
-                          value={modesByProvider[primaryProvider.id] ?? ''}
-                          onChange={(e) =>
-                            setModesByProvider((prev) => ({
-                              ...prev,
-                              [primaryProvider.id]: e.target.value || undefined,
-                            }))
-                          }
-                          className="h-8 max-w-[210px] rounded-lg border bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary/60"
-                        >
-                          {singleWorktreeModes.map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {t(m.label)}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                    {activeRole ? (
+                      <span className="text-sm text-muted-foreground">
+                        {[
+                          primaryProvider?.label,
+                          singleModels.find((m) => m.id === activeRole.model)?.label,
+                          primaryProvider?.modes.find((m) => m.id === activeRole.modeId)?.label,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    ) : (
+                      singleMode &&
+                      singleModels.length > 0 && (
+                        <div className="flex flex-col gap-1">
+                          <label htmlFor="delegate-model" className="text-xs font-medium text-muted-foreground">
+                            {t('Model')}
+                          </label>
+                          <select
+                            id="delegate-model"
+                            aria-label={t('Model')}
+                            value={modelsByProvider[primaryProvider.id] ?? ''}
+                            onChange={(e) =>
+                              setModelsByProvider((prev) => ({
+                                ...prev,
+                                [primaryProvider.id]: e.target.value || undefined,
+                              }))
+                            }
+                            className="h-8 max-w-[240px] rounded-lg border bg-background px-2.5 text-xs text-foreground outline-none focus:border-primary/60"
+                          >
+                            {singleModels.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )
                     )}
                   </div>
                 )}

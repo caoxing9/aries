@@ -15,12 +15,10 @@ import {
   currentReviewAgent,
   currentReviewProvider,
   defaultHandoffMode,
-  defaultWorktreeMode,
   deleteBoardItem,
   dismissAllProblems,
   dismissProblem,
   globalAttentionSummary,
-  modeRank,
   openBoardItemPreview,
   openChildView,
   openHandoffDialog,
@@ -252,19 +250,6 @@ describe('cross-provider permission inheritance helpers', () => {
     makeProvider('grok', 'grok', 'auto', ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']),
     makeProvider('gemini', 'gemini', 'default', ['default', 'autoEdit', 'plan', 'yolo']),
   ]
-
-  it('never drops worktree workers below rank 2 when delegating from Always Ask providers', () => {
-    const agyDefault = makeAgent({ provider: 'antigravity', modeId: 'default' })
-    expect(modeRank('antigravity', 'default')).toBe(1)
-    expect(modeRank('dsh', 'read-only')).toBe(0)
-    expect(defaultWorktreeMode(agyDefault, providers[1], providers)).toBe('auto')
-    expect(defaultWorktreeMode(agyDefault, providers[0], providers)).toBe('acceptEdits')
-    expect(defaultWorktreeMode(agyDefault, providers[4], providers)).toBe('autoEdit')
-
-    const claudeBypass = makeAgent({ provider: 'claude', modeId: 'bypassPermissions' })
-    expect(defaultWorktreeMode(claudeBypass, providers[1], providers)).toBe('full-access')
-    expect(defaultWorktreeMode(claudeBypass, providers[4], providers)).toBe('yolo')
-  })
 
   it('preserves permission tiers across handoff instead of resetting to default', () => {
     const claudeAuto = makeAgent({ provider: 'claude', modeId: 'auto' })

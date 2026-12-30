@@ -169,7 +169,43 @@ export interface ProviderCapabilities {
   experiments?: ProviderExperimentCapabilities
 }
 
+export interface AgentRole {
+  id: string
+  name: string
+  provider: string
+  icon?: string
+  description?: string
+  instructions?: string
+  model?: string
+  modeId?: string
+  thinkingOptionId?: string
+}
+
+export function agentRolesOf(value: unknown): AgentRole[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const id = str(entry, 'id')
+    const name = str(entry, 'name')
+    const provider = str(entry, 'provider')
+    if (!id || !name || !provider) return []
+    return [
+      {
+        id,
+        name,
+        provider,
+        icon: str(entry, 'icon'),
+        description: str(entry, 'description'),
+        instructions: str(entry, 'instructions'),
+        model: str(entry, 'model'),
+        modeId: str(entry, 'modeId'),
+        thinkingOptionId: str(entry, 'thinkingOptionId'),
+      },
+    ]
+  })
+}
+
 export interface Provider {
+  roles?: AgentRole[]
   id: string
   family?: string
   label: string
@@ -269,6 +305,7 @@ export function providerOf(v: unknown): Provider | null {
       }
     })
     .filter((m): m is Model => !!m)
+  const roles = agentRolesOf(arr(v, 'roles'))
   const capabilities = capabilitiesOf(v)
   const defaultModel = str(v, 'defaultModel')
   const defaultThinking = str(v, 'defaultThinking')
@@ -292,6 +329,7 @@ export function providerOf(v: unknown): Provider | null {
     ...(allowAutoRoute !== undefined ? { allowAutoRoute } : {}),
     ...(orchestrationNote ? { orchestrationNote } : {}),
     ...(catalogClientVersion ? { catalogClientVersion } : {}),
+    ...(roles.length ? { roles } : {}),
     ...(capabilities ? { capabilities } : {}),
     ...(plan ? { plan } : {}),
   }

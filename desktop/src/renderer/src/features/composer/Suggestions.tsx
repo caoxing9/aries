@@ -7,6 +7,7 @@ import { useApp } from '@/store/app'
 import { filterCommands, relativeTo, type SlashCommand, uniqueBy } from '@aries/core/conversation'
 import {
   filterMentionableProviders,
+  mentionableRoles,
   mentionableConversations,
   modelMentionPath,
   modelShortLabel,
@@ -39,7 +40,8 @@ export interface SuggestContext {
 
 interface Row {
   id: string
-  group?: 'model' | 'context'
+  group?: 'role' | 'model' | 'context'
+  emoji?: string
   section?: string
   prefix?: string
   folder?: boolean
@@ -50,7 +52,7 @@ interface Row {
   argHint?: string
   detail: string
   code: boolean
-  pick: { kind: 'slash'; insert: string } | { kind: 'mention'; path: string; dir: boolean }
+  pick: { kind: 'role' | 'slash'; insert: string } | { kind: 'mention'; path: string; dir: boolean }
 }
 
 const ROWS = 8
@@ -301,6 +303,16 @@ function ActiveSuggestions({
         live && triggerStart,
       )
     }
+    const roles = mentionableRoles(providers, triggerQuery).map(({ role, provider }): Row => ({
+      id: 'role:' + role.id,
+      group: 'role',
+      emoji: role.icon,
+      icon: 'bot',
+      label: '@' + role.name,
+      detail: role.description || provider.label,
+      code: false,
+      pick: { kind: 'role', insert: '@' + role.name + ' ' },
+    }))
     const providerRows: Row[] = filterMentionableProviders(providers, ctx.provider, triggerQuery).map((mp): Row => {
       const firstModel = mp.models[0]
       return {
@@ -332,7 +344,7 @@ function ActiveSuggestions({
         pick: { kind: 'mention', path: `${CONVERSATION}${a.id}`, dir: false },
       }
     })
-    const out = [...providerRows, ...found]
+    const out = [...roles, ...providerRows, ...found]
     if (ctx.cwd && files && files.cwd === ctx.cwd) {
       for (const e of files.entries.slice(0, Math.max(0, 10 - out.length))) {
         const rel = relativeTo(e.path, ctx.cwd)
@@ -388,12 +400,16 @@ function ActiveSuggestions({
   const choose = (i: number) => {
     const row = rows[i]
     if (!row) return
-    if (row.pick.kind === 'slash') {
-      const insert = row.pick.insert
+    if ('insert' in row.pick) {
+      const { insert, kind } = row.pick
       apply((s: EditorState) => {
         const at = beforeCaret(s)
         const tr = at ? triggerOf(at.before) : null
-        if (!at || tr?.kind !== 'slash') return {}
+        if (!at || !tr) return {}
+        if (kind === 'role') {
+          const from = at.head - tr.query.length - 1
+          return { changes: { from, to: at.head, insert }, selection: { anchor: from + insert.length } }
+        }
         return slashSpec(at.head, tr.query, insert)
       })
       return
@@ -679,7 +695,11 @@ function Panel({
                     isSelected ? 'bg-accent/70' : 'hover:bg-accent/70',
                   )}
                 >
-                  {row.providerMark ? (
+                  {row.emoji ? (
+                    <span className="shrink-0 text-base" aria-hidden>
+                      {row.emoji}
+                    </span>
+                  ) : row.providerMark ? (
                     <Mark provider={row.providerMark} size={18} />
                   ) : row.icon === 'bot' ? (
                     <Bot className="size-(--icon-md) shrink-0 text-muted-foreground" />
@@ -699,7 +719,7 @@ function Panel({
                     <span
                       className={cn(
                         'truncate text-sm text-muted-foreground',
-                        row.code ? 'min-w-0 flex-1' : 'ml-2 shrink-0',
+                        row.code ? 'min-w-0 flex-1' : row.group === 'role' ? 'ml-2 min-w-0' : 'ml-2 shrink-0',
                       )}
                     >
                       {row.detail}

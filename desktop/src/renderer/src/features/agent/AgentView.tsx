@@ -5,7 +5,7 @@ import {
   type DirectModelTarget,
   mentionChoice,
   mentionIssue,
-  MODEL_MENTION_PREFIX,
+  mentionToken,
   parseLeadingModelMentions,
 } from '@aries/core/mentions'
 import {
@@ -222,9 +222,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           return true
         }
         if (created.length > 0 && failedTargets.length > 0) {
-          const retryTokens = failedTargets
-            .map((x) => `@${MODEL_MENTION_PREFIX}${x.provider}${x.model ? `:${x.model}` : ''}`)
-            .join(' ')
+          const retryTokens = failedTargets.map(mentionToken).join(' ')
           const suffix = parseLeadingModelMentions(out.text, allProviders)?.prompt ?? direct.prompt
           setDraft(agent.id, `${retryTokens} ${suffix}`.trim())
         }
@@ -451,7 +449,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     setBusy(true)
     setError(null)
     if (!lent) rememberChoice(activeChoice)
-    const ok = await createAgent(workspaceId, { ...activeChoice, ...first })
+    const ok = await createAgent(workspaceId, { ...activeChoice, ...first, agentRoleId: direct?.targets[0]?.role?.id })
     setBusy(false)
     if (ok) {
       markSentPersisted(first.messageId, first.prompt)

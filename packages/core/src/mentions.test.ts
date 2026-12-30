@@ -3,7 +3,8 @@ import { type Agent, type Model, type Provider, providerDefaultModel } from './m
 import {
   filterMentionableProviders,
   formatModelDisplay,
-  inferMentionIsolation,
+  mentionableRoles,
+  mentionToken,
   mentionChoice,
   mentionableConversations,
   mentionIssue,
@@ -145,37 +146,43 @@ describe('parseLeadingModelMentions', () => {
   })
 })
 
-describe('inferMentionIsolation', () => {
-  it.each([
-    '只检查，不要修改文件',
-    '看看这次修复有没有遗漏',
-    '检查这次改动',
-    '看看改动',
-    '审查修改是否正确',
-    '分析怎么实现',
-    'Review changes to fix #123',
-    'review only, do not edit files',
-    'Do not modify anything',
-    '看看 [fix.ts] 的问题',
-    '《修复登录》 [edit.txt] @src/fix.ts `git patch`',
-    'What did this fix change?',
-    '帮忙看看',
-  ])('stays read-only for %s', (prompt) => {
-    expect(inferMentionIsolation(prompt)).toBe('readonly')
+describe('agent role mentions', () => {
+  const role = {
+    id: 'r-1',
+    name: 'reviewer',
+    provider: 'codex',
+    model: 'o4-mini',
+    modeId: 'auto-review',
+    thinkingOptionId: 'high',
+    description: 'Check changes',
+  }
+  const second = { ...role, id: 'r-2', name: '前端' }
+  const entries = [{ ...providers[1], roles: [role, second] }]
+  it('matches names and descriptions and keeps roles on the same account distinct', () => {
+    expect(mentionableRoles(entries, 'changes')).toHaveLength(2)
+    expect(mentionableRoles(entries, '前端')[0].role).toEqual(second)
+    const dispatch = parseLeadingModelMentions('@Reviewer @前端 @reviewer @codex run checks', entries)!
+    expect(dispatch.targets.map(mentionToken)).toEqual(['@reviewer', '@前端', '@model:codex'])
+    expect(dispatch.prompt).toBe('run checks')
+    expect(mentionChoice({ provider: 'codex', modeId: 'full-access' }, dispatch.targets[0], entries)).toMatchObject({
+      model: 'o4-mini',
+      modeId: 'auto-review',
+      thinkingId: 'high',
+    })
+    expect(parseLeadingModelMentions('@reviewer2 task', entries)).toBeNull()
   })
 
-  it.each(['检查并修复', '审查然后修改文件', 'Review and fix', 'fix this bug', '实现搜索'])(
-    'isolates edits for %s',
-    (prompt) => {
-      expect(inferMentionIsolation(prompt)).toBe('isolated')
-    },
-  )
-
-  it('selects readonly for pure review/Q&A and isolated for write/implement tasks', () => {
-    expect(inferMentionIsolation('帮我审查一下 auth.ts 的并发安全')).toBe('readonly')
-    expect(inferMentionIsolation('对比这两种记忆架构哪个更好？')).toBe('readonly')
-    expect(inferMentionIsolation('帮我实现双 Token 轮换逻辑并补充单测')).toBe('isolated')
-    expect(inferMentionIsolation('帮我看看 auth.ts 并修复那个竞态 bug')).toBe('isolated')
+  it('dispatches saved roles by id without deriving permissions from the prompt', async () => {
+    const request = vi.fn().mockResolvedValue({ agent: { id: 'worker' } })
+    for (const task of ['review these changes', '实现这个功能']) {
+      const dispatch = parseLeadingModelMentions('@reviewer ' + task, entries)!
+      await sendDirectMentions({ request }, entries, 'parent', dispatch.targets, dispatch.prompt)
+      expect(request).toHaveBeenLastCalledWith(
+        'agent.worker.mention.request',
+        expect.objectContaining({ agentRoleId: 'r-1', to: 'codex', isolation: 'isolated', prompt: task }),
+        expect.any(Number),
+      )
+    }
   })
 })
 
@@ -219,7 +226,7 @@ describe('direct user mentions', () => {
         model: 'o4-mini',
         prompt,
         ...input,
-        isolation: 'shared-readonly',
+        isolation: 'isolated',
         notifyParent: true,
         context: { mode: 'brief' },
       }),

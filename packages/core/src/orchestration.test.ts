@@ -6,7 +6,6 @@ import {
   createOrchestrationActions,
   defaultHandoffMode,
   defaultOtherProvider,
-  defaultWorktreeMode,
   modeForRank,
   modeRank,
   type OrchestrationDeps,
@@ -238,16 +237,7 @@ describe('orchestration pure helpers', () => {
     expect(modeForRank(undefined, 2)).toBeUndefined()
   })
 
-  it('preserves permission tiers for worktree and handoff modes', () => {
-    const agyDefault = makeAgent({ provider: 'antigravity', modeId: 'default' })
-    expect(defaultWorktreeMode(agyDefault, providers[1], providers)).toBe('auto')
-    expect(defaultWorktreeMode(agyDefault, providers[0], providers)).toBe('acceptEdits')
-    expect(defaultWorktreeMode(agyDefault, providers[4], providers)).toBe('autoEdit')
-
-    const claudeBypass = makeAgent({ provider: 'claude', modeId: 'bypassPermissions' })
-    expect(defaultWorktreeMode(claudeBypass, providers[1], providers)).toBe('full-access')
-    expect(defaultWorktreeMode(claudeBypass, providers[4], providers)).toBe('yolo')
-
+  it('preserves permission tiers for handoff modes', () => {
     const claudeAuto = makeAgent({ provider: 'claude', modeId: 'auto' })
     expect(defaultHandoffMode(claudeAuto, providers[2], 'in_place', providers)).toBe('auto')
     expect(defaultHandoffMode(claudeAuto, providers[1], 'in_place', providers)).toBe('auto-review')

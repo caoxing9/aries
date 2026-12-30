@@ -64,12 +64,14 @@ export interface WorkerContextSpec {
 }
 
 export interface DelegateTargetChoice {
+  agentRoleId?: string
   provider: string
   model?: string
   modeId?: string
 }
 
 export type DelegateSpawnEntry = {
+  agentRoleId?: string
   parentAgentId: string
   to?: string
   route?: RouteSpec
@@ -246,18 +248,6 @@ export function modeForRank(provider: Provider | undefined, maxRank: number): st
   return best?.id ?? provider.defaultMode ?? provider.modes[0]?.id
 }
 
-export function defaultWorktreeMode(
-  parent: Agent,
-  target: Provider | undefined,
-  providers: readonly Provider[],
-): string | undefined {
-  if (!target?.modes.length) return undefined
-  const parentFam = providerFamily(parent.provider, providers)
-  const parentProvider = providers.find((p) => p.id === parent.provider)
-  const parentRank = modeRank(parentFam, parent.modeId, parentProvider)
-  return modeForRank(target, Math.max(parentRank, 2))
-}
-
 export function defaultHandoffMode(
   source: Agent,
   target: Provider | undefined,
@@ -352,7 +342,8 @@ export function planDelegateSpawns(opts: PlanDelegateSpawnsOptions): DelegateSpa
 
   return targets.map((target) => ({
     parentAgentId: opts.parent.id,
-    to: target.model ? `${target.provider}:${target.model}` : target.provider,
+    ...(target.agentRoleId ? { agentRoleId: target.agentRoleId } : {}),
+    to: !target.agentRoleId && target.model ? `${target.provider}:${target.model}` : target.provider,
     role: 'worker',
     isolation,
     ...(opts.isolation === 'isolated' && target.modeId ? { modeId: target.modeId } : {}),

@@ -116,6 +116,7 @@ export interface NewAgentChoice {
 }
 
 export interface NewAgent extends NewAgentChoice {
+  agentRoleId?: string
   prompt: string
   images?: Json[]
   attachments?: Json[]
@@ -308,6 +309,7 @@ export type Session = ReturnType<typeof createSession>
 
 export function agentInput(input: NewAgent, cwd: string): Json {
   const config: Json = { provider: input.provider, cwd }
+  if (input.agentRoleId) config.agentRoleId = input.agentRoleId
   if (input.model) config.model = input.model
   if (input.modeId) config.modeId = input.modeId
   if (input.thinkingId) config.thinkingOptionId = input.thinkingId

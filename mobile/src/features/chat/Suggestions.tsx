@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo } from 'react'
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native'
 import { applyPick, filterCommands, relativeTo, type Trigger, triggerAt } from '@aries/core/conversation'
-import { filterMentionableProviders, mentionableConversations } from '@aries/core/mentions'
+import { filterMentionableProviders, mentionableConversations, mentionableRoles } from '@aries/core/mentions'
 import { hidden, hint } from '@aries/core/slash'
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
@@ -131,15 +131,16 @@ function Mentions({
   }, [query, cwd])
 
   const conversations = useMemo(() => mentionableConversations(agents, agentId, query), [agents, agentId, query])
+  const roles = useMemo(() => mentionableRoles(providers, query), [providers, query])
   const models = useMemo(() => filterMentionableProviders(providers, provider, query), [providers, provider, query])
   const files =
     cwd && found?.cwd === cwd
-      ? found.entries.slice(0, Math.max(0, MOST - conversations.length - models.length)).map((e) => ({
+      ? found.entries.slice(0, Math.max(0, MOST - conversations.length - models.length - roles.length)).map((e) => ({
           path: relativeTo(e.path, cwd),
           dir: e.directory,
         }))
       : []
-  if (!conversations.length && !models.length && !files.length) return null
+  if (!roles.length && !conversations.length && !models.length && !files.length) return null
 
   const pickModel = (providerId: string, model?: string) => {
     const insert = `@${providerId}${model ? `:${model}` : ''} `
@@ -149,6 +150,22 @@ function Mentions({
 
   return (
     <Panel>
+      {roles.map(({ role, provider }) => (
+        <Pressable
+          key={role.id}
+          onPress={() => pickModel(role.name)}
+          accessibilityRole="button"
+          accessibilityLabel={'@' + role.name}
+          className="flex-row items-center gap-2 border-b border-border px-3 py-2.5 active:bg-accent"
+        >
+          <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
+            {[role.icon, '@' + role.name].filter(Boolean).join(' ')}
+          </Text>
+          <Text className="flex-1 text-xs text-muted-foreground" numberOfLines={1}>
+            {role.description || provider.label}
+          </Text>
+        </Pressable>
+      ))}
       {conversations.map((a, i) => {
         const workspace = a.workspaceId ? workspaces[a.workspaceId] : undefined
         const place = workspace?.projectName || a.cwd.split('/').filter(Boolean).pop()

@@ -3,6 +3,7 @@ import type { NewAgentChoice } from './session'
 import { t } from './i18n'
 import {
   type Agent,
+  type AgentRole,
   agentOf,
   type Model,
   type Provider,
@@ -20,6 +21,7 @@ export interface MentionableProvider {
 }
 
 export interface DirectModelTarget {
+  role?: AgentRole
   provider: string
   model?: string
 }
@@ -114,6 +116,20 @@ export function orderedModelsOf(provider: Provider): Model[] {
   return [list[defIdx], ...list.slice(0, defIdx), ...list.slice(defIdx + 1)]
 }
 
+export function mentionableRoles(providers: readonly Provider[], query: string) {
+  const needle = query.trim().toLowerCase()
+  return providers
+    .filter(providerAvailable)
+    .flatMap((provider) =>
+      (provider.roles ?? [])
+        .filter(
+          (role) =>
+            !needle || role.name.toLowerCase().includes(needle) || role.description?.toLowerCase().includes(needle),
+        )
+        .map((role) => ({ role, provider })),
+    )
+}
+
 export function filterMentionableProviders(
   providers: readonly Provider[],
   currentProviderId: string | undefined,
@@ -174,6 +190,7 @@ function isBoundary(ch: string | undefined): boolean {
 }
 
 interface AliasEntry {
+  role?: AgentRole
   token: string
   providerId: string
   priority: number
@@ -203,6 +220,9 @@ function getProviderAliases(providers: readonly Provider[], onlyReady = true): P
   const list: AliasEntry[] = []
   for (const p of source) {
     byId.set(p.id, p)
+    for (const role of p.roles ?? []) {
+      list.push({ token: role.name, lower: role.name.toLowerCase(), providerId: p.id, priority: 3, role })
+    }
     const pref = `${MODEL_MENTION_PREFIX}${p.id}`
     list.push({ token: pref, lower: pref.toLowerCase(), providerId: p.id, priority: 0 })
     const idLower = p.id.toLowerCase()
@@ -280,6 +300,15 @@ function matchExplicitModelAt(
   return null
 }
 
+function mentionTarget(entry: AliasEntry, model?: string): DirectModelTarget {
+  if (entry.role) return { provider: entry.providerId, role: entry.role, model: entry.role.model }
+  return model ? { provider: entry.providerId, model } : { provider: entry.providerId }
+}
+
+export function mentionToken(target: DirectModelTarget) {
+  return target.role ? '@' + target.role.name : '@' + modelMentionPath(target.provider, target.model)
+}
+
 export function splitModelMentions(text: string, providers: readonly Provider[]): MentionTextPart[] {
   if (!text || !providers.length || !text.includes('@')) return text ? [{ text }] : []
   const { byId, byFirstChar } = getProviderAliases(providers, false)
@@ -317,7 +346,7 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
     }
     let end = start + matched.token.length
     let modelId: string | undefined
-    const providerObj = byId.get(matched.providerId)
+    const providerObj = !matched.role && byId.get(matched.providerId)
     if (providerObj && text.charCodeAt(end) === 58) {
       const explicit = matchExplicitModelAt(text, end, providerObj)
       if (explicit) {
@@ -330,9 +359,7 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
       continue
     }
     if (at > plainStart) out.push({ text: text.slice(plainStart, at) })
-    const mention: DirectModelTarget = modelId
-      ? { provider: matched.providerId, model: modelId }
-      : { provider: matched.providerId }
+    const mention = mentionTarget(matched, modelId)
     out.push({ mention, raw: text.slice(at, end) })
     plainStart = end
     pos = end
@@ -368,7 +395,7 @@ export function parseLeadingModelMentions(raw: string, providers: readonly Provi
     pos = start + matched.token.length
 
     let modelId: string | undefined
-    const providerObj = byId.get(matched.providerId)
+    const providerObj = !matched.role && byId.get(matched.providerId)
     if (providerObj) {
       const explicit = matchExplicitModelAt(raw, pos, providerObj)
       if (explicit) {
@@ -377,9 +404,11 @@ export function parseLeadingModelMentions(raw: string, providers: readonly Provi
       }
     }
 
-    const dupKey = `${matched.providerId}:${modelId ?? ''}`
-    if (!targets.some((t) => `${t.provider}:${t.model ?? ''}` === dupKey)) {
-      targets.push(modelId ? { provider: matched.providerId, model: modelId } : { provider: matched.providerId })
+    const target = mentionTarget(matched, modelId)
+    if (
+      !targets.some((t) => t.provider === target.provider && t.model === target.model && t.role?.id === target.role?.id)
+    ) {
+      targets.push(target)
     }
 
     const save = pos
@@ -398,34 +427,6 @@ export function parseLeadingModelMentions(raw: string, providers: readonly Provi
     targets,
     prompt: raw.slice(pos).trim(),
   }
-}
-
-const WRITE_INTENT_RE =
-  /(实现|修改|改动|改一下|改下|改掉|重写|重构|新增|添加|创建|编写|写一个|写一份|写个|生成|修复|修一下|修下|补上|补充|删除|移除|落地|产出|\b(?:implement|refactor|rewrite|edit|modify|fix|write|create|add|generate|update|remove|delete|patch|build)\b)/i
-
-const READ_ONLY_RE =
-  /只读|仅(?:限)?(?:检查|审阅|审查|分析)|(?:不要|不用|无需|禁止|请勿|别|不得|不允许|不需要|不)\s*(?:对.{0,16}?|做任何|进行|直接|再)?(?:写|改|修|动|删|新增|添加|生成|编辑|实现|操作)|\b(?:read[- ]only|review[- ]only|(?:do not|don't|never|without|no)\s+(?:\w+\s+){0,2}(?:edit|modif|chang|updat|fix|writ|touch|delet|patch|creat|remov)\w*)\b/i
-
-export function inferMentionIsolation(prompt: string): 'readonly' | 'isolated' {
-  const clean = prompt
-    .replace(/`[^`]*`/g, ' ')
-    .replace(/@\S+|《[^》]*》|\[[^\]\n]*\]/g, ' ')
-    .replace(/(?:这次|本次|上次|这些|当前|之前|刚才|已有|提交的|这份|这个)(?:的)?(?:修改|改动|修复|实现|重构)/g, '')
-    .replace(/\b(?:the|this|that|my|your|our|latest)\s+(?:fix|patch|update|edit|build)\b/gi, '')
-  if (READ_ONLY_RE.test(clean)) return 'readonly'
-  const read =
-    /审查|审阅|检查|核查|挑刺|看看|看下|看一下|分析|对比|比较|解释|说明|评估|建议|思路|为什么|怎么|是否|有没有|\b(?:review|audit|check|verify|inspect|explain|analyze|analyse|compare|why|how|what)\b/i.exec(
-      clean,
-    )
-  const write = WRITE_INTENT_RE.exec(clean)
-  if (!write) return 'readonly'
-  if (
-    read &&
-    read.index < write.index &&
-    !/(?:并且|并|然后|顺便|再|同时|以及|和|[，,。；;]|\b(?:and|then|also)\b)\s*$/i.test(clean.slice(0, write.index))
-  )
-    return 'readonly'
-  return 'isolated'
 }
 
 export interface MentionInput {
@@ -448,8 +449,10 @@ export function mentionChoice(
     ...(sameProvider ? current : {}),
     provider: target.provider,
     model: target.model ?? model?.id,
-    thinkingId: model?.defaultThinking,
-    modeId: sameProvider ? current.modeId : (provider?.defaultMode ?? provider?.modes[0]?.id),
+    thinkingId: target.role?.thinkingOptionId ?? model?.defaultThinking,
+    modeId:
+      target.role?.modeId ??
+      (sameProvider && !target.role ? current.modeId : (provider?.defaultMode ?? provider?.modes[0]?.id)),
   }
 }
 
@@ -472,6 +475,7 @@ export function mentionIssue(
     )
   )
     return t('The mentioned provider is not available')
+  if (direct.targets[0]?.role && !direct.prompt && !attachments.length) return t('Add a task after the role name')
   if (options.queued) return t('Send @model requests directly, not as a queued message')
   if (options.singleTargetOnly && direct.targets.length > 1)
     return t('Start the conversation before asking multiple models')
@@ -490,7 +494,6 @@ export async function sendDirectMentions(
   input: MentionInput = {},
 ) {
   const task = input.task ?? prompt
-  const isolation = inferMentionIsolation(task) === 'readonly' ? 'shared-readonly' : 'isolated'
   const wakeGroupId = targets.length > 1 ? 'grp-' + Date.now().toString(36) : undefined
   const results = await Promise.allSettled(
     targets.map(async (target) => {
@@ -502,12 +505,13 @@ export async function sendDirectMentions(
           parentAgentId,
           to: target.provider,
           model: target.model || providerDefaultModel(provider)?.id,
-          isolation,
+          agentRoleId: target.role?.id,
+          isolation: 'isolated',
           notifyParent: true,
           context: { mode: 'brief' },
           task,
           prompt,
-          label: task.slice(0, 42),
+          label: target.role ? target.role.name + ' · ' + task.slice(0, 42) : task.slice(0, 42),
           images: input.images,
           attachments: input.attachments,
           wakeGroupId,

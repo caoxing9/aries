@@ -39,7 +39,6 @@ export {
   defaultHandoffMode,
   type DelegateSpawnEntry,
   type DelegateTargetChoice,
-  defaultWorktreeMode,
   type HandoffMode,
   type MentionDispatchResult,
   modeForRank,
