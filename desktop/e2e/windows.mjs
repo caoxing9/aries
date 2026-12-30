@@ -103,7 +103,11 @@ async function pass(lang) {
     await own.locator('[data-prompt]').filter({ hasText: 'Tell me a long story.' }).waitFor()
     await row(page, FIRST).getByRole('button').first().click()
     await page.locator('[data-prompt]').filter({ hasText: 'Tell me a long story.' }).waitFor()
-    check((await typed(page)).trim() === '', 'a message sent there leaves the main window’s composer empty')
+    await until(
+      'a message sent there leaves the main window’s composer empty',
+      async () => (await typed(page)).trim() === '',
+      2_000,
+    )
     await row(page, OTHER).getByRole('button').first().click()
     const status = async (id) => (await t.request('fetch_agent_request', { agentId: id })).agent.status
     await until('the turn ended', async () => (await status(agents.first)) === 'idle', 90_000)

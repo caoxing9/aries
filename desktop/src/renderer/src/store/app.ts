@@ -16,7 +16,7 @@ import {
   type Timeline,
 } from '@aries/core/session'
 import { type NoticeAction, showNotice } from './notice'
-import { share } from './share'
+import { share, shareNow } from './share'
 
 type Json = Record<string, unknown>
 
@@ -67,6 +67,8 @@ export const useApp = create<State>(() => ({
 export const isNewComposer = (key: string): boolean => key === 'new' || key.startsWith('new:')
 
 share('app', useApp, { keys: ['drafts'], own: isNewComposer, debounceMs: 250 })
+
+export const shareDraftsNow = (): void => shareNow('app')
 
 export function setDraft(key: string, text: string): void {
   useApp.setState((s) => ({ drafts: { ...s.drafts, [key]: text } }))
