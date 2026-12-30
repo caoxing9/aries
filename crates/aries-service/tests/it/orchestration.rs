@@ -794,7 +794,7 @@ async fn cross_provider_delegation_coalesces_cohort_applies_worktree_and_blocks_
 }
 
 #[test]
-fn mcp_orch_stdio_exposes_single_compact_tool() {
+fn mcp_orch_stdio_exposes_dedicated_compact_tools() {
     let dir = tempfile::tempdir().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_aries-service"))
         .args(["mcp-orch", "--home"])
@@ -808,7 +808,7 @@ fn mcp_orch_stdio_exposes_single_compact_tool() {
         writeln!(
             stdin,
             "{}",
-            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01"}})
         )
         .unwrap();
         writeln!(
@@ -826,10 +826,51 @@ fn mcp_orch_stdio_exposes_single_compact_tool() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
     assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["result"]["protocolVersion"], "2024-11-05");
+    assert!(lines[0]["result"]["instructions"].is_string());
     let tools = lines[1]["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 1);
-    assert_eq!(tools[0]["name"], "aries_orch");
-    assert!(serde_json::to_string(&tools[0]).unwrap().len() < 850);
+    assert_eq!(tools.len(), 14);
+    assert!(tools.iter().any(|t| t["name"] == "orch_delegate"));
+    assert!(tools.iter().any(|t| t["name"] == "orch_send"));
+    for tool in tools {
+        assert!(serde_json::to_string(tool).unwrap().len() < 850);
+    }
+
+    let mut msg_child = Command::new(env!("CARGO_BIN_EXE_aries-service"))
+        .args(["mcp-orch", "--home"])
+        .arg(dir.path())
+        .arg("--messages-only")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let stdin = msg_child.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}})
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"orch_delegate","arguments":{"prompt":"nope"}}})
+        )
+        .unwrap();
+    }
+    let msg_out = msg_child.wait_with_output().unwrap();
+    assert!(msg_out.status.success());
+    let msg_lines: Vec<Value> = String::from_utf8(msg_out.stdout)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(msg_lines.len(), 2);
+    let msg_tools = msg_lines[0]["result"]["tools"].as_array().unwrap();
+    assert_eq!(msg_tools.len(), 1);
+    assert_eq!(msg_tools[0]["name"], "orch_send");
+    assert_eq!(msg_lines[1]["result"]["isError"], true);
 }
 
 #[tokio::test]
@@ -2290,13 +2331,13 @@ done
         writeln!(
             stdin,
             "{}",
-            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"targets"}}})
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"orch_targets","arguments":{}}})
         )
         .unwrap();
         writeln!(
             stdin,
             "{}",
-            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"spawn","role":"reviewer","label":"via-mcp","effort":"high","prompt":"Check via MCP"}}})
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"orch_delegate","arguments":{"role":"reviewer","label":"via-mcp","effort":"high","prompt":"Check via MCP"}}})
         )
         .unwrap();
     }
@@ -6873,13 +6914,13 @@ async fn board_update_delete_clear_and_verdict_dedup() {
             writeln!(
                 stdin,
                 "{}",
-                json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"board","op":"delete","itemId":v1_id,"clearAll":true}}})
+                json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"orch_board","arguments":{"op":"delete","itemId":v1_id,"clearAll":true}}})
             )
             .unwrap();
             writeln!(
                 stdin,
                 "{}",
-                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"aries_orch","arguments":{"action":"board_delete","itemId":v1_id,"clearAll":true}}})
+                json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"orch_board","arguments":{"itemId":v1_id}}})
             )
             .unwrap();
         }

@@ -214,7 +214,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
     let mut envelope_prompt = String::from(
         "[Aries Worker Results · automated host delivery, NOT a human instruction]\n\
          The following delegated worker(s) settled. Synthesize their findings, verify any claims independently, \
-         and decide whether to follow up (`aries_orch` `send` or `aries worker send <id>`) or report back to the user.\n",
+         and decide whether to follow up (`orch_send` or `aries worker send <id>`) or report back to the user.\n",
     );
     let item_has_changes = |item: &Value| {
         item.pointer("/diffStat/files")
@@ -413,17 +413,17 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             let shown = reply.chars().count();
             let total = item["replyTotalChars"].as_u64().unwrap_or(shown as u64);
             envelope_prompt.push_str(&format!(
-                "\n(Output truncated: showing 0..{shown} of {total} chars. Read remaining with `aries_orch` `{{\"action\":\"read\",\"workerId\":\"{wid}\",\"offset\":{shown}}}` or `aries worker read {wid} --offset {shown}`)\n"
+                "\n(Output truncated: showing 0..{shown} of {total} chars. Read remaining with `orch_read` `{{\"workerId\":\"{wid}\",\"offset\":{shown}}}` or `aries worker read {wid} --offset {shown}`)\n"
             ));
         } else {
             envelope_prompt.push_str(&format!(
-                "\n(Full transcript: `aries_orch` `read` or `aries worker read {wid} --full`)\n"
+                "\n(Full transcript: `orch_read` or `aries worker read {wid} --full`)\n"
             ));
         }
         let has_changes = item_has_changes(item);
         if status == "completed" && has_changes && item["managedBy"] == "agent" {
             envelope_prompt.push_str(&format!(
-                "Next: inspect changes (`aries_orch` `diff`/`artifacts` on `{wid}`) and integrate verified changes with `apply`, or follow up with `send`.\n"
+                "Next: inspect changes (`orch_diff`/`orch_artifacts` on `{wid}`) and integrate verified changes with `orch_apply`, or follow up with `orch_send`.\n"
             ));
         } else if status == "completed" && has_changes && item["managedBy"] == "user" {
             envelope_prompt.push_str(
@@ -431,7 +431,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             );
         } else if matches!(status, "failed" | "interrupted") {
             envelope_prompt.push_str(&format!(
-                "Next: inspect failure/transcript (`read` on `{wid}`), then either follow up with `send`, delegate to another provider, or report blockers to the user.\n"
+                "Next: inspect failure/transcript (`orch_read` on `{wid}`), then either follow up with `orch_send`, delegate to another provider, or report blockers to the user.\n"
             ));
         }
     }
@@ -474,7 +474,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
             }
         }
         envelope_prompt.push_str(
-            "(Read full board items directly from those paths or via `aries_orch` `board` `op: \"read\"` / `aries board read <itemId>`.)\n",
+            "(Read full board items directly from those paths or via `orch_board` (`op: \"read\"`) / `aries board read <itemId>`.)\n",
         );
     }
 

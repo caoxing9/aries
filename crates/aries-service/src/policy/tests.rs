@@ -436,12 +436,16 @@ fn parent_orchestration_allows_skill_read_and_mcp_tool() {
         Decision::Allow
     );
     for tool_name in [
-        "aries_orch",
         "mcp__aries_orch__aries_orch",
         "mcp__plugin_aries-orchestration_aries_orch__aries_orch",
         "aries_orch.aries_orch",
         "aries_orch/aries_orch",
         "aries_orch:aries_orch",
+        "mcp__aries_orch__orch_delegate",
+        "mcp__plugin_aries-orchestration_aries_orch__orch_delegate",
+        "aries_orch.orch_targets",
+        "aries_orch/orch_wait",
+        "aries_orch:orch_send",
     ] {
         assert_eq!(
             evaluate_asked(
@@ -450,6 +454,23 @@ fn parent_orchestration_allows_skill_read_and_mcp_tool() {
             ),
             Decision::Allow,
             "eligible agent should auto-allow {tool_name}"
+        );
+    }
+    for unqualified_or_foreign in [
+        "aries_orch",
+        "orch_delegate",
+        "MCP Tool orch_delegate",
+        "mcp__evil__orch_delegate",
+        "evil/orch_send",
+        "other.aries_orch",
+    ] {
+        assert_eq!(
+            evaluate_asked(
+                &ctx,
+                &json!({"kind":"tool","name":unqualified_or_foreign,"detail":{"type":"unknown"}}),
+            ),
+            Decision::Ask,
+            "unqualified or foreign MCP tool must not be auto-allowed on non-ACP: {unqualified_or_foreign}"
         );
     }
 
@@ -488,6 +509,79 @@ fn parent_orchestration_allows_skill_read_and_mcp_tool() {
     );
 
     deep_fixture.orchestration.can_message = true;
+    assert_eq!(
+        evaluate_asked(
+            &deep_fixture.ctx(),
+            &json!({"kind":"tool","name":"mcp__plugin_aries-messages_aries_orch__orch_send","detail":{"type":"unknown"}}),
+        ),
+        Decision::Allow
+    );
+    assert_eq!(
+        evaluate_asked(
+            &deep_fixture.ctx(),
+            &json!({"kind":"tool","name":"aries_orch.orch_send","detail":{"type":"unknown"}}),
+        ),
+        Decision::Allow
+    );
+    for denied_or_unqualified in [
+        "orch_send",
+        "MCP Tool orch_send",
+        "mcp__aries_orch__orch_delegate",
+        "aries_orch.orch_delegate",
+    ] {
+        assert_eq!(
+            evaluate_asked(
+                &deep_fixture.ctx(),
+                &json!({"kind":"tool","name":denied_or_unqualified,"detail":{"type":"unknown"}}),
+            ),
+            Decision::Ask,
+            "{denied_or_unqualified}"
+        );
+    }
+    let mut acp_msg = PolicyFixture::new(1, AccessPolicy::Standard, true);
+    acp_msg.orchestration.can_message = true;
+    assert_eq!(
+        evaluate(
+            &acp_msg.ctx(),
+            &ToolRequest {
+                kind: "tool",
+                name: "MCP Tool orch_send",
+                detail_type: "mcp",
+                command: None,
+                command_cwd: None,
+                file_paths: Vec::new(),
+            },
+        ),
+        Decision::Allow
+    );
+    assert_eq!(
+        evaluate(
+            &acp_msg.ctx(),
+            &ToolRequest {
+                kind: "tool",
+                name: "MCP Tool orch_delegate",
+                detail_type: "mcp",
+                command: None,
+                command_cwd: None,
+                file_paths: Vec::new(),
+            },
+        ),
+        Decision::Ask
+    );
+    assert_eq!(
+        evaluate(
+            &acp_msg.ctx(),
+            &ToolRequest {
+                kind: "tool",
+                name: "orch_send",
+                detail_type: "mcp",
+                command: None,
+                command_cwd: None,
+                file_paths: Vec::new(),
+            },
+        ),
+        Decision::Ask
+    );
     for (command, decision) in [
         ("aries worker send c1 hi", Decision::Allow),
         ("aries delegate --to codex hi", Decision::Ask),

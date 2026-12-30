@@ -158,7 +158,7 @@ pub fn evaluate(ctx: &PolicyContext<'_>, req: &ToolRequest<'_>) -> Decision {
     }
 
     if ctx.orchestration.can_orchestrate {
-        if !classify::is_shell_tool(req) && classify::is_aries_orch_mcp_tool(req.name) {
+        if classify::is_aries_orch_mcp_tool(ctx, req) {
             return Decision::Allow;
         }
         if classify::is_shell_tool(req)
@@ -174,7 +174,7 @@ pub fn evaluate(ctx: &PolicyContext<'_>, req: &ToolRequest<'_>) -> Decision {
     }
 
     if ctx.orchestration.can_message
-        && ((!classify::is_shell_tool(req) && classify::is_aries_orch_mcp_tool(req.name))
+        && (classify::is_aries_orch_send_mcp_tool(ctx, req)
             || (classify::is_shell_tool(req)
                 && req
                     .command

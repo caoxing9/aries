@@ -133,7 +133,8 @@ pub(crate) fn format_mid_turn_inbox_note(pending: &[Value]) -> Option<String> {
         }
     }
     lines.push(
-        "End your turn to receive them automatically, or call `read` on a workerId now.".to_owned(),
+        "End your turn to receive them automatically, or call `orch_read` on a workerId now."
+            .to_owned(),
     );
     Some(lines.join("\n"))
 }

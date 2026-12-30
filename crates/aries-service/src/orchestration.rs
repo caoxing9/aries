@@ -64,8 +64,11 @@ pub(crate) use board::{
 pub(crate) use context::build_handoff_brief;
 pub(crate) use delivery_finish::{on_permission_asked, on_permission_settled};
 #[cfg(test)]
-pub(crate) use mcp::mcp_tool_schema;
+pub(crate) use mcp::mcp_tools;
 pub use mcp::{MESSAGES_ONLY, run_mcp_stdio};
+pub(crate) use mcp::{
+    OrchMcpCall, OrchMcpQualifier, OrchMcpTool, ParsedOrchMcpCall, parse_orch_mcp_call,
+};
 pub(crate) use operation::fail_active_operations_on_restart;
 pub(crate) use reconcile::{on_human_message, reconcile_inboxes};
 pub(crate) use router::list_targets;

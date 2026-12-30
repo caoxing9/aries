@@ -12,7 +12,7 @@ use std::{
 
 pub(super) const SKILL_CONTENT: &str = r#"---
 name: aries-orchestration
-description: Cross-provider collaboration via Aries (`aries_orch` MCP tool or local `aries` CLI). Use only when the user asks for another provider, model, or account, or when an independent cross-provider review or clearly separable parallel track is worth it; same-provider parallel work uses your provider's native subagent, swarm, or workflow tools.
+description: Cross-provider collaboration via Aries (`aries_orch` MCP `orch_*` tools or local `aries` CLI). Use only when the user asks for another provider, model, or account, or when an independent cross-provider review or clearly separable parallel track is worth it; same-provider parallel work uses your provider's native subagent, swarm, or workflow tools.
 ---
 
 When to delegate:
@@ -22,7 +22,7 @@ When to delegate:
 - Same-provider parallel work: use your provider's native tools, not Aries.
 
 How to delegate well:
-- The service already owns provider and model discovery. Never write Python, shell, or config-parsing code to discover them. Call `aries_orch` with `action: "targets"` when you need the current list, or omit `to` on `action: "delegate"` and let the service choose a ready provider from another family.
+- The service already owns provider and model discovery. Never write Python, shell, or config-parsing code to discover them. Call `orch_targets` when you need the current list, or omit `to` on `orch_delegate` and let the service choose a ready provider from another family.
 - Write a self-contained prompt and share no more than the task needs. What a worker is given besides your prompt:
   - `worker` with no `context`: nothing.
   - `reviewer` with no `context`: also your current uncommitted diff. Right for reviewing your code changes; for a read-only independent opinion or consultation, pass `context: "clean"` so your changes are not shared.
@@ -32,35 +32,36 @@ How to delegate well:
 - You own the outcome: check worker results, summarize them, and close worktree deliverables cleanly.
   - For agent-managed workers with unapplied worktree or isolated-dir changes: inspect via `diff`/`artifacts`/`read` and call `apply` before telling the user changes are done.
   - For user-owned workers (`managedBy: "user"`): do not call `apply`; summarize their findings and changes so the user can review and apply.
-- Never write shell `sleep`/polling loops (`while ... aries worker status`). Either end your turn so notifying worker results arrive automatically, or call blocking `wait` (`action: "wait"` / `aries worker wait`) when you need the result in the same turn. Follow each tool response's `next` field and watch for `[Aries Inbox]` mid-turn notifications of completed siblings.
+- Never write shell `sleep`/polling loops (`while ... aries worker status`). Either end your turn so notifying worker results arrive automatically, or call blocking `orch_wait` (`aries worker wait`) when you need the result in the same turn. Follow each tool response's `next` field and watch for `[Aries Inbox]` mid-turn notifications of completed siblings.
 
-`aries_orch` MCP tool (or the `aries` CLI; `ARIES_AGENT_TOKEN` is already set):
+`aries_orch` MCP tools (or the `aries` CLI; `ARIES_AGENT_TOKEN` is already set):
 
-- Targets: `{"action": "targets"}` — providers, models (`efforts`), capabilities, quota, `allowAutoRoute`.
+- Targets: `orch_targets` `{}` — providers, models (`efforts`), capabilities, quota, `allowAutoRoute`.
   CLI: `aries delegate --list [--json]`
-- Preview a target without starting anything: `{"action": "route", "to": "...", "route": {...}}` (same fields as delegate; same answer delegate would get).
-- Delegate (async): `{"action": "delegate", "to": "<provider|provider:model|route:different_family+prefer_quota>", "route": {"strategy": "any|different_provider|different_family", "preferQuota": true, "requireCapabilities": [], "excludeProviders": [], "fallback": []}, "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "context": "clean|brief|diff|attach", "path": "<file or board:itemId to attach>", "notifyParent": true, "group": "<id>", "label": "<name>", "effort": "<level>"}`
+- Preview a target without starting anything: `orch_route` `{"to": "...", "route": {...}}` (same fields as `orch_delegate`; same answer `orch_delegate` would get).
+- Delegate (async): `orch_delegate` `{"to": "<provider|provider:model|route:different_family+prefer_quota>", "route": {"strategy": "any|different_provider|different_family", "preferQuota": true, "requireCapabilities": [], "excludeProviders": [], "fallback": []}, "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "context": "clean|brief|diff|attach", "path": "<file or board:itemId to attach>", "notifyParent": true, "group": "<id>", "label": "<name>", "effort": "<level>"}`
   `notifyParent` defaults to `true` (results come back to you automatically after your turn ends). With `false` nothing is delivered back: use it only for work whose result you will not report, and don't promise the user its result. Fallbacks are opt-in and never reach manual-only accounts.
   CLI: `aries delegate [--to <target> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE|board:ID]... [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] <<'EOF'`
   `<focused instructions>`
   `EOF`
-  `effort` / `--effort` sets the worker's reasoning strength: one of the ids the target model's `efforts` lists in `targets`, passed as listed; left out, the worker runs at the model's default. Each id is its own level, lowest to highest typically `low`, `medium`, `high`, `xhigh` (extra high), `max`, `ultra`: never swap one for another (`high` is not `xhigh`, `xhigh` is not `max`), and when the user names a level ("high", "高"), pass that one.
-- Workers: `action: "status" | "wait" | "send" | "read" | "diff" | "artifacts" | "apply" | "cleanup" | "cancel"` with `workerId`.
-  - `wait` blocks without polling until targeted worker(s) (optional `workerId`, `workerIds`, `group`, `all: false`) settle or pause for human approval, returns full turn results + `diffStat`/`artifacts`/`toolSummary`, and consumes their inbox deliveries so you are not double-woken. If `waitingOnHuman` is non-empty, tell the user what needs approval and end your turn.
-  - `send` accepts `mode` / `deliveryMode`: `"queue" | "steer" | "interrupt"` (`queue` default safely runs behind an active turn; `steer` redirects supported live turns; `interrupt` cancels the active turn first). Sending to a finished or cleaned worker reopens it and reports back automatically.
-  - `read` accepts `offset` (character offset for truncated replies) and `full: true`, and returns execution evidence (`toolSummary`, `diffStat`, `artifacts`, `lastFailure`).
-  - `status` returns compact operational state (`phase`, live `activity`, `waitingOnHuman`, `lastFailure`, `queuedFollowups`, `unreadCompleted`, `next`).
+  `effort` / `--effort` sets the worker's reasoning strength: one of the ids the target model's `efforts` lists in `orch_targets`, passed as listed; left out, the worker runs at the model's default. Each id is its own level, lowest to highest typically `low`, `medium`, `high`, `xhigh` (extra high), `max`, `ultra`: never swap one for another (`high` is not `xhigh`, `xhigh` is not `max`), and when the user names a level ("high", "高"), pass that one.
+- Workers: `orch_status`, `orch_wait`, `orch_send`, `orch_read`, `orch_diff`, `orch_artifacts`, `orch_apply`, `orch_cleanup`, `orch_cancel` with `workerId`.
+  - `orch_wait` blocks without polling until targeted worker(s) (optional `workerId`, `workerIds`, `group`, `all: false`) settle or pause for human approval, returns full turn results + `diffStat`/`artifacts`/`toolSummary`, and consumes their inbox deliveries so you are not double-woken. If `waitingOnHuman` is non-empty, tell the user what needs approval and end your turn.
+  - `orch_send` accepts `mode`: `"queue" | "steer" | "interrupt"` (`queue` default safely runs behind an active turn; `steer` redirects supported live turns; `interrupt` cancels the active turn first). Sending to a finished or cleaned worker reopens it and reports back automatically.
+  - `orch_read` accepts `offset` (character offset for truncated replies) and `full: true`, and returns execution evidence (`toolSummary`, `diffStat`, `artifacts`, `lastFailure`).
+  - `orch_status` returns compact operational state (`phase`, live `activity`, `waitingOnHuman`, `lastFailure`, `queuedFollowups`, `unreadCompleted`, `next`).
   CLI: `aries worker status [id...]`, `aries worker wait [id...] [--group <g>] [--any] [--json]`, `aries worker send <id> [--mode queue|steer|interrupt] <<'EOF' ... EOF`, `aries worker read <id> [--tail 20] [--offset N] [--full]`, `aries worker diff <id> [--json]`, `aries worker artifacts <id> [--path <rel>] [--json]`, `aries worker apply <id> [--keep-worktree] [--path <rel>...] [--overwrite] [--json]`, `aries worker cleanup <id> [--force] [--json]`, `aries worker cancel <id>`
-  Use `apply` rather than `git diff | git apply` so Aries tracks applied state and removes worktrees.
-- Shared Notes board: `{"action": "board", "op": "list|read|publish|update|delete", "itemId": "...", "title": "...", "kind": "note|file|diff|verdict", "prompt": "<content>", "path": "<sourcePath>"}`
+  Use `orch_apply` / `aries worker apply` rather than `git diff | git apply` so Aries tracks applied state and removes worktrees.
+- Shared Notes board: `orch_board` `{"op": "list|read|publish|update|delete", "itemId": "...", "title": "...", "kind": "note|file|diff|verdict", "prompt": "<content>", "path": "<sourcePath>"}`
   CLI: `aries board list|read <itemId>|publish --title "<t>" [--kind K] [--summary S] [--file P] [content...]|update <itemId> [...]|delete <itemId>|--all`
+- Native sub-agents: `orch_subagents` `{"op": "list|delete|cleanup", "subagentId": "...", "subagentIds": [...], "all": true, "force": false}`
 
 Defaults: `reviewer` runs `shared-readonly`; `worker` runs in an isolated git `worktree` (from a dirty-tree snapshot when needed), or an isolated output dir (`isolated-dir`) outside git.
 "#;
 
 const CLAUDE_PLUGIN_MANIFEST: &str = r#"{
   "name": "aries-orchestration",
-  "description": "Cross-provider multi-model collaboration via Aries (aries_orch MCP tool and local aries CLI).",
+  "description": "Cross-provider multi-model collaboration via Aries (aries_orch MCP tools and local aries CLI).",
   "version": "1.0.0"
 }
 "#;
@@ -237,7 +238,7 @@ pub(crate) fn system_prompt_hint(
         format!(" Ready providers: {}.", providers.join(", "))
     };
     Some(format!(
-        "Aries cross-provider collaboration (`{}`): when the user asks for another provider, model, or account (e.g. `@codex`), or an independent cross-provider review or clearly separable parallel track is worth it, read that file and use the `aries_orch` MCP tool (or `aries delegate` / `aries worker`). `delegate` and `send` are async: finish your turn so results arrive automatically or use blocking `wait` when you need results in-turn; follow each tool response's `next` field, apply verified agent-managed worktree changes before reporting done, and never poll or sleep. The service already knows the providers and models, so never write a discovery script. Use `targets` for a list, or delegate without `to` for an automatic different-family route. Handle ordinary chat, mere mentions of a model, and simple changes yourself; respect a request not to delegate; use native subagent/swarm/workflow tools for same-provider work.{}",
+        "Aries cross-provider collaboration (`{}`): when the user asks for another provider, model, or account (e.g. `@codex`), or an independent cross-provider review or clearly separable parallel track is worth it, read that file and use the `aries_orch` MCP tools (`orch_targets`, `orch_delegate`, `orch_wait`, `orch_send`, `orch_read`, `orch_apply`, etc.) or `aries delegate` / `aries worker`. `orch_delegate` and `orch_send` are async: finish your turn so results arrive automatically or use blocking `orch_wait` when you need results in-turn; follow each tool response's `next` field, apply verified agent-managed worktree changes before reporting done, and never poll or sleep. The service already knows the providers and models, so never write a discovery script. Use `orch_targets` for a list, or call `orch_delegate` without `to` for an automatic different-family route. Handle ordinary chat, mere mentions of a model, and simple changes yourself; respect a request not to delegate; use native subagent/swarm/workflow tools for same-provider work.{}",
         skill_path.display(),
         targets
     ))

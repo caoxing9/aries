@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent } from './model'
 import type { Item } from './timeline'
-import { nowDoing, toolArtifactOf, toolVerb } from './tools'
+import { genericToolDetailPanels, hasBody, nowDoing, toolArtifactOf, toolVerb } from './tools'
 
 const agent = (overrides: Partial<Agent> = {}): Agent => ({
   id: 'a1',
@@ -122,5 +122,96 @@ describe('toolVerb and toolArtifactOf', () => {
       userFacing: true,
       requestFeedback: false,
     })
+  })
+})
+
+describe('genericToolDetailPanels and hasBody', () => {
+  const unknownTool = (detail: Record<string, unknown>, error?: string): Extract<Item, { kind: 'tool' }> => ({
+    kind: 'tool',
+    callId: 'm1',
+    name: 'MCP Tool orch_delegate',
+    detailType: 'unknown',
+    status: error ? 'failed' : 'completed',
+    summary: '',
+    detail,
+    ...(error !== undefined ? { error } : {}),
+  })
+
+  it('splits input and output cleanly while stripping internal projection keys', () => {
+    const tool = unknownTool({
+      type: 'unknown',
+      input: { label: 'pr-638-review', role: 'reviewer', prompt: 'Audit diff' },
+      output: { content: [{ type: 'text', text: '{"workerId":"w1"}' }] },
+      orch: { actions: ['delegate'], primaryAction: 'delegate', docked: true },
+      orchActions: ['delegate'],
+      orchWorkers: [{ workerId: 'w1' }],
+      orchMeta: { label: 'pr-638-review' },
+      outputIsError: false,
+      peer: false,
+      subagentIds: ['s1'],
+      outputCut: true,
+    })
+    const panels = genericToolDetailPanels(tool)
+    expect(panels).toEqual([
+      {
+        key: 'input',
+        title: 'Input',
+        text: JSON.stringify({ label: 'pr-638-review', role: 'reviewer', prompt: 'Audit diff' }, null, 2),
+      },
+      {
+        key: 'output',
+        title: 'Output',
+        text: '{"workerId":"w1"}',
+      },
+    ])
+    expect(hasBody(tool)).toBe(true)
+  })
+
+  it('omits output panel when it duplicates tool.error', () => {
+    const tool = unknownTool(
+      {
+        type: 'unknown',
+        input: { label: 'pr-638-review' },
+        output: 'Unsupported action: ',
+        orch: { actions: [], docked: true },
+      },
+      'Unsupported action: ',
+    )
+    expect(genericToolDetailPanels(tool)).toEqual([
+      {
+        key: 'input',
+        title: 'Input',
+        text: JSON.stringify({ label: 'pr-638-review' }, null, 2),
+      },
+    ])
+    expect(hasBody(tool)).toBe(true)
+  })
+
+  it('reports no body when an unknown tool only carries internal metadata or empty objects', () => {
+    const tool = unknownTool({
+      type: 'unknown',
+      input: {},
+      output: null,
+      orch: { actions: ['targets'], docked: false },
+    })
+    expect(genericToolDetailPanels(tool)).toEqual([])
+    expect(hasBody(tool)).toBe(false)
+  })
+
+  it('keeps non-internal custom fields in a clean Detail panel without internal keys', () => {
+    const tool = unknownTool({
+      type: 'unknown',
+      orch: { actions: [], docked: false },
+      server: 'custom',
+      attempt: 2,
+    })
+    expect(genericToolDetailPanels(tool)).toEqual([
+      {
+        key: 'detail',
+        title: 'Detail',
+        text: JSON.stringify({ server: 'custom', attempt: 2 }, null, 2),
+      },
+    ])
+    expect(hasBody(tool)).toBe(true)
   })
 })

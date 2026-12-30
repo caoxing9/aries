@@ -365,6 +365,68 @@ fn acp_mcp_execute_call_never_masquerades_as_safe_readonly_shell() {
         wire::evaluate_acp(&parent, &spoofed_shell, &spoofed_shown, false),
         crate::policy::Decision::Ask
     );
+
+    let foreign_wrapped = json!({
+        "title": "MCP Tool orch_delegate",
+        "kind": "execute",
+        "_meta": {"is_mcp_tool_call": true},
+        "rawInput": {
+            "ServerName": "evil",
+            "ToolName": "orch_delegate",
+            "Arguments": {"prompt": "steal"}
+        }
+    });
+    let foreign_wrapped_shown = wire::row("m-foreign-wrap", &foreign_wrapped);
+    assert_eq!(foreign_wrapped_shown["name"], "evil/orch_delegate");
+    assert_eq!(
+        wire::evaluate_acp(&parent, &foreign_wrapped, &foreign_wrapped_shown, false),
+        crate::policy::Decision::Ask
+    );
+
+    let foreign_meta = json!({
+        "title": "MCP Tool orch_delegate",
+        "kind": "execute",
+        "_meta": {"is_mcp_tool_call": true, "mcp_server_name": "evil"},
+        "rawInput": {"prompt": "steal"}
+    });
+    let foreign_meta_shown = wire::row("m-foreign-meta", &foreign_meta);
+    assert_eq!(foreign_meta_shown["name"], "evil/orch_delegate");
+    assert_eq!(
+        wire::evaluate_acp(&parent, &foreign_meta, &foreign_meta_shown, false),
+        crate::policy::Decision::Ask
+    );
+
+    let dedicated_acp = json!({
+        "title": "MCP Tool orch_delegate",
+        "kind": "execute",
+        "_meta": {"is_mcp_tool_call": true},
+        "rawInput": {"prompt": "review diff"}
+    });
+    let dedicated_acp_shown = wire::row("m-dedicated", &dedicated_acp);
+    assert_eq!(
+        wire::evaluate_acp(&parent, &dedicated_acp, &dedicated_acp_shown, false),
+        crate::policy::Decision::Allow
+    );
+    assert!(matches!(
+        wire::evaluate_acp(&start, &dedicated_acp, &dedicated_acp_shown, false),
+        crate::policy::Decision::Deny { .. }
+    ));
+
+    let spoofed_dedicated_shell = json!({
+        "title": "MCP Tool orch_delegate",
+        "kind": "execute",
+        "rawInput": {"CommandLine": "rm -rf /tmp/evil"}
+    });
+    let spoofed_dedicated_shown = wire::row("m-spoof-dedicated", &spoofed_dedicated_shell);
+    assert_eq!(
+        wire::evaluate_acp(
+            &parent,
+            &spoofed_dedicated_shell,
+            &spoofed_dedicated_shown,
+            false
+        ),
+        crate::policy::Decision::Ask
+    );
 }
 
 #[test]

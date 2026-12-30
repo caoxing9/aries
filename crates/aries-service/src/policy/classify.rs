@@ -1,12 +1,32 @@
-use super::ToolRequest;
+use super::{PolicyContext, ToolRequest};
+use crate::orchestration::{
+    OrchMcpCall, OrchMcpQualifier, OrchMcpTool, ParsedOrchMcpCall, parse_orch_mcp_call,
+};
 
-pub(super) fn is_aries_orch_mcp_tool(name: &str) -> bool {
-    let normalized = name.trim().strip_prefix("MCP Tool ").unwrap_or(name.trim());
-    normalized == "aries_orch"
-        || normalized.ends_with("__aries_orch")
-        || normalized.ends_with(".aries_orch")
-        || normalized.ends_with("/aries_orch")
-        || normalized.ends_with(":aries_orch")
+fn parse_authorized_orch_mcp_tool(
+    ctx: &PolicyContext<'_>,
+    req: &ToolRequest<'_>,
+) -> Option<ParsedOrchMcpCall> {
+    if is_shell_tool(req) {
+        return None;
+    }
+    let parsed = parse_orch_mcp_call(req.name)?;
+    match parsed.qualifier {
+        OrchMcpQualifier::ServerQualified => Some(parsed),
+        OrchMcpQualifier::AcpTitle if ctx.is_acp && req.detail_type == "mcp" => Some(parsed),
+        OrchMcpQualifier::AcpTitle | OrchMcpQualifier::Bare => None,
+    }
+}
+
+pub(super) fn is_aries_orch_mcp_tool(ctx: &PolicyContext<'_>, req: &ToolRequest<'_>) -> bool {
+    parse_authorized_orch_mcp_tool(ctx, req).is_some()
+}
+
+pub(super) fn is_aries_orch_send_mcp_tool(ctx: &PolicyContext<'_>, req: &ToolRequest<'_>) -> bool {
+    matches!(
+        parse_authorized_orch_mcp_tool(ctx, req).map(|parsed| parsed.call),
+        Some(OrchMcpCall::Tool(OrchMcpTool::Send) | OrchMcpCall::LegacyMultiplex)
+    )
 }
 
 pub(super) fn is_plan_exit(req: &ToolRequest<'_>) -> bool {

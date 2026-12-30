@@ -1,5 +1,5 @@
 use super::context::{normalize_isolation, parse_spawn_context, read_attached_context_file};
-use super::mcp::{mcp_call_request, mcp_tool_schema};
+use super::mcp::{OrchMcpTool, mcp_tool_request, mcp_tools};
 use super::router::{
     RouteSpec, agent_route_or_default, parse_route_shorthand, resolve_route_with_quota,
     resolve_target_or_route_with_quota,
@@ -10,45 +10,42 @@ use super::*;
 use crate::state::State;
 
 #[test]
-fn mcp_tool_schema_stays_well_under_1kb_antigravity_limit() {
-    let schema = mcp_tool_schema();
-    let bytes = serde_json::to_string(&schema).unwrap().len();
-    assert!(bytes < 950, "MCP tool schema too large ({bytes} bytes)");
-    let actions: Vec<&str> = schema["inputSchema"]["properties"]["action"]["enum"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
+fn mcp_tool_schemas_stay_well_under_1kb_antigravity_limit() {
+    let tools = mcp_tools(false);
+    assert_eq!(tools.len(), OrchMcpTool::ALL.len());
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     assert_eq!(
-        actions,
+        names,
         vec![
-            "targets",
-            "route",
-            "delegate",
-            "status",
-            "wait",
-            "send",
-            "read",
-            "diff",
-            "artifacts",
-            "apply",
-            "cleanup",
-            "cancel",
-            "board",
-            "subagents"
+            "orch_targets",
+            "orch_route",
+            "orch_delegate",
+            "orch_status",
+            "orch_wait",
+            "orch_send",
+            "orch_read",
+            "orch_diff",
+            "orch_artifacts",
+            "orch_apply",
+            "orch_cleanup",
+            "orch_cancel",
+            "orch_board",
+            "orch_subagents"
         ]
     );
-    let desc = schema["description"].as_str().unwrap().to_ascii_lowercase();
-    assert!(
-        desc.contains("native"),
-        "schema should mention native subagent boundary: {desc}"
-    );
-    assert!(desc.contains("targets") && desc.contains("models") && desc.contains("scripts"));
-    assert!(
-        !desc.contains("coding"),
-        "schema should be domain-agnostic: {desc}"
-    );
+    for schema in &tools {
+        let bytes = serde_json::to_string(schema).unwrap().len();
+        assert!(
+            bytes < 850,
+            "MCP tool schema {} too large ({bytes} bytes)",
+            schema["name"]
+        );
+        let desc = schema["description"].as_str().unwrap().to_ascii_lowercase();
+        assert!(
+            !desc.contains("coding"),
+            "schema should be domain-agnostic: {desc}"
+        );
+    }
 }
 
 #[test]
@@ -1187,32 +1184,44 @@ fn context_file_attachment_validates_allowed_roots_and_blocks_traversal() {
 
 #[test]
 fn mcp_schema_stays_compact_and_includes_apply_and_cleanup() {
-    let schema = mcp_tool_schema();
-    let serialized = serde_json::to_string(&schema).unwrap();
-    assert!(
-        serialized.len() < 850,
-        "mcp_tool_schema exceeded 850 bytes: {} bytes",
-        serialized.len()
-    );
-    let actions: Vec<&str> = schema["inputSchema"]["properties"]["action"]["enum"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert!(actions.contains(&"apply"));
-    assert!(actions.contains(&"cleanup"));
-    assert!(actions.contains(&"subagents"));
+    let tools = mcp_tools(false);
+    let by_name = |name: &str| {
+        tools
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap_or_else(|| panic!("missing tool {name}"))
+    };
+    let apply = by_name("orch_apply");
+    let cleanup = by_name("orch_cleanup");
+    let subagents = by_name("orch_subagents");
     assert_eq!(
-        schema["inputSchema"]["properties"]["force"]["type"],
+        cleanup["inputSchema"]["properties"]["force"]["type"],
         "boolean"
     );
-    assert!(
-        schema["inputSchema"]["properties"]
-            .get("timeoutSecs")
-            .is_none(),
-        "mcp_tool_schema must not expose undescribed timeoutSecs that causes LLMs to override user settings"
+    assert_eq!(
+        apply["inputSchema"]["properties"]["workerId"]["type"],
+        "string"
     );
+    assert_eq!(
+        subagents["inputSchema"]["properties"]["op"]["type"],
+        "string"
+    );
+    for tool in &tools {
+        let serialized = serde_json::to_string(tool).unwrap();
+        assert!(
+            serialized.len() < 850,
+            "mcp tool {} exceeded 850 bytes: {} bytes",
+            tool["name"],
+            serialized.len()
+        );
+        assert!(
+            tool["inputSchema"]["properties"]
+                .get("timeoutSecs")
+                .is_none(),
+            "mcp tool {} must not expose timeoutSecs",
+            tool["name"]
+        );
+    }
 }
 
 #[test]
@@ -1224,15 +1233,20 @@ fn readonly_policy_allows_echo_and_regex_sed_while_blocking_writes() {
     assert!(is_safe_aries_orch_cli("aries subagent list --json"));
     assert!(is_safe_aries_orch_cli("aries subagent delete --all --json"));
     assert_eq!(
-        mcp_call_request("tok-s", &json!({"action": "subagents", "op": "list"})).unwrap(),
+        mcp_tool_request("orch_subagents", "tok-s", &json!({"op": "list"}), false)
+            .unwrap()
+            .1,
         json!({"type": "agent.provider_subagents.list.request", "token": "tok-s"})
     );
     assert_eq!(
-        mcp_call_request(
+        mcp_tool_request(
+            "orch_subagents",
             "tok-s",
-            &json!({"action": "subagents", "op": "delete", "itemId": "call-1"})
+            &json!({"op": "delete", "itemId": "call-1"}),
+            false,
         )
-        .unwrap(),
+        .unwrap()
+        .1,
         json!({
             "type": "agent.provider_subagents.delete.request",
             "token": "tok-s",
@@ -1243,7 +1257,9 @@ fn readonly_policy_allows_echo_and_regex_sed_while_blocking_writes() {
         })
     );
     assert_eq!(
-        mcp_call_request("tok-s", &json!({"action": "subagents", "op": "cleanup"})).unwrap(),
+        mcp_tool_request("orch_subagents", "tok-s", &json!({"op": "cleanup"}), false)
+            .unwrap()
+            .1,
         json!({
             "type": "agent.provider_subagents.delete.request",
             "token": "tok-s",
@@ -1674,25 +1690,21 @@ fn provider_default_model_auto_route_note_and_global_orchestration_toggle() {
 
 #[test]
 fn mcp_schema_declares_context_notify_and_route_preview() {
-    let schema = mcp_tool_schema();
-    let props = &schema["inputSchema"]["properties"];
+    let tools = mcp_tools(false);
+    let delegate = tools.iter().find(|t| t["name"] == "orch_delegate").unwrap();
+    let props = &delegate["inputSchema"]["properties"];
     assert_eq!(props["context"]["type"], "string");
     assert_eq!(props["notifyParent"]["type"], "boolean");
-    assert!(
-        props["action"]["enum"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("route"))
-    );
-    assert!(serde_json::to_string(&schema).unwrap().len() < 850);
+    assert!(tools.iter().any(|t| t["name"] == "orch_route"));
+    assert!(serde_json::to_string(delegate).unwrap().len() < 850);
 }
 
 #[test]
 fn mcp_call_request_forwards_context_notify_and_route_preview() {
-    let req = mcp_call_request(
+    let req = mcp_tool_request(
+        "orch_delegate",
         "tok",
         &json!({
-            "action": "delegate",
             "to": "codex",
             "prompt": "Review",
             "role": "reviewer",
@@ -1701,8 +1713,10 @@ fn mcp_call_request_forwards_context_notify_and_route_preview() {
             "effort": "high",
             "group": "g1",
         }),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(req["type"], "agent.worker.spawn.request");
     assert_eq!(req["token"], "tok");
     assert_eq!(req["context"], json!({"mode": "clean"}));
@@ -1710,58 +1724,71 @@ fn mcp_call_request_forwards_context_notify_and_route_preview() {
     assert_eq!(req["thinkingOptionId"], "high");
     assert_eq!(req["wakeGroupId"], "g1");
 
-    // Defaults: no context at all, and results come back to the parent.
-    let plain = mcp_call_request("tok", &json!({"action": "delegate", "prompt": "x"})).unwrap();
+    let plain = mcp_tool_request("orch_delegate", "tok", &json!({"prompt": "x"}), false)
+        .unwrap()
+        .1;
     assert!(plain["context"].is_null());
     assert_eq!(plain["notifyParent"], true);
     assert_eq!(plain["route"], json!({"strategy": "different_family"}));
-    let empty_route = mcp_call_request(
+    let empty_route = mcp_tool_request(
+        "orch_delegate",
         "tok",
-        &json!({"action": "delegate", "prompt": "x", "route": {}}),
+        &json!({"prompt": "x", "route": {}}),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(
         empty_route["route"],
         json!({"strategy": "different_family"})
     );
-    let quota_route = mcp_call_request(
+    let quota_route = mcp_tool_request(
+        "orch_delegate",
         "tok",
-        &json!({"action": "delegate", "prompt": "x", "route": {"preferQuota": true}}),
+        &json!({"prompt": "x", "route": {"preferQuota": true}}),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(
         quota_route["route"],
         json!({"strategy": "different_family", "preferQuota": true})
     );
 
-    // `path` attaches a file (mode `attach` unless given) or a board item.
-    let file = mcp_call_request(
+    let file = mcp_tool_request(
+        "orch_delegate",
         "tok",
-        &json!({"action": "delegate", "prompt": "x", "path": "notes.md"}),
+        &json!({"prompt": "x", "path": "notes.md"}),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(
         file["context"],
         json!({"mode": "attach", "attachments": [{"kind": "file", "path": "notes.md"}]})
     );
-    let board = mcp_call_request(
+    let board = mcp_tool_request(
+        "orch_delegate",
         "tok",
-        &json!({"action": "delegate", "prompt": "x", "context": "brief", "path": "board:item-1"}),
+        &json!({"prompt": "x", "context": "brief", "path": "board:item-1"}),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(
         board["context"],
         json!({"mode": "brief", "attachments": [{"kind": "board", "itemId": "item-1"}]})
     );
-    // The earlier object form still passes through unchanged.
     let obj = json!({"mode": "diff", "includeDiff": true});
-    let legacy = mcp_call_request(
+    let legacy = mcp_tool_request(
+        "orch_delegate",
         "tok",
-        &json!({"action": "delegate", "prompt": "x", "context": obj}),
+        &json!({"prompt": "x", "context": obj}),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(legacy["context"], obj);
-    // Parsed by the same rules the service applies.
     assert_eq!(
         parse_spawn_context(&board["context"])
             .unwrap()
@@ -1771,19 +1798,24 @@ fn mcp_call_request_forwards_context_notify_and_route_preview() {
     );
     assert!(parse_spawn_context(&json!({"mode": "everything"})).is_err());
 
-    let preview = mcp_call_request(
+    let preview = mcp_tool_request(
+        "orch_route",
         "tok",
-        &json!({"action": "route", "to": "route:different_family", "route": {"preferQuota": true}}),
+        &json!({"to": "route:different_family", "route": {"preferQuota": true}}),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(preview["type"], "agent.orchestration.route.request");
     assert_eq!(preview["token"], "tok");
     assert_eq!(preview["to"], "route:different_family");
     assert_eq!(preview["route"]["preferQuota"], true);
 
-    let targets = mcp_call_request("tok", &json!({"action": "targets"})).unwrap();
+    let targets = mcp_tool_request("orch_targets", "tok", &json!({}), false)
+        .unwrap()
+        .1;
     assert_eq!(targets["type"], "agent.orchestration.targets.request");
-    assert!(mcp_call_request("tok", &json!({"action": "nope"})).is_err());
+    assert!(mcp_tool_request("orch_nope", "tok", &json!({}), false).is_err());
 }
 
 #[cfg(unix)]
@@ -1864,34 +1896,38 @@ fn agent_requests_never_reach_manual_only_accounts() {
 
 #[test]
 fn mcp_call_request_forwards_delivery_mode_and_read_offset() {
-    let sent = mcp_call_request(
+    let sent = mcp_tool_request(
+        "orch_send",
         "tok-1",
         &json!({
-            "action": "send",
             "workerId": "w-1",
             "prompt": "follow up",
             "mode": "steer",
             "operationId": "op-123"
         }),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(sent["type"], "agent.worker.send.request");
     assert_eq!(sent["workerId"], "w-1");
     assert_eq!(sent["text"], "follow up");
     assert_eq!(sent["deliveryMode"], "steer");
     assert_eq!(sent["operationId"], "op-123");
 
-    let read = mcp_call_request(
+    let read = mcp_tool_request(
+        "orch_read",
         "tok-1",
         &json!({
-            "action": "read",
             "workerId": "w-1",
             "offset": 4096,
             "maxChars": 2048,
             "operationId": "op-123"
         }),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(read["type"], "agent.worker.read.request");
     assert_eq!(read["offset"], 4096);
     assert_eq!(read["maxChars"], 2048);
@@ -1912,7 +1948,7 @@ fn mcp_format_tool_answer_compacts_status_and_piggybacks_mid_turn_inbox() {
             "preview": "LGTM with 1 minor nit"
         }]
     });
-    let rendered = mcp::format_mcp_tool_answer("status", &status_answer);
+    let rendered = mcp::format_mcp_tool_answer(OrchMcpTool::Status, &status_answer);
     assert!(!rendered.contains("giant"), "{rendered}");
     assert!(rendered.contains("reviewer"), "{rendered}");
     assert!(rendered.contains("[Aries Inbox ·"), "{rendered}");
@@ -2000,33 +2036,29 @@ fn worker_status_projection_exposes_waiting_human_failure_and_next_guidance() {
 
 #[test]
 fn mcp_schema_includes_wait_under_850_bytes_and_forwards_wait_request() {
-    let schema = mcp_tool_schema();
-    let serialized = serde_json::to_string(&schema).unwrap();
+    let tools = mcp_tools(false);
+    let wait = tools.iter().find(|t| t["name"] == "orch_wait").unwrap();
+    let serialized = serde_json::to_string(wait).unwrap();
     assert!(
         serialized.len() < 850,
-        "mcp_tool_schema exceeded 850 bytes with wait: {} bytes",
+        "orch_wait schema exceeded 850 bytes: {} bytes",
         serialized.len()
     );
-    let actions: Vec<&str> = schema["inputSchema"]["properties"]["action"]["enum"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    assert!(actions.contains(&"wait"));
 
-    let req = mcp_call_request(
+    let req = mcp_tool_request(
+        "orch_wait",
         "tok-wait",
         &json!({
-            "action": "wait",
             "workerId": "w-1",
             "workerIds": ["w-1", "w-2"],
             "group": "grp-a",
             "timeoutSecs": 45,
             "all": false
         }),
+        false,
     )
-    .unwrap();
+    .unwrap()
+    .1;
     assert_eq!(req["type"], "agent.worker.wait.request");
     assert_eq!(req["token"], "tok-wait");
     assert_eq!(req["workerId"], "w-1");

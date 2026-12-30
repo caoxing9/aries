@@ -285,29 +285,52 @@ fn is_generic_mcp_wrapper_title(title: &str) -> bool {
         || trimmed == "MCP Tool call_mcp_tool"
 }
 
-fn mcp_display_name(title: &str, input: &Value) -> Option<String> {
-    if !is_generic_mcp_wrapper_title(title) {
-        return None;
-    }
+fn mcp_display_name(title: &str, input: &Value, meta: &Value) -> Option<String> {
     let parsed_string = input
         .as_str()
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
         .filter(Value::is_object);
     let candidate = parsed_string.as_ref().unwrap_or(input);
-    let server = candidate["ServerName"]
+    if candidate.as_object().is_some_and(is_mcp_wrapper_object) {
+        let server = candidate["ServerName"]
+            .as_str()
+            .or_else(|| candidate["server_name"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let tool = candidate["ToolName"]
+            .as_str()
+            .or_else(|| candidate["tool_name"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        return Some(match server {
+            Some(server) => format!("{server}/{tool}"),
+            None => tool.to_owned(),
+        });
+    }
+    if let Some(server) = meta["mcp_server_name"]
         .as_str()
-        .or_else(|| candidate["server_name"].as_str())
+        .or_else(|| meta["server_name"].as_str())
+        .or_else(|| meta["serverName"].as_str())
         .map(str::trim)
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+    {
+        let tool = meta["tool_name"]
+            .as_str()
+            .or_else(|| meta["toolName"].as_str())
+            .or_else(|| title.trim().strip_prefix("MCP Tool "))
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !is_generic_mcp_wrapper_title(s))?;
+        return Some(format!("{server}/{tool}"));
+    }
+    if !is_generic_mcp_wrapper_title(title) {
+        return None;
+    }
     let tool = candidate["ToolName"]
         .as_str()
         .or_else(|| candidate["tool_name"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty())?;
-    Some(match server {
-        Some(server) => format!("{server}/{tool}"),
-        None => tool.to_owned(),
-    })
+    Some(tool.to_owned())
 }
 
 pub(crate) fn row(id: &str, call: &Value) -> Value {
@@ -457,7 +480,9 @@ pub(crate) fn row(id: &str, call: &Value) -> Value {
     {
         detail["artifact"] = artifact;
     }
-    let resolved_mcp_name = mcp.then(|| mcp_display_name(title, input)).flatten();
+    let resolved_mcp_name = mcp
+        .then(|| mcp_display_name(title, input, &call["_meta"]))
+        .flatten();
     let name = resolved_mcp_name
         .as_deref()
         .unwrap_or(if title.is_empty() { name } else { title });
