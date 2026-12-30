@@ -459,3 +459,33 @@ async fn bare_wire_version_omits_jsonrpc_and_null_notify_params() {
         .await
         .expect("bare RpcClient test timed out");
 }
+
+#[test]
+fn interruption_uses_the_turn_error_and_only_adds_a_relevant_denial() {
+    let mut interruption = interruption::Interruption::default();
+    interruption.warning(&json!("Earlier warning"));
+    interruption.reviewed(&json!({"status":"denied","rationale":"No permission."}));
+    let error = json!({"codexErrorInfo":"tooManyDenials","message":"Too many denials."});
+    assert_eq!(
+        interruption.message(&error).as_deref(),
+        Some("Too many denials.\nNo permission.")
+    );
+    assert_eq!(
+        interruption
+            .message(&json!({"message":"No permission.","codexErrorInfo":"tooManyDenials"}))
+            .as_deref(),
+        Some("No permission.")
+    );
+    assert_eq!(
+        interruption
+            .message(&json!({"message":"Session budget reached."}))
+            .as_deref(),
+        Some("Session budget reached.")
+    );
+    interruption.reviewed(&json!({"status":"approved"}));
+    assert_eq!(interruption.message(&Value::Null), None);
+    assert_eq!(
+        interruption.message(&error).as_deref(),
+        Some("Too many denials.")
+    );
+}

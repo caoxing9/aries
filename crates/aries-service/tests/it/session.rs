@@ -550,6 +550,93 @@ async fn a_question_no_one_answers_lets_the_agent_go_on() {
 }
 
 #[tokio::test]
+async fn codex_explains_an_approval_interruption_once_and_keeps_the_turn_canceled() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "codex",
+        r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+n=0
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*) say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"main\"}}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            n=$((n+1))
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"t$n\"}}}"
+            say "{\"method\":\"turn/started\",\"params\":{\"turn\":{\"id\":\"t$n\"}}}"
+            if [ "$n" = 1 ]; then
+                say '{"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"tool","server":"github","tool":"resolve_review_thread"}}}'
+                say '{"method":"guardianWarning","params":{"threadId":"main","message":"Denied"}}'
+                say '{"method":"item/autoApprovalReview/completed","params":{"threadId":"main","turnId":"t1","review":{"status":"denied","rationale":"Only comments were authorized."}}}'
+                say '{"method":"guardianWarning","params":{"threadId":"main","message":"Stopped after repeated denials."}}'
+                say '{"method":"turn/completed","params":{"turn":{"id":"t1","status":"interrupted","error":null}}}'
+            elif [ "$n" = 2 ]; then
+                say '{"method":"guardianWarning","params":{"threadId":"child","message":"Unrelated"}}'
+                say '{"method":"item/autoApprovalReview/completed","params":{"threadId":"main","turnId":"t1","review":{"status":"denied","rationale":"Stale"}}}'
+                say '{"method":"turn/completed","params":{"turn":{"id":"t2","status":"interrupted","error":null}}}'
+            else
+                say '{"method":"guardianWarning","params":{"threadId":"main","message":"Earlier denial"}}'
+                say '{"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"pending","server":"github","tool":"get_pr_info"}}}'
+            fi ;;
+        *'"method":"turn/interrupt"'*)
+            say '{"method":"turn/completed","params":{"turn":{"id":"t3","status":"interrupted","error":{"message":"User canceled"}}}}' ;;
+    esac
+done
+"#,
+    );
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},"agent":{"config":{"provider":"codex"}}})).await;
+    let agent = &created["payload"]["agent"]["id"];
+    for text in ["review", "next", "stop"] {
+        ask(
+            &mut socket,
+            json!({"type":"send_agent_message_request","agentId":agent,"text":text}),
+        )
+        .await;
+        if text == "stop" {
+            loop {
+                let frame = read(&mut socket).await;
+                if frame["message"]["payload"]["event"]["item"]["callId"] == "pending" {
+                    break;
+                }
+            }
+            ask(
+                &mut socket,
+                json!({"type":"cancel_agent_request","agentId":agent}),
+            )
+            .await;
+        }
+        until(&mut socket, "turn_canceled").await;
+    }
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+    )
+    .await;
+    let rows = timeline["payload"]["entries"].as_array().unwrap();
+    let errors: Vec<_> = rows
+        .iter()
+        .map(|row| &row["item"])
+        .filter(|item| item["type"] == "error")
+        .collect();
+    assert_eq!(errors.len(), 1, "{rows:?}");
+    assert_eq!(
+        errors[0]["message"],
+        "Stopped after repeated denials.\nOnly comments were authorized."
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["item"]["callId"] == "tool" && row["item"]["status"] == "canceled")
+    );
+}
+
+#[tokio::test]
 async fn codex_s_question_that_need_not_block_goes_on_unanswered() {
     let service = Service(tempfile::tempdir().unwrap());
     install(
