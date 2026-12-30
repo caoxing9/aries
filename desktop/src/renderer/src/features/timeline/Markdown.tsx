@@ -458,10 +458,10 @@ export const Markdown = memo(function Markdown({
       components={components}
       className={cn(
         'md-content space-y-0 selectable text-(length:--message-size) leading-(--message-leading) break-words',
-        '[&_p]:my-[calc(var(--spacing)*3*var(--para))] [&_ul]:my-[calc(var(--spacing)*3*var(--para))] [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-[calc(var(--spacing)*3*var(--para))] [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1',
-        '[&_h1]:mt-5 [&_h1]:mb-2 [&_h2]:mt-5 [&_h2]:mb-2 [&_h3]:mt-4 [&_h3]:mb-1.5 [&_strong]:font-semibold',
+        !streaming && '[&>p]:text-pretty',
+        '[&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1 [&_strong]:font-semibold',
         '[&_blockquote]:my-3 [&_blockquote]:border-l-[3px] [&_blockquote]:border-border [&_blockquote]:pl-3.5 [&_blockquote]:text-foreground/85',
-        '[&_hr]:my-5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
+        '[&_hr]:my-5',
         className,
       )}
     >

@@ -1,10 +1,67 @@
+import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { launch } from './harness.mjs'
 import { seed } from './timeline-seed.mjs'
+
+const article = [
+  '# Overview',
+  'Intro',
+  '## Changes',
+  '**Compatibility**',
+  'Existing projects still work.',
+  '### Setup',
+  '1. Open the project\n   - Check its name\n2. Save',
+  '#### Tests',
+  '- Run tests\n\n- Review results',
+  '##### Release',
+  'Publish the build.',
+  '###### Notes',
+  'Share the results.',
+].join('\n\n')
+
+async function checkMarkdownSpacing(viewer) {
+  await viewer.locator('.md-content > h6').waitFor()
+  await viewer.locator('.md-content').evaluate(async (md) => {
+    const rect = (el) => el.getBoundingClientRect()
+    const check = (name, actual, expected) => {
+      if (Math.abs(actual - expected) > 0.1) throw new Error(`${name}: expected ${expected}px, got ${actual}px`)
+    }
+    const gap = (el) => rect(el).top - rect(el.previousElementSibling).bottom
+    const headings = md.querySelectorAll(':scope > :is(h1,h2,h3,h4,h5,h6)')
+    if (headings.length !== 6 || !md.querySelector('ol ul')) throw new Error('Missing headings or nested list')
+    if (getComputedStyle(md.querySelector('p')).textWrap !== 'pretty') throw new Error('Missing paragraph wrapping')
+    for (const [paragraph, scale] of [
+      [1, 1],
+      [1.5, 1],
+      [0.6, 0.82],
+    ]) {
+      if (paragraph !== 1) {
+        md.style.setProperty('--para', String(paragraph))
+        md.style.setProperty('--spacing', `${scale * 4}px`)
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      }
+      const spacing = 12 * paragraph * scale
+      const style = getComputedStyle(md)
+      check('top', rect(md.firstElementChild).top - rect(md).top, parseFloat(style.paddingTop))
+      check('bottom', rect(md).bottom - rect(md.lastElementChild).bottom, parseFloat(style.paddingBottom))
+      for (const h of headings) {
+        if (h.previousElementSibling) check(`before ${h.tagName}`, gap(h), spacing + 10 * scale)
+        check(`after ${h.tagName}`, gap(h.nextElementSibling), spacing / 2)
+      }
+      check('paragraph', gap(md.querySelector('p + p')), spacing)
+      check('after nested list', gap(md.querySelector('ol > li + li')), 4 * scale)
+    }
+    md.style.removeProperty('--para')
+    md.style.removeProperty('--spacing')
+  })
+}
 
 for (const lang of ['en', 'zh']) {
   const zh = lang === 'zh'
   const t = await launch({ env: { ARIES_LANG: lang } })
   const { page } = t
+  const commands = page.getByText(zh ? /运行了 3 条命令/ : /Ran 3 commands/).first()
   let n = 0
   const shot = (name) => t.shot(`parity-timeline-${lang}-${String(++n).padStart(2, '0')}-${name}`)
   const step = async (name, fn) => {
@@ -21,24 +78,24 @@ for (const lang of ['en', 'zh']) {
   try {
     await step('seed the conversations', async () => {
       await seed(t.request, t.project)
+      writeFileSync(join(t.project, 'README.md'), article)
     })
 
     await step('a finished turn, folded', async () => {
       await open('Tour the timeline')
-      await page
-        .getByText(zh ? /运行了 3 条命令/ : /Ran 3 commands/)
-        .first()
-        .waitFor({ timeout: 20_000 })
+      await commands.waitFor({ timeout: 20_000 })
+      const metrics = await commands.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return [style.fontSize, style.lineHeight]
+      })
+      assert.deepEqual(metrics, ['13px', '18px'])
       await page.getByText(zh ? '改动了 1 个文件' : 'Changed 1 file').click()
       await page.getByText('report.html').first().waitFor()
       await shot('turn')
     })
 
     await step('its work opened, a call and a thought', async () => {
-      await page
-        .getByText(zh ? /运行了 3 条命令/ : /Ran 3 commands/)
-        .first()
-        .click()
+      await commands.click()
       await page
         .getByText(zh ? '读取' : 'Read file', { exact: true })
         .first()
@@ -111,9 +168,10 @@ for (const lang of ['en', 'zh']) {
       await page.getByTestId('artifacts-panel').waitFor()
       await page.waitForTimeout(1500)
       await shot('artifacts')
-      await page.getByTestId('artifacts-panel').getByText('README.md').first().click()
+      await page.getByTestId('artifacts-panel').getByRole('button', { name: 'README.md', exact: true }).click()
       const viewer = page.getByTestId('artifacts-viewer')
       await viewer.waitFor()
+      await checkMarkdownSpacing(viewer)
       await page.keyboard.press('Escape')
       await viewer.waitFor({ state: 'detached' })
       const attach = page

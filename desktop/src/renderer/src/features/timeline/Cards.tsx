@@ -143,7 +143,7 @@ export function WorkLine({ agentId, items, group }: { agentId: string; items: It
       className="group/work -mx-2 flex h-7 w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
       <Icon className="size-(--icon-sm) shrink-0 text-(--fg-faint)" />
-      <span className="min-w-0 shrink truncate text-xs text-muted-foreground group-hover/work:text-foreground">
+      <span className="min-w-0 shrink truncate text-sm text-muted-foreground group-hover/work:text-foreground">
         {words}
       </span>
       <Lines added={added} removed={removed} className="font-sans text-xs" />
@@ -164,7 +164,7 @@ export function GroupLine({ agentId, items, group }: { agentId: string; items: I
       aria-expanded={group.open}
       className="group/run -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-2 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
-      <span className="min-w-0 shrink truncate text-base text-muted-foreground group-hover/run:text-foreground">
+      <span className="min-w-0 shrink truncate text-sm text-muted-foreground group-hover/run:text-foreground">
         {describe(summary)}
       </span>
       <Lines added={added} removed={removed} className="font-sans text-sm" />
@@ -222,10 +222,7 @@ export function ThinkingLine({
       className="group/thought -mx-2 flex min-h-[30px] max-w-[calc(100%+1rem)] items-center gap-1.5 self-start rounded-lg px-2 text-left select-none hover:bg-(--hl)"
     >
       <span
-        className={cn(
-          'text-base text-muted-foreground group-hover/thought:text-foreground',
-          live && 'light-sweep-text',
-        )}
+        className={cn('text-sm text-muted-foreground group-hover/thought:text-foreground', live && 'light-sweep-text')}
       >
         {live ? t('Thinking…') : t('Thought')}
       </span>

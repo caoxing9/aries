@@ -301,7 +301,7 @@ function TextPreview({ artifact, kind }: { artifact: Artifact; kind: 'markdown' 
       ) : kind === 'markdown' ? (
         <Markdown
           text={withoutFrontMatter(text).slice(0, 4000)}
-          className="pointer-events-none px-4 pt-3 text-xs [&_h1]:mt-0 [&_h2]:mt-3 [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_pre]:text-2xs [&_ul]:my-1.5"
+          className="md-preview pointer-events-none px-4 pt-3 text-xs [&_li]:my-0.5 [&_pre]:text-2xs"
         />
       ) : (
         <pre className="px-4 pt-3 font-mono text-2xs whitespace-pre-wrap text-foreground/85">{text.slice(0, 4000)}</pre>
