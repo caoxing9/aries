@@ -135,13 +135,9 @@ pub(crate) fn resolve(
         role.model = role
             .model
             .or_else(|| provider::default_model(&catalog, settings).map(str::to_owned));
-        role.thinking_option_id = role.thinking_option_id.or_else(|| {
-            let model = catalog
-                .as_array()?
-                .iter()
-                .find(|m| m["id"].as_str() == role.model.as_deref())?;
-            model["defaultThinkingOptionId"].as_str().map(str::to_owned)
-        });
+        role.thinking_option_id = role
+            .thinking_option_id
+            .or_else(|| provider::model_thinking(&catalog, role.model.as_deref()?));
     }
     Ok(Some(role))
 }

@@ -707,6 +707,20 @@ pub(crate) fn default_model<'a>(models: &'a Value, settings: &'a Value) -> Optio
         .or_else(|| preference(settings, "defaultModel"))
 }
 
+pub(crate) fn model_thinking(models: &Value, model_id: &str) -> Option<String> {
+    let model = models.as_array()?.iter().find(|m| m["id"] == model_id)?;
+    preference(model, "defaultThinkingOptionId").map(str::to_owned)
+}
+
+pub(crate) fn configured_thinking(
+    family: &str,
+    settings: &Value,
+    model_id: &str,
+) -> Option<String> {
+    preference(settings, "defaultThinking")?;
+    model_thinking(&model_catalog(Some(family), settings), model_id)
+}
+
 pub(crate) fn model_catalog(family: Option<&str>, settings: &Value) -> Value {
     let mut models = match (settings["models"].as_array(), family) {
         (Some(named), _) if !named.is_empty() => settings["models"].clone(),
@@ -724,9 +738,9 @@ pub(crate) fn model_catalog(family: Option<&str>, settings: &Value) -> Value {
             let is_wanted = m["id"].as_str() == Some(wanted);
             m["isDefault"] = json!(is_wanted);
             if is_wanted && let Some(think) = default_thinking {
-                let ok = m["thinkingOptions"].as_array().is_none_or(|opts| {
-                    opts.is_empty() || opts.iter().any(|o| o["id"].as_str() == Some(think))
-                });
+                let ok = m["thinkingOptions"]
+                    .as_array()
+                    .is_none_or(|opts| opts.iter().any(|o| o["id"].as_str() == Some(think)));
                 if ok {
                     m["defaultThinkingOptionId"] = json!(think);
                 }

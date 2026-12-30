@@ -745,6 +745,78 @@ async fn saved_agent_roles_pin_the_account_and_reuse_its_mode_in_new_chats_and_w
 }
 
 #[tokio::test]
+async fn worker_thinking_follows_the_selected_model_and_respects_explicit_effort() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    let home = service.0.path();
+    let log = home.join("codex.log");
+    install_mock_codex(home, &log);
+    install_mock_claude(home, &home.join("claude.log"));
+    let models = json!([
+        {"id":"small","defaultThinkingOptionId":"low","thinkingOptions":[{"id":"low"},{"id":"high"}]},
+        {"id":"main","isDefault":true,"defaultThinkingOptionId":"medium","thinkingOptions":[{"id":"medium"},{"id":"high"}]},
+        {"id":"fast","thinkingOptions":[]}
+    ]);
+    let config = json!({"providers":{
+        "codex":{"command":[home.join("codex")],"models":models,"defaultThinking":"high"},
+        "stale":{"extends":"codex","command":[home.join("codex")],"models":models,"defaultThinking":"retired"},
+        "basic":{"extends":"codex","command":[home.join("codex")],"models":models,"defaultModel":"fast","defaultThinking":"high"}
+    }});
+    fs::write(home.join("config.json"), config.to_string()).unwrap();
+    service.start();
+    let mut sock = service.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type":"workspace.create.request", "source":{"kind":"directory","path":repo.path()},
+            "agent":{"config":{"provider":"claude"},"initialPrompt":"Start"}
+        }),
+    )
+    .await;
+    let parent = created["payload"]["agent"]["id"].as_str().unwrap();
+    wait_turn_done(&mut sock, parent).await;
+    let mention = "agent.worker.mention.request";
+    let spawn = "agent.worker.spawn.request";
+    for (kind, target, model, effort, expected) in [
+        (mention, "codex", Some("small"), None, Some("low")),
+        (spawn, "codex:fast", None, None, None),
+        (spawn, "codex:unlisted", None, None, None),
+        (spawn, "codex", None, None, Some("high")),
+        (spawn, "codex:small", None, Some("high"), Some("high")),
+        (spawn, "stale", None, None, Some("medium")),
+        (spawn, "basic", None, None, None),
+    ] {
+        let response = ask(&mut sock, json!({
+            "type":kind, "parentAgentId":parent, "to":target, "model":model, "thinkingOptionId":effort,
+            "isolation":"shared-readonly", "notifyParent":kind == mention, "task":"Check", "prompt":"Check"
+        })).await;
+        let child = &response["payload"]["agent"];
+        assert_eq!(
+            child["thinkingOptionId"].as_str(),
+            expected,
+            "{target} {model:?}: {response}"
+        );
+        wait_turn_done(
+            &mut sock,
+            if kind == mention {
+                parent
+            } else {
+                child["id"].as_str().unwrap()
+            },
+        )
+        .await;
+        let calls = fs::read_to_string(&log).unwrap();
+        let turn: Value = serde_json::from_str(calls.lines().last().unwrap()).unwrap();
+        assert_eq!(turn["params"]["model"], child["model"]);
+        assert_eq!(
+            turn["params"]["effort"].as_str(),
+            expected,
+            "{target} {model:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lead() {
     let service = Service(tempfile::tempdir().unwrap());
     let repo = tempfile::tempdir().unwrap();

@@ -284,13 +284,11 @@ fn validate_and_reserve_step1(
     let target_thinking = match &agent_role {
         Some(role) => role.thinking_option_id.clone(),
         None => selection("thinkingOptionId").or_else(|| {
-            let settings = &config["providers"][&prov];
-            if let Some(model) = trimmed_opt(&settings["defaultModel"])
-                && Some(&model) != explicit_model.as_ref()
-            {
-                return None;
-            }
-            trimmed_opt(&settings["defaultThinking"])
+            provider::configured_thinking(
+                family,
+                &config["providers"][&prov],
+                explicit_model.as_deref()?,
+            )
         }),
     };
     let parent_family = provider::family(parent_prov, &config["providers"][parent_prov])
