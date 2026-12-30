@@ -1109,18 +1109,8 @@ impl Claude {
             return self.send(reply(response)).await;
         }
         let server = params["serverName"].as_str().unwrap_or("mcp").to_owned();
-        let message = params["message"].as_str().unwrap_or_default().to_owned();
         let id = crate::state::id();
-        let payload = json!({
-            "id": id,
-            "provider": "claude",
-            "name": format!("mcp__{server}"),
-            "kind": "tool",
-            "title": elicitation::subject(&params),
-            "input": {"message": message, "server": server},
-            "detail": {"type": "plain_text", "text": message},
-            "actions": elicitation::actions(&params),
-        });
+        let payload = elicitation::card(&id, "claude", &params);
         match evaluate_asked(&self.start, &payload, false) {
             crate::policy::Decision::Allow => {
                 let response = elicitation::response(&params, Some(elicitation::Grant::Once));

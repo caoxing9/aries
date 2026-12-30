@@ -830,18 +830,8 @@ impl Codex {
 
     async fn elicited(&mut self, request: &Value, params: &Value) -> io::Result<()> {
         let server = params["serverName"].as_str().unwrap_or("mcp");
-        let message = params["message"].as_str().unwrap_or_default();
         let id = crate::state::id();
-        let payload = json!({
-            "id": id,
-            "provider": "codex",
-            "name": format!("mcp__{server}"),
-            "kind": "tool",
-            "title": elicitation::subject(params),
-            "input": {"message": message, "server": server},
-            "detail": {"type": "plain_text", "text": message},
-            "actions": elicitation::actions(params),
-        });
+        let payload = elicitation::card(&id, "codex", params);
         match evaluate_asked(&self.start, &payload, false) {
             crate::policy::Decision::Allow => {
                 let result = elicitation::response(params, Some(elicitation::Grant::Once));
