@@ -305,8 +305,13 @@ function mentionTarget(entry: AliasEntry, model?: string): DirectModelTarget {
   return model ? { provider: entry.providerId, model } : { provider: entry.providerId }
 }
 
-export function mentionToken(target: DirectModelTarget) {
-  return target.role ? '@' + target.role.name : '@' + modelMentionPath(target.provider, target.model)
+export function mentionToken(target: DirectModelTarget): string {
+  return target.role ? `@${target.role.name}` : `@${modelMentionPath(target.provider, target.model)}`
+}
+
+export function plainMentionToken(target: DirectModelTarget): string {
+  if (target.role) return `@${target.role.name}`
+  return target.model ? `@${target.provider}:${target.model}` : `@${target.provider}`
 }
 
 export function splitModelMentions(text: string, providers: readonly Provider[]): MentionTextPart[] {
@@ -433,12 +438,24 @@ export interface MentionInput {
   task?: string
   images?: Record<string, unknown>[]
   attachments?: Record<string, unknown>[]
+  resolveModeId?: (target: DirectModelTarget, provider: Provider) => string | undefined
+}
+
+export function mentionModeId(
+  parent: Pick<Agent, 'provider' | 'modeId'>,
+  target: DirectModelTarget,
+  defaultModeId?: string,
+): string | undefined {
+  if (target.role) return undefined
+  if (target.provider === parent.provider) return parent.modeId
+  return defaultModeId
 }
 
 export function mentionChoice(
   current: NewAgentChoice,
   target: DirectModelTarget,
   providers: readonly Provider[],
+  defaultModeId?: string,
 ): NewAgentChoice {
   const provider = providers.find((entry) => entry.id === target.provider)
   const model = target.model
@@ -450,9 +467,11 @@ export function mentionChoice(
     provider: target.provider,
     model: target.model ?? model?.id,
     thinkingId: target.role?.thinkingOptionId ?? model?.defaultThinking,
-    modeId:
-      target.role?.modeId ??
-      (sameProvider && !target.role ? current.modeId : (provider?.defaultMode ?? provider?.modes[0]?.id)),
+    modeId: target.role
+      ? (target.role.modeId ?? provider?.defaultMode ?? provider?.modes[0]?.id)
+      : sameProvider
+        ? current.modeId
+        : (defaultModeId ?? provider?.defaultMode ?? provider?.modes[0]?.id),
   }
 }
 
@@ -475,7 +494,8 @@ export function mentionIssue(
     )
   )
     return t('The mentioned provider is not available')
-  if (direct.targets[0]?.role && !direct.prompt && !attachments.length) return t('Add a task after the role name')
+  if (direct.targets.some((target) => target.role) && !direct.prompt && !attachments.length)
+    return t('Add a task after the role name')
   if (options.queued) return t('Send @model requests directly, not as a queued message')
   if (options.singleTargetOnly && direct.targets.length > 1)
     return t('Start the conversation before asking multiple models')
@@ -499,6 +519,7 @@ export async function sendDirectMentions(
     targets.map(async (target) => {
       const provider = providers.find((entry) => entry.id === target.provider)
       if (!provider || !providerAvailable(provider)) throw new Error(t('The mentioned provider is not available'))
+      const modeId = target.role ? undefined : input.resolveModeId?.(target, provider)
       const result = await client.request(
         'agent.worker.mention.request',
         {
@@ -506,6 +527,7 @@ export async function sendDirectMentions(
           to: target.provider,
           model: target.model || providerDefaultModel(provider)?.id,
           agentRoleId: target.role?.id,
+          ...(modeId ? { modeId } : {}),
           isolation: 'isolated',
           notifyParent: true,
           context: { mode: 'brief' },

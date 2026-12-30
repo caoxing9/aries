@@ -1,4 +1,4 @@
-import type { EditorState } from '@codemirror/state'
+import { EditorSelection, type EditorState } from '@codemirror/state'
 import { ArrowLeft, Bot, Check, ChevronRight, FileText, Folder } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { t } from '@/i18n'
@@ -138,6 +138,22 @@ export function slashRows(
     .map((c, i) => ({ c, i, at: order.get(sectionOf(c)) ?? 0 }))
     .sort((a, b) => a.at - b.at || a.i - b.i)
     .map(({ c }) => row(c, sectionOf(c)))
+}
+
+export function pickInsertSpec(state: EditorState, pick: { kind: 'role' | 'slash'; insert: string }) {
+  const at = beforeCaret(state)
+  const tr = at ? triggerOf(at.before) : null
+  if (pick.kind === 'role') {
+    if (!at || tr?.kind !== 'mention') return {}
+    const from = at.head - tr.query.length - 1
+    return {
+      changes: { from, to: at.head, insert: pick.insert },
+      selection: EditorSelection.cursor(from + pick.insert.length),
+      scrollIntoView: true,
+    }
+  }
+  if (!at || tr?.kind !== 'slash') return {}
+  return slashSpec(at.head, tr.query, pick.insert)
 }
 
 type MenuKey = 'down' | 'up' | 'left' | 'right' | 'pick' | 'close'
@@ -391,7 +407,7 @@ function ActiveSuggestions({
     apply((s: EditorState) => {
       const at = beforeCaret(s)
       const tr = at ? triggerOf(at.before) : null
-      if (!at || !tr) return {}
+      if (!at || tr?.kind !== 'mention') return {}
       const from = at.head - tr.query.length - 1
       return insertMentionSpec(from, at.head, path, dir)
     })
@@ -401,17 +417,8 @@ function ActiveSuggestions({
     const row = rows[i]
     if (!row) return
     if ('insert' in row.pick) {
-      const { insert, kind } = row.pick
-      apply((s: EditorState) => {
-        const at = beforeCaret(s)
-        const tr = at ? triggerOf(at.before) : null
-        if (!at || !tr) return {}
-        if (kind === 'role') {
-          const from = at.head - tr.query.length - 1
-          return { changes: { from, to: at.head, insert }, selection: { anchor: from + insert.length } }
-        }
-        return slashSpec(at.head, tr.query, insert)
-      })
+      const pick = row.pick
+      apply((s: EditorState) => pickInsertSpec(s, pick))
       return
     }
     insertPath(row.pick.path, row.pick.dir)

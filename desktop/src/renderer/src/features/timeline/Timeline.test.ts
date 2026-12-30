@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Row } from '@aries/core/fold'
+import { splitModelMentions } from '@aries/core/mentions'
 import type { Agent, Provider } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { HtmlPreviewPool } from './Cards'
@@ -9,6 +10,7 @@ import {
   createStickScheduler,
   isRowBeforeSplit,
   resolveAgentIdByTitle,
+  sentModelChipView,
   shouldDetachStick,
 } from './Timeline'
 
@@ -229,6 +231,65 @@ describe('Timeline settled prefix and title lookup helpers', () => {
     expect(resolveAgentIdByTitle(agents, 'Build Fix')).toBe('a2')
     expect(resolveAgentIdByTitle(agents, 'Other')).toBe('a3')
     expect(resolveAgentIdByTitle(agents, 'Missing')).toBeUndefined()
+  })
+
+  it('renders non-leading @role chips with role.icon and @name while keeping explicit provider+model tooltip', () => {
+    const reviewer = {
+      id: 'r-1',
+      name: 'reviewer',
+      provider: 'codex',
+      icon: '🔍',
+      model: 'o4-mini',
+    }
+    const guard = {
+      id: 'r-2',
+      name: 'guard',
+      provider: 'codex',
+      icon: '🛡️',
+    }
+    const providers: Provider[] = [
+      {
+        id: 'codex',
+        family: 'codex',
+        label: 'Codex',
+        status: 'ready',
+        enabled: true,
+        models: [
+          { id: 'gpt-5.4', label: 'GPT-5.4', description: '', isDefault: true, thinking: [] },
+          { id: 'o4-mini', label: 'o4-mini', description: '', isDefault: false, thinking: [] },
+        ],
+        modes: [],
+        roles: [reviewer, guard],
+      },
+    ]
+
+    const parts = splitModelMentions('先改限流，顺便让 @reviewer 和 @guard 看看 @codex:gpt-5.4', providers)
+    const mentions = parts.filter(
+      (part): part is Extract<(typeof parts)[number], { mention: unknown }> => 'mention' in part,
+    )
+    expect(mentions).toHaveLength(3)
+
+    expect(sentModelChipView(mentions[0].mention, providers)).toEqual({
+      roleIcon: '🔍',
+      providerId: 'codex',
+      primary: '@reviewer',
+      secondary: undefined,
+      title: 'Codex · o4-mini',
+    })
+    expect(sentModelChipView(mentions[1].mention, providers)).toEqual({
+      roleIcon: '🛡️',
+      providerId: 'codex',
+      primary: '@guard',
+      secondary: undefined,
+      title: 'Codex · GPT-5.4',
+    })
+    expect(sentModelChipView(mentions[2].mention, providers)).toEqual({
+      roleIcon: undefined,
+      providerId: 'codex',
+      primary: 'Codex',
+      secondary: 'GPT-5.4',
+      title: 'Codex · GPT-5.4',
+    })
   })
 })
 

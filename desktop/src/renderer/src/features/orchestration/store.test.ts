@@ -18,6 +18,7 @@ import {
   deleteBoardItem,
   dismissAllProblems,
   dismissProblem,
+  dispatchMentionedModels,
   globalAttentionSummary,
   openBoardItemPreview,
   openChildView,
@@ -655,5 +656,73 @@ describe('dismissProblem & dismissAllProblems', () => {
       { workerId: 'w-clean', removeWorktree: true, paths: ['src/b.ts'] },
       90_000,
     )
+  })
+
+  it('resolves desktop defaultPermission for cross-provider mentions, preserves same-provider mode, and keeps saved roles untouched', async () => {
+    const role = {
+      id: 'r-1',
+      name: 'reviewer',
+      provider: 'codex',
+      model: 'o4-mini',
+      modeId: 'auto-review',
+    }
+    const prevProviders = useApp.getState().providers
+    const prevAgents = useApp.getState().agents
+    const prevPerm = useSettings.getState().defaultPermission
+    const parent = makeAgent({ id: 'p-mention', provider: 'claude', modeId: 'plan' })
+    const providers: Provider[] = [
+      {
+        ...makeProvider('claude', 'claude', 'auto', ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions']),
+        models: [
+          { id: 'claude-sonnet-4-6', label: 'Sonnet 4.6', description: '', isDefault: true, thinking: [] },
+          { id: 'claude-opus-4-6', label: 'Opus 4.6', description: '', isDefault: false, thinking: [] },
+        ],
+      },
+      {
+        ...makeProvider('codex', 'codex', 'auto', ['auto', 'read-only', 'plan', 'auto-review', 'full-access']),
+        models: [
+          { id: 'gpt-5.4', label: 'GPT-5.4', description: '', isDefault: true, thinking: [] },
+          { id: 'o4-mini', label: 'o4-mini', description: '', isDefault: false, thinking: [] },
+        ],
+        roles: [role],
+      },
+    ]
+    let seq = 0
+    const req = vi.spyOn(client, 'request').mockImplementation(async (_type, body) => ({
+      agent: {
+        id: `w-${++seq}`,
+        workspaceId: 'w1',
+        title: 'Worker',
+        provider: String((body as { to?: string }).to ?? 'codex'),
+        cwd: '/repo',
+        status: 'idle',
+        requiresAttention: false,
+        pendingPermissions: [],
+        createdAt: '2026-12-03T00:00:00Z',
+        updatedAt: '2026-12-03T00:00:00Z',
+      },
+    }))
+
+    useApp.setState({ providers })
+    updateSettings({ defaultPermission: 'ask' })
+    try {
+      await dispatchMentionedModels(
+        parent,
+        [
+          { provider: 'claude', model: 'claude-opus-4-6' },
+          { provider: 'codex' },
+          { provider: 'codex', role, model: role.model },
+        ],
+        'Check auth changes',
+      )
+      expect(req).toHaveBeenCalledTimes(3)
+      expect(req.mock.calls[0][1]).toMatchObject({ to: 'claude', model: 'claude-opus-4-6', modeId: 'plan' })
+      expect(req.mock.calls[1][1]).toMatchObject({ to: 'codex', modeId: 'read-only' })
+      expect(req.mock.calls[2][1]).toMatchObject({ to: 'codex', agentRoleId: 'r-1' })
+      expect(req.mock.calls[2][1]).not.toHaveProperty('modeId')
+    } finally {
+      useApp.setState({ providers: prevProviders, agents: prevAgents })
+      updateSettings({ defaultPermission: prevPerm })
+    }
   })
 })

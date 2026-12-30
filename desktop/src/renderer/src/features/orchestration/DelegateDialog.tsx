@@ -26,7 +26,8 @@ import { providerAvailable, providerDefaultModel } from '@aries/core/model'
 import { cn } from '@/lib/utils'
 import { useApp } from '@/store/app'
 import { Mark } from '../composer/marks'
-import { resolveDefaultMode } from '../composer/controls'
+import { fullAccess, resolveDefaultMode } from '../composer/controls'
+import { roleSummaryParts } from '../pages/rolesLib'
 import { useSettings } from '@/store/settings'
 import { refreshGit, useReview } from '../review/store'
 import {
@@ -116,9 +117,13 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     }
     return init
   })
-  const [roleId, setRoleId] = useState('')
-  const roles = ordered.flatMap((p) => p.roles ?? [])
+  const roles = useMemo(() => ordered.flatMap((p) => p.roles ?? []), [ordered])
+  const [roleId, setRoleId] = useState(() => {
+    const initialRoleId = initialTargets[0]?.role?.id
+    return initialRoleId && roles.some((r) => r.id === initialRoleId) ? initialRoleId : ''
+  })
   const activeRole = roles.find((role) => role.id === roleId)
+  const roleSummary = activeRole ? roleSummaryParts(activeRole, ordered, t, tf) : null
 
   const attachments = state.attachments ?? []
   const hasAttachments = attachments.length > 0
@@ -227,13 +232,16 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     if (created.length > 0) closeDelegateDialog()
   }
 
+  const activeRoleDisplay = activeRole ? [activeRole.icon, `@${activeRole.name}`].filter(Boolean).join(' ') : ''
   const submitLabel = autoRoute
     ? routePreview
       ? tf('Auto-route to {}', routePreview.label)
       : t('Auto-route')
-    : selectedProviders.length > 1
-      ? tf('Run in {} models', selectedProviders.length)
-      : tf('Delegate to {}', primaryProvider?.label ?? selectedProviders[0] ?? '')
+    : activeRole
+      ? tf('Delegate to {}', activeRoleDisplay)
+      : selectedProviders.length > 1
+        ? tf('Run in {} models', selectedProviders.length)
+        : tf('Delegate to {}', primaryProvider?.label ?? selectedProviders[0] ?? '')
 
   const contextOptions: { id: ContextMode; label: string }[] = [
     { id: 'clean', label: t('Clean') },
@@ -278,32 +286,85 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-1">
           <div className="flex flex-col gap-2">
             {roles.length > 0 && (
-              <div className="flex items-center gap-2">
-                <label className="text-sm text-muted-foreground" htmlFor="delegate-role">
-                  {t('Role')}
-                </label>
-                <select
-                  id="delegate-role"
-                  className="h-8 min-w-0 flex-1 rounded-lg border bg-background px-2 text-sm"
-                  value={roleId}
-                  onChange={(event) => {
-                    const id = event.currentTarget.value
-                    const role = roles.find((r) => r.id === id)
-                    setRoleId(id)
-                    if (role) {
-                      setPinnedTargets(null)
-                      setAutoRoute(false)
-                      setSelectedProviders([role.provider])
-                    }
-                  }}
-                >
-                  <option value="">{t('No role')}</option>
-                  {roles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.icon} @{r.name} · {ordered.find((p) => p.id === r.provider)?.label}
-                    </option>
-                  ))}
-                </select>
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <label className="shrink-0 text-sm text-muted-foreground" htmlFor="delegate-role">
+                    {t('Role')}
+                  </label>
+                  <div className="relative flex min-w-0 flex-1 items-center">
+                    <select
+                      id="delegate-role"
+                      className="h-8 w-full min-w-0 appearance-none rounded-lg border border-input bg-background pr-8 pl-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
+                      value={roleId}
+                      onChange={(event) => {
+                        const id = event.currentTarget.value
+                        const role = roles.find((r) => r.id === id)
+                        setRoleId(id)
+                        if (role) {
+                          setPinnedTargets(null)
+                          setAutoRoute(false)
+                          setSelectedProviders([role.provider])
+                        }
+                      }}
+                    >
+                      <option value="">{t('No role')}</option>
+                      {roles.map((r) => {
+                        const handle = [r.icon, `@${r.name}`].filter(Boolean).join(' ')
+                        const providerName = ordered.find((p) => p.id === r.provider)?.label
+                        return (
+                          <option key={r.id} value={r.id}>
+                            {providerName ? `${handle} · ${providerName}` : handle}
+                          </option>
+                        )
+                      })}
+                    </select>
+                    <ChevronDown className="pointer-events-none absolute right-2.5 size-(--icon-sm) text-muted-foreground" />
+                  </div>
+                </div>
+
+                {activeRole && roleSummary && (
+                  <div
+                    className="flex flex-col gap-1.5 rounded-xl border border-primary/20 bg-primary/5 px-3 py-2.5 text-xs"
+                    data-testid="delegate-role-summary"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Mark provider={activeRole.provider} size={15} />
+                      {activeRole.icon && <span aria-hidden>{activeRole.icon}</span>}
+                      <span className="font-medium text-foreground">@{activeRole.name}</span>
+                      <span className="text-muted-foreground">· {roleSummary.providerLabel}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={cn(
+                          'rounded-md border border-border/60 bg-background/85 px-2 py-0.5 text-foreground/90',
+                          roleSummary.modelUnknown && 'font-mono',
+                        )}
+                      >
+                        {t('Model')}: {roleSummary.modelLabel}
+                      </span>
+                      {roleSummary.thinkingLabel && (
+                        <span className="rounded-md border border-border/60 bg-background/85 px-2 py-0.5 text-foreground/90">
+                          {t('Thinking level')}: {roleSummary.thinkingLabel}
+                        </span>
+                      )}
+                      {roleSummary.modeLabel && (
+                        <span
+                          className={cn(
+                            'rounded-md border border-border/60 bg-background/85 px-2 py-0.5',
+                            roleSummary.modeIdEffective && fullAccess(roleSummary.modeIdEffective)
+                              ? 'text-warning'
+                              : 'text-foreground/90',
+                          )}
+                        >
+                          {t('Mode')}: {roleSummary.modeLabel}
+                        </span>
+                      )}
+                    </div>
+                    {activeRole.description && (
+                      <p className="line-clamp-2 text-xs text-muted-foreground">{activeRole.description}</p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
@@ -599,12 +660,13 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-end gap-2.5">
-                    {activeRole ? (
-                      <span className="text-sm text-muted-foreground">
+                    {activeRole && roleSummary ? (
+                      <span className="text-xs text-muted-foreground">
                         {[
-                          primaryProvider?.label,
-                          singleModels.find((m) => m.id === activeRole.model)?.label,
-                          primaryProvider?.modes.find((m) => m.id === activeRole.modeId)?.label,
+                          roleSummary.providerLabel,
+                          roleSummary.modelLabel,
+                          roleSummary.thinkingLabel,
+                          roleSummary.modeLabel,
                         ]
                           .filter(Boolean)
                           .join(' · ')}

@@ -71,6 +71,7 @@ import {
 } from '../orchestration'
 import { conversationContext, escapeComposer, invertedBehavior, runNative, steerFirstQueued } from '../composer/actions'
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
+import { resolveDefaultMode } from '../composer/controls'
 import type { Outgoing } from '../composer/doc'
 import { viewOf } from '../composer/editor'
 import { McpDialog } from '../composer/Mcp'
@@ -432,7 +433,16 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     let text = out.message
     let extraTargets: DirectModelTarget[] = []
     if (direct) {
-      activeChoice = mentionChoice(choice, direct.targets[0], allProviders)
+      const target = direct.targets[0]
+      const targetProvider =
+        providers.find((entry) => entry.id === target.provider) ??
+        allProviders.find((entry) => entry.id === target.provider)
+      activeChoice = mentionChoice(
+        choice,
+        target,
+        allProviders,
+        resolveDefaultMode(targetProvider, useSettings.getState().defaultPermission),
+      )
       if (!direct.prompt.trim() && out.conversations.length === 0 && out.attachments.length === 0) {
         setChoice(activeChoice)
         return true
@@ -448,7 +458,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     if (!first) return false
     setBusy(true)
     setError(null)
-    if (!lent) rememberChoice(activeChoice)
+    if (!lent && !direct?.targets[0]?.role) rememberChoice(activeChoice)
     const ok = await createAgent(workspaceId, { ...activeChoice, ...first, agentRoleId: direct?.targets[0]?.role?.id })
     setBusy(false)
     if (ok) {

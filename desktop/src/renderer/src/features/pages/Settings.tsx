@@ -25,6 +25,7 @@ import {
   Cable,
   Trash2,
   Undo2,
+  Users,
   Workflow,
   Wrench,
   X,
@@ -98,6 +99,7 @@ import { ExperimentsSection } from './SettingsExperiments'
 import { McpSection } from './SettingsMcp'
 import { ComputerSection } from './SettingsComputer'
 import { MemorySection } from './SettingsMemory'
+import { RolesSection } from './SettingsRoles'
 import { SkillsSection } from './SettingsSkills'
 import {
   offeredModels,
@@ -129,6 +131,7 @@ type Tab =
   | 'appearance'
   | 'chat'
   | 'providers'
+  | 'roles'
   | 'orchestration'
   | 'environment'
   | 'skills'
@@ -166,6 +169,12 @@ const TABS: TabDef[] = [
     label: 'Providers',
     about: 'Coding agent accounts, preferred models, auto-routing, and model lists.',
     icon: <Bot />,
+  },
+  {
+    id: 'roles',
+    label: 'Roles',
+    about: 'Set up reusable roles and mention them with @ in any conversation.',
+    icon: <Users />,
   },
   {
     id: 'orchestration',
@@ -230,7 +239,7 @@ const NAV_GROUPS: { heading?: string; tabs: Tab[] }[] = [
   { tabs: ['general', 'appearance', 'chat'] },
   {
     heading: 'AI & Agents',
-    tabs: ['providers', 'orchestration', 'environment', 'skills', 'memory', 'computer', 'mcp'],
+    tabs: ['providers', 'roles', 'orchestration', 'environment', 'skills', 'memory', 'computer', 'mcp'],
   },
   { heading: 'Code', tabs: ['worktrees'] },
   { heading: 'Connections & system', tabs: ['connections', 'maintenance'] },
@@ -293,6 +302,13 @@ const SEARCH_ITEMS: SearchItem[] = [
     tab: 'providers',
     label: 'Coding agents',
     keywords: 'claude codex antigravity parker sign in login preferred model routing 服务商 登录 首选模型 自动编排',
+  },
+  {
+    id: 'agent-roles',
+    tab: 'roles',
+    label: 'Agent roles',
+    keywords:
+      'roles agent role @ mention model thinking safety mode permissions instructions 角色 智能体 提及 模型 思考等级 安全等级 权限 指令',
   },
   {
     id: 'orchestration-enabled',
@@ -578,10 +594,12 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" key={tab}>
           <SettingsHighlightProvider targetId={highlightId}>
             <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-1 pb-8">
-              <header className="flex flex-col gap-1.5">
-                <h1 className="text-2xl font-semibold">{t(current.label)}</h1>
-                <p className="text-sm text-muted-foreground">{t(current.about)}</p>
-              </header>
+              {tab !== 'roles' && (
+                <header className="flex flex-col gap-1.5">
+                  <h1 className="text-2xl font-semibold">{t(current.label)}</h1>
+                  <p className="text-sm text-muted-foreground">{t(current.about)}</p>
+                </header>
+              )}
               <div className="flex flex-col gap-8">
                 {tab === 'general' && <General />}
                 {tab === 'appearance' && <Appearance />}
@@ -591,6 +609,7 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                     <AgentsSection />
                   </SSection>
                 )}
+                {tab === 'roles' && <RolesSection />}
                 {tab === 'orchestration' && <OrchestrationSettingsCard />}
                 {tab === 'environment' && <EnvironmentSection />}
                 {tab === 'skills' && <SkillsSection />}

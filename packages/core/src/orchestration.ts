@@ -1,6 +1,6 @@
 import { type DiffFile, diffFileOf, errorOf } from './diffView'
 import { t, tf } from './i18n'
-import { type DirectModelTarget, type MentionInput, sendDirectMentions } from './mentions'
+import { type DirectModelTarget, type MentionInput, mentionModeId, sendDirectMentions } from './mentions'
 import {
   type Agent,
   agentOf,
@@ -182,6 +182,7 @@ export interface ExecuteHandoffOptions {
 export interface OrchestrationDeps {
   getSession(): Session | null
   notify(message: string, tone?: 'info' | 'error'): void
+  defaultMentionMode?(provider: Provider): string | undefined
   onWorkerApplied?(worker: Agent, parent?: Agent): void
   onWorkerOpened?(parentId: string, workerId: string): void
   onWorkerCleanedUp?(workerId: string): void
@@ -446,13 +447,19 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
     const s = deps.getSession()
     if (!s || !prompt.trim() || !targets.length) return { created: [], failedTargets: [...targets] }
     const providers = s.store.getState().providers
+    const resolveModeId =
+      input?.resolveModeId ??
+      (deps.defaultMentionMode
+        ? (target: DirectModelTarget, provider: Provider) =>
+            mentionModeId(parent, target, deps.defaultMentionMode?.(provider))
+        : undefined)
     const { created, failedTargets, firstError } = await sendDirectMentions(
       s.client,
       providers,
       parent.id,
       targets,
       prompt,
-      input,
+      resolveModeId ? { ...input, resolveModeId } : input,
     )
     for (const worker of created) s.upsertAgent(worker)
     if (created.length === 1) deps.notify(tf('Sent to {}', providerLabel(providers, created[0].provider)))

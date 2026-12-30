@@ -45,6 +45,7 @@ import {
   useApp,
 } from '@/store/app'
 import { useLayout } from '@/store/layout'
+import { useSettings } from '@/store/settings'
 import { useFitsExplorer } from './WorkspaceView'
 import { Timeline } from './timeline/Timeline'
 import { Composer, ComposerHint } from './agent/Composer'
@@ -52,6 +53,7 @@ import { DraftPickers, initialChoice } from './agent/pickers'
 import { AdditionalDirsChip } from './agent/WhereChip'
 import { conversationContext, runNative } from './composer/actions'
 import { ChipPreview } from './composer/bars'
+import { resolveDefaultMode } from './composer/controls'
 import type { Outgoing } from './composer/doc'
 import { McpDialog } from './composer/Mcp'
 import { native } from '@aries/core/slash'
@@ -218,7 +220,14 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     let text = out.message
     let extraTargets: DirectModelTarget[] = []
     if (direct) {
-      activeChoice = mentionChoice(choice, direct.targets[0], allProviders)
+      const target = direct.targets[0]
+      const targetProvider = allProviders.find((entry) => entry.id === target.provider)
+      activeChoice = mentionChoice(
+        choice,
+        target,
+        allProviders,
+        resolveDefaultMode(targetProvider, useSettings.getState().defaultPermission),
+      )
       if (!direct.prompt.trim() && out.conversations.length === 0 && out.attachments.length === 0) {
         setChoice(activeChoice)
         return true
@@ -251,7 +260,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       session.upsertProject(made)
       setProject(made.id)
     }
-    rememberChoice(activeChoice)
+    if (!direct?.targets[0]?.role) rememberChoice(activeChoice)
     const ok = await createWorkspace({
       ...activeChoice,
       ...first,

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -143,6 +144,22 @@ done
 const t = await launch({
   width: 1360,
   serviceBin: serviceWrapper,
+  providers: {
+    codex: {
+      models: [
+        { id: 'fast', label: 'Fast', isDefault: true, thinkingOptions: [] },
+        {
+          id: 'thorough',
+          label: 'Thorough',
+          defaultThinkingOptionId: 'medium',
+          thinkingOptions: [
+            { id: 'medium', label: 'Medium' },
+            { id: 'high', label: 'High' },
+          ],
+        },
+      ],
+    },
+  },
   files: {
     '.codex/auth.json': JSON.stringify({ tokens: { access_token: 'mock-codex-token' } }),
   },
@@ -232,16 +249,65 @@ try {
     }
   })
 
-  await step('a saved role selects the configured account and permission mode from @', async () => {
-    const role = {
-      id: 'code-review',
-      name: 'reviewer',
-      icon: '🪼',
-      provider: 'codex',
-      modeId: 'read-only',
-      description: 'Review changes and report regressions',
+  const roles = async () => (await t.request('get_daemon_config_request')).config.orchestration.roles
+  const openRoles = async () => {
+    await page.keyboard.press('Meta+,')
+    await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Roles', exact: true }).click()
+  }
+  const returnToChat = async () => {
+    await page
+      .locator('[data-testid="conversation-row"], [data-testid="workspace-row"]')
+      .first()
+      .locator('button.text-left')
+      .first()
+      .click({ timeout: 7000 })
+    await composer().waitFor({ timeout: 7000 })
+  }
+  await step('create and edit a role with native model, thinking and permissions', async () => {
+    await openRoles()
+    await page.getByTestId('add-role-btn').click()
+    const dialog = page.getByTestId('role-editor-dialog')
+    const field = (id) => dialog.locator('#role-' + id)
+    const save = async () => {
+      await dialog.getByTestId('role-save-btn').click()
+      await dialog.waitFor({ state: 'hidden' })
     }
-    await t.request('set_daemon_config_request', { config: { orchestration: { roles: [role] } } })
+    await field('name').fill('Codex')
+    assert(await dialog.getByTestId('role-save-btn').isDisabled())
+    await field('name').fill('reviewer')
+    await field('provider').selectOption('codex')
+    await field('model').selectOption('thorough')
+    await field('thinking').selectOption('high')
+    await field('mode').selectOption('read-only')
+    await field('model').selectOption('fast')
+    assert(await field('thinking').isDisabled())
+    assert.equal(await field('thinking').inputValue(), '')
+    await field('model').selectOption('thorough')
+    assert.equal(await field('thinking').inputValue(), 'medium')
+    await field('thinking').selectOption('high')
+    await field('description').fill('Review changes and report regressions')
+    await save()
+    const [created] = await roles()
+    await page.getByTestId('role-card-reviewer').click()
+    for (const [id, expected] of [
+      ['provider', 'codex'],
+      ['mode', 'read-only'],
+      ['model', 'thorough'],
+      ['thinking', 'high'],
+    ]) {
+      assert.equal(await field(id).inputValue(), expected)
+    }
+    await field('instructions').fill('List findings by severity.')
+    await shot('role-settings')
+    await save()
+    const [edited] = await roles()
+    assert.equal(edited.id, created.id)
+    assert.equal(edited.instructions, 'List findings by severity.')
+    await returnToChat()
+  })
+
+  await step('a saved role selects the configured account and permission mode from @', async () => {
+    const [role] = await roles()
     const box = composer()
     await box.fill('@rev')
     const option = page.getByText('@reviewer', { exact: true }).first()
@@ -257,7 +323,15 @@ try {
     if (worker?.provider !== role.provider || worker.currentModeId !== role.modeId) {
       throw new Error('Expected the saved Codex role and its read-only mode')
     }
-    await t.request('set_daemon_config_request', { config: { orchestration: { roles: [] } } })
+    assert.equal(worker.model, 'thorough')
+    assert.equal(worker.thinkingOptionId, 'high')
+    await openRoles()
+    await page.getByTestId('role-card-reviewer').click()
+    await page.getByTestId('role-delete-btn').click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByTestId('role-card-reviewer').waitFor({ state: 'detached' })
+    assert.deepEqual(await roles(), [])
+    await returnToChat()
   })
 
   await step('/btw side chat in right workspace + quote to main', async () => {

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isZh, t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning } from '@aries/core/model'
+import { type Agent, isRunning, type Provider, providerDefaultModel } from '@aries/core/model'
 import { type Compaction, type Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import {
@@ -198,21 +198,50 @@ function SentFrom({ from }: { from: { agentId: string; title: string } }) {
   )
 }
 
+export function sentModelChipView(mention: DirectModelTarget, providers: readonly Provider[]) {
+  const role = mention.role
+  const effectiveModel =
+    mention.model ?? (role ? providerDefaultModel(providers.find((p) => p.id === mention.provider))?.id : undefined)
+  const parts = modelDisplayParts(mention.provider, effectiveModel, providers)
+  if (role) {
+    return {
+      roleIcon: role.icon?.trim() || undefined,
+      providerId: parts.providerId,
+      primary: `@${role.name}`,
+      secondary: undefined,
+      title: parts.full,
+    }
+  }
+  return {
+    roleIcon: undefined,
+    providerId: parts.providerId,
+    primary: parts.primary,
+    secondary: parts.secondary,
+    title: parts.full,
+  }
+}
+
 function SentModelChip({ mention }: { mention: DirectModelTarget }) {
   const providers = useApp((s) => s.providers)
-  const parts = modelDisplayParts(mention.provider, mention.model, providers)
+  const chip = sentModelChipView(mention, providers)
   return (
     <span
-      title={parts.full}
+      title={chip.title}
       data-testid="sent-model-chip"
       className="mx-0.5 inline-flex h-[21px] -translate-y-px items-center gap-[5px] rounded-full border border-current/15 bg-current/[0.07] pr-2 pl-1.5 align-middle text-sm leading-none text-inherit"
     >
-      <Mark provider={parts.providerId} size={14} />
-      <span className="font-medium tracking-[-0.005em]">{parts.primary}</span>
-      {parts.secondary && (
+      {chip.roleIcon ? (
+        <span className="shrink-0 text-xs leading-none" aria-hidden="true">
+          {chip.roleIcon}
+        </span>
+      ) : (
+        <Mark provider={chip.providerId} size={14} />
+      )}
+      <span className="font-medium tracking-[-0.005em]">{chip.primary}</span>
+      {chip.secondary && (
         <>
           <span className="opacity-45">·</span>
-          <span className="opacity-75">{parts.secondary}</span>
+          <span className="opacity-75">{chip.secondary}</span>
         </>
       )}
     </span>

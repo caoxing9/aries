@@ -461,6 +461,60 @@ describe('createOrchestrationActions', () => {
     expect(empty).toEqual({ created: [], failedTargets: [{ provider: 'codex' }] })
   })
 
+  it('passes resolved modeId for cross-provider mentions, preserves parent mode on same-provider, and omits modeId for roles', async () => {
+    const role = {
+      id: 'r-1',
+      name: 'reviewer',
+      provider: 'codex',
+      model: 'codex-fast',
+      modeId: 'auto-review',
+    }
+    const parent = makeAgent({ id: 'p1', provider: 'claude', modeId: 'plan' })
+    const h = createHarness({
+      providers: [
+        makeProvider('claude', 'claude', 'auto', ['default', 'acceptEdits', 'plan', 'auto'], {
+          label: 'Claude',
+          signedIn: true,
+        }),
+        makeProvider('codex', 'codex', 'auto', ['auto', 'read-only', 'plan', 'auto-review', 'full-access'], {
+          label: 'Codex',
+          signedIn: true,
+          roles: [role],
+        }),
+      ],
+      deps: {
+        defaultMentionMode: (provider) => (provider.id === 'codex' ? 'read-only' : 'default'),
+      },
+      request: async (_type, body) => ({
+        agent: rawAgent(`w-${String(body?.to)}`, { provider: String(body?.to), parentId: 'p1' }),
+      }),
+    })
+
+    await h.actions.dispatchMentionedModels(
+      parent,
+      [
+        { provider: 'claude', model: 'claude-fast' },
+        { provider: 'codex' },
+        { provider: 'codex', role, model: role.model },
+      ],
+      'Check auth flow',
+    )
+
+    expect(h.request).toHaveBeenCalledTimes(3)
+    expect(h.request.mock.calls[0][1]).toMatchObject({ to: 'claude', model: 'claude-fast', modeId: 'plan' })
+    expect(h.request.mock.calls[1][1]).toMatchObject({ to: 'codex', modeId: 'read-only' })
+    expect(h.request.mock.calls[2][1]).toMatchObject({ to: 'codex', agentRoleId: 'r-1' })
+    expect(h.request.mock.calls[2][1]).not.toHaveProperty('modeId')
+
+    const mobileHarness = createHarness({
+      request: async (_type, body) => ({
+        agent: rawAgent(`w-${String(body?.to)}`, { provider: String(body?.to), parentId: 'p1' }),
+      }),
+    })
+    await mobileHarness.actions.dispatchMentionedModels(parent, [{ provider: 'codex' }], 'Check auth flow')
+    expect(mobileHarness.request.mock.calls[0][1]).not.toHaveProperty('modeId')
+  })
+
   it('sends follow-ups and stops workers with error notifications on failure', async () => {
     const h = createHarness({
       request: async (type, body) => {

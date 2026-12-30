@@ -1,8 +1,9 @@
-import { EditorSelection } from '@codemirror/state'
+import { EditorSelection, EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import type { SlashCommand } from '@aries/core/conversation'
 import { clearAttachments, putAttachments } from '../conversation/store'
 import { clearKept, keptCount } from './attach'
+import { chipField } from './doc'
 import {
   clearSessions,
   existingSession,
@@ -13,7 +14,7 @@ import {
   shouldNotifyComposerChange,
   triggerKeyOf,
 } from './editor'
-import { slashRows } from './Suggestions'
+import { pickInsertSpec, slashRows } from './Suggestions'
 
 const command = (name: string, skill = false): SlashCommand => ({ name, description: '', hint: '', skill })
 const own = ['compact', 'review', 'model', 'permissions', 'new', 'resume', 'status', 'memory'].map((n) => command(n))
@@ -68,6 +69,27 @@ describe('slashRows', () => {
     expect(slashRows(commands, '', 'claude', true).map((row) => row.label)).toEqual(['/btw', '/compact', '/review'])
     expect(slashRows(commands, 'del', 'codex', true)).toEqual([])
     expect(slashRows(commands, 'review', 'codex', true).map((row) => row.label)).toEqual(['/review'])
+  })
+
+  it('guards role and slash insertions by trigger kind and scrolls the caret into view', () => {
+    const state = (doc: string) =>
+      EditorState.create({ doc, selection: EditorSelection.cursor(doc.length), extensions: [chipField] })
+
+    const roleSpec = pickInsertSpec(state('ask @rev'), { kind: 'role', insert: '@reviewer ' })
+    expect(roleSpec).toMatchObject({
+      changes: { from: 4, to: 8, insert: '@reviewer ' },
+      scrollIntoView: true,
+    })
+    expect(state('ask @rev').update(roleSpec).state.doc.toString()).toBe('ask @reviewer ')
+    expect(pickInsertSpec(state('/rev'), { kind: 'role', insert: '@reviewer ' })).toEqual({})
+
+    const slashPick = pickInsertSpec(state('/com'), { kind: 'slash', insert: '/compact ' })
+    expect(slashPick).toMatchObject({
+      changes: { from: 0, to: 4, insert: '/compact ' },
+      scrollIntoView: true,
+    })
+    expect(state('/com').update(slashPick).state.doc.toString()).toBe('/compact ')
+    expect(pickInsertSpec(state('@com'), { kind: 'slash', insert: '/compact ' })).toEqual({})
   })
 })
 

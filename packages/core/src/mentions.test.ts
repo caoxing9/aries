@@ -4,6 +4,7 @@ import {
   filterMentionableProviders,
   formatModelDisplay,
   mentionableRoles,
+  mentionModeId,
   mentionToken,
   mentionChoice,
   mentionableConversations,
@@ -14,6 +15,7 @@ import {
   orderedModelsOf,
   parseLeadingModelMentions,
   parseModelMentionPath,
+  plainMentionToken,
   sendDirectMentions,
   splitModelMentions,
 } from './mentions'
@@ -163,6 +165,8 @@ describe('agent role mentions', () => {
     expect(mentionableRoles(entries, '前端')[0].role).toEqual(second)
     const dispatch = parseLeadingModelMentions('@Reviewer @前端 @reviewer @codex run checks', entries)!
     expect(dispatch.targets.map(mentionToken)).toEqual(['@reviewer', '@前端', '@model:codex'])
+    expect(dispatch.targets.map(plainMentionToken)).toEqual(['@reviewer', '@前端', '@codex'])
+    expect(plainMentionToken({ provider: 'codex', model: 'o4-mini' })).toBe('@codex:o4-mini')
     expect(dispatch.prompt).toBe('run checks')
     expect(mentionChoice({ provider: 'codex', modeId: 'full-access' }, dispatch.targets[0], entries)).toMatchObject({
       model: 'o4-mini',
@@ -170,6 +174,50 @@ describe('agent role mentions', () => {
       thinkingId: 'high',
     })
     expect(parseLeadingModelMentions('@reviewer2 task', entries)).toBeNull()
+  })
+
+  it('requires a task whenever any leading mention target is a role', () => {
+    const withRoleSecond = parseLeadingModelMentions('@codex @reviewer', entries)
+    expect(mentionIssue(withRoleSecond, '@codex @reviewer', entries, [])).toBeTruthy()
+    const withRoleOnly = parseLeadingModelMentions('@reviewer', entries)
+    expect(mentionIssue(withRoleOnly, '@reviewer', entries, [])).toBeTruthy()
+    const withTask = parseLeadingModelMentions('@codex @reviewer check diff', entries)
+    expect(mentionIssue(withTask, '@codex @reviewer check diff', entries, [])).toBeUndefined()
+    const providerOnly = parseLeadingModelMentions('@codex', entries)
+    expect(mentionIssue(providerOnly, '@codex', entries, [])).toBeUndefined()
+  })
+
+  it('applies optional defaultModeId to cross-provider plain mentions while keeping same-provider and role modes intact', () => {
+    const roleWithoutMode = { id: 'r-3', name: 'helper', provider: 'codex', model: 'o4-mini' }
+    const all = [providers[0], { ...providers[1], roles: [role, roleWithoutMode] }]
+    const claudePlan = { provider: 'claude', modeId: 'plan' }
+
+    expect(mentionChoice(claudePlan, { provider: 'codex' }, all, 'read-only')).toMatchObject({
+      provider: 'codex',
+      modeId: 'read-only',
+    })
+    expect(
+      mentionChoice(claudePlan, { provider: 'claude', model: 'claude-opus-4-6' }, all, 'bypassPermissions'),
+    ).toMatchObject({
+      provider: 'claude',
+      model: 'claude-opus-4-6',
+      modeId: 'plan',
+    })
+    expect(mentionChoice(claudePlan, { provider: 'codex', role, model: role.model }, all, 'read-only')).toMatchObject({
+      provider: 'codex',
+      modeId: 'auto-review',
+    })
+    expect(
+      mentionChoice(
+        claudePlan,
+        { provider: 'codex', role: roleWithoutMode, model: roleWithoutMode.model },
+        all,
+        'full-access',
+      ),
+    ).toMatchObject({
+      provider: 'codex',
+      modeId: 'auto',
+    })
   })
 
   it('dispatches saved roles by id without deriving permissions from the prompt', async () => {
@@ -183,6 +231,29 @@ describe('agent role mentions', () => {
         expect.any(Number),
       )
     }
+  })
+
+  it('resolves per-target modeId for plain mentions and never overrides saved roles', async () => {
+    const all = [providers[0], { ...providers[1], roles: [role] }]
+    const parent = { provider: 'claude', modeId: 'plan' }
+    const targets = [
+      { provider: 'claude', model: 'claude-opus-4-6' },
+      { provider: 'codex' },
+      { provider: 'codex', role, model: role.model },
+    ]
+    expect(mentionModeId(parent, targets[0], 'bypassPermissions')).toBe('plan')
+    expect(mentionModeId(parent, targets[1], 'read-only')).toBe('read-only')
+    expect(mentionModeId(parent, targets[2], 'read-only')).toBeUndefined()
+
+    const request = vi.fn().mockResolvedValue({ agent: { id: 'worker' } })
+    await sendDirectMentions({ request }, all, 'parent', targets, 'audit changes', {
+      resolveModeId: (target) => mentionModeId(parent, target, 'read-only'),
+    })
+    expect(request).toHaveBeenCalledTimes(3)
+    expect(request.mock.calls[0][1]).toMatchObject({ to: 'claude', model: 'claude-opus-4-6', modeId: 'plan' })
+    expect(request.mock.calls[1][1]).toMatchObject({ to: 'codex', modeId: 'read-only' })
+    expect(request.mock.calls[2][1]).toMatchObject({ to: 'codex', agentRoleId: 'r-1' })
+    expect(request.mock.calls[2][1]).not.toHaveProperty('modeId')
   })
 })
 

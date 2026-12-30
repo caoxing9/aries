@@ -8,9 +8,11 @@ This document defines the unified cross-layer contract for Aries multi-agent orc
 
 ## Saved agent roles
 
+In the desktop app, open **Settings → Roles → Add role**. Choose a provider account, a model, a thinking level if supported, and the provider’s permission mode. Give the role a name such as `reviewer` and optionally add an icon, a description and instructions. Type `@reviewer` followed by a task in a new conversation or an existing chat, or select the role in `/delegate`. Names are case-insensitive and cannot overlap a provider ID or label.
+
 A role in `orchestration.roles` stores an `id`, a unique mention `name`, a `provider` account ID and optional `model`, `modeId`, `thinkingOptionId`, `icon`, `description` and `instructions`. The list starts empty. Accounts keep their own credentials and MCP settings.
 
-Clients use `agentRoleId` in the new conversation's agent config or in `agent.worker.mention.request` and `agent.worker.spawn.request`. The CLI and MCP accept the name as a target, for example `aries delegate --to @reviewer "Check the migration"`. Provider snapshots and target listings omit the instructions. The service resolves the role on creation, pins the account and copies the instructions into the session. Editing or deleting a role only affects future selections. A missing or disabled account fails the request without trying another account.
+Clients use `agentRoleId` in the new conversation's agent config or in `agent.worker.mention.request` and `agent.worker.spawn.request`. The CLI and MCP accept the name as a target, for example `aries delegate --to @reviewer "Check the migration"`. Provider snapshots and target listings omit the instructions. The service resolves the role on creation, pins the account and copies the instructions into the session. Editing or deleting a role only affects future selections. The service checks that the account is enabled and its CLI is available before creating a worktree. If the account is unavailable, the request fails without switching accounts.
 
 The selected provider handles approvals as in a regular conversation. Working in a worktree does not grant additional permissions. Agent-initiated requests respect the parent permission ceiling and account routing policy. Explicit read-only review and side chat keep their existing restrictions.
 

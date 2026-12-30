@@ -22,6 +22,8 @@ import { type ChildRef } from '@aries/core/subagents'
 import { t } from '@/i18n'
 import { loadTimeline, notify, openAgent, session, setPinnedWatchAgent, useApp } from '@/store/app'
 import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
+import { useSettings } from '@/store/settings'
+import { resolveDefaultMode } from '../composer/controls'
 import { viewOf } from '../composer/editor'
 import { closeSubagent, openSubagent, useConversation } from '../conversation/store'
 import { orchestrationTargetOf } from '../pages/agentsLib'
@@ -170,6 +172,7 @@ export function openDelegateDialog(agent: Agent, promptOrOpts?: string | Delegat
 const actions = createOrchestrationActions({
   getSession: () => session,
   notify,
+  defaultMentionMode: (provider) => resolveDefaultMode(provider, useSettings.getState().defaultPermission),
   onWorkerApplied: (worker, parent) => {
     const cwd = parent?.cwd ?? worker.cwd
     if (cwd) reloadChanges(cwd)

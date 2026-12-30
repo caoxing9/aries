@@ -156,7 +156,7 @@ export function Draft({
       return
     }
     setBusy(true)
-    rememberChoice(selected)
+    if (!direct?.targets[0]?.role) rememberChoice(selected)
     await conversationsComing(NEW_DRAFT)
     const first = firstMessage(NEW_DRAFT, contextKey, direct?.prompt)
     if (!first) {
