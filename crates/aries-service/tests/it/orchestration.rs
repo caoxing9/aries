@@ -636,6 +636,22 @@ async fn saved_agent_roles_pin_the_account_and_reuse_its_mode_in_new_chats_and_w
                 .contains("Use the team review checklist")
         );
     }
+    let turns = fs::read_to_string(&codex_log).unwrap();
+    let calls: Vec<Value> = turns
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|call| call["method"] == "turn/start")
+        .collect();
+    assert!(calls.len() >= 3, "{turns}");
+    for call in calls {
+        let params = &call["params"];
+        assert_eq!(params["model"], "chosen-model");
+        assert_eq!(params["effort"], "high");
+        assert_eq!(
+            params["collaborationMode"]["settings"]["reasoning_effort"],
+            "high"
+        );
+    }
     let removed = ask(
         &mut sock,
         json!({
@@ -648,6 +664,47 @@ async fn saved_agent_roles_pin_the_account_and_reuse_its_mode_in_new_chats_and_w
         9
     );
     assert_eq!(ask(&mut sock, mention).await["type"], "rpc_error");
+    let git_state = || {
+        [
+            ["worktree", "list", "--porcelain"],
+            ["branch", "--list", "--format=%(refname)"],
+        ]
+        .map(|args| {
+            let output = Command::new("git")
+                .current_dir(repo.path())
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            output.stdout
+        })
+    };
+    let before = git_state();
+    let stale = ask(&mut sock,json!({
+        "type":"workspace.create.request","source":{"kind":"worktree","cwd":repo.path(),"branchName":"stale-role","baseBranch":"main"},
+        "agent":{"config":config}
+    })).await;
+    assert_eq!(stale["type"], "rpc_error", "{stale}");
+    assert_eq!(stale["payload"]["error"], "This role no longer exists");
+    assert_eq!(git_state(), before);
+    let sparse = json!({"id":"test-role","name":"默认","provider":"review-account"});
+    ask(&mut sock,json!({
+        "type":"set_daemon_config_request","config":{
+            "providers":{"review-account":{"models":[{"id":"default-model","isDefault":true,"defaultThinkingOptionId":"medium"}]}},
+            "orchestration":{"roles":[sparse]}
+        }
+    })).await;
+    let defaults = ask(
+        &mut sock,
+        json!({
+            "type":"create_agent_request","workspaceId":parent["workspaceId"],"config":config
+        }),
+    )
+    .await;
+    let default_agent = &defaults["payload"]["agent"];
+    assert_eq!(default_agent["model"], "default-model", "{defaults}");
+    assert_eq!(default_agent["currentModeId"], "auto");
+    assert_eq!(default_agent["thinkingOptionId"], "medium");
     let fetched = ask(
         &mut sock,
         json!({"type":"fetch_agent_request","agentId":parent_id}),
@@ -729,10 +786,31 @@ async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lea
     assert!(received.contains("Referenced context: do not edit"));
     let rpc = fs::read_to_string(home.join("codex.log.rpc")).unwrap();
     assert!(rpc.contains("\"sandbox\":\"read-only\""), "{rpc}");
+    for kind in ["agent.worker.mention.request", "agent.worker.spawn.request"] {
+        let mut from_reader = mention.clone();
+        from_reader["type"] = json!(kind);
+        from_reader["parentAgentId"] = worker["id"].clone();
+        from_reader["modeId"] = json!("read-only");
+        from_reader["isolation"] = json!("isolated");
+        let denied = ask(&mut sock, from_reader).await;
+        assert_eq!(
+            denied["payload"]["error"], "The current conversation is read-only",
+            "{denied}"
+        );
+    }
     let mut write = mention.clone();
     write["task"] = json!("Check and fix the regression");
     write["prompt"] = json!("Edit worker1");
     write["isolation"] = json!("isolated");
+    let mut preferred = write.clone();
+    preferred["modeId"] = json!("auto-review");
+    preferred["prompt"] = json!("Check the preferred mode");
+    let chosen = ask(&mut sock, preferred).await;
+    assert_eq!(
+        chosen["payload"]["agent"]["currentModeId"], "auto-review",
+        "{chosen}"
+    );
+    wait_turn_done(&mut sock, parent_id).await;
     write["modeId"] = json!("full-access");
     let managed = ask(&mut sock, write.clone()).await;
     let writer = &managed["payload"]["agent"];

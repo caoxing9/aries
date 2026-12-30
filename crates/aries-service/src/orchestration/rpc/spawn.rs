@@ -1,7 +1,7 @@
 use super::super::{
     MAX_CONSECUTIVE_FAILURES, MAX_DEPTH, MAX_WORKERS_PER_GROUP,
     board::remove_review_diff_artifact,
-    context::parse_spawn_context,
+    context::{normalize_isolation, parse_spawn_context},
     execution, followup, inbox, operation,
     router::{agent_route_or_default, resolve_target_or_route_with_quota},
     settlement::can_manage_mention,
@@ -167,6 +167,10 @@ fn validate_and_reserve_step1(
     if !parent["archivedAt"].is_null() {
         return Err("Parent conversation is archived".into());
     }
+    let read_only = normalize_isolation(raw_isolation, &role, false) == "shared-readonly";
+    if parent["lineage"]["isolation"] == "shared-readonly" && !read_only {
+        return Err("The current conversation is read-only".into());
+    }
     let root_id = root_of(&host.state, &parent_id);
     let automation_run_id = host
         .state
@@ -290,7 +294,7 @@ fn validate_and_reserve_step1(
     let wanted = agent_role
         .as_ref()
         .and_then(|r| r.mode_id.clone())
-        .or_else(|| (!mention).then(|| selection("modeId")).flatten());
+        .or_else(|| selection("modeId"));
     let default_mode = if parent_prov == prov && agent_role.is_none() {
         parent_mode
     } else {
@@ -299,20 +303,19 @@ fn validate_and_reserve_step1(
     let mode = wanted.as_deref().unwrap_or(default_mode);
     let child_mode = if agent_initiated {
         provider::cap_mode(family, Some(mode), parent_rank)
+    } else if mention
+        && agent_role.is_none()
+        && provider::mode_rank(family, mode) == 4
+        && parent_rank < 4
+    {
+        default_mode.to_owned()
     } else {
         provider::mode(family, Some(mode))
     };
-    if mention
-        && raw_isolation == Some("shared-readonly")
-        && provider::capabilities(family)["enforcesReadOnly"] != true
-    {
+    if mention && read_only && provider::capabilities(family)["enforcesReadOnly"] != true {
         return Err("This model cannot enforce read-only access".into());
     }
-    if mention
-        && raw_isolation != Some("shared-readonly")
-        && (parent["lineage"]["isolation"] == "shared-readonly" || parent_rank == 0)
-        && provider::mode_rank(family, &child_mode) > 0
-    {
+    if mention && !read_only && parent_rank == 0 && provider::mode_rank(family, &child_mode) > 0 {
         return Err("The current conversation is read-only".into());
     }
     let parent_session_id = parent

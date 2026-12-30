@@ -32,7 +32,7 @@ impl AgentRole {
         }
     }
 
-    fn check_provider(&self, config: &Value) -> Result<(), String> {
+    fn check_provider(&self, config: &Value) -> Result<&'static str, String> {
         let settings = &config["providers"][&self.provider];
         let family = provider::family(&self.provider, settings)
             .ok_or("The role’s provider is unavailable")?;
@@ -41,14 +41,17 @@ impl AgentRole {
         {
             return Err("Choose an available permission mode for this role".into());
         }
-        Ok(())
+        Ok(family)
     }
 }
 
 pub(crate) fn validate(config: &Value, previous: &Value) -> Result<(), String> {
     let roles: Vec<AgentRole> = serde_json::from_value(config["orchestration"]["roles"].clone())
         .map_err(|_| "Invalid agent role settings")?;
-    let mut names = HashSet::new();
+    let mut names: HashSet<_> = provider::ProviderFamily::ALL
+        .into_iter()
+        .map(|family| family.as_str().to_owned())
+        .collect();
     let mut ids = HashSet::new();
     for provider in provider::names(config) {
         names.insert(provider.to_lowercase());
@@ -57,7 +60,7 @@ pub(crate) fn validate(config: &Value, previous: &Value) -> Result<(), String> {
         }
     }
     for role in roles {
-        if role.id.trim().is_empty() || !ids.insert(role.id.clone()) {
+        if role.id.trim().is_empty() || role.id.trim() != role.id || !ids.insert(role.id.clone()) {
             return Err("Invalid agent role ID".into());
         }
         if role.name.is_empty()
@@ -71,12 +74,21 @@ pub(crate) fn validate(config: &Value, previous: &Value) -> Result<(), String> {
         if !names.insert(role.name.to_lowercase()) {
             return Err("This name is already used by a role or provider".into());
         }
+        if [role.model.as_deref(), role.thinking_option_id.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(|id| id.is_empty() || id != id.trim())
+        {
+            return Err("Invalid agent role settings".into());
+        }
         let retained = previous.as_array().into_iter().flatten().any(|prior| {
             prior["id"] == role.id
                 && prior["provider"] == role.provider
                 && prior["modeId"].as_str() == role.mode_id.as_deref()
         });
-        if !retained {
+        if !retained
+            || provider::family(&role.provider, &config["providers"][&role.provider]).is_some()
+        {
             role.check_provider(config)?;
         }
     }
@@ -103,7 +115,7 @@ pub(crate) fn resolve(
     if role_id.is_none() && name.is_none() {
         return Ok(None);
     }
-    let role = configured(config)
+    let mut role = configured(config)
         .into_iter()
         .find(|role| {
             role_id.is_none_or(|id| role.id == id)
@@ -113,9 +125,23 @@ pub(crate) fn resolve(
     if name.is_none() && target.is_some_and(|id| id != role.provider) {
         return Err("The role’s provider changed. Select the role again".into());
     }
-    role.check_provider(config)?;
-    if config["providers"][&role.provider]["enabled"] == false {
+    let family = role.check_provider(config)?;
+    let settings = &config["providers"][&role.provider];
+    if settings["enabled"] == false || provider::executable(family, settings).is_none() {
         return Err("The role’s provider is unavailable".into());
+    }
+    if role.model.is_none() || role.thinking_option_id.is_none() {
+        let catalog = provider::model_catalog(Some(family), settings);
+        role.model = role
+            .model
+            .or_else(|| provider::default_model(&catalog, settings).map(str::to_owned));
+        role.thinking_option_id = role.thinking_option_id.or_else(|| {
+            let model = catalog
+                .as_array()?
+                .iter()
+                .find(|m| m["id"].as_str() == role.model.as_deref())?;
+            model["defaultThinkingOptionId"].as_str().map(str::to_owned)
+        });
     }
     Ok(Some(role))
 }
@@ -132,6 +158,10 @@ mod tests {
     fn role_names_are_unique_and_configuration_cannot_carry_account_secrets() {
         let invalid = [
             ("id", ""),
+            ("id", " r1"),
+            ("model", ""),
+            ("thinkingOptionId", "  "),
+            ("name", "Gemini"),
             ("name", "CODEX"),
             ("name", "bOt"),
             ("name", "@test"),
@@ -157,12 +187,48 @@ mod tests {
     }
 
     #[test]
+    fn account_edits_cannot_shadow_role_mentions() {
+        let home = tempfile::tempdir().unwrap();
+        let update = |patch: Value| crate::config::update(home.path(), &patch);
+        let saved = update(json!({"orchestration":{"roles":[role()]}})).unwrap();
+        for provider in [
+            json!({"test-审查员":{"extends":"codex"}}),
+            json!({"claude":{"label":" TEST-审查员 "}}),
+        ] {
+            let error = update(json!({"providers":provider})).unwrap_err();
+            assert!(error.to_string().contains("already used"), "{error}");
+            assert_eq!(crate::config::read(home.path()).unwrap(), saved);
+        }
+        update(json!({"providers":{"work":{"extends":"codex","label":"Reviews"}}})).unwrap();
+    }
+
+    #[test]
+    fn roles_without_overrides_use_the_account_model_and_its_thinking_level() {
+        let config = json!({
+            "providers":{"codex":{
+                "command":[std::env::current_exe().unwrap()],
+                "models":[{"id":"first","isDefault":true},{"id":"chosen","thinkingOptions":[{"id":"high"}]}],
+                "defaultModel":"chosen","defaultThinking":"high"
+            }},
+            "orchestration":{"roles":[role()]}
+        });
+        let selected = resolve(&config, Some("r1"), Some("codex"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.model.as_deref(), Some("chosen"));
+        assert_eq!(selected.thinking_option_id.as_deref(), Some("high"));
+    }
+
+    #[test]
     fn unavailable_accounts_cannot_be_replaced_or_prevent_editing_other_roles() {
         let home = tempfile::tempdir().unwrap();
         let mut assigned = role();
         assigned["provider"] = json!("work");
         let config = json!({
-            "providers":{"work":{"extends":"codex"}},
+            "providers":{
+               "codex":{"command":[std::env::current_exe().unwrap()]},
+               "work":{"extends":"codex","command":[std::env::current_exe().unwrap()]}
+            },
             "orchestration":{"roles":[assigned]}
         });
         let save = |patch: Value| crate::config::update(home.path(), &patch).unwrap();
@@ -172,7 +238,12 @@ mod tests {
             .unwrap();
         assert_eq!(target.provider, "work");
         assert!(resolve(&active, Some("r1"), Some("codex")).is_err());
-        let disabled = save(json!({"providers":{"work":{"enabled":false}}}));
+        let uninstalled =
+            save(json!({"providers":{"work":{"command":[home.path().join("missing")]}}}));
+        assert!(resolve(&uninstalled, Some("r1"), None).is_err());
+        let disabled = save(
+            json!({"providers":{"work":{"enabled":false,"command":[std::env::current_exe().unwrap()]}}}),
+        );
         assert!(resolve(&disabled, Some("r1"), None).is_err());
         let missing = save(json!({"removeProviders":["work"]}));
         assert!(resolve(&missing, None, Some("@Test-审查员")).is_err());

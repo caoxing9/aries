@@ -501,12 +501,23 @@ pub(crate) fn check_input(input: &Value) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn family_of(home: &Path, input: &Value) -> Result<&'static str, String> {
+pub(super) struct AgentSetup {
+    pub family: &'static str,
+    pub role: Option<crate::roles::AgentRole>,
+}
+
+pub(super) fn agent_setup(home: &Path, input: &Value) -> Result<AgentSetup, String> {
     check_input(input)?;
     let provider = text(&input["config"], "provider")?;
     let settings = crate::config::read(home).map_err(|error| error.to_string())?;
+    let role = crate::roles::resolve(
+        &settings,
+        input["config"]["agentRoleId"].as_str(),
+        Some(provider),
+    )?;
     let entry = &settings["providers"][provider];
-    provider::family(provider, entry)
+    let family = provider::family(provider, entry)
         .filter(|_| entry["enabled"] != false)
-        .ok_or_else(|| "Unknown provider".into())
+        .ok_or("Unknown provider")?;
+    Ok(AgentSetup { family, role })
 }

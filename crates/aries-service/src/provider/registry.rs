@@ -688,6 +688,52 @@ pub(crate) fn snapshot_label<'a>(provider: &str, settings: &'a Value) -> Option<
         .or_else(|| spec_by_name(provider).and_then(|spec| spec.snapshot_label))
 }
 
+fn preference<'a>(settings: &'a Value, key: &str) -> Option<&'a str> {
+    settings[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn default_model<'a>(models: &'a Value, settings: &'a Value) -> Option<&'a str> {
+    models
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|m| m["isDefault"] == true)
+                .or_else(|| list.first())
+        })
+        .and_then(|model| model["id"].as_str())
+        .or_else(|| preference(settings, "defaultModel"))
+}
+
+pub(crate) fn model_catalog(family: Option<&str>, settings: &Value) -> Value {
+    let mut models = match (settings["models"].as_array(), family) {
+        (Some(named), _) if !named.is_empty() => settings["models"].clone(),
+        (_, Some(family)) => json!(crate::models::list(family, settings)),
+        _ => json!([]),
+    };
+    let default_model = preference(settings, "defaultModel");
+    let default_thinking = preference(settings, "defaultThinking");
+    if let (Some(wanted), Some(list)) = (default_model, models.as_array_mut())
+        && list.iter().any(|m| m["id"].as_str() == Some(wanted))
+    {
+        for m in list.iter_mut() {
+            let is_wanted = m["id"].as_str() == Some(wanted);
+            m["isDefault"] = json!(is_wanted);
+            if is_wanted && let Some(think) = default_thinking {
+                let ok = m["thinkingOptions"].as_array().is_none_or(|opts| {
+                    opts.is_empty() || opts.iter().any(|o| o["id"].as_str() == Some(think))
+                });
+                if ok {
+                    m["defaultThinkingOptionId"] = json!(think);
+                }
+            }
+        }
+    }
+    models
+}
+
 pub fn snapshot(config: &Value) -> Value {
     let roles = crate::roles::configured(config);
     let entries: Vec<_> = names(config)
@@ -700,35 +746,9 @@ pub fn snapshot(config: &Value) -> Value {
             });
             let signed_in = ready && family.is_some_and(|family| local_signed_in(family, settings));
             let modes = family.map(modes).unwrap_or_else(|| json!([]));
-            let mut models = match (settings["models"].as_array(), family) {
-                (Some(named), _) if !named.is_empty() => settings["models"].clone(),
-                (_, Some(family)) => json!(crate::models::list(family, settings)),
-                _ => json!([]),
-            };
-            let default_model = settings["defaultModel"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let default_thinking = settings["defaultThinking"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            if let (Some(wanted), Some(list)) = (default_model, models.as_array_mut())
-                && list.iter().any(|m| m["id"].as_str() == Some(wanted))
-            {
-                for m in list.iter_mut() {
-                    let is_wanted = m["id"].as_str() == Some(wanted);
-                    m["isDefault"] = json!(is_wanted);
-                    if is_wanted && let Some(think) = default_thinking {
-                        let ok = m["thinkingOptions"].as_array().is_none_or(|opts| {
-                            opts.is_empty() || opts.iter().any(|o| o["id"].as_str() == Some(think))
-                        });
-                        if ok {
-                            m["defaultThinkingOptionId"] = json!(think);
-                        }
-                    }
-                }
-            }
+            let models = model_catalog(family, settings);
+            let default_model = preference(settings, "defaultModel");
+            let default_thinking = preference(settings, "defaultThinking");
             let allow_auto_route = settings["allowAutoRoute"].as_bool().unwrap_or(true);
             let orchestration_note = settings["orchestrationNote"]
                 .as_str()

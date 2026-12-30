@@ -119,9 +119,9 @@ pub fn update(home: &Path, patch: &Value) -> io::Result<Value> {
             }
         }
     }
-    let prior_roles = changes
-        .pointer("/orchestration/roles")
-        .map(|_| config["orchestration"]["roles"].clone());
+    let prior_roles = (changes.pointer("/orchestration/roles").is_some()
+        || changes.get("providers").is_some() && config.pointer("/orchestration/roles").is_some())
+    .then(|| config["orchestration"]["roles"].clone());
     merge(&mut config, &changes);
     if let Some(previous) = prior_roles {
         crate::roles::validate(&config, &previous).map_err(io::Error::other)?;

@@ -238,6 +238,8 @@ fn readonly_access_policy_uses_kernel_readonly_sandbox_without_approval_prompts(
     start.access_policy = super::super::AccessPolicy::IsolatedDir { git_dir: None };
     start.mode = "auto".into();
     assert!(thread_base_params(&start).get("approvalPolicy").is_none());
+    assert!(turn_sandbox_policy(&start).is_none());
+    start.mode = "auto-review".into();
     let nongit_sandbox = turn_sandbox_policy(&start).expect("non-git sandbox policy");
     assert_eq!(
         nongit_sandbox["writableRoots"],

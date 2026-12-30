@@ -341,11 +341,11 @@ fn build_worker_instructions(
         ))
     } else if let Some(run_dir) = isolated_run_dir {
         let board_note = board_shared
-            .map(|s| format!(" Shared collaboration board artifacts are readable at `{s}`, and you can publish durable notes/files via `aries_orch` (`action: \"board\", op: \"publish\"`) or `aries board publish`."))
+            .map(|s| format!(" Use `aries board read` to read shared board items. The shared directory `{s}` may require approval. Publish notes and files via `aries_orch` (`action: \"board\", op: \"publish\"`) or `aries board publish`."))
             .unwrap_or_default();
         Some(format!(
-            "You are running in an ISOLATED output directory (`{run_dir}`, your current working directory). Write all new or modified files, reports, notes, scripts, or data inside `{run_dir}`. The main workspace is readable (READ-ONLY) at `{}` — inspect files there freely, but do NOT modify files inside `{}`.{board_note}",
-            plan.parent_cwd, plan.parent_cwd
+            "You are running in an ISOLATED output directory (`{run_dir}`, your current working directory). Write all new or modified files, reports, notes, scripts, or data inside `{run_dir}`. Treat the main workspace at `{}` as READ-ONLY. Your provider may require approval to read files outside the output directory.{board_note}",
+            plan.parent_cwd
         ))
     } else if isolation == "shared-rw" {
         Some(format!(
@@ -368,7 +368,7 @@ fn build_provider_prompt(
                 .to_owned()
         } else if let Some(run_dir) = isolated_run_dir {
             format!(
-                " You are running in an isolated output directory (`{run_dir}`); read workspace files from `{}` (read-only) and write your outputs inside `{run_dir}`.",
+                " You are running in an isolated output directory (`{run_dir}`); keep `{}` read-only and request access if needed. Write your outputs inside `{run_dir}`.",
                 plan.parent_cwd
             )
         } else {

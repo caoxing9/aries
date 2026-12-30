@@ -208,10 +208,20 @@ fn ready_provider_hints(config: &Value) -> Vec<String> {
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            Some(match note {
+            let mut hint = match note {
                 Some(n) => format!("{id} ({})", truncate_chars(n, 60)),
                 None => id.to_owned(),
-            })
+            };
+            for name in e["roles"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|role| role["name"].as_str())
+            {
+                hint.push_str(" @");
+                hint.push_str(name);
+            }
+            Some(hint)
         })
         .collect()
 }

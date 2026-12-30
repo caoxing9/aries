@@ -235,6 +235,9 @@ pub(super) fn turn_sandbox_policy(start: &Start) -> Option<Value> {
         }
     };
     if let AccessPolicy::IsolatedDir { git_dir } = &start.access_policy {
+        if start.mode != "auto-review" {
+            return None;
+        }
         push_abs(&start.cwd);
         if let Some(gd) = git_dir.as_deref() {
             push_abs(gd);

@@ -1478,6 +1478,10 @@ async fn worktree_changes_already_in_target_protects_uncommitted_edits_and_subdi
 #[test]
 fn provider_default_model_auto_route_note_and_global_orchestration_toggle() {
     let cfg = json!({
+        "orchestration":{"roles":[
+            {"id":"r1","name":"reviewer","provider":"codex","instructions":"do not include in hints"},
+            {"id":"r2","name":"offline","provider":"backup-codex"}
+        ]},
         "providers": {
             "claude": {
                 "enabled": true,
@@ -1599,7 +1603,14 @@ fn provider_default_model_auto_route_note_and_global_orchestration_toggle() {
         .agents
         .insert("root".into(), json!({"id": "root", "provider": "claude"}));
     let hint = system_prompt_hint(dir.path(), &cfg, &state, "root").expect("hint when enabled");
-    assert!(hint.contains("codex (Strict code reviewer)"), "{hint}");
+    assert!(
+        hint.contains("codex (Strict code reviewer) @reviewer"),
+        "{hint}"
+    );
+    assert!(
+        !hint.contains("@offline") && !hint.contains("do not include in hints"),
+        "{hint}"
+    );
     assert!(!hint.contains("backup-codex"), "{hint}");
 
     let mut off_cfg = cfg.clone();
