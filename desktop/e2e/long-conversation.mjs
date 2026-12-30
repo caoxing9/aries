@@ -24,6 +24,11 @@ const push = (i) => rows.push(JSON.stringify({ s: rows.length + 1, e: rows.lengt
 const at = '2026-12-01T00:00:00Z'
 for (let turn = 0; turn < 60; turn++) {
   push({ type: 'user_message', text: `Question ${turn}`, messageId: `m${turn}`, at })
+  push({
+    type: 'assistant_message',
+    text: `Checking turn ${turn}.${turn === 59 ? '\n\nStill working.'.repeat(24) : ''}`,
+    at,
+  })
   if (turn === 59) push({ type: 'todo', tasks: true, items: [{ text: 'Still to do', completed: false }] })
   for (let step = 0; step < (turn === 59 ? 120 : 2); step++)
     push({
@@ -83,6 +88,18 @@ try {
   assert.equal(await timeline.getByText('Question 0', { exact: true }).count(), 0)
   await t.shot('long-conversation')
 
+  const collapse = page.getByRole('button', { name: 'Show final replies only' })
+  const expand = page.getByRole('button', { name: 'Show full conversation' })
+  const question = (n) => timeline.getByTestId('user-message').filter({ hasText: `Question ${n}` })
+  const toggle = (n) => question(n).getByRole('button', { name: /^(Expand|Collapse) turn$/ })
+  const progress = (n) => timeline.getByText(`Checking turn ${n}.`, { exact: true })
+  await progress(59).waitFor()
+  await collapse.click()
+  await progress(59).waitFor({ state: 'detached', timeout: 3000 })
+  assert.equal(await toggle(59).getAttribute('aria-expanded'), 'false')
+  await timeline.getByText('Answer 59').waitFor()
+  await t.shot('long-conversation-folded')
+
   for (let i = 0; i < 60 && !(await timeline.getByText('Question 0', { exact: true }).count()); i++) {
     await timeline.hover()
     await page.mouse.wheel(0, -1500)
@@ -91,10 +108,13 @@ try {
   assert.equal(await timeline.getByText('Question 0', { exact: true }).count(), 1)
   assert.equal(await timeline.getByText('Answer 59', { exact: true }).count(), 1)
 
+  assert.equal(await progress(0).count(), 0)
   await open('The other one')
+  await collapse.waitFor()
   await quiet()
   asks.length = bytes = 0
   await open('The long one')
+  await expand.waitFor()
   await quiet()
   console.log('again with', asks.map((a) => a.direction).join(', '), `· ${bytes} bytes`)
   assert.deepEqual(
@@ -102,6 +122,59 @@ try {
     ['after'],
   )
   assert.equal(await timeline.getByText('Question 0', { exact: true }).count(), 1)
+
+  const before = await question(58).boundingBox()
+  await toggle(58).click()
+  await progress(58).waitFor()
+  assert.ok(Math.abs((await question(58).boundingBox()).y - before.y) < 2)
+  await toggle(58).click()
+  await progress(58).waitFor({ state: 'detached' })
+
+  await toggle(59).click()
+  await progress(59).waitFor()
+  await page.waitForTimeout(200)
+  await t.shot('long-conversation-one-open')
+  const frame = await timeline.boundingBox()
+  assert.ok((await question(59).boundingBox()).y >= frame.y)
+  assert.ok((await progress(59).boundingBox()).y < frame.y + frame.height)
+  assert.equal(await toggle(59).getAttribute('aria-expanded'), 'true')
+  assert.equal(await progress(58).count(), 0)
+  await toggle(59).press('Space')
+  await progress(59).waitFor({ state: 'detached' })
+
+  await page.getByTestId('turn-rail').getByRole('button', { name: 'Question 30', exact: true }).click()
+  await page.waitForFunction(
+    () => {
+      const row = [...document.querySelectorAll('[data-prompt]')].find((el) => el.textContent.includes('Question 30'))
+      return row && Math.abs(row.closest('[data-row]').offsetTop - row.closest('.timeline').scrollTop - 16) < 2
+    },
+    undefined,
+    { timeout: 5000 },
+  )
+  const start = await question(30).boundingBox()
+  assert.ok(start.y >= frame.y && start.y < frame.y + frame.height)
+  await expand.click()
+  await progress(30).waitFor()
+  await page.waitForTimeout(200)
+  assert.ok(Math.abs((await question(30).boundingBox()).y - start.y) < 2)
+  await collapse.click()
+  await page.waitForTimeout(200)
+  assert.ok(Math.abs((await question(30).boundingBox()).y - start.y) < 2)
+  await page.keyboard.press('Control+f')
+  const find = page.getByRole('textbox', { name: 'Find in conversation' })
+  await find.fill('Checking turn 30.')
+  await page.getByTestId('find').getByText('1 / 1').waitFor()
+  await find.press('Escape')
+  await progress(30).waitFor({ state: 'detached' })
+  await toggle(30).click()
+  await progress(30).waitFor()
+  await expand.click()
+  await progress(0).waitFor()
+  await toggle(30).click()
+  await progress(30).waitFor({ state: 'detached' })
+  await progress(0).waitFor()
+  await toggle(30).click()
+  await progress(30).waitFor()
 
   await timeline.evaluate((el) => (el.scrollTop = 0))
   await page.waitForTimeout(300)

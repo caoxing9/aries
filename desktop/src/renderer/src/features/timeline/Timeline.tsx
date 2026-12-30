@@ -3,6 +3,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
   CircleAlert,
   Clock,
   Copy,
@@ -13,7 +14,7 @@ import {
   RotateCw,
 } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { isZh, t, tf } from '@/i18n'
+import { isZh, t, tf, useZh } from '@/i18n'
 import { type Agent, isRunning } from '@aries/core/model'
 import { type Compaction, type Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
@@ -55,6 +56,8 @@ import {
   sameTurnMeta,
   turnArtifacts,
   type TurnDurationPlacement,
+  type TurnFold,
+  type TurnFolds,
   turnMade,
   type TurnMeta,
 } from '@aries/core/fold'
@@ -64,7 +67,7 @@ import { LiveRow } from './Live'
 import { Markdown, PullRequestChip } from './Markdown'
 import { NoteLayer, SentNotes } from './Notes'
 import { SentQuotes } from './Quotes'
-import { findPictures, picturesKey, toggleThought, useTimelineUi } from './store'
+import { findPictures, picturesKey, setTurnOpen, toggleThought, useTimelineUi } from './store'
 import {
   chatTime,
   compactionLabels,
@@ -79,6 +82,7 @@ import {
   splitQuotes,
 } from '@aries/core/text'
 import { ToolGlyph, ToolRow } from './ToolRow'
+import { TurnScrollAnchor } from './TurnScrollAnchor'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
 import {
@@ -329,7 +333,44 @@ function PeerMessageRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   )
 }
 
-function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; agentId: string }) {
+function TurnToggle({ agentId, fold }: { agentId: string; fold: TurnFold }) {
+  useZh()
+  const label = fold.open ? t('Collapse turn') : t('Expand turn')
+  return (
+    <button
+      type="button"
+      data-find-skip=""
+      data-turn-toggle=""
+      aria-expanded={fold.open}
+      aria-label={label}
+      title={label}
+      onClick={() => setTurnOpen(agentId, fold.id, !fold.open)}
+      className={cn(
+        'flex h-[26px] min-w-0 items-center justify-center gap-1 rounded-md text-xs text-muted-foreground transition-opacity select-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40',
+        fold.open ? 'w-[26px] opacity-0 group-hover/user:opacity-100 focus-visible:opacity-100' : 'px-1.5',
+      )}
+    >
+      {fold.open ? (
+        <ChevronsDownUp className="size-3.5" />
+      ) : (
+        <>
+          <ChevronRight className="size-3.5 shrink-0" />
+          <span className="truncate">{label}</span>
+        </>
+      )}
+    </button>
+  )
+}
+
+function UserRow({
+  item,
+  agentId,
+  turnFold,
+}: {
+  item: Extract<Item, { kind: 'user' }>
+  agentId: string
+  turnFold?: TurnFold
+}) {
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
   const providers = useApp((s) => s.providers)
@@ -352,9 +393,21 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
   const unnamed = pictures.slice(named)
   const unnamedNames = unnamed.map((_, i) => item.images?.[named + i] ?? `image-${named + i + 1}.png`)
   const shown = shownIndex !== null ? (whole[shownIndex] ?? pictures[shownIndex] ?? null) : null
+  const toggle = turnFold && <TurnToggle agentId={agentId} fold={turnFold} />
+  const actions = (
+    <div
+      className={cn(
+        'flex max-w-full items-center gap-2 [[data-bubble-side=left]_&]:flex-row-reverse',
+        turnFold && !turnFold.open && '@max-[315px]/prompt:[&_.hover-time]:hidden',
+      )}
+    >
+      <UserActions item={item} />
+      {toggle}
+    </div>
+  )
   let picture = 0
   return (
-    <div className="flex flex-col items-end" data-prompt="" data-testid="user-message">
+    <div className="@container/prompt group/user flex flex-col items-end" data-prompt="" data-testid="user-message">
       <div className="flex max-w-[82%] flex-col items-end gap-1.5">
         {item.from && <SentFrom from={item.from} />}
         {notes.length > 0 && <SentNotes notes={notes} />}
@@ -364,7 +417,7 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
           ) : (
             <div className="group/user flex flex-col items-end gap-1">
               <SentQuotes quotes={quotes} />
-              <UserActions item={item} />
+              {actions}
             </div>
           ))}
         {!body.trim() && unnamed.length > 0 && (
@@ -434,9 +487,10 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
                   <SentChip key={`f${i}`} name={name} onOpen={() => {}} />
                 ))}
             </div>
-            <UserActions item={item} />
+            {actions}
           </div>
         )}
+        {!body.trim() && !quotes.length && toggle}
         <MessageTime at={item.at} />
       </div>
       <ImageViewer url={shown} onClose={() => setShownIndex(null)} />
@@ -824,6 +878,8 @@ export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
         prev.row.index !== n.index ||
         prev.row.grouped !== n.grouped ||
         prev.row.turnEnd !== n.turnEnd ||
+        prev.row.turnFold?.id !== n.turnFold?.id ||
+        prev.row.turnFold?.open !== n.turnFold?.open ||
         prev.inlineLive !== next.inlineLive ||
         prev.isLast !== next.isLast ||
         prev.turnLive !== next.turnLive ||
@@ -947,7 +1003,7 @@ const RowView = memo(function RowView({
       ) : item.source === 'peer' ? (
         <PeerMessageRow item={item} />
       ) : (
-        <UserRow item={item} agentId={agentId} />
+        <UserRow item={item} agentId={agentId} turnFold={row.turnFold} />
       )
     case 'assistant': {
       return (
@@ -1102,6 +1158,8 @@ export function Timeline(props: {
   running: boolean
   footer?: React.ReactNode
   scrollRef?: React.RefObject<HTMLDivElement | null>
+  turnFolds?: TurnFolds
+  keepLastTurnOpen?: boolean
   onFarFromEnd?: (far: boolean) => void
   readOnly?: boolean
   dockedTodos?: boolean
@@ -1113,6 +1171,8 @@ export function Timeline(props: {
     running,
     footer,
     scrollRef,
+    turnFolds,
+    keepLastTurnOpen,
     onFarFromEnd,
     readOnly = false,
     dockedTodos = false,
@@ -1195,6 +1255,8 @@ export function Timeline(props: {
 
   const { rows, inlineLiveIndex } = useMemo(() => {
     const list = foldAs(items, running, folds, display, {
+      turnFolds,
+      keepLastTurnOpen,
       dockedTodos,
       dockedSubagents,
       liveSubagents,
@@ -1215,6 +1277,8 @@ export function Timeline(props: {
     running,
     settling,
     folds,
+    turnFolds,
+    keepLastTurnOpen,
     display,
     turnDuration,
     readOnly,
@@ -1339,6 +1403,15 @@ export function Timeline(props: {
       className="timeline scroll-thin relative flex-1 overflow-y-auto"
       data-testid="timeline"
     >
+      <TurnScrollAnchor
+        scroller={scroller}
+        folds={turnFolds}
+        atEnd={atEnd}
+        onRestore={() => {
+          stick.current?.cancel()
+          onScroll()
+        }}
+      />
       {timeline?.loadingOlder && (
         <div className="sticky top-2 z-10 flex h-0 justify-center">
           <WorkingMark className="size-5" />
@@ -1376,6 +1449,9 @@ export function Timeline(props: {
             <div
               key={rowKey(row)}
               data-row={row.kind === 'item' ? row.index : undefined}
+              data-turn-anchor={
+                isHumanUser || (row.kind === 'item' && row.turnEnd && kind === 'assistant') ? '' : undefined
+              }
               className={cn(
                 'relative px-6',
                 containRow && 'timeline-row-settled',

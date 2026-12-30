@@ -14,7 +14,9 @@ import {
   openInBrowser,
   resetBrowserNav,
   resetSavedBrowsersCache,
+  setAllTurnsOpen,
   setFold,
+  setTurnOpen,
   toggleThought,
   toggleTool,
   toggleBrowser,
@@ -33,6 +35,7 @@ describe('browser tabs', () => {
       browsers: {},
       lastBrowser: null,
       folds: {},
+      turnFolds: {},
       openTools: {},
       openThoughts: {},
       artifacts: {},
@@ -180,6 +183,12 @@ describe('browser tabs', () => {
     useApp.setState({ agents: { a1: mk('a1'), a2: mk('a2') } })
     setFold('a1', 'g1', true)
     setFold('a2', 'g2', true)
+    setTurnOpen('a1', 'turn', false)
+    setAllTurnsOpen('a2', false)
+    setTurnOpen('a2', 'turn', true)
+    expect(useTimelineUi.getState().turnFolds.a1).toEqual({ defaultOpen: true, overrides: { turn: false } })
+    expect(useTimelineUi.getState().turnFolds.a2).toEqual({ defaultOpen: false, overrides: { turn: true } })
+    setAllTurnsOpen('a2', true)
     addNote('a1', { quote: 'q', comment: 'c', draft: false })
     addQuote('a1', { source: 'a.ts', text: 'hello' })
     useTimelineUi.setState((s) => ({
@@ -208,6 +217,8 @@ describe('browser tabs', () => {
     const st = useTimelineUi.getState()
     expect(st.folds.a1).toBeUndefined()
     expect(st.folds.a2).toEqual({ g2: true })
+    expect(st.turnFolds.a1).toBeUndefined()
+    expect(st.turnFolds.a2).toEqual({ defaultOpen: true, overrides: {} })
     expect(st.previews.a1).toBeUndefined()
     expect(st.previews.a2).toBeDefined()
     expect(st.artifacts[artifactsKey('a1', false)]).toBeUndefined()

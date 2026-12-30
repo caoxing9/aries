@@ -106,6 +106,91 @@ describe('fold', () => {
     expect(keys(items, false, { 'w:a': true })).toEqual(['0', 'w:a', '1', '2', '3', '4', '5', 'c:w:a'])
   })
 
+  it('folds each finished turn to its final reply while keeping its prompt, clock, and nested choices', () => {
+    const items: Item[] = [
+      { kind: 'user', text: 'fix', messageId: 'one' },
+      said('Looking'),
+      { kind: 'reasoning', text: 'check' },
+      edit('a', 'src/a.rs', '@@\n-old\n+new'),
+      said('Fixed'),
+      { kind: 'user', text: 'review', messageId: 'two' },
+      said('Reading'),
+      said('Approved'),
+    ]
+    const turnFolds = { defaultOpen: false, overrides: {} }
+    for (const display of ['quiet', 'stream'] as const) {
+      const choices = { a: true, 'w:a': true }
+      const original = foldAs(items, false, choices, display)
+      const folded = foldAs(items, false, choices, display, { turnFolds })
+      expect(folded.map(rowKey)).toEqual(['0', '4', '5', '7'])
+      expect(folded[0]).toMatchObject({ turnFold: { id: 'tm:one', open: false } })
+      expect(folded[1]).toMatchObject({ turnEnd: true, turnMeta: { reply: 4, steps: 1 } })
+      const opened = foldAs(items, false, choices, display, {
+        turnFolds: { defaultOpen: false, overrides: { 'tm:one': true } },
+      })
+      expect(opened[0]).toMatchObject({ turnFold: { id: 'tm:one', open: true } })
+      expect(opened.map(rowKey)).toEqual(original.map(rowKey).filter((key) => key !== '6'))
+      expect(foldAs(items, false, choices, display, { turnFolds }).map(rowKey)).toEqual(folded.map(rowKey))
+      expect(foldAs(items, false, choices, display)).toEqual(original)
+      const top = foldAs(items, false, choices, display, { turnFolds, turnDuration: 'top-left' })
+      expect(top.map(rowKey)).toEqual(['0', 'top:tm:one', '4', '5', '7'])
+    }
+  })
+
+  it('leaves active, incomplete, broken and single-reply turns alone', () => {
+    const turnFolds = { defaultOpen: false, overrides: {} }
+    const items = [asked('go'), said('Looking'), said('Done')]
+    for (const options of [{ settling: true }, { liveSubagents: true }, { keepLastTurnOpen: true }]) {
+      expect(foldAs(items, false, {}, 'quiet', { ...options, turnFolds })).toEqual(foldAs(items, false, {}, 'quiet'))
+    }
+    expect(foldAs(items, true, {}, 'quiet', { turnFolds })).toEqual(foldAs(items, true, {}, 'quiet'))
+    const incomplete: Item[][] = [
+      [asked('go'), said('yes')],
+      [said('partial'), said('later')],
+      [asked('go'), said('Looking'), said('   ')],
+      [asked('go'), said('Looking'), tool('a', 'read', 'completed', 'a')],
+      [asked('go'), tool('a', 'read', 'running', 'a'), said('Looking')],
+      [asked('go'), tool('a', 'read', 'canceled', 'a'), said('Stopped')],
+      [asked('go'), tool('a', 'read', 'failed', 'a'), said('Failed')],
+      [...items, { kind: 'retry', attempt: 1, max: 2, error: 'network', delayMs: 1000 }],
+      [...items, { kind: 'error', message: 'boom' }],
+      [...items, { kind: 'user', source: 'peer', text: 'Update' }],
+    ]
+    for (const turn of incomplete) {
+      expect(foldAs(turn, false, {}, 'quiet', { turnFolds })).toEqual(foldAs(turn, false, {}, 'quiet'))
+    }
+    const streaming = [...items, ...items.map((item) => ({ ...item }))]
+    expect(foldAs(streaming, true, {}, 'quiet', { turnFolds }).map(rowKey)).toEqual(['0', '2', '3', '4', '5'])
+  })
+
+  it('allows a failed command to recover before the final reply', () => {
+    const turnFolds = { defaultOpen: false, overrides: {} }
+    const failed = tool('a', 'shell', 'failed', 'build')
+    const passed = tool('b', 'shell', 'completed', 'build')
+    const resolved = [asked('build'), failed, said('Retrying'), passed, said('Done')]
+    const unresolved = [asked('build'), passed, failed, said('Failed')]
+    for (const display of ['quiet', 'stream'] as const) {
+      expect(foldAs(resolved, false, {}, display, { turnFolds }).map(rowKey)).toEqual(['0', '4'])
+      expect(foldAs(unresolved, false, {}, display, { turnFolds })).toEqual(foldAs(unresolved, false, {}, display))
+    }
+  })
+
+  it('keeps other speakers and status messages in a folded turn', () => {
+    const items: Item[] = [
+      asked('go'),
+      said('Starting'),
+      { kind: 'user', source: 'peer', text: 'Update' },
+      { kind: 'notice', message: 'notice' },
+      { kind: 'compaction', status: 'completed' },
+      { kind: 'handoff', fromProvider: 'claude', toProvider: 'codex' },
+      said('Done'),
+    ]
+    const folded = foldAs(items, false, {}, 'quiet', {
+      turnFolds: { defaultOpen: true, overrides: { 'tm:#0': false } },
+    })
+    expect(folded.map(rowKey)).toEqual(['0', '2', '3', '4', '5', '6'])
+  })
+
   it('shows a live turn step by step, or quietly its words and a line for each run of steps', () => {
     const items = [asked('go'), said('Looking'), tool('a', 'shell', 'running', 'ls')]
     expect(keys(items, true)).toEqual(['0', '1', '2'])
@@ -1466,6 +1551,7 @@ describe('fold', () => {
       ],
     })
     const tailKeysBefore = foldAs(tail.items, false, {}, 'quiet', { turnDuration: 'top-left' }).map(rowKey)
+    const turnFolds = { defaultOpen: false, overrides: { [liveTurnKey(tail.items, 0)]: true } }
     const merged = withOlder(tail, tail, {
       epoch: 'ep4',
       hasOlder: false,
@@ -1486,6 +1572,11 @@ describe('fold', () => {
     const mergedKeys = foldAs(merged.items, false, {}, 'quiet', { turnDuration: 'top-left' }).map(rowKey)
     expect(new Set(mergedKeys).size).toBe(mergedKeys.length)
     expect(mergedKeys.slice(-tailKeysBefore.length)).toEqual(tailKeysBefore)
+    const paged = foldAs(merged.items, false, {}, 'quiet', { turnFolds })
+    expect(paged.flatMap((row) => (row.kind === 'item' && row.turnFold ? [row.turnFold.open] : []))).toEqual([
+      false,
+      true,
+    ])
   })
 
   it('hides native sub-agents and orchestration tools from timeline when dockedSubagents is enabled', () => {
@@ -1654,6 +1745,12 @@ describe('fold', () => {
       turnSubagents: nativeSnapshot,
     })
     expect(settledNative.map((r) => r.kind)).toEqual(['time', 'item', 'group', 'item', 'subagents'])
+    const focused = foldAs(completedNative, false, {}, 'quiet', {
+      dockedSubagents: true,
+      turnSubagents: nativeSnapshot,
+      turnFolds: { defaultOpen: false, overrides: {} },
+    })
+    expect(focused.map((r) => r.kind)).toEqual(['time', 'item', 'item'])
     const subRow = settledNative.find((r) => r.kind === 'subagents')
     expect(subRow?.kind === 'subagents' && subRow.entries.map((e) => e.key)).toEqual(['n:s3', 'n:s4'])
 

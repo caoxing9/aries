@@ -15,6 +15,7 @@ import {
   isWaitingOnWorkers,
   providerFamily,
   supervisedWorkersOf,
+  workerOutcome,
 } from '@aries/core/model'
 import { resolvePanelSelectedChild } from '@aries/core/subagents'
 import {
@@ -37,7 +38,7 @@ import { TimelineActionsContext } from '../conversation/MessageActions'
 import { TurnRail } from '../conversation/Outline'
 import { ComposerNotes } from '../timeline/Notes'
 import { ComposerQuotes } from '../timeline/Quotes'
-import { consumeQuotes, notesOf, quotesOf, takeNotes } from '../timeline/store'
+import { consumeQuotes, notesOf, OPEN_TURNS, quotesOf, takeNotes, useTimelineUi } from '../timeline/store'
 import { withNotes, withQuotes } from '@aries/core/text'
 import {
   attachmentsOf,
@@ -130,6 +131,8 @@ export function AgentView({ agent }: { agent: Agent }) {
   }, [agent.id])
   const [far, setFar] = useState(false)
   const [finding, setFinding] = useState(false)
+  const turnFolds = useTimelineUi((s) => s.turnFolds[agent.id] ?? OPEN_TURNS)
+  useEffect(() => setFinding(false), [turnFolds])
   const [dispatching, setDispatching] = useState(false)
   useZh()
 
@@ -264,6 +267,8 @@ export function AgentView({ agent }: { agent: Agent }) {
             agentId={agent.id}
             running={running}
             scrollRef={scroller}
+            turnFolds={finding ? undefined : turnFolds}
+            keepLastTurnOpen={waiting || bubbled.length > 0 || workerOutcome(agent) !== 'completed'}
             onFarFromEnd={setFar}
             dockedTodos
             dockedSubagents

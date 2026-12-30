@@ -134,7 +134,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   <HeaderItems workspace={workspace} slot="branch" />
                   <div className="flex-1" />
                   {fits && showUsage && <UsageSummary agent={activeAgent} />}
-                  {agent && !drafting && <AgentTools />}
+                  {agent && !drafting && <AgentTools agentId={agent.id} />}
                   <SessionInspectorTrigger
                     agent={activeAgent}
                     open={summaryMode !== 'hidden'}
