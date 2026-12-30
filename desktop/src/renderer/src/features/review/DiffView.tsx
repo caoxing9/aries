@@ -73,7 +73,7 @@ function selectedWords(rows: HTMLElement[], words: string): string {
 }
 
 const PILL =
-  'flex h-7 items-center gap-1.5 rounded-full border bg-popover px-2.5 text-[12px] font-medium shadow-md hover:bg-accent'
+  'flex h-7 items-center gap-1.5 rounded-full border bg-popover px-2.5 text-xs font-medium shadow-md hover:bg-accent'
 
 export function linesLabel(r: { start: number; end: number }): string {
   return r.start === r.end ? tf('Line {}', r.start) : tf('Lines {}–{}', r.start, r.end)
@@ -157,8 +157,8 @@ const Code = memo(function Code({
 
 export function DiffNotice({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-center gap-2 px-4 py-6 font-sans text-[12.5px] text-muted-foreground">
-      {icon ?? <FileWarning className="size-4 opacity-70" />}
+    <div className="flex items-center justify-center gap-2 px-4 py-6 font-sans text-sm text-muted-foreground">
+      {icon ?? <FileWarning className="size-(--icon-md) opacity-70" />}
       {children}
     </div>
   )
@@ -168,14 +168,14 @@ function CommentCard({ comment, onRemove }: { comment: LineComment; onRemove?: (
   return (
     <div className="mx-3 my-2 flex max-w-[640px] items-start gap-2 rounded-lg border border-foreground/10 bg-popover/95 p-3">
       <span className="flex size-[22px] shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-        <Pencil className="size-[11px]" />
+        <Pencil className="size-(--icon-xs)" />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="text-[11px] font-semibold text-muted-foreground">
+        <div className="text-2xs font-semibold text-muted-foreground">
           {linesLabel(comment)}
           {comment.side === 'old' && ` ${t('(old)')}`}
         </div>
-        <div className="selectable text-[12px] break-words whitespace-pre-wrap text-foreground">{comment.text}</div>
+        <div className="selectable text-xs break-words whitespace-pre-wrap text-foreground">{comment.text}</div>
       </div>
       {onRemove && (
         <Button
@@ -186,7 +186,7 @@ function CommentCard({ comment, onRemove }: { comment: LineComment; onRemove?: (
           aria-label={t('Delete comment')}
           onClick={onRemove}
         >
-          <Trash2 className="size-4" />
+          <Trash2 className="size-(--icon-md)" />
         </Button>
       )}
     </div>
@@ -221,7 +221,7 @@ function CommentDraft({
   }
   return (
     <div className="mx-3 my-2 flex max-w-[640px] flex-col gap-2 rounded-lg border border-foreground/10 bg-popover/95 p-3">
-      <div className="text-[11px] font-semibold text-muted-foreground">
+      <div className="text-2xs font-semibold text-muted-foreground">
         {linesLabel(range)}
         {range.side === 'old' && ` ${t('(old)')}`}
       </div>
@@ -231,7 +231,7 @@ function CommentDraft({
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder={t('Leave a comment for the agent')}
-        className="selectable h-8 w-full rounded-md border border-input bg-background px-3 text-[14px] outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-3 focus:ring-ring/25"
+        className="selectable h-8 w-full rounded-md border border-input bg-background px-3 text-base outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-3 focus:ring-ring/25"
       />
       <div className="flex items-center justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={onCancel}>
@@ -262,7 +262,7 @@ function AddButton({ onStart, className }: { onStart: () => void; className?: st
         className,
       )}
     >
-      <Plus className="size-3" strokeWidth={2.5} />
+      <Plus className="size-(--icon-xs)" strokeWidth={2.5} />
     </button>
   )
 }
@@ -618,7 +618,7 @@ export function DiffView({
       <DiffNotice>
         {t('This diff is too large to show here')}
         {file.additions + file.deletions > 0 && (
-          <span className="font-mono text-[11.5px]">
+          <span className="font-mono text-xs">
             (<span className="text-success">+{file.additions}</span>{' '}
             <span className="text-destructive">−{file.deletions}</span>)
           </span>
@@ -717,13 +717,13 @@ export function DiffView({
     <div
       ref={box}
       onMouseUp={onMouseUp}
-      className={cn('relative leading-[21px]', drag && 'cursor-ns-resize select-none')}
+      className={cn('relative', drag && 'cursor-ns-resize select-none')}
       style={{ ['--w' as string]: numW }}
     >
       {body}
       {strays.length > 0 && (
         <div className="border-t py-0.5">
-          <div className="px-3 pt-2 font-sans text-[11px] text-muted-foreground">
+          <div className="px-3 pt-2 font-sans text-2xs text-muted-foreground">
             {t('On lines no longer in the diff')}
           </div>
           {strays.map((c) => (
@@ -747,7 +747,7 @@ export function DiffView({
               }}
               className={PILL}
             >
-              <TextQuote className="size-3.5 text-primary" />
+              <TextQuote className="size-(--icon-sm) text-primary" />
               {t('Quote')}
             </button>
           )}
@@ -762,7 +762,7 @@ export function DiffView({
               }}
               className={PILL}
             >
-              <Plus className="size-3.5 text-primary" />
+              <Plus className="size-(--icon-sm) text-primary" />
               {t('Comment')}
             </button>
           )}

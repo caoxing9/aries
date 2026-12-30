@@ -16,7 +16,7 @@ export { ImportLink, importSession, importSessions, useImporting }
 function ProviderMark({ provider }: { provider: string }) {
   return (
     <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-secondary">
-      <Mark provider={provider} size={15} />
+      <Mark provider={provider} size={16} />
     </span>
   )
 }
@@ -118,7 +118,7 @@ function SessionsTab() {
             data-testid="import-bar"
           >
             <Tick on={state(all)} onChange={(on) => tick(all, on)} label={t('Select all')} disabled={!all.length} />
-            <span className="text-[12.5px] text-muted-foreground">
+            <span className="text-sm text-muted-foreground">
               {chosen.length
                 ? plural(chosen.length, '1 session selected', '{} sessions selected')
                 : plural(shown.length, '1 session', '{} sessions')}
@@ -145,7 +145,7 @@ function SessionsTab() {
               disabled={!chosen.length || !!progress}
               onClick={() => void importSessions(chosen).then(clear)}
             >
-              {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
+              {progress ? <Spinner className="size-(--icon-sm) text-primary-foreground" /> : <Download />}
               {progress
                 ? tf('Importing {} of {}…', progress.done, progress.total)
                 : chosen.length
@@ -164,7 +164,7 @@ function SessionsTab() {
                   data-testid="import-folder"
                 >
                   <div className="sticky top-10 z-[5] bg-card">
-                    <div className="flex h-9 items-center gap-3 bg-muted/40 px-3 text-[12px] font-medium text-muted-foreground">
+                    <div className="flex h-9 items-center gap-3 bg-muted/40 px-3 text-xs font-medium text-muted-foreground">
                       <Tick
                         on={state(handles)}
                         onChange={(on) => tick(handles, on)}
@@ -186,8 +186,10 @@ function SessionsTab() {
                         }}
                         className="flex h-full min-w-0 flex-1 items-center gap-2 text-left outline-none hover:text-foreground focus-visible:text-foreground"
                       >
-                        <ChevronRight className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')} />
-                        <Folder className="size-3.5 shrink-0" />
+                        <ChevronRight
+                          className={cn('size-(--icon-sm) shrink-0 transition-transform', open && 'rotate-90')}
+                        />
+                        <Folder className="size-(--icon-sm) shrink-0" />
                         <span className="min-w-0 truncate" title={g.cwd}>
                           {g.cwd ? tildify(g.cwd) : t('No folder')}
                         </span>
@@ -214,10 +216,10 @@ function SessionsTab() {
                       />
                       <ProviderMark provider={s.provider} />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px]">{s.title}</div>
-                        <div className="truncate text-[11.5px] text-muted-foreground">{s.providerLabel}</div>
+                        <div className="truncate text-sm">{s.title}</div>
+                        <div className="truncate text-xs text-muted-foreground">{s.providerLabel}</div>
                       </div>
-                      <span className="shrink-0 text-[11.5px] text-muted-foreground group-hover:hidden">
+                      <span className="shrink-0 text-xs text-muted-foreground group-hover:hidden">
                         {ago(s.lastActivity)}
                       </span>
                       <Button
@@ -230,7 +232,7 @@ function SessionsTab() {
                           void importSession(s)
                         }}
                       >
-                        {busy.has(s.handle) ? <Spinner className="size-3.5" /> : <Download />}
+                        {busy.has(s.handle) ? <Spinner className="size-(--icon-sm)" /> : <Download />}
                         {t('Import')}
                       </Button>
                     </div>
@@ -289,8 +291,8 @@ function ProjectsTab() {
   if (!found)
     return (
       <div>
-        <div className="mb-3 flex items-center gap-2 text-[12.5px] text-muted-foreground">
-          <Spinner className="size-3.5" />
+        <div className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner className="size-(--icon-sm)" />
           {t('Looking for projects in your Claude Code, Codex, and Antigravity history…')}
         </div>
         <Loading rows={4} />
@@ -303,7 +305,7 @@ function ProjectsTab() {
   return (
     <>
       <div className="mb-2 flex items-center gap-3 px-1">
-        <label className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
           <Tick
             on={allOn}
             onChange={(on) =>
@@ -327,7 +329,7 @@ function ProjectsTab() {
           disabled={!sessions.length || !!progress}
           onClick={() => void importSessions(sessions).then(() => setSelected(new Set()))}
         >
-          {progress ? <Spinner className="size-3.5 text-primary-foreground" /> : <Download />}
+          {progress ? <Spinner className="size-(--icon-sm) text-primary-foreground" /> : <Download />}
           {progress
             ? tf('Importing {} of {}…', progress.done, progress.total)
             : chosen.length
@@ -338,8 +340,8 @@ function ProjectsTab() {
       <div className="overflow-hidden rounded-xl border bg-card">
         {groupsOf(found).map((g) => (
           <div key={g.label + g.items[0].path} className="border-t first:border-t-0">
-            <div className="flex h-9 items-center gap-2 bg-muted/40 px-3 text-[12px] font-medium text-muted-foreground">
-              {g.git ? <FolderGit2 className="size-3.5" /> : <Folder className="size-3.5" />}
+            <div className="flex h-9 items-center gap-2 bg-muted/40 px-3 text-xs font-medium text-muted-foreground">
+              {g.git ? <FolderGit2 className="size-(--icon-sm)" /> : <Folder className="size-(--icon-sm)" />}
               <span className="truncate">{g.label}</span>
             </div>
             {g.items.map((p) => (
@@ -349,16 +351,16 @@ function ProjectsTab() {
               >
                 <Tick on={selected.has(p.path)} onChange={(on) => toggle([p.path], on)} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[13px]">
+                  <div className="flex items-center gap-2 text-sm">
                     <span className="truncate">{p.title || folderName(p.path)}</span>
                     {knownPaths.includes(p.path) && <Badge>{t('In Aries')}</Badge>}
                   </div>
-                  <div className="truncate text-[11.5px] text-muted-foreground">
+                  <div className="truncate text-xs text-muted-foreground">
                     {tildify(p.path)} · {plural(p.sessions.length, '1 conversation', '{} conversations')}
                     {p.sources.length ? ` · ${p.sources.join(', ')}` : ''}
                   </div>
                 </div>
-                <span className="shrink-0 text-[11.5px] text-muted-foreground">{ago(p.lastActivity)}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{ago(p.lastActivity)}</span>
               </label>
             ))}
           </div>

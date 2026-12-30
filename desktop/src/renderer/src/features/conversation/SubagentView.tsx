@@ -146,22 +146,22 @@ export function SubagentView({
               onClick={() => closeWorkerView(true)}
               title={t('Back')}
             >
-              <ArrowLeft className="size-3.5" />
+              <ArrowLeft className="size-(--icon-sm)" />
               {t('Back')}
             </Button>
             <div className="h-4 w-px bg-border" />
           </>
         )}
-        <ChildOriginMark origin={origin} size={15} />
+        <ChildOriginMark origin={origin} size={16} />
         {child ? (
-          <ChildDisplayTitle child={child} className="text-[13px] font-semibold text-foreground" />
+          <ChildDisplayTitle child={child} className="text-sm font-semibold text-foreground" />
         ) : (
-          <span className="min-w-0 truncate text-[13px] font-semibold text-foreground">{t('Sub-agent')}</span>
+          <span className="min-w-0 truncate text-sm font-semibold text-foreground">{t('Sub-agent')}</span>
         )}
         <ChildOriginBadge badge={badge} />
         {!embedded && (modelDisplay || detail) && (
           <span
-            className="hidden min-w-0 shrink truncate text-[12px] text-(--fg-faint) sm:inline"
+            className="hidden min-w-0 shrink truncate text-xs text-(--fg-faint) sm:inline"
             title={detail || modelDisplay}
           >
             · {detail || modelDisplay}
@@ -174,7 +174,7 @@ export function SubagentView({
             <Button
               size="sm"
               variant="outline"
-              className="h-6 px-2 text-[11.5px]"
+              className="h-6 px-2 text-xs"
               onClick={() => stopBackground(parentId, id, sub.stopToken ?? id)}
             >
               <Square className="size-2.5" />
@@ -194,7 +194,7 @@ export function SubagentView({
                 })
               }}
             >
-              <Trash2 className="size-3.5" />
+              <Trash2 className="size-(--icon-sm)" />
             </Button>
           )}
           <Button
@@ -205,7 +205,7 @@ export function SubagentView({
             aria-label={t('Refresh')}
             onClick={() => void loadSubTimeline(parentId, id)}
           >
-            <RefreshCw className="size-3.5" />
+            <RefreshCw className="size-(--icon-sm)" />
           </Button>
         </span>
       </div>
@@ -224,12 +224,12 @@ export function SubagentView({
       >
         <div
           data-testid="subagent-status-bar"
-          className="flex h-8 min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border border-border/60 bg-muted/30 px-2.5 text-[12px] text-muted-foreground"
+          className="flex h-8 min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border border-border/60 bg-muted/30 px-2.5 text-xs text-muted-foreground"
         >
           {providerId ? (
-            <Mark provider={providerId} size={13} />
+            <Mark provider={providerId} size={14} />
           ) : (
-            <Bot className="size-3.5 shrink-0 text-muted-foreground" />
+            <Bot className="size-(--icon-sm) shrink-0 text-muted-foreground" />
           )}
           {modelDisplay && (
             <>
@@ -247,12 +247,12 @@ export function SubagentView({
             {statusText}
           </span>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <span className="text-[11px] text-(--fg-faint)">{t('Read-only view')}</span>
+            <span className="text-2xs text-(--fg-faint)">{t('Read-only view')}</span>
             {!embedded && (
               <button
                 type="button"
                 onClick={() => closeWorkerView(true)}
-                className="rounded-md px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-background hover:text-foreground"
+                className="rounded-md px-2 py-0.5 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
               >
                 {t('Back to main')}
               </button>

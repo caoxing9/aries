@@ -112,7 +112,7 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
     >
       <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/25 px-4 py-3">
         <div className="flex items-center gap-2">
-          {activeRun ? <Spark size={13} /> : <StatusDot status={dot} />}
+          {activeRun ? <Spark size={14} /> : <StatusDot status={dot} />}
           <Mark provider={worker.provider} size={16} />
           <button
             type="button"
@@ -123,55 +123,55 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:underline"
             title={t('Open')}
           >
-            <span className="truncate text-[14px] font-semibold text-foreground">
+            <span className="truncate text-base font-semibold text-foreground">
               {lineage?.label || conversationTitle(worker)}
             </span>
-            <ExternalLink className="size-3.5 shrink-0 text-muted-foreground opacity-70" />
+            <ExternalLink className="size-(--icon-sm) shrink-0 text-muted-foreground opacity-70" />
           </button>
           {activeRun && elapsed && (
-            <span className="shrink-0 font-mono text-[11.5px] text-primary tabular-nums">{elapsed}</span>
+            <span className="shrink-0 font-mono text-2xs text-primary tabular-nums">{elapsed}</span>
           )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <span
-            className="max-w-full truncate rounded bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+            className="max-w-full truncate rounded bg-muted px-2 py-0.5 text-2xs text-muted-foreground"
             title={[modelDisplay, lineage?.routeReason].filter(Boolean).join(' · ')}
           >
             {modelDisplay}
           </span>
           {isReadOnly && (
-            <span className="flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-              <ShieldCheck className="size-3" />
+            <span className="flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
+              <ShieldCheck className="size-(--icon-xs)" />
               {t('Read-only')}
             </span>
           )}
           {isWorktree && (
-            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-              <GitBranch className="size-3" />
+            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-2xs text-muted-foreground">
+              <GitBranch className="size-(--icon-xs)" />
               {t('Worktree')}
             </span>
           )}
           {isIsolatedDir && (
-            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-              <FolderOutput className="size-3" />
+            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-2xs text-muted-foreground">
+              <FolderOutput className="size-(--icon-xs)" />
               {t('Isolated folder')}
             </span>
           )}
           {outcome === 'interrupted' && (
-            <span className="flex items-center gap-1 rounded bg-(--warn)/12 px-2 py-0.5 text-[11px] font-medium text-(--warn)">
-              <AlertTriangle className="size-3" />
+            <span className="flex items-center gap-1 rounded bg-(--warn)/12 px-2 py-0.5 text-2xs font-medium text-(--warn)">
+              <AlertTriangle className="size-(--icon-xs)" />
               {t('Interrupted')}
             </span>
           )}
           {lineage?.appliedAt ? (
-            <span className="flex items-center gap-1 rounded bg-(--ok)/12 px-2 py-0.5 text-[11px] font-medium text-(--ok)">
-              <Check className="size-3" />
+            <span className="flex items-center gap-1 rounded bg-(--ok)/12 px-2 py-0.5 text-2xs font-medium text-(--ok)">
+              <Check className="size-(--icon-xs)" />
               {t('Applied')}
             </span>
           ) : lineage?.settledReason === 'merged' ? (
-            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-              <Check className="size-3" />
+            <span className="flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
+              <Check className="size-(--icon-xs)" />
               {t('Merged')}
             </span>
           ) : null}
@@ -180,27 +180,27 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
 
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
         {latestReply ? (
-          <Markdown text={latestReply} streaming={running} className="text-[13px] leading-relaxed" />
+          <Markdown text={latestReply} streaming={running} className="text-sm leading-relaxed" />
         ) : running ? (
-          <div className="flex items-center gap-2 py-8 text-[13px] text-muted-foreground">
-            <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
+          <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+            <Loader2 className="size-(--icon-md) shrink-0 animate-spin text-primary" />
             <span className="truncate">{activity}</span>
           </div>
         ) : lastError ? (
-          <div className="flex items-start gap-2 rounded-lg border border-(--danger)/30 bg-(--danger)/8 px-3 py-2.5 text-[12.5px] text-(--danger)">
-            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <div className="flex items-start gap-2 rounded-lg border border-(--danger)/30 bg-(--danger)/8 px-3 py-2.5 text-sm text-(--danger)">
+            <AlertTriangle className="mt-0.5 size-(--icon-md) shrink-0" />
             <span className="break-words">{lastError}</span>
           </div>
         ) : (
-          <p className="py-8 text-center text-[13px] text-muted-foreground">{t('No output yet')}</p>
+          <p className="py-8 text-center text-sm text-muted-foreground">{t('No output yet')}</p>
         )}
       </div>
 
       {(hasDiff || artifacts.length > 0) && (
-        <div className="flex shrink-0 flex-col gap-1.5 border-t bg-muted/20 px-4 py-2.5 text-[12px]">
+        <div className="flex shrink-0 flex-col gap-1.5 border-t bg-muted/20 px-4 py-2.5 text-xs">
           {hasDiff && diff && (
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 font-mono text-[11.5px] tabular-nums">
+              <span className="flex items-center gap-1.5 font-mono text-2xs tabular-nums">
                 <span className="text-success">+{diff.additions}</span>
                 <span className="text-destructive">−{diff.deletions}</span>
                 <span className="text-muted-foreground">
@@ -211,10 +211,10 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
                 <button
                   type="button"
                   onClick={() => openWorkerDiffDialog(worker)}
-                  className="flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-[11.5px] font-medium text-foreground hover:bg-accent"
+                  className="flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
                   data-testid={`compare-preview-diff-${worker.id}`}
                 >
-                  <FileDiff className="size-3.5" />
+                  <FileDiff className="size-(--icon-sm)" />
                   {t('Preview diff')}
                 </button>
               )}
@@ -222,17 +222,17 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
           )}
           {artifacts.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
-              <FolderOutput className="size-3.5 shrink-0 text-primary" />
+              <FolderOutput className="size-(--icon-sm) shrink-0 text-primary" />
               <span className="font-medium text-foreground">
                 {tf(artifacts.length === 1 ? 'Produced {} file' : 'Produced {} files', artifacts.length)}
               </span>
               {artifacts.slice(0, 3).map((art) => (
                 <span
                   key={art.relativePath}
-                  className="inline-flex max-w-52 items-center gap-1 truncate rounded bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
+                  className="inline-flex max-w-52 items-center gap-1 truncate rounded bg-background px-2 py-0.5 font-mono text-2xs text-muted-foreground"
                   title={art.relativePath}
                 >
-                  <FileText className="size-3 shrink-0" />
+                  <FileText className="size-(--icon-xs) shrink-0" />
                   <span className="truncate">{art.relativePath}</span>
                 </span>
               ))}
@@ -245,39 +245,39 @@ function CompareColumn({ parent, worker }: { parent: Agent; worker: Agent }) {
         <Button
           size="sm"
           variant="secondary"
-          className="h-7 px-2.5 text-[12px]"
+          className="h-7 px-2.5 text-xs"
           disabled={running || !latestReply}
           onClick={() => {
             sendWorkerFeedbackToParent(parent.id, worker, latestReply, false)
             closeWorkersCompare()
           }}
         >
-          <MessageSquareReply className="size-3.5" />
+          <MessageSquareReply className="size-(--icon-sm)" />
           {t('Send to main')}
         </Button>
         <span className="flex-1" />
         {canApplyDiff ? (
-          <Button size="sm" className="h-7 px-2.5 text-[12px]" disabled={applying} onClick={() => void handleApply()}>
-            {applying ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+          <Button size="sm" className="h-7 px-2.5 text-xs" disabled={applying} onClick={() => void handleApply()}>
+            {applying ? <Loader2 className="size-(--icon-sm) animate-spin" /> : <Check className="size-(--icon-sm)" />}
             {t('Apply')}
           </Button>
         ) : canCopyArtifacts ? (
-          <Button size="sm" className="h-7 px-2.5 text-[12px]" disabled={applying} onClick={() => void handleApply()}>
-            {applying ? <Loader2 className="size-3.5 animate-spin" /> : <Copy className="size-3.5" />}
+          <Button size="sm" className="h-7 px-2.5 text-xs" disabled={applying} onClick={() => void handleApply()}>
+            {applying ? <Loader2 className="size-(--icon-sm) animate-spin" /> : <Copy className="size-(--icon-sm)" />}
             {t('Copy to workspace')}
           </Button>
         ) : (
           <Button
             size="sm"
             variant="outline"
-            className="h-7 px-2.5 text-[12px]"
+            className="h-7 px-2.5 text-xs"
             disabled={!latestReply}
             onClick={() => {
               void navigator.clipboard.writeText(latestReply)
               notify(t('Copied'))
             }}
           >
-            <Copy className="size-3.5" />
+            <Copy className="size-(--icon-sm)" />
             {t('Copy reply')}
           </Button>
         )}
@@ -333,9 +333,9 @@ function WorkersCompareDialogBody({ state }: { state: WorkersCompareDialogState 
         data-testid="workers-compare-dialog"
       >
         <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3">
-          <Columns2 className="size-4 shrink-0 text-primary" />
-          <DialogTitle className="text-[15px] font-semibold">{t('Compare workers')}</DialogTitle>
-          <DialogDescription className="text-[12.5px] text-muted-foreground">
+          <Columns2 className="size-(--icon-md) shrink-0 text-primary" />
+          <DialogTitle>{t('Compare workers')}</DialogTitle>
+          <DialogDescription className="text-sm text-muted-foreground">
             {t('Select up to 3 workers to compare side by side')}
           </DialogDescription>
           <DialogCloseButton className="ml-auto -mr-1.5" />
@@ -353,7 +353,7 @@ function WorkersCompareDialogBody({ state }: { state: WorkersCompareDialogState 
                 aria-pressed={active}
                 onClick={() => setSelectedIds((prev) => toggleCompareWorker(prev, w.id, 3))}
                 className={cn(
-                  'flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors',
+                  'flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors',
                   active
                     ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                     : 'border-border bg-background/70 text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -362,7 +362,7 @@ function WorkersCompareDialogBody({ state }: { state: WorkersCompareDialogState 
                 <StatusDot status={dot} />
                 <Mark provider={w.provider} size={14} />
                 <span className="max-w-48 truncate">{w.lineage?.label || conversationTitle(w)}</span>
-                {active && <Check className="size-3.5 text-primary" />}
+                {active && <Check className="size-(--icon-sm) text-primary" />}
               </button>
             )
           })}

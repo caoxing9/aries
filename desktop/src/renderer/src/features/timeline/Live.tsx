@@ -74,26 +74,24 @@ export function LiveRow({
           className="-ml-2 flex min-h-7 min-w-0 max-w-full items-center gap-2 rounded-lg px-2 text-left outline-none select-none hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40"
         >
           <WorkingMark />
-          <span className={cn('min-w-0 shrink truncate text-[14px]', waiting ? 'text-(--warn)' : 'light-sweep-text')}>
+          <span className={cn('min-w-0 shrink truncate text-base', waiting ? 'text-(--warn)' : 'light-sweep-text')}>
             {word}
           </span>
           {showClock && !clockRight && (
-            <span className="shrink-0 text-[12px] text-(--fg-faint) tabular-nums">{runTime(secs)}</span>
+            <span className="shrink-0 text-xs text-(--fg-faint) tabular-nums">{runTime(secs)}</span>
           )}
           {thought && (
             <ChevronRight
-              className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')}
+              className={cn('size-(--icon-sm) shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-90')}
             />
           )}
         </button>
         {showClock && clockRight && (
-          <span className="ml-auto shrink-0 text-[11.5px] text-(--fg-faint) tabular-nums select-none">
-            {runTime(secs)}
-          </span>
+          <span className="ml-auto shrink-0 text-2xs text-(--fg-faint) tabular-nums select-none">{runTime(secs)}</span>
         )}
       </div>
       {open && thought && (
-        <div className="selectable scroll-thin mt-0.5 ml-[26px] max-h-[260px] overflow-y-auto text-[13px] leading-[19px] whitespace-pre-wrap text-muted-foreground">
+        <div className="selectable scroll-thin mt-0.5 ml-[26px] max-h-[260px] overflow-y-auto text-sm whitespace-pre-wrap text-muted-foreground">
           {thought}
         </div>
       )}

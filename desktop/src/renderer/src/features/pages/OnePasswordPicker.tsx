@@ -306,7 +306,7 @@ export function OnePasswordPicker({
   }
 
   const accountLine = account ? (
-    <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+    <div className="flex items-center gap-2 text-xs text-muted-foreground">
       <span className="min-w-0 flex-1 truncate">
         {tf('Account: {}', accountLabel(account))} · {accountHint(account)}
       </span>
@@ -320,23 +320,21 @@ export function OnePasswordPicker({
 
   const itemLine = (i: OpItem) => (
     <>
-      <span className="min-w-0 flex-1 truncate text-[13px]">{i.title}</span>
+      <span className="min-w-0 flex-1 truncate text-sm">{i.title}</span>
       {(i.tags ?? []).slice(0, 2).map((tag) => (
         <Badge key={tag}>{tag}</Badge>
       ))}
-      <span className="shrink-0 text-[11.5px] text-muted-foreground">{i.vault.name}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">{i.vault.name}</span>
     </>
   )
 
   const advice =
     mode === 'import' && !serviceAccount && !advicePutAway && onUseServiceAccount ? (
       <div className="flex items-start gap-2.5 rounded-lg border bg-muted/40 px-3 py-2.5">
-        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-success" />
+        <ShieldCheck className="mt-0.5 size-(--icon-md) shrink-0 text-success" />
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <span className="text-[12.5px] font-medium">
-            {t('Recommended: a vault for agents, read by a service account')}
-          </span>
-          <span className="text-[12px] leading-relaxed text-muted-foreground">
+          <span className="text-sm font-medium">{t('Recommended: a vault for agents, read by a service account')}</span>
+          <span className="text-xs leading-relaxed text-muted-foreground">
             {t(
               'Move the secrets agents use into a vault of their own and connect a service account to it. Agents then read without unlock prompts, from your phone and automations too, and see nothing else; revoking it takes one click in 1Password.',
             )}
@@ -385,7 +383,7 @@ export function OnePasswordPicker({
   if (status && !status.environments) {
     environmentsView = (
       <div className="flex flex-col items-start gap-3 rounded-lg border px-4 py-4">
-        <p className="text-[12.5px] leading-relaxed">
+        <p className="text-sm leading-relaxed">
           {status.version
             ? tf('1Password Environments need a newer 1Password CLI; this Mac has {}.', status.version)
             : t('1Password Environments need the 1Password CLI.')}{' '}
@@ -402,7 +400,7 @@ export function OnePasswordPicker({
     )
   } else if (environments && environments.length === 0) {
     environmentsView = (
-      <div className="py-6 text-center text-[12.5px] text-muted-foreground">
+      <div className="py-6 text-center text-sm text-muted-foreground">
         {t('No Environments in this account. Make one in 1Password › Developer › Environments.')}
       </div>
     )
@@ -416,9 +414,9 @@ export function OnePasswordPicker({
             onClick={() => openEnvironment(e)}
             className="flex items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
           >
-            <Layers className="size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate text-[13px]">{e.name}</span>
-            <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+            <Layers className="size-(--icon-md) shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate text-sm">{e.name}</span>
+            <ChevronRight className="size-(--icon-sm) shrink-0 text-muted-foreground" />
           </button>
         ))}
       </div>
@@ -428,15 +426,15 @@ export function OnePasswordPicker({
   let body
   if (busy) {
     body = (
-      <div className="flex items-center gap-2 py-8 text-[13px] text-muted-foreground">
-        <Spinner className="size-4" />
+      <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+        <Spinner className="size-(--icon-md)" />
         {busy}
       </div>
     )
   } else if (error && opMissing(error.message)) {
     body = (
       <div className="flex flex-col items-start gap-3 pb-3">
-        <p className="text-[12.5px] leading-relaxed text-muted-foreground">
+        <p className="text-sm leading-relaxed text-muted-foreground">
           {t(
             'Aries reads 1Password through its CLI (op), which is not on this Mac yet. Aries can install it from 1Password, then turn on “Integrate with 1Password CLI” in 1Password › Settings › Developer.',
           )}
@@ -450,7 +448,7 @@ export function OnePasswordPicker({
     body = (
       <div className="flex flex-col gap-3 pb-3">
         <ErrorLine message={error.message} onRetry={error.retry} />
-        <p className="text-[12px] leading-relaxed text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           {serviceAccount
             ? t(
                 'Aries reads 1Password with the service account set in Settings › Environment: it reads only the vaults it was given there.',
@@ -464,7 +462,7 @@ export function OnePasswordPicker({
   } else if (step?.at === 'accounts') {
     body = (
       <div className="flex flex-col gap-1 pb-3">
-        <p className="pb-1 text-[12.5px] text-muted-foreground">{t('Which 1Password account are the secrets in?')}</p>
+        <p className="pb-1 text-sm text-muted-foreground">{t('Which 1Password account are the secrets in?')}</p>
         {accounts.map((a) => (
           <button
             key={a.id}
@@ -473,10 +471,10 @@ export function OnePasswordPicker({
             className="flex items-center gap-3 rounded-lg border px-3 py-2.5 text-left hover:bg-accent"
           >
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-[13px]">{accountLabel(a)}</span>
-              <span className="truncate text-[11.5px] text-muted-foreground">{accountHint(a)}</span>
+              <span className="truncate text-sm">{accountLabel(a)}</span>
+              <span className="truncate text-xs text-muted-foreground">{accountHint(a)}</span>
             </span>
-            <ChevronRight className="size-4 text-muted-foreground" />
+            <ChevronRight className="size-(--icon-md) text-muted-foreground" />
           </button>
         ))}
       </div>
@@ -497,7 +495,7 @@ export function OnePasswordPicker({
         {sourceSeg}
         <SearchField value={query} onChange={setQuery} placeholder={t('Search by name, vault or tag')} autoFocus />
         {mode === 'import' && listed.length > 1 && (
-          <label className="flex items-center gap-3 px-2 py-1 text-[12px] text-muted-foreground">
+          <label className="flex items-center gap-3 px-2 py-1 text-xs text-muted-foreground">
             <Checkbox checked={allListedChosen} onCheckedChange={(v) => toggleListed(v === true)} />
             <span className="flex-1">
               {query.trim() ? tf('Tick all {} found', listed.length) : tf('Tick all {}', listed.length)}
@@ -507,7 +505,7 @@ export function OnePasswordPicker({
         )}
         <div className="flex flex-col">
           {listed.length === 0 ? (
-            <div className="py-6 text-center text-[12.5px] text-muted-foreground">{t('No items match')}</div>
+            <div className="py-6 text-center text-sm text-muted-foreground">{t('No items match')}</div>
           ) : (
             listed.map((i) =>
               mode === 'import' ? (
@@ -529,15 +527,15 @@ export function OnePasswordPicker({
                   onClick={() => openItems([i])}
                   className="flex items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
                 >
-                  <KeyRound className="size-4 shrink-0 text-muted-foreground" />
+                  <KeyRound className="size-(--icon-md) shrink-0 text-muted-foreground" />
                   {itemLine(i)}
-                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
+                  <ChevronRight className="size-(--icon-sm) shrink-0 text-muted-foreground" />
                 </button>
               ),
             )
           )}
           {shown.length > SHOWN && (
-            <div className="py-2 text-center text-[11.5px] text-muted-foreground">
+            <div className="py-2 text-center text-xs text-muted-foreground">
               {tf('{} more: search to find them', shown.length - SHOWN)}
             </div>
           )}
@@ -553,23 +551,23 @@ export function OnePasswordPicker({
             <ArrowLeft />
           </Button>
           {several ? (
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{tf('{} items', groups.length)}</span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium">{tf('{} items', groups.length)}</span>
           ) : groups[0] ? (
             <>
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{groups[0].item.title}</span>
-              <span className="text-[11.5px] text-muted-foreground">{groups[0].item.vault.name}</span>
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{groups[0].item.title}</span>
+              <span className="text-xs text-muted-foreground">{groups[0].item.vault.name}</span>
             </>
           ) : null}
         </div>
         {groups.every((g) => g.fields.length === 0) && (
-          <div className="py-6 text-center text-[12.5px] text-muted-foreground">
+          <div className="py-6 text-center text-sm text-muted-foreground">
             {several ? t('These items have no fields to use') : t('This item has no fields to use')}
           </div>
         )}
         {groups.map(({ item, fields }) => (
           <div key={itemKey(item)} className="flex flex-col">
             {several && fields.length > 0 && (
-              <div className="flex items-center gap-2 px-2 pt-2 pb-1 text-[12px] font-medium text-muted-foreground">
+              <div className="flex items-center gap-2 px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">
                 <span className="min-w-0 flex-1 truncate">{item.title}</span>
                 <span className="font-normal">{item.vault.name}</span>
               </div>
@@ -590,9 +588,9 @@ export function OnePasswordPicker({
                     }}
                     className="flex items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-accent"
                   >
-                    <span className="min-w-0 flex-1 truncate text-[13px]">{where}</span>
+                    <span className="min-w-0 flex-1 truncate text-sm">{where}</span>
                     {f.type === 'CONCEALED' && <Badge>{t('Secret')}</Badge>}
-                    <ChevronRight className="size-3.5 text-muted-foreground" />
+                    <ChevronRight className="size-(--icon-sm) text-muted-foreground" />
                   </button>
                 )
               return (
@@ -610,18 +608,18 @@ export function OnePasswordPicker({
                     }
                   />
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-[13px]">{where}</span>
+                    <span className="truncate text-sm">{where}</span>
                     {on && problems.get(key) ? (
-                      <span className="text-[11.5px] text-destructive">{problems.get(key)}</span>
+                      <span className="text-xs text-destructive">{problems.get(key)}</span>
                     ) : on && taken.includes(name.trim()) ? (
-                      <span className="text-[11.5px] text-warning">{t('Replaces the one of that name')}</span>
+                      <span className="text-xs text-warning">{t('Replaces the one of that name')}</span>
                     ) : null}
                   </span>
                   <Input
                     value={name}
                     disabled={!on}
                     onChange={(e) => setNames((n) => ({ ...n, [key]: e.target.value.toUpperCase() }))}
-                    className="h-7 w-[220px] font-mono text-[12px]"
+                    className="h-7 w-[220px] font-mono text-xs"
                     aria-label={tf('Name for {}', where)}
                     spellCheck={false}
                   />
@@ -653,7 +651,7 @@ export function OnePasswordPicker({
           )}
           {mode === 'import' && step?.at === 'fields' && !busy && !error && (
             <Button onClick={importChosen} disabled={saving || !chosen.length || problems.size > 0}>
-              {saving && <Spinner className="size-3.5" />}
+              {saving && <Spinner className="size-(--icon-sm)" />}
               {chosen.length === 1 ? t('Add 1 secret') : tf('Add {} secrets', chosen.length)}
             </Button>
           )}

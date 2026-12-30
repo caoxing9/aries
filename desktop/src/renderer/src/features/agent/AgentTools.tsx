@@ -12,7 +12,7 @@ export function AgentTools() {
         onClick={() => window.dispatchEvent(new Event(FIND_EVENT))}
         className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl)"
       >
-        <Search className="size-4" />
+        <Search className="size-(--icon-md)" />
       </button>
     </div>
   )

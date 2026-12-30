@@ -117,9 +117,9 @@ function MemoryRow({
       className="group relative flex cursor-pointer items-start gap-3 border-b border-border/50 py-2.5 pr-4 pl-4 transition-colors last:border-b-0 hover:bg-accent/50 focus-visible:bg-accent/50 focus-visible:outline-none"
     >
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="line-clamp-3 text-[13px] leading-5 whitespace-pre-wrap">{memory.text}</p>
-        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
-          {memory.pinned && <Pin className="size-3 text-primary" aria-label={t('Pinned')} />}
+        <p className="line-clamp-3 text-sm whitespace-pre-wrap">{memory.text}</p>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          {memory.pinned && <Pin className="size-(--icon-xs) text-primary" aria-label={t('Pinned')} />}
           <Badge tone={memory.project ? 'muted' : 'primary'}>
             {memory.project ? (memory.projectLabel ?? memory.project) : t('Every project')}
           </Badge>
@@ -145,7 +145,7 @@ function MemoryRow({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="icon" variant="ghost" className="size-7" aria-label={t('Actions')}>
-              <MoreHorizontal className="size-4" />
+              <MoreHorizontal className="size-(--icon-md)" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -228,7 +228,7 @@ function MemoryEditor({
             {t('Cancel')}
           </Button>
           <Button disabled={busy || !text.trim()} onClick={save}>
-            {busy && <Spinner className="size-3.5" />}
+            {busy && <Spinner className="size-(--icon-sm)" />}
             {t('Save')}
           </Button>
         </>
@@ -243,7 +243,7 @@ function MemoryEditor({
           onChange={(e) => setText(e.target.value)}
           placeholder={t('e.g. Reply in Chinese; code and commits stay in English')}
         />
-        <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="text-muted-foreground">{t('For')}</span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -296,12 +296,14 @@ function ClaudeMemory({ projects }: { projects: ClaudeNotes[] }) {
               type="button"
               aria-expanded={open === p.project}
               onClick={() => setOpen(open === p.project ? null : p.project)}
-              className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-[13px] hover:bg-accent/40"
+              className="flex w-full items-center gap-2 px-4 py-2.5 text-left text-sm hover:bg-accent/40"
             >
-              <ChevronRight className={cn('size-3.5 transition-transform', open === p.project && 'rotate-90')} />
-              <ProviderMark family="claude" size={13} />
+              <ChevronRight
+                className={cn('size-(--icon-sm) transition-transform', open === p.project && 'rotate-90')}
+              />
+              <ProviderMark family="claude" size={14} />
               <span className="flex-1 truncate">{p.projectLabel}</span>
-              <span className="text-[11.5px] text-muted-foreground tabular-nums">
+              <span className="text-2xs text-muted-foreground tabular-nums">
                 {p.notes.length === 1 ? t('1 memory') : tf('{} memories', p.notes.length)}
               </span>
             </button>
@@ -309,10 +311,8 @@ function ClaudeMemory({ projects }: { projects: ClaudeNotes[] }) {
               p.notes.map((n) => (
                 <div key={n.path} className="group flex items-start gap-2 border-t border-border/40 py-2 pr-3 pl-10">
                   <div className="min-w-0 flex-1">
-                    <div className="text-[12.5px] font-medium">{n.description || n.name}</div>
-                    <p className="line-clamp-3 text-[12px] leading-5 whitespace-pre-wrap text-muted-foreground">
-                      {n.text}
-                    </p>
+                    <div className="text-sm font-medium">{n.description || n.name}</div>
+                    <p className="line-clamp-3 text-xs whitespace-pre-wrap text-muted-foreground">{n.text}</p>
                   </div>
                   <Button
                     size="icon"
@@ -322,7 +322,7 @@ function ClaudeMemory({ projects }: { projects: ClaudeNotes[] }) {
                     aria-label={revealLabel()}
                     onClick={() => void window.aries.revealPath(n.path)}
                   >
-                    <FolderOpen className="size-3.5" />
+                    <FolderOpen className="size-(--icon-sm)" />
                   </Button>
                 </div>
               ))}
@@ -465,7 +465,7 @@ export function MemorySection() {
               {t('Add')}
             </Button>
           </div>
-          <div className="flex items-center gap-1 text-[12.5px]">
+          <div className="flex items-center gap-1 text-sm">
             {(
               [
                 ['active', t('In use'), counts.active],
@@ -513,7 +513,7 @@ export function MemorySection() {
                 </Empty>
               </div>
             ) : shown.length === 0 ? (
-              <div className="py-8 text-center text-[12.5px] text-muted-foreground">
+              <div className="py-8 text-center text-sm text-muted-foreground">
                 {status === 'candidate'
                   ? t('Nothing waits for you: what workers suggest remembering shows here')
                   : t('No memories match')}
@@ -531,7 +531,7 @@ export function MemorySection() {
             )}
           </SCard>
           {listed.readsClaude && <ClaudeMemory projects={listed.claude} />}
-          <p className="flex items-center gap-1 px-1 text-[12px] leading-snug text-muted-foreground">
+          <p className="flex items-center gap-1 px-1 text-xs text-muted-foreground">
             <span>
               {t(
                 'Each memory is a file you can also change by hand; one you wrote, changed or pinned is never changed by an agent. Secrets are never kept.',
@@ -540,7 +540,7 @@ export function MemorySection() {
             <Button
               size="sm"
               variant="link"
-              className="h-auto px-1 text-[12px]"
+              className="h-auto px-1 text-xs"
               onClick={() => void window.aries.revealPath(listed.folder)}
             >
               {revealLabel()}

@@ -466,7 +466,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-center gap-3 px-6 pb-8">
       <div className="mx-auto w-full max-w-[calc(var(--content-width,868px)-48px)] px-2">
-        <h2 className="text-[22px] font-semibold">{t('New agent')}</h2>
+        <h2 className="text-2xl font-semibold">{t('New agent')}</h2>
       </div>
       <div className="mx-auto w-full max-w-[calc(var(--content-width,868px)-48px)]">
         <Composer

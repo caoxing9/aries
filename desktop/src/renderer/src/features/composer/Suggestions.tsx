@@ -604,19 +604,17 @@ function Panel({
                 <button
                   type="button"
                   onClick={onBack}
-                  className="flex h-6 items-center gap-1 rounded-lg px-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="flex h-6 items-center gap-1 rounded-lg px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
-                  <ArrowLeft className="size-3.5" />
+                  <ArrowLeft className="size-(--icon-sm)" />
                   <span>{t('Back')}</span>
                 </button>
                 <div className="h-3.5 w-px bg-border" />
               </>
             )}
             <Mark provider={drilled.providerId} size={16} />
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
-              {drilled.providerLabel}
-            </span>
-            <span className="shrink-0 pr-1 text-[11px] text-muted-foreground/80">{t('↑↓ select · Enter confirm')}</span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{drilled.providerLabel}</span>
+            <span className="shrink-0 pr-1 text-2xs text-muted-foreground/80">{t('↑↓ select · Enter confirm')}</span>
           </div>
           <div ref={subList} className="scroll-thin mt-1 overflow-y-auto" style={{ maxHeight: (ROWS - 1) * ROW_H }}>
             {drilled.models.map((m, j) => {
@@ -634,18 +632,18 @@ function Panel({
                     j === drilled.selected ? 'bg-accent/80 text-foreground' : 'text-foreground/90 hover:bg-accent/60',
                   )}
                 >
-                  <span className="shrink-0 text-[13.5px] font-medium">{m.label}</span>
+                  <span className="shrink-0 text-base font-medium">{m.label}</span>
                   {m.isDefault && (
-                    <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                    <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary">
                       {t('Default')}
                     </span>
                   )}
                   {(m.description || m.id !== m.label) && (
-                    <span className="min-w-0 flex-1 truncate text-right text-[12px] text-muted-foreground">
+                    <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
                       {m.description || m.id}
                     </span>
                   )}
-                  {isCurrent && <Check className="size-3.5 shrink-0 text-primary" />}
+                  {isCurrent && <Check className="size-(--icon-sm) shrink-0 text-primary" />}
                 </div>
               )
             })}
@@ -665,10 +663,7 @@ function Panel({
                 {showDivider && <div className="mx-2 my-1 border-t border-border/55" role="separator" />}
                 {showSection && (
                   <div
-                    className={cn(
-                      'px-2 pb-1 text-[11.5px] font-medium text-muted-foreground/80',
-                      i > 0 ? 'pt-2.5' : 'pt-1',
-                    )}
+                    className={cn('px-2 pb-1 text-xs font-medium text-muted-foreground/80', i > 0 ? 'pt-2.5' : 'pt-1')}
                   >
                     {row.section}
                   </div>
@@ -687,30 +682,32 @@ function Panel({
                   {row.providerMark ? (
                     <Mark provider={row.providerMark} size={18} />
                   ) : row.icon === 'bot' ? (
-                    <Bot className="size-[15px] shrink-0 text-muted-foreground" />
+                    <Bot className="size-(--icon-md) shrink-0 text-muted-foreground" />
                   ) : row.icon === 'folder' ? (
-                    <Folder className="size-[15px] shrink-0 text-muted-foreground" />
+                    <Folder className="size-(--icon-md) shrink-0 text-muted-foreground" />
                   ) : row.icon === 'file' ? (
-                    <FileText className="size-[15px] shrink-0 text-muted-foreground" />
+                    <FileText className="size-(--icon-md) shrink-0 text-muted-foreground" />
                   ) : null}
-                  <span className={cn('text-[14px]', row.code ? 'shrink-0 font-mono' : 'min-w-0 shrink truncate')}>
+                  <span className={cn('text-base', row.code ? 'shrink-0 font-mono' : 'min-w-0 shrink truncate')}>
                     {row.prefix && <span className="text-muted-foreground/60">{row.prefix}</span>}
                     {row.label}
                   </span>
                   {row.argHint && (
-                    <span className="shrink-0 font-mono text-[12px] text-muted-foreground/75">{row.argHint}</span>
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground/75">{row.argHint}</span>
                   )}
                   {row.detail && (
                     <span
                       className={cn(
-                        'truncate text-[13px] text-muted-foreground',
+                        'truncate text-sm text-muted-foreground',
                         row.code ? 'min-w-0 flex-1' : 'ml-2 shrink-0',
                       )}
                     >
                       {row.detail}
                     </span>
                   )}
-                  {row.folder && <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground/75" />}
+                  {row.folder && (
+                    <ChevronRight className="ml-auto size-(--icon-sm) shrink-0 text-muted-foreground/75" />
+                  )}
                   {canDrill && (
                     <button
                       type="button"
@@ -720,14 +717,14 @@ function Panel({
                         onDrill(i)
                       }}
                       className={cn(
-                        'ml-auto flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] transition-colors',
+                        'ml-auto flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs transition-colors',
                         isSelected
                           ? 'text-primary hover:bg-background/80'
                           : 'text-muted-foreground/75 hover:bg-background/70 hover:text-foreground',
                       )}
                     >
-                      {isSelected && <span className="text-[11px]">{t('→ Choose model')}</span>}
-                      <ChevronRight className="size-3.5" />
+                      {isSelected && <span className="text-2xs">{t('→ Choose model')}</span>}
+                      <ChevronRight className="size-(--icon-sm)" />
                     </button>
                   )}
                 </div>

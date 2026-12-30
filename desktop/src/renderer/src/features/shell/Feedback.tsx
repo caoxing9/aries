@@ -195,7 +195,7 @@ export function ReportIssueDialog() {
       onChange={(e) => set(e.target.value)}
       placeholder={placeholder}
       style={{ height }}
-      className="resize-none text-[13px]"
+      className="resize-none text-sm"
     />
   )
 
@@ -292,13 +292,13 @@ export function ReportIssueDialog() {
                 ) : (
                   <div className="flex max-w-44 items-center gap-2 px-3">
                     {f.kind === 'video' ? (
-                      <Film className="size-4 shrink-0 text-muted-foreground" />
+                      <Film className="size-(--icon-md) shrink-0 text-muted-foreground" />
                     ) : (
-                      <FileText className="size-4 shrink-0 text-muted-foreground" />
+                      <FileText className="size-(--icon-md) shrink-0 text-muted-foreground" />
                     )}
                     <div className="min-w-0">
-                      <div className="truncate text-[12px]">{f.name}</div>
-                      <div className="text-[11px] text-muted-foreground">{fileSize(f.size)}</div>
+                      <div className="truncate text-xs">{f.name}</div>
+                      <div className="text-2xs text-muted-foreground">{fileSize(f.size)}</div>
                     </div>
                   </div>
                 )}
@@ -309,7 +309,7 @@ export function ReportIssueDialog() {
                     onClick={() => detach(f.id)}
                     className="absolute top-1 right-1 flex size-5 items-center justify-center rounded-full bg-black/60 text-white opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
                   >
-                    <X className="size-3" />
+                    <X className="size-(--icon-xs)" />
                   </button>
                 )}
               </div>
@@ -328,7 +328,7 @@ export function ReportIssueDialog() {
               <Paperclip />
               {t('Attach screenshots or files')}
             </Button>
-            <span className="text-[12px] text-muted-foreground/70">{t('or paste or drop them here')}</span>
+            <span className="text-xs text-muted-foreground/70">{t('or paste or drop them here')}</span>
             <input
               ref={picker}
               type="file"
@@ -342,31 +342,31 @@ export function ReportIssueDialog() {
             />
           </div>
         )}
-        {refused && <p className="text-[12px] text-destructive">{refused}</p>}
+        {refused && <p className="text-xs text-destructive">{refused}</p>}
         <label className="flex items-center gap-3">
           <Switch checked={withEnv} onCheckedChange={setWithEnv} />
-          <span className="flex-1 text-[12px] text-muted-foreground">
+          <span className="flex-1 text-xs text-muted-foreground">
             {t("Include Aries's and the service's versions and the system (nothing of yours)")}
           </span>
         </label>
         {filed?.ok ? (
           <>
-            <p className="text-[12px] text-success">{t('Submitted. Thank you! It is a public issue on GitHub now')}</p>
+            <p className="text-xs text-success">{t('Submitted. Thank you! It is a public issue on GitHub now')}</p>
             {filed.withoutAttachments && (
-              <p className="text-[12px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {t('The files did not go with it: add them on the issue’s page')}
               </p>
             )}
           </>
         ) : (
           <>
-            {why && <p className="text-[12px] text-destructive">{why}</p>}
+            {why && <p className="text-xs text-destructive">{why}</p>}
             {files.length > 0 && (
-              <p className="text-[12px] text-muted-foreground/70">
+              <p className="text-xs text-muted-foreground/70">
                 {t('Open in GitHub leaves the files behind: drop them on its page again')}
               </p>
             )}
-            <p className="text-[12px] text-muted-foreground/70">
+            <p className="text-xs text-muted-foreground/70">
               {t("Submitted as a public GitHub issue for Aries's developers: no account needed")}
             </p>
           </>

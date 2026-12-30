@@ -52,6 +52,31 @@ Without these, the program is the one a packaged app carries, else
 `../target/debug/aries-service`, else `../target/release/…`, else the first on
 `PATH`.
 
+## Typography
+
+The window and the menu bar share [typography.css](src/renderer/src/typography.css).
+Each Tailwind size sets its own line height. Choose the role first and use the
+default weight for prose, `font-medium` for labels and `font-semibold` for headings.
+
+| Class | Size / line height in px | Typical use |
+|---|---|---|
+| `text-2xs` | 11 / 16 | Times, counts, status badges |
+| `text-xs` | 12 / 18 | Hints and secondary labels |
+| `text-sm` | 13 / 18 | Controls, menus and tool calls |
+| `text-base` | 14 / 20 | Navigation, panel labels and settings |
+| `text-lg` | 15 / 22 | Composer and search input |
+| `text-xl` | 16 / 22 | Dialog and section titles |
+| `text-2xl` | 20 / 26 | Page titles |
+| `text-3xl` | 28 / 34 | Display type and pairing codes |
+
+Use `size-(--icon-xs)`, `size-(--icon-sm)`, `size-(--icon-md)` or
+`size-(--icon-lg)` for 12, 14, 16 or 18 px glyphs. Compact mode scales
+glyphs with the spacing of their controls. Size the click target separately.
+
+Message text uses `--message-size` and `--message-leading` (15 / 24 by
+default). Headings follow the reading size. Code blocks use `--code-size`.
+The window zoom applies to all of them.
+
 ## The shell
 
 What makes it a Mac app, in `src/main/` and `features/shell/`:

@@ -10,17 +10,15 @@ export function DockPopover({ todos }: { todos: TodoLine[] }) {
   return (
     <div data-testid="command-dock-popover" className="flex max-h-[260px] flex-col border-b border-border/75 bg-card">
       <div className="flex shrink-0 items-center gap-2 border-b border-border/55 px-3 py-2">
-        <ListTodo className="size-3.5 text-primary" />
-        <span className="text-[12px] font-medium text-foreground">
-          {tf('Tasks · {}/{} done', doneCount, todos.length)}
-        </span>
+        <ListTodo className="size-(--icon-sm) text-primary" />
+        <span className="text-xs font-medium text-foreground">{tf('Tasks · {}/{} done', doneCount, todos.length)}</span>
         <button
           type="button"
           onClick={closeCommandDock}
-          className="ml-auto flex h-5 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-muted-foreground hover:bg-(--hl) hover:text-foreground"
+          className="ml-auto flex h-5 items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-(--hl) hover:text-foreground"
         >
           {t('Show less')}
-          <ChevronDown className="size-3" />
+          <ChevronDown className="size-(--icon-xs)" />
         </button>
       </div>
       <div className="scroll-thin flex-1 space-y-0.5 overflow-y-auto p-1.5">
@@ -28,7 +26,7 @@ export function DockPopover({ todos }: { todos: TodoLine[] }) {
           <div
             key={i}
             className={cn(
-              'flex min-h-[30px] items-center gap-2.5 rounded-lg px-2.5 text-[12.5px]',
+              'flex min-h-[30px] items-center gap-2.5 rounded-lg px-2.5 text-sm',
               line.doing && 'bg-(--hl) font-medium text-foreground',
               line.done && 'text-(--fg-faint) line-through',
               !line.doing && !line.done && 'text-foreground/85',

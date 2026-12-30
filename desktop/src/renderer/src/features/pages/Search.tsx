@@ -27,11 +27,11 @@ export function FoundRow({
       onClick={onClick}
       onMouseMove={onHover}
       className={cn(
-        'group flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-[13px] outline-none',
+        'group flex h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm outline-none',
         active ? 'bg-accent' : 'hover:bg-accent/60',
       )}
     >
-      <span className="relative flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-3.5">
+      <span className="relative flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&_svg]:size-(--icon-sm)">
         {item.kind === 'workspace' ? <SquareStack /> : <MessageSquare />}
         {item.status && (
           <StatusDot
@@ -42,18 +42,18 @@ export function FoundRow({
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-foreground">{item.title}</span>
-        <span className="flex min-w-0 items-center gap-1 text-[11.5px] text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
           <span className="truncate">{item.where}</span>
           {item.archived && <span className="shrink-0">· {t('Archived')}</span>}
           {item.branch && item.kind === 'workspace' && (
             <>
-              <GitBranch className="size-3 shrink-0 opacity-70" />
+              <GitBranch className="size-(--icon-xs) shrink-0 opacity-70" />
               <span className="truncate">{item.branch}</span>
             </>
           )}
         </span>
       </span>
-      <span className="shrink-0 text-[11.5px] text-muted-foreground">{active ? <Keys keys="↵" /> : ago(item.at)}</span>
+      <span className="shrink-0 text-xs text-muted-foreground">{active ? <Keys keys="↵" /> : ago(item.at)}</span>
     </button>
   )
 }
@@ -75,7 +75,7 @@ export function SearchPage() {
   const group = (title: string, items: Found[]) =>
     items.length > 0 && (
       <div className="mb-4">
-        <div className="px-3 pb-1 text-[11.5px] font-medium text-muted-foreground">{title}</div>
+        <div className="px-3 pb-1 text-xs font-medium text-muted-foreground">{title}</div>
         {items.map((item) => {
           const index = found.indexOf(item)
           return (

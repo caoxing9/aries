@@ -36,8 +36,8 @@ export function ConfirmDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className="sm:max-w-[420px]">
         <AlertDialogHeader>
-          <AlertDialogTitle className="text-[15px]">{title}</AlertDialogTitle>
-          <AlertDialogDescription className={description ? 'text-[13px]' : 'sr-only'}>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription className={description ? 'text-sm' : 'sr-only'}>
             {description ?? title}
           </AlertDialogDescription>
         </AlertDialogHeader>

@@ -223,7 +223,7 @@ export function EmberCompanion({
         </svg>
       </div>
       {say && (
-        <div className="rounded-full border border-border bg-card px-3.5 py-1.5 text-[13px] text-foreground shadow-xs">
+        <div className="rounded-full border border-border bg-card px-3.5 py-1.5 text-sm text-foreground shadow-xs">
           {say}
         </div>
       )}

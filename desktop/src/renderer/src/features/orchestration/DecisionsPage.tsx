@@ -81,16 +81,14 @@ function DecisionsPage() {
     <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="decisions-page">
       <header className="drag flex h-10 shrink-0 items-center gap-2 border-b pr-4 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
         <Button variant="ghost" size="sm" className="no-drag h-7 px-2 text-muted-foreground" onClick={goBack}>
-          <ArrowLeft className="size-3.5" />
+          <ArrowLeft className="size-(--icon-sm)" />
           {t('Back')}
         </Button>
         <div className="h-4 w-px bg-border" />
-        <Bell className="size-4 text-primary" />
-        <h1 className="text-[14px] font-semibold">{t('Needs you')}</h1>
+        <Bell className="size-(--icon-md) text-primary" />
+        <h1 className="text-base font-semibold">{t('Needs you')}</h1>
         {total > 0 && (
-          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-            {total}
-          </span>
+          <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">{total}</span>
         )}
       </header>
 
@@ -99,8 +97,8 @@ function DecisionsPage() {
           {total === 0 && (
             <div className="flex flex-col items-center justify-center gap-2 py-20 text-center text-muted-foreground">
               <CheckCircle2 className="size-8 opacity-50" />
-              <p className="text-[14px] font-medium text-foreground">{t('All clear')}</p>
-              <p className="text-[12.5px]">
+              <p className="text-base font-medium text-foreground">{t('All clear')}</p>
+              <p className="text-sm">
                 {t('No pending approvals, blocked workers, or unread reviews across your workspaces.')}
               </p>
             </div>
@@ -108,30 +106,30 @@ function DecisionsPage() {
 
           {decisions.length > 0 && (
             <section className="flex flex-col gap-2.5">
-              <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
+              <h2 className="flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                 <span>{t('Decisions')}</span>
-                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10.5px] text-primary">
+                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-2xs text-primary">
                   {decisions.length}
                 </span>
               </h2>
               {decisions.map(({ agent, parent, permission }) => (
                 <div key={`${agent.id}:${permission.id}`} className="flex flex-col gap-1">
-                  <div className="flex items-center gap-2 px-1 text-[12px] text-muted-foreground">
+                  <div className="flex items-center gap-2 px-1 text-xs text-muted-foreground">
                     <Mark provider={agent.provider} size={14} />
                     <span className="truncate font-medium text-foreground">
                       {agent.lineage?.label || conversationTitle(agent)}
                     </span>
-                    {parent && <span className="truncate text-[11.5px]">{tf('in {}', conversationTitle(parent))}</span>}
+                    {parent && <span className="truncate text-xs">{tf('in {}', conversationTitle(parent))}</span>}
                     {workspaceLabel(agent.workspaceId) && (
-                      <span className="text-[11px] opacity-70">· {workspaceLabel(agent.workspaceId)}</span>
+                      <span className="text-2xs opacity-70">· {workspaceLabel(agent.workspaceId)}</span>
                     )}
                     <button
                       type="button"
                       onClick={() => jumpTo(agent.id, parent?.id)}
-                      className="ml-auto flex shrink-0 items-center gap-1 text-[11.5px] text-primary hover:underline"
+                      className="ml-auto flex shrink-0 items-center gap-1 text-xs text-primary hover:underline"
                     >
                       {t('Open')}
-                      <ArrowUpRight className="size-3" />
+                      <ArrowUpRight className="size-(--icon-xs)" />
                     </button>
                   </div>
                   <PermissionCard agentId={agent.id} permission={permission} />
@@ -143,9 +141,9 @@ function DecisionsPage() {
           {problems.length > 0 && (
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
+                <h2 className="flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   <span>{t('Problems')}</span>
-                  <span className="rounded-full bg-(--danger)/15 px-1.5 py-0.5 text-[10.5px] text-(--danger)">
+                  <span className="rounded-full bg-(--danger)/15 px-1.5 py-0.5 text-2xs text-(--danger)">
                     {problems.length}
                   </span>
                 </h2>
@@ -153,7 +151,7 @@ function DecisionsPage() {
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-7 px-2 text-[12px] text-muted-foreground hover:text-foreground"
+                    className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
                     data-testid="dismiss-all-problems"
                     onClick={() => {
                       const ids = problems.map((a) => a.id)
@@ -191,44 +189,46 @@ function DecisionsPage() {
                       interrupted ? 'border-(--dot-warning)/40' : 'border-(--danger)/30'
                     }`}
                   >
-                    <AlertTriangle className={`size-4 shrink-0 ${interrupted ? 'text-(--warn)' : 'text-(--danger)'}`} />
+                    <AlertTriangle
+                      className={`size-(--icon-md) shrink-0 ${interrupted ? 'text-(--warn)' : 'text-(--danger)'}`}
+                    />
                     <div className="flex min-w-[200px] flex-1 flex-col gap-0.5">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className="truncate text-[13.5px] font-medium text-foreground">
+                        <span className="truncate text-base font-medium text-foreground">
                           {a.lineage?.label || conversationTitle(a)}
                         </span>
                         {parent && (
                           <span
-                            className="max-w-[240px] shrink-0 truncate text-[11.5px] text-muted-foreground"
+                            className="max-w-[240px] shrink-0 truncate text-xs text-muted-foreground"
                             title={conversationTitle(parent)}
                           >
                             {tf('in {}', conversationTitle(parent))}
                           </span>
                         )}
                         {paused && pendingInbox > 0 && (
-                          <span className="shrink-0 rounded-md bg-(--warn)/15 px-1.5 py-0.5 text-[11px] font-medium text-(--warn) tabular-nums">
+                          <span className="shrink-0 rounded-md bg-(--warn)/15 px-1.5 py-0.5 text-2xs font-medium text-(--warn) tabular-nums">
                             {tf('{} queued', pendingInbox)}
                           </span>
                         )}
                       </div>
-                      <span className="text-[12px] text-muted-foreground">{reason}</span>
+                      <span className="text-xs text-muted-foreground">{reason}</span>
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {paused && (
                         <Button
                           size="sm"
                           variant="secondary"
-                          className="h-8 px-3 text-[12.5px]"
+                          className="h-8 px-3 text-sm"
                           onClick={() => void resumeCollaboration(a.id)}
                         >
-                          <Play className="size-3.5" />
+                          <Play className="size-(--icon-sm)" />
                           {t('Resume')}
                         </Button>
                       )}
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="h-8 px-2.5 text-[12.5px]"
+                        className="h-8 px-2.5 text-sm"
                         onClick={() => jumpTo(a.id, parent?.id)}
                       >
                         {t('Open')}
@@ -236,7 +236,7 @@ function DecisionsPage() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="h-8 px-2 text-[12.5px] text-muted-foreground hover:text-foreground"
+                        className="h-8 px-2 text-sm text-muted-foreground hover:text-foreground"
                         title={dismissLabel}
                         aria-label={dismissLabel}
                         data-testid={`dismiss-problem-${a.id}`}
@@ -245,7 +245,7 @@ function DecisionsPage() {
                           else void dismissProblem(a.id)
                         }}
                       >
-                        <X className="size-3.5" />
+                        <X className="size-(--icon-sm)" />
                         {t('Dismiss')}
                       </Button>
                     </div>
@@ -257,9 +257,9 @@ function DecisionsPage() {
 
           {readyWorkers.length > 0 && (
             <section className="flex flex-col gap-2">
-              <h2 className="flex items-center gap-2 text-[12px] font-semibold tracking-wide text-muted-foreground uppercase">
+              <h2 className="flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                 <span>{t('Ready to review')}</span>
-                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10.5px]">{readyWorkers.length}</span>
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-2xs">{readyWorkers.length}</span>
               </h2>
               {readyWorkers.map((w) => {
                 const diff = w.lineage?.diffStat
@@ -271,23 +271,23 @@ function DecisionsPage() {
                     <Mark provider={w.provider} size={18} />
                     <div className="flex min-w-[200px] flex-1 flex-col gap-0.5">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate text-[13.5px] font-medium text-foreground">
+                        <span className="truncate text-base font-medium text-foreground">
                           {w.lineage?.label || w.title}
                         </span>
                         {w.lineage?.isolation === 'worktree' && (
-                          <span className="flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                            <GitBranch className="size-3" />
+                          <span className="flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                            <GitBranch className="size-(--icon-xs)" />
                             {t('Worktree')}
                           </span>
                         )}
                         {isIsoDir && (
-                          <span className="flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                            <FolderOutput className="size-3" />
+                          <span className="flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+                            <FolderOutput className="size-(--icon-xs)" />
                             {t('Isolated')}
                           </span>
                         )}
                       </div>
-                      <span className="truncate text-[12px] text-muted-foreground">
+                      <span className="truncate text-xs text-muted-foreground">
                         {parent ? tf('in {}', conversationTitle(parent)) : workspaceLabel(w.workspaceId)}
                         {diff && ` · +${diff.additions} −${diff.deletions}`}
                         {isIsoDir &&
@@ -301,32 +301,28 @@ function DecisionsPage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-8 px-3 text-[12.5px]"
+                            className="h-8 px-3 text-sm"
                             onClick={() => openWorkerDiffDialog(w)}
                           >
-                            <FileDiff className="size-3.5" />
+                            <FileDiff className="size-(--icon-sm)" />
                             {t('Preview diff')}
                           </Button>
-                          <Button
-                            size="sm"
-                            className="h-8 px-3 text-[12.5px]"
-                            onClick={() => void applyWorkerChanges(w)}
-                          >
-                            <Check className="size-3.5" />
+                          <Button size="sm" className="h-8 px-3 text-sm" onClick={() => void applyWorkerChanges(w)}>
+                            <Check className="size-(--icon-sm)" />
                             {t('Apply changes')}
                           </Button>
                         </>
                       )}
                       {isIsoDir && isWorkerActionableForApply(w) && artifacts.length > 0 && (
-                        <Button size="sm" className="h-8 px-3 text-[12.5px]" onClick={() => void applyWorkerChanges(w)}>
-                          <Copy className="size-3.5" />
+                        <Button size="sm" className="h-8 px-3 text-sm" onClick={() => void applyWorkerChanges(w)}>
+                          <Copy className="size-(--icon-sm)" />
                           {t('Copy to workspace')}
                         </Button>
                       )}
                       <Button
                         size="sm"
                         variant="secondary"
-                        className="h-8 px-3 text-[12.5px]"
+                        className="h-8 px-3 text-sm"
                         onClick={() => jumpTo(w.id, w.parentId)}
                       >
                         {t('Inspect')}
@@ -371,7 +367,7 @@ function DecisionsPage() {
 registerPage({
   id: 'decisions',
   label: 'Needs you',
-  icon: <Bell className="size-4" />,
+  icon: <Bell className="size-(--icon-md)" />,
   component: DecisionsPage,
 })
 

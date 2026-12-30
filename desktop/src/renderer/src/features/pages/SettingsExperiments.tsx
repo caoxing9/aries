@@ -191,7 +191,7 @@ function LearnedHabitsRows() {
   const habitState = useStore(learned.store)
   return (
     <>
-      <div className="flex items-center justify-between gap-2 border-t bg-secondary/45 px-4 py-2 text-[12px] text-muted-foreground">
+      <div className="flex items-center justify-between gap-2 border-t bg-secondary/45 px-4 py-2 text-xs text-muted-foreground">
         <span>
           {habitState.habits.length > 0 ? tf('Learned habits ({})', habitState.habits.length) : t('Learned habits')}
         </span>
@@ -199,21 +199,21 @@ function LearnedHabitsRows() {
           type="button"
           variant="ghost"
           size="sm"
-          className="h-6 gap-1.5 px-2 text-[12px] text-muted-foreground hover:text-foreground"
+          className="h-6 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
           disabled={habitState.analyzing}
           onClick={learned.analyze}
         >
-          <RotateCw className={cn('size-3', habitState.analyzing && 'animate-spin')} />
+          <RotateCw className={cn('size-(--icon-xs)', habitState.analyzing && 'animate-spin')} />
           {habitState.analyzing ? t('Analyzing…') : t('Re-analyze')}
         </Button>
       </div>
       {(habitState.error || habitState.lastError) && (
-        <div className="border-t px-4 py-2.5 text-[12px] text-destructive">
+        <div className="border-t px-4 py-2.5 text-xs text-destructive">
           {t(habitState.error || habitState.lastError || '')}
         </div>
       )}
       {habitState.habits.length === 0 ? (
-        <div className="border-t px-4 py-3.5 text-[12.5px] text-muted-foreground">
+        <div className="border-t px-4 py-3.5 text-sm text-muted-foreground">
           {habitState.analyzing
             ? t('Analyzing…')
             : t('No learned habits yet. Keep chatting normally and Aries will pick them up automatically.')}
@@ -224,7 +224,7 @@ function LearnedHabitsRows() {
             key={habit.id}
             className="flex items-center justify-between gap-3 border-t px-4 py-2.5 transition-colors hover:bg-accent/35"
           >
-            <span className="selectable min-w-0 flex-1 text-[13.5px] text-foreground">{habit.summary}</span>
+            <span className="selectable min-w-0 flex-1 text-base text-foreground">{habit.summary}</span>
             <button
               type="button"
               aria-label={t('Delete habit')}
@@ -233,7 +233,7 @@ function LearnedHabitsRows() {
               onClick={() => learned.remove(habit.id)}
               className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground/75 transition-colors hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
             >
-              <Trash2 className="size-3.5" />
+              <Trash2 className="size-(--icon-sm)" />
             </button>
           </div>
         ))

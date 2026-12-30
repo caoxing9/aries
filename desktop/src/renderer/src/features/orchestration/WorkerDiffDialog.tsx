@@ -145,19 +145,17 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
         data-testid="worker-diff-dialog"
       >
         <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3">
-          <FileDiff className="size-4 shrink-0 text-primary" />
+          <FileDiff className="size-(--icon-md) shrink-0 text-primary" />
           <Mark provider={worker.provider} size={16} />
-          <DialogTitle className="max-w-[440px] truncate text-[15px] font-semibold">
-            {worker.lineage?.label || worker.title}
-          </DialogTitle>
+          <DialogTitle className="max-w-[440px] truncate">{worker.lineage?.label || worker.title}</DialogTitle>
           {worker.lineage?.worktreeBranch && (
-            <span className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-              <GitBranch className="size-3" />
+            <span className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-2xs text-muted-foreground">
+              <GitBranch className="size-(--icon-xs)" />
               {worker.lineage.worktreeBranch}
             </span>
           )}
           {fromDirty && (
-            <span className="rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+            <span className="rounded-md bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
               {t('Dirty snapshot baseline')}
             </span>
           )}
@@ -181,18 +179,18 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
             <Spinner />
           </div>
         ) : loadError ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-[13.5px] text-(--danger)">
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-base text-(--danger)">
             <AlertTriangle className="size-5" />
             <span>{loadError}</span>
           </div>
         ) : files.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center text-[13.5px] text-muted-foreground">
+          <div className="flex flex-1 items-center justify-center text-base text-muted-foreground">
             {t('No changes')}
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 overflow-hidden">
             <aside className="scroll-thin flex w-72 shrink-0 flex-col border-r bg-muted/25">
-              <label className="flex cursor-pointer items-center gap-2.5 border-b px-3.5 py-2.5 text-[12px] font-medium text-muted-foreground select-none hover:bg-accent/50">
+              <label className="flex cursor-pointer items-center gap-2.5 border-b px-3.5 py-2.5 text-xs font-medium text-muted-foreground select-none hover:bg-accent/50">
                 <input type="checkbox" checked={allSelected} onChange={toggleAll} className="size-4 accent-primary" />
                 <span>
                   {selectedFiles.length} / {files.length} {t('files')}
@@ -207,7 +205,7 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
                     <div
                       key={f.path}
                       className={cn(
-                        'flex items-center gap-2 px-3 py-2 text-[12.5px] transition-colors hover:bg-accent/60',
+                        'flex items-center gap-2 px-3 py-2 text-sm transition-colors hover:bg-accent/60',
                         !checked && 'opacity-55',
                       )}
                     >
@@ -227,14 +225,14 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
                         <span className="flex items-center gap-1.5">
                           <span className="truncate font-medium text-foreground">{name}</span>
                           {isApplied && (
-                            <span className="shrink-0 rounded bg-(--ok)/12 px-1.5 py-0 text-[10px] font-medium text-(--ok)">
+                            <span className="shrink-0 rounded bg-(--ok)/12 px-1.5 py-0 text-2xs font-medium text-(--ok)">
                               {t('Applied')}
                             </span>
                           )}
                         </span>
-                        {dir && <span className="truncate text-[11px] text-muted-foreground">{dir}</span>}
+                        {dir && <span className="truncate text-2xs text-muted-foreground">{dir}</span>}
                       </button>
-                      <span className="flex shrink-0 gap-1 font-mono text-[11px] tabular-nums">
+                      <span className="flex shrink-0 gap-1 font-mono text-2xs tabular-nums">
                         {f.additions > 0 && <span className="text-success">+{f.additions}</span>}
                         {f.deletions > 0 && <span className="text-destructive">−{f.deletions}</span>}
                       </span>
@@ -243,44 +241,48 @@ function WorkerDiffDialogBody({ state }: { state: WorkerDiffDialogState }) {
                 })}
               </div>
               {tooLarge && (
-                <div className="border-t px-3.5 py-2 text-[11.5px] text-muted-foreground">
+                <div className="border-t px-3.5 py-2 text-xs text-muted-foreground">
                   {t('Diff truncated to first 200 files')}
                 </div>
               )}
             </aside>
 
             <div ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-              <DiffFiles files={files} layout={single ? 'unified' : layout} wrap={false} className="text-[13px]" />
+              <DiffFiles files={files} layout={single ? 'unified' : layout} wrap={false} className="text-sm" />
             </div>
           </div>
         )}
 
         <div className="flex flex-col gap-2 border-t bg-card/80 px-5 py-3">
           {applyError && (
-            <div className="flex items-start gap-2 rounded-lg border border-(--danger)/35 bg-(--danger)/8 px-3 py-2 text-[12.5px] text-(--danger)">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <div className="flex items-start gap-2 rounded-lg border border-(--danger)/35 bg-(--danger)/8 px-3 py-2 text-sm text-(--danger)">
+              <AlertTriangle className="mt-0.5 size-(--icon-md) shrink-0" />
               <span className="min-w-0 flex-1 break-words">{applyError}</span>
             </div>
           )}
           <div className="flex items-center justify-end gap-2.5">
             {settledLabel && (
-              <span className="mr-auto flex items-center gap-1 text-[12px] text-muted-foreground">
-                <Check className="size-3.5" />
+              <span className="mr-auto flex items-center gap-1 text-xs text-muted-foreground">
+                <Check className="size-(--icon-sm)" />
                 {settledLabel}
               </span>
             )}
-            <Button variant="secondary" size="sm" className="h-8 px-3.5 text-[12.5px]" onClick={closeWorkerDiffDialog}>
+            <Button variant="secondary" size="sm" className="h-8 px-3.5 text-sm" onClick={closeWorkerDiffDialog}>
               {t('Close')}
             </Button>
             {canApply && files.length > 0 && (
               <Button
                 size="sm"
-                className="h-8 px-3.5 text-[12.5px]"
+                className="h-8 px-3.5 text-sm"
                 disabled={applying || selectedFiles.length === 0}
                 onClick={() => void applySelected()}
                 data-testid="worker-diff-apply-btn"
               >
-                {applying ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                {applying ? (
+                  <Loader2 className="size-(--icon-sm) animate-spin" />
+                ) : (
+                  <Check className="size-(--icon-sm)" />
+                )}
                 {!tooLarge && selectedFiles.length === files.length
                   ? t('Apply changes')
                   : tf(selectedFiles.length === 1 ? 'Apply {} file' : 'Apply {} files', selectedFiles.length)}
@@ -406,21 +408,19 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
         data-testid="board-preview-dialog"
       >
         <DialogHeader className="flex-row flex-wrap items-center gap-2.5 border-b px-5 py-3">
-          <Layers className="size-4 shrink-0 text-primary" />
-          <span className="rounded bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+          <Layers className="size-(--icon-md) shrink-0 text-primary" />
+          <span className="rounded bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
             {boardKindLabel(liveItem.kind)}
           </span>
-          <DialogTitle className="min-w-0 flex-1 truncate text-[15px] font-semibold">{liveItem.title}</DialogTitle>
+          <DialogTitle className="min-w-0 flex-1 truncate">{liveItem.title}</DialogTitle>
           {liveItem.provider && (
-            <span className="flex shrink-0 items-center gap-1.5 rounded-md bg-muted px-2 py-0.5 text-[11.5px] text-muted-foreground">
-              <Mark provider={liveItem.provider} size={13} />
+            <span className="flex shrink-0 items-center gap-1.5 rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+              <Mark provider={liveItem.provider} size={14} />
               <span>{formatModelDisplay(liveItem.provider, liveItem.model, providers)}</span>
             </span>
           )}
           {liveItem.sizeBytes !== undefined && (
-            <span className="shrink-0 font-mono text-[11.5px] text-muted-foreground">
-              {formatBytes(liveItem.sizeBytes)}
-            </span>
+            <span className="shrink-0 font-mono text-xs text-muted-foreground">{formatBytes(liveItem.sizeBytes)}</span>
           )}
           <DialogCloseButton className="-mr-1.5" />
         </DialogHeader>
@@ -430,25 +430,25 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
             <Spinner />
           </div>
         ) : error ? (
-          <div className="flex flex-1 items-center justify-center gap-2 px-6 text-[13.5px] text-(--danger)">
-            <AlertTriangle className="size-4" />
+          <div className="flex flex-1 items-center justify-center gap-2 px-6 text-base text-(--danger)">
+            <AlertTriangle className="size-(--icon-md)" />
             <span>{error}</span>
           </div>
         ) : isBinary ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-[13.5px] text-muted-foreground">
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-base text-muted-foreground">
             <FileText className="size-6 opacity-60" />
             <span>{t('Binary file cannot be previewed inline')}</span>
           </div>
         ) : editing ? (
           <div className="flex min-h-0 flex-1 flex-col gap-3 px-6 py-4" data-testid="board-edit-form">
-            <p className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-[12px] text-muted-foreground">
+            <p className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
               {t('Saving updates this note on disk immediately so future workers read your corrected version.')}
             </p>
             <input
               aria-label={t('Title')}
               value={draftTitle}
               onChange={(e) => setDraftTitle(e.target.value)}
-              className="h-9 rounded-lg border bg-background px-3 text-[13.5px] font-medium text-foreground outline-none focus:border-primary/60"
+              className="h-9 rounded-lg border bg-background px-3 text-base font-medium text-foreground outline-none focus:border-primary/60"
             />
             <textarea
               autoFocus
@@ -460,24 +460,24 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
                   void saveEdit()
                 }
               }}
-              className="scroll-thin min-h-0 flex-1 resize-none rounded-xl border bg-background px-3.5 py-3 font-mono text-[12.5px] leading-relaxed text-foreground outline-none focus:border-primary/60"
+              className="scroll-thin min-h-0 flex-1 resize-none rounded-xl border bg-background px-3.5 py-3 font-mono text-sm leading-relaxed text-foreground outline-none focus:border-primary/60"
             />
           </div>
         ) : (
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-6 py-4">
             {content ? (
               isMarkdown ? (
-                <Markdown text={content} className="text-[13.5px] leading-relaxed" />
+                <Markdown text={content} className="text-base leading-relaxed" />
               ) : (
-                <pre className="selectable font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                <pre className="selectable font-mono text-sm leading-relaxed whitespace-pre-wrap break-words text-foreground">
                   {content}
                 </pre>
               )
             ) : (
-              <p className="text-[13px] text-muted-foreground">{t('Empty file')}</p>
+              <p className="text-sm text-muted-foreground">{t('Empty file')}</p>
             )}
             {truncated && (
-              <p className="mt-4 rounded-md bg-muted px-3 py-2 text-[12px] text-muted-foreground">
+              <p className="mt-4 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
                 {t('Preview truncated — copy path to inspect the full file on disk')}
               </p>
             )}
@@ -490,9 +490,9 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
               type="button"
               onClick={copyPath}
               title={absolutePath}
-              className="flex max-w-60 min-w-0 items-center gap-1.5 truncate text-[12px] text-muted-foreground hover:text-foreground"
+              className="flex max-w-60 min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground hover:text-foreground"
             >
-              <Copy className="size-3.5 shrink-0" />
+              <Copy className="size-(--icon-sm) shrink-0" />
               <span className="truncate font-mono">{absolutePath}</span>
             </button>
           )}
@@ -502,7 +502,7 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
               <Button
                 size="sm"
                 variant="secondary"
-                className="h-8 px-3 text-[12.5px]"
+                className="h-8 px-3 text-sm"
                 disabled={saving}
                 onClick={() => setEditing(false)}
               >
@@ -510,12 +510,16 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
               </Button>
               <Button
                 size="sm"
-                className="h-8 px-3.5 text-[12.5px]"
+                className="h-8 px-3.5 text-sm"
                 disabled={saving}
                 onClick={() => void saveEdit()}
                 data-testid="board-edit-save-btn"
               >
-                {saving ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                {saving ? (
+                  <Loader2 className="size-(--icon-sm) animate-spin" />
+                ) : (
+                  <Check className="size-(--icon-sm)" />
+                )}
                 {t('Save changes')}
               </Button>
             </>
@@ -524,22 +528,26 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-8 px-2.5 text-[12.5px] text-muted-foreground hover:bg-(--danger)/10 hover:text-(--danger)"
+                className="h-8 px-2.5 text-sm text-muted-foreground hover:bg-(--danger)/10 hover:text-(--danger)"
                 disabled={deleting}
                 onClick={() => void removeItem()}
                 data-testid="board-preview-delete-btn"
               >
-                {deleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+                {deleting ? (
+                  <Loader2 className="size-(--icon-sm) animate-spin" />
+                ) : (
+                  <Trash2 className="size-(--icon-sm)" />
+                )}
                 {t('Remove')}
               </Button>
               {!isBinary && content && hasParentAgent && (
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="h-8 px-3 text-[12.5px]"
+                  className="h-8 px-3 text-sm"
                   onClick={() => quoteBoardItemToParent(boardId, liveItem, content)}
                 >
-                  <MessageSquareReply className="size-3.5" />
+                  <MessageSquareReply className="size-(--icon-sm)" />
                   {t('Quote to main')}
                 </Button>
               )}
@@ -547,21 +555,21 @@ function BoardItemPreviewBody({ state }: { state: BoardPreviewState }) {
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="h-8 px-3 text-[12.5px]"
+                  className="h-8 px-3 text-sm"
                   onClick={startEdit}
                   data-testid="board-preview-edit-btn"
                 >
-                  <Pencil className="size-3.5" />
+                  <Pencil className="size-(--icon-sm)" />
                   {t('Edit')}
                 </Button>
               )}
               {!isBinary && content && (
-                <Button size="sm" variant="secondary" className="h-8 px-3 text-[12.5px]" onClick={copyText}>
-                  <Copy className="size-3.5" />
+                <Button size="sm" variant="secondary" className="h-8 px-3 text-sm" onClick={copyText}>
+                  <Copy className="size-(--icon-sm)" />
                   {t('Copy')}
                 </Button>
               )}
-              <Button size="sm" variant="secondary" className="h-8 px-3 text-[12.5px]" onClick={closeBoardItemPreview}>
+              <Button size="sm" variant="secondary" className="h-8 px-3 text-sm" onClick={closeBoardItemPreview}>
                 {t('Close')}
               </Button>
             </>

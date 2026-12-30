@@ -41,7 +41,7 @@ function Sheet({
 
 export function PairingCode({ code }: { code: string }) {
   return (
-    <div className="mx-auto w-fit rounded-xl bg-secondary px-6 py-3 font-mono text-[30px] font-medium tracking-[0.08em] tabular-nums select-text">
+    <div className="mx-auto w-fit rounded-xl bg-secondary px-6 py-3 font-mono text-3xl font-medium tracking-[0.08em] tabular-nums select-text">
       {code}
     </div>
   )
@@ -60,7 +60,7 @@ export function PairingRequestDialog() {
     >
       {request && (
         <>
-          <p className="text-[14px] leading-5 text-muted-foreground">
+          <p className="text-base text-muted-foreground">
             {request.use === 'agents'
               ? tf(
                   '“{}” on this network asks to use Claude Code on this Mac for its own folders, with the sign-in and the usage here. It cannot see the files, projects or conversations on this Mac, and its own conversations are not listed here',
@@ -72,12 +72,12 @@ export function PairingRequestDialog() {
                 )}
           </p>
           <PairingCode code={request.code} />
-          <p className="self-center text-[12px] text-muted-foreground">
+          <p className="self-center text-xs text-muted-foreground">
             {t('Allow only if the device shows the same code')}
           </p>
           {spaces.length > 1 && (
             <div className="flex flex-col items-center gap-2">
-              <span className="text-[12px] text-muted-foreground">{t('Joins the space')}</span>
+              <span className="text-xs text-muted-foreground">{t('Joins the space')}</span>
               <SharedSegmented
                 value={space}
                 options={spaces.map((s) => ({ id: s.id, label: s.id === null && !s.named ? t('My space') : s.name }))}
@@ -114,9 +114,9 @@ function NearbyList({ use, onConnected }: { use: PairUse; onConnected: () => voi
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t('On this network')}</span>
+        <span className="flex-1 text-xs font-medium text-muted-foreground">{t('On this network')}</span>
         {searching ? (
-          <span className="text-[12px] text-muted-foreground/70">{t('Searching…')}</span>
+          <span className="text-xs text-muted-foreground/70">{t('Searching…')}</span>
         ) : (
           <Button
             variant="ghost"
@@ -131,7 +131,7 @@ function NearbyList({ use, onConnected }: { use: PairUse; onConnected: () => voi
       </div>
       <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
         {(nearby ?? []).length === 0 ? (
-          <div className="px-4 py-3 text-[12px] text-muted-foreground">
+          <div className="px-4 py-3 text-xs text-muted-foreground">
             {nearby !== null && !searching ? t('No computer running Aries found on this network') : t('Searching…')}
           </div>
         ) : (
@@ -147,9 +147,9 @@ function NearbyList({ use, onConnected }: { use: PairUse; onConnected: () => voi
                 }}
                 className="flex h-[52px] w-full items-center gap-3 px-4 text-left hover:bg-accent/60 [&+&]:border-t"
               >
-                <Monitor className="size-[18px] text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate text-[14px]">{c.name}</span>
-                <span className={cn('text-[12px]', paired ? 'text-muted-foreground' : 'text-primary')}>
+                <Monitor className="size-(--icon-lg) text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate text-base">{c.name}</span>
+                <span className={cn('text-xs', paired ? 'text-muted-foreground' : 'text-primary')}>
                   {paired ? t('Paired') : t('Pair')}
                 </span>
               </button>
@@ -193,16 +193,16 @@ export function AddHostDialog({
     return (
       <Sheet open={open} onOpenChange={(o) => !o && close()} title={t('Pair with a computer')}>
         {pairing.error ? (
-          <p className="text-[14px] text-destructive">{pairing.error}</p>
+          <p className="text-base text-destructive">{pairing.error}</p>
         ) : pairing.code ? (
           <>
-            <p className="text-[14px] leading-5 text-muted-foreground">
+            <p className="text-base text-muted-foreground">
               {tf('Allow it on “{}”. The code there must be the same as this one', pairing.name)}
             </p>
             <PairingCode code={pairing.code} />
           </>
         ) : (
-          <p className="text-[14px] text-muted-foreground">{tf('Connecting to “{}”…', pairing.name)}</p>
+          <p className="text-base text-muted-foreground">{tf('Connecting to “{}”…', pairing.name)}</p>
         )}
         <div className="flex justify-end">
           <Button variant="secondary" onClick={close}>
@@ -235,20 +235,20 @@ export function AddHostDialog({
         ]}
         onChange={setUse}
       />
-      <p className="text-[12px] leading-[18px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         {agentsOnly
           ? t("That computer's Claude works on folders here; what it reads goes there")
           : t('Work on the projects and conversations of that computer')}
       </p>
       {agentsOnly && (
-        <p className="text-[12px] leading-[18px] text-warning">
+        <p className="text-xs text-warning">
           {t(
             "It is trusted fully: new conversations start in Bypass, where its commands run as you, with all your files and sign-ins, without asking. For someone else's computer, turn that off in Settings → Connections",
           )}
         </p>
       )}
       {open && <NearbyList use={use} onConnected={() => onOpenChange(false)} />}
-      <p className="text-[12px] leading-[18px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         {agentsOnly
           ? t(
               'Or paste a link: on the other computer, Settings → Connections → Pair a device → Only Claude on this Mac',
@@ -290,7 +290,7 @@ export function AddHostDialog({
             onChange={(e) => setPassword(e.target.value)}
             placeholder={t('Service password')}
           />
-          <p className="text-[11px] text-muted-foreground/70">
+          <p className="text-2xs text-muted-foreground/70">
             {t(
               'On that machine, let the service listen beyond localhost (daemon.listen, e.g. 0.0.0.0:6767) and set a password first',
             )}

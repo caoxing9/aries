@@ -169,8 +169,8 @@ function Tab({
       )}
       title={label}
     >
-      <SquareTerminal className="size-[13px] shrink-0 text-muted-foreground" />
-      <span className={cn('min-w-0 truncate text-[12px]', active ? 'text-foreground' : 'text-muted-foreground')}>
+      <SquareTerminal className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+      <span className={cn('min-w-0 truncate text-xs', active ? 'text-foreground' : 'text-muted-foreground')}>
         {label}
       </span>
       <button
@@ -183,7 +183,7 @@ function Tab({
         }}
         className="flex size-[18px] shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/[0.08]"
       >
-        <X className="size-[11px]" />
+        <X className="size-(--icon-xs)" />
       </button>
     </div>
   )
@@ -197,10 +197,8 @@ function Empty({ workspace, error }: { workspace: Workspace; error?: string }) {
         <EmptyMedia variant="icon">
           {error ? <CircleAlert className="text-destructive" /> : <SquareTerminal />}
         </EmptyMedia>
-        <EmptyTitle className="text-[13px]">
-          {error ? t('Could not load the terminals') : t('No terminal open')}
-        </EmptyTitle>
-        <EmptyDescription className="text-[12.5px]">
+        <EmptyTitle className="text-sm">{error ? t('Could not load the terminals') : t('No terminal open')}</EmptyTitle>
+        <EmptyDescription className="text-sm">
           {error ?? t('A shell in this workspace’s folder, kept running while you work elsewhere.')}
         </EmptyDescription>
       </EmptyHeader>
@@ -257,7 +255,7 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
           disabled={creating}
           onClick={() => void createTerminal(workspace)}
         >
-          {creating ? <WorkingMark className="size-4" /> : <Plus className="size-4" />}
+          {creating ? <WorkingMark className="size-(--icon-md)" /> : <Plus className="size-(--icon-md)" />}
         </Button>
         <div className="flex-1" />
         <Button
@@ -268,19 +266,19 @@ export function TerminalPanel({ workspace }: { workspace: Workspace }) {
           aria-label={t('Hide terminal')}
           onClick={() => useLayout.setState({ bottom: null })}
         >
-          <ChevronDown className="size-4" />
+          <ChevronDown className="size-(--icon-md)" />
         </Button>
       </div>
       <div className="relative min-h-0 flex-1">
         {list === undefined ? (
-          <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
-            <WorkingMark className="size-3.5" />
+          <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+            <WorkingMark className="size-(--icon-sm)" />
             {t('Loading terminals…')}
           </div>
         ) : list.length === 0 ? (
           creating ? (
-            <div className="flex h-full items-center justify-center gap-2 text-[12.5px] text-muted-foreground">
-              <WorkingMark className="size-3.5" />
+            <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+              <WorkingMark className="size-(--icon-sm)" />
               {t('Starting a shell…')}
             </div>
           ) : (

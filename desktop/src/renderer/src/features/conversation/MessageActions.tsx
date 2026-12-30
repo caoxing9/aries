@@ -198,14 +198,14 @@ function Action({
           }}
           onClick={onClick}
           className={cn(
-            'flex size-[26px] items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-3.5',
+            'flex size-[26px] items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-(--icon-sm)',
             lit ? 'text-primary' : 'text-muted-foreground',
           )}
         >
           {children}
         </button>
       </TooltipTrigger>
-      <TooltipContent className="border bg-background px-2 py-[3px] text-[11px] text-foreground [&>span]:hidden">
+      <TooltipContent className="border bg-background px-2 py-[3px] text-2xs text-foreground [&>span]:hidden">
         {label}
       </TooltipContent>
     </Tooltip>
@@ -229,7 +229,7 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
       )}
       data-find-skip=""
     >
-      {at && <span className="hover-time mr-1 text-[11px] text-(--fg-faint) tabular-nums">{at}</span>}
+      {at && <span className="hover-time mr-1 text-2xs text-(--fg-faint) tabular-nums">{at}</span>}
       {canRewind && modes.includes('conversation') && (
         <Action
           label={t('Edit message')}
@@ -256,11 +256,11 @@ export function UserActions({ item }: { item: Extract<Item, { kind: 'user' }> })
               aria-label={t('Message actions')}
               className="flex size-[26px] items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl) data-[state=open]:bg-(--hl)"
             >
-              <MoreHorizontal className="size-3.5" />
+              <MoreHorizontal className="size-(--icon-sm)" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-56">
-            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+            <DropdownMenuLabel className="text-2xs font-medium text-muted-foreground">
               {t('Rewind to here')}
             </DropdownMenuLabel>
             {modes.map((mode) => (
@@ -352,7 +352,7 @@ export function ReplyActions({
           </Action>
         </>
       )}
-      {time && <span className="hover-time ml-1 text-[11px] text-(--fg-faint) tabular-nums">{time}</span>}
+      {time && <span className="hover-time ml-1 text-2xs text-(--fg-faint) tabular-nums">{time}</span>}
       {extra}
     </div>
   )

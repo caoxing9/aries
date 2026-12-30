@@ -40,7 +40,7 @@ function ProviderChoiceList({
     ...providers.filter((p) => p.id !== configured?.provider && p.id === currentProvider),
   ]
   if (!ordered.length) {
-    return <p className="px-2 py-2 text-[12px] text-muted-foreground">{t('No ready providers available')}</p>
+    return <p className="px-2 py-2 text-xs text-muted-foreground">{t('No ready providers available')}</p>
   }
   return (
     <div className="flex flex-col gap-1">
@@ -56,18 +56,18 @@ function ProviderChoiceList({
             key={p.id}
             type="button"
             onClick={() => onPick(p.id, modelId)}
-            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors hover:bg-(--hl)"
+            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors hover:bg-(--hl)"
           >
             <Mark provider={p.id} size={18} />
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
               <span className="truncate font-medium text-foreground">{p.label}</span>
               {isConfigured && (
-                <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary">
                   {t('Default')}
                 </span>
               )}
             </span>
-            {modelText && <span className="max-w-44 truncate text-[12px] text-muted-foreground">{modelText}</span>}
+            {modelText && <span className="max-w-44 truncate text-xs text-muted-foreground">{modelText}</span>}
           </button>
         )
       })}
@@ -112,9 +112,9 @@ export function ReviewChangesButton({
           setStarting(false)
         }
       }}
-      className="flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground disabled:opacity-50"
+      className="flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground disabled:opacity-50"
     >
-      <ScanEye className="size-3.5" />
+      <ScanEye className="size-(--icon-sm)" />
       {!compact && <span>{t('Review changes')}</span>}
     </button>
   )
@@ -128,8 +128,8 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
     <Dialog open onOpenChange={(open) => !open && closeReviewDialog()}>
       <DialogContent className="w-[min(92vw,460px)] gap-3 sm:max-w-none">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-[16px] leading-[18px]">
-            <ScanEye className="size-4 text-primary" />
+          <DialogTitle className="flex items-center gap-2">
+            <ScanEye className="size-(--icon-md) text-primary" />
             {t('Review changes with…')}
           </DialogTitle>
           <DialogDescription>
@@ -147,14 +147,16 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
           <button
             type="button"
             onClick={() => setShowOptions((v) => !v)}
-            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-[12px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
+            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
           >
-            <ShieldCheck className="size-3.5 shrink-0 text-primary/80" />
+            <ShieldCheck className="size-(--icon-sm) shrink-0 text-primary/80" />
             <span className="min-w-0 flex-1 truncate">
               {t('Read-only')} · {notifyParent ? t('Return result to main') : t('Pause for my review')}
             </span>
-            <span className="shrink-0 text-[11.5px]">{t('Adjust')}</span>
-            <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', showOptions && 'rotate-180')} />
+            <span className="shrink-0 text-xs">{t('Adjust')}</span>
+            <ChevronDown
+              className={cn('size-(--icon-sm) shrink-0 transition-transform', showOptions && 'rotate-180')}
+            />
           </button>
           {showOptions && (
             <div className="mt-2 flex flex-col gap-2">
@@ -162,9 +164,9 @@ function ReviewPromptDialogBody({ state }: { state: ReviewDialogState }) {
                 value={focus}
                 onChange={(e) => setFocus(e.target.value)}
                 placeholder={t('Optional focus (e.g. edge cases, security)…')}
-                className="h-9 w-full rounded-lg border bg-background px-3 text-[13px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+                className="h-9 w-full rounded-lg border bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
               />
-              <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-[12px]">
+              <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => setNotifyParent(false)}
@@ -226,8 +228,8 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
     <Dialog open onOpenChange={(open) => !open && closeSideChatDialog()}>
       <DialogContent className="w-[min(92vw,600px)] gap-4 sm:max-w-none">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-[16px] leading-[18px]">
-            <MessageSquareDashed className="size-4 text-primary" />
+          <DialogTitle className="flex items-center gap-2">
+            <MessageSquareDashed className="size-(--icon-md) text-primary" />
             {t('Read-only side chat (/btw)')}
           </DialogTitle>
           <DialogDescription>
@@ -241,7 +243,7 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
               type="button"
               onClick={() => setChosenProvider(p.id)}
               className={cn(
-                'flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors',
+                'flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors',
                 chosenProvider === p.id
                   ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                   : 'border-border text-muted-foreground hover:bg-(--hl)',
@@ -264,13 +266,13 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
             }
           }}
           placeholder={t('Ask anything about this workspace…')}
-          className="scroll-thin min-h-[108px] w-full resize-y rounded-xl border bg-background px-3.5 py-2.5 text-[13.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+          className="scroll-thin min-h-[108px] w-full resize-y rounded-xl border bg-background px-3.5 py-2.5 text-base leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
         />
         <div className="flex justify-end gap-2.5">
-          <Button variant="secondary" size="sm" className="h-8 px-3.5 text-[12.5px]" onClick={closeSideChatDialog}>
+          <Button variant="secondary" size="sm" className="h-8 px-3.5 text-sm" onClick={closeSideChatDialog}>
             {t('Cancel')}
           </Button>
-          <Button size="sm" className="h-8 px-4 text-[12.5px]" disabled={!prompt.trim()} onClick={submit}>
+          <Button size="sm" className="h-8 px-4 text-sm" disabled={!prompt.trim()} onClick={submit}>
             {tf('Ask {}', providers.find((p) => p.id === chosenProvider)?.label ?? chosenProvider)}
           </Button>
         </div>

@@ -20,26 +20,26 @@ export function DockInterruptStrip({ agent, model }: { agent: Agent; model: Comm
     return (
       <div
         data-testid="collaboration-paused"
-        className="flex items-center gap-2 border-b border-(--dot-warn)/30 bg-(--warn)/[0.08] px-3 py-1.5 text-[12px]"
+        className="flex items-center gap-2 border-b border-(--dot-warn)/30 bg-(--warn)/[0.08] px-3 py-1.5 text-xs"
       >
-        <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />
+        <AlertTriangle className="size-(--icon-sm) shrink-0 text-(--warn)" />
         <span className="min-w-0 flex-1 truncate text-foreground">
           {(agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
             ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
             : t('Worker collaboration paused after stop')}
         </span>
         {model.pendingInbox > 0 && (
-          <span className="shrink-0 rounded-md bg-(--warn)/15 px-1.5 py-0.5 text-[11px] font-medium text-(--warn) tabular-nums">
+          <span className="shrink-0 rounded-md bg-(--warn)/15 px-1.5 py-0.5 text-2xs font-medium text-(--warn) tabular-nums">
             {tf('{} queued', model.pendingInbox)}
           </span>
         )}
         <Button
           size="sm"
           variant="secondary"
-          className="h-6 px-2 text-[11.5px]"
+          className="h-6 px-2 text-xs"
           onClick={() => void resumeCollaboration(agent.id)}
         >
-          <Play className="size-3" />
+          <Play className="size-(--icon-xs)" />
           {t('Resume')}
         </Button>
         <Button
@@ -53,7 +53,7 @@ export function DockInterruptStrip({ agent, model }: { agent: Agent; model: Comm
             else void dismissProblem(agent.id)
           }}
         >
-          <X className="size-3" />
+          <X className="size-(--icon-xs)" />
         </Button>
         <ConfirmDialog
           open={confirmDiscard}
@@ -78,7 +78,7 @@ export function DockInterruptStrip({ agent, model }: { agent: Agent; model: Comm
     return (
       <div
         data-testid="pending-inbox-banner"
-        className="flex items-center gap-2 border-b border-primary/20 bg-primary/5 px-3 py-1.5 text-[12px]"
+        className="flex items-center gap-2 border-b border-primary/20 bg-primary/5 px-3 py-1.5 text-xs"
       >
         <Spark size={12} />
         <span className="min-w-0 flex-1 truncate text-foreground">
@@ -92,10 +92,10 @@ export function DockInterruptStrip({ agent, model }: { agent: Agent; model: Comm
         <Button
           size="sm"
           variant="secondary"
-          className="h-6 px-2 text-[11.5px]"
+          className="h-6 px-2 text-xs"
           onClick={() => void resumeCollaboration(agent.id)}
         >
-          <Play className="size-3" />
+          <Play className="size-(--icon-xs)" />
           {t('Summarize now')}
         </Button>
       </div>

@@ -154,7 +154,7 @@ function FindBarOpen({
       data-testid="find"
       data-find-skip
     >
-      <Search className="size-[15px] shrink-0 text-muted-foreground" />
+      <Search className="size-(--icon-md) shrink-0 text-muted-foreground" />
       <input
         ref={input}
         value={query}
@@ -181,9 +181,9 @@ function FindBarOpen({
         }}
         placeholder={t('Find in conversation')}
         aria-label={t('Find in conversation')}
-        className="ml-1 h-7 min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground/70"
+        className="ml-1 h-7 min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground/70"
       />
-      <span className={cn('shrink-0 text-right text-[12px] text-muted-foreground tabular-nums')}>
+      <span className={cn('shrink-0 text-right text-xs text-muted-foreground tabular-nums')}>
         {query.trim() ? (ranges.length ? `${index + 1} / ${ranges.length}` : t('No results')) : ''}
       </span>
       <div className="mx-1 h-[18px] w-px bg-border" />
@@ -195,7 +195,7 @@ function FindBarOpen({
         disabled={!ranges.length}
         onClick={() => go(-1)}
       >
-        <ChevronUp className="size-3.5" />
+        <ChevronUp className="size-(--icon-sm)" />
       </Button>
       <Button
         variant="ghost"
@@ -205,10 +205,10 @@ function FindBarOpen({
         disabled={!ranges.length}
         onClick={() => go(1)}
       >
-        <ChevronDown className="size-3.5" />
+        <ChevronDown className="size-(--icon-sm)" />
       </Button>
       <Button variant="ghost" size="icon-xs" title={t('Close find')} aria-label={t('Close find')} onClick={onClose}>
-        <X className="size-3.5" />
+        <X className="size-(--icon-sm)" />
       </Button>
     </div>
   )

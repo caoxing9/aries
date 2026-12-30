@@ -57,20 +57,20 @@ function QuotaReadout({ summary, compact }: { summary: AccountQuotaSummary; comp
   if (!parts.length && summary.d30 !== null) parts.push({ tag: '30d', pct: summary.d30 })
   if (!parts.length && summary.effective !== null) {
     return (
-      <span className={cn('font-mono tabular-nums', compact ? 'text-[11px]' : 'text-[12px]', tone(summary.effective))}>
+      <span className={cn('font-mono tabular-nums', compact ? 'text-2xs' : 'text-xs', tone(summary.effective))}>
         {summary.effective}%
       </span>
     )
   }
-  if (!parts.length) return <span className="font-mono text-[11px] text-muted-foreground/50">—</span>
+  if (!parts.length) return <span className="font-mono text-2xs text-muted-foreground/50">—</span>
 
   return (
     <span className="inline-flex shrink-0 items-baseline gap-1 font-mono tabular-nums">
       {parts.map((part, i) => (
         <span key={part.tag} className="inline-flex items-baseline gap-0.5">
-          {i > 0 && <span className="mr-0.5 text-[10px] text-muted-foreground/45">/</span>}
-          <span className={cn('text-(--fg-faint)', compact ? 'text-[10px]' : 'text-[10.5px]')}>{part.tag}</span>
-          <span className={cn(compact ? 'text-[11px]' : 'text-[12px] font-medium', tone(part.pct))}>{part.pct}%</span>
+          {i > 0 && <span className="mr-0.5 text-2xs text-muted-foreground/45">/</span>}
+          <span className={cn('text-(--fg-faint)', compact ? 'text-2xs' : 'text-2xs')}>{part.tag}</span>
+          <span className={cn(compact ? 'text-2xs' : 'text-xs font-medium', tone(part.pct))}>{part.pct}%</span>
         </span>
       ))}
     </span>
@@ -123,7 +123,7 @@ function WindowBarRow({
     <div className="flex items-center gap-2">
       <span
         className={cn(
-          'shrink-0 truncate font-mono text-[11.5px] text-muted-foreground',
+          'shrink-0 truncate font-mono text-xs text-muted-foreground',
           wideLabel ? 'w-[100px]' : 'w-[56px]',
         )}
       >
@@ -132,8 +132,8 @@ function WindowBarRow({
       <span className="h-[5px] flex-1 overflow-hidden rounded-full bg-muted">
         <span className={cn('block h-full rounded-full', fill(pct))} style={{ width: `${pct}%` }} />
       </span>
-      <span className={cn('w-9 text-right font-mono text-[11.5px] tabular-nums', tone(pct))}>{pct}%</span>
-      <span className="w-[54px] text-right font-mono text-[11px] whitespace-nowrap text-(--fg-faint) tabular-nums">
+      <span className={cn('w-9 text-right font-mono text-2xs tabular-nums', tone(pct))}>{pct}%</span>
+      <span className="w-[54px] text-right font-mono text-2xs whitespace-nowrap text-(--fg-faint) tabular-nums">
         {trailing}
       </span>
     </div>
@@ -159,7 +159,7 @@ function AccountWindows({
     return [{ id: w.id, label: windowLabel(w), left: rem.left, trailing: resetsIn || (untouched ? t('Unused') : '') }]
   })
   if (!rows.length) {
-    return <div className="truncate text-[11.5px] text-muted-foreground">{acct.error ?? '—'}</div>
+    return <div className="truncate text-xs text-muted-foreground">{acct.error ?? '—'}</div>
   }
   return (
     <>
@@ -182,11 +182,11 @@ function AccountHeading({
   active: boolean
 }) {
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-[11.5px]">
-      <Mark provider={acct.id} size={13} />
+    <div className="flex min-w-0 items-center gap-1.5 text-xs">
+      <Mark provider={acct.id} size={14} />
       <span className="min-w-0 truncate font-medium text-foreground">{shortAccountName(acct, family, familyName)}</span>
       {active && (
-        <span className="shrink-0 rounded bg-success/12 px-1 py-px text-[9.5px] font-medium text-success">
+        <span className="shrink-0 rounded bg-success/12 px-1 py-px text-2xs font-medium text-success">
           {t('In use')}
         </span>
       )}
@@ -225,11 +225,11 @@ function FamilySection({
             className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
             aria-label={g.name}
           >
-            <ChevronDown className="size-3" />
+            <ChevronDown className="size-(--icon-xs)" />
           </button>
         )}
         <ProviderMark family={g.family} size={14} />
-        <span className={cn('shrink-0 text-[13px] font-semibold', hidden && 'font-normal text-(--fg-faint)')}>
+        <span className={cn('shrink-0 text-sm font-semibold', hidden && 'font-normal text-(--fg-faint)')}>
           {g.name}
         </span>
         {!multi && activeMap.has(focused.id) && !hidden && (
@@ -243,7 +243,7 @@ function FamilySection({
           aria-pressed={!hidden}
           onClick={() => toggleUsageShown(g.family)}
           data-testid="usage-toggle"
-          className="flex size-6 shrink-0 cursor-default items-center justify-center rounded-md text-(--fg-faint) outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent [&_svg]:size-3.5"
+          className="flex size-6 shrink-0 cursor-default items-center justify-center rounded-md text-(--fg-faint) outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent [&_svg]:size-(--icon-sm)"
         >
           {hidden ? <EyeOff /> : <Eye />}
         </button>
@@ -301,7 +301,7 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
             className="flex h-full min-w-0 cursor-default items-center gap-2 overflow-x-auto overflow-y-hidden rounded-full px-2.5 outline-hidden [scrollbar-width:none] focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-scrollbar]:hidden"
           >
             {!visiblePillEntries.length && (
-              <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground [&_svg]:size-3.5">
+              <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground [&_svg]:size-(--icon-sm)">
                 <Activity />
                 {t('Usage')}
               </span>
@@ -316,11 +316,11 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
               return (
                 <span key={acct.id} className="flex shrink-0 items-center gap-1.5" title={label}>
                   {idx > 0 && <span className="mr-0.5 h-3 w-px shrink-0 bg-border/80" />}
-                  <Mark provider={acct.id} size={15} />
+                  <Mark provider={acct.id} size={16} />
                   {branded ? (
                     <span className="sr-only">{label}</span>
                   ) : (
-                    <span className="max-w-20 truncate text-[12px] font-medium">{acct.name}</span>
+                    <span className="max-w-20 truncate text-xs font-medium">{acct.name}</span>
                   )}
                   <QuotaReadout summary={summary} />
                 </span>
@@ -342,7 +342,7 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
           {resolved.length > 1 && (
             <>
               <div className="flex items-center justify-between gap-2 px-2 py-1">
-                <span className="text-[11px] font-medium text-(--fg-faint)">{t('Top bar')}</span>
+                <span className="text-2xs font-medium text-(--fg-faint)">{t('Top bar')}</span>
                 <div className="inline-flex rounded-md border bg-secondary/60 p-0.5">
                   <button
                     type="button"
@@ -350,7 +350,7 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
                     data-testid="usage-mode-conversation"
                     onClick={() => setMode('conversation')}
                     className={cn(
-                      'rounded-[4px] px-2 py-0.5 text-[11px] transition-colors',
+                      'rounded-[4px] px-2 py-0.5 text-2xs transition-colors',
                       mode === 'conversation'
                         ? 'bg-background font-medium text-foreground shadow-2xs'
                         : 'text-muted-foreground hover:text-foreground',
@@ -364,7 +364,7 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
                     data-testid="usage-mode-all"
                     onClick={() => setMode('all')}
                     className={cn(
-                      'rounded-[4px] px-2 py-0.5 text-[11px] transition-colors',
+                      'rounded-[4px] px-2 py-0.5 text-2xs transition-colors',
                       mode === 'all'
                         ? 'bg-background font-medium text-foreground shadow-2xs'
                         : 'text-muted-foreground hover:text-foreground',
@@ -393,7 +393,7 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
           {otherFamilies.length > 0 && (
             <>
               <div className="mx-1 my-1 h-px bg-border/70" />
-              <div className="px-2 pt-1 pb-0.5 text-[10.5px] font-medium text-(--fg-faint)">{t('Other providers')}</div>
+              <div className="px-2 pt-1 pb-0.5 text-2xs font-medium text-(--fg-faint)">{t('Other providers')}</div>
               {otherFamilies.map((item) => {
                 const fam = item.group.family
                 const isExpanded = !!expandedOthers[fam]
@@ -422,15 +422,15 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
                     onClick={() => setExpandedOthers((prev) => ({ ...prev, [fam]: true }))}
                     data-testid="usage-other"
                     className={cn(
-                      'flex w-full cursor-default flex-col rounded-md px-2 py-1 text-left text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                      'flex w-full cursor-default flex-col rounded-md px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
                       isHidden && 'opacity-65',
                     )}
                   >
                     <span className="flex h-5 w-full items-center gap-1.5">
-                      <ChevronRight className="size-3 shrink-0 text-(--fg-faint)" />
-                      <ProviderMark family={fam} size={13} />
+                      <ChevronRight className="size-(--icon-xs) shrink-0 text-(--fg-faint)" />
+                      <ProviderMark family={fam} size={14} />
                       <span className="truncate font-medium text-foreground">{g.name}</span>
-                      {isHidden && <EyeOff className="size-3 shrink-0 text-(--fg-faint)" />}
+                      {isHidden && <EyeOff className="size-(--icon-xs) shrink-0 text-(--fg-faint)" />}
                       <span className="flex-1" />
                       {!accounts.length && <QuotaReadout summary={item.summary} compact />}
                     </span>
@@ -461,7 +461,7 @@ function Action({ icon, label, onClick }: { icon: ReactNode; label: string; onCl
     <button
       type="button"
       onClick={onClick}
-      className="flex h-8 w-full cursor-default items-center gap-2 rounded-md px-2 text-[13px] outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent [&_svg]:size-3.5 [&_svg]:text-muted-foreground"
+      className="flex h-8 w-full cursor-default items-center gap-2 rounded-md px-2 text-sm outline-hidden hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent [&_svg]:size-(--icon-sm) [&_svg]:text-muted-foreground"
     >
       {icon}
       <span>{label}</span>

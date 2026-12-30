@@ -32,7 +32,7 @@ export function SCard({ className, ...props }: ComponentProps<'div'>) {
 export function SSection({ title, children }: { title: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3">
-      <div className="text-[12px] font-medium text-muted-foreground">{title}</div>
+      <div className="text-xs font-medium text-muted-foreground">{title}</div>
       {children}
     </section>
   )
@@ -42,8 +42,8 @@ export function SSectionAbout({ title, about, children }: { title: ReactNode; ab
   return (
     <section className="flex flex-col gap-3">
       <div className="flex flex-col gap-1">
-        <div className="text-[14px] font-semibold text-foreground">{title}</div>
-        <div className="text-[12px] text-muted-foreground">{about}</div>
+        <div className="text-base font-semibold text-foreground">{title}</div>
+        <div className="text-xs text-muted-foreground">{about}</div>
       </div>
       {children}
     </section>
@@ -59,7 +59,7 @@ export function SResetButton({ label, onClick }: { label: string; onClick: () =>
       onClick={onClick}
       className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
     >
-      <RotateCcw className="size-3.5" />
+      <RotateCcw className="size-(--icon-sm)" />
     </button>
   )
 }
@@ -101,10 +101,8 @@ export function SRow({
       data-slot="settings-row"
     >
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="text-[14px] text-foreground">{title}</div>
-        {hint !== undefined && hint !== '' && (
-          <div className="text-[12px] leading-snug text-muted-foreground">{hint}</div>
-        )}
+        <div className="text-base text-foreground">{title}</div>
+        {hint !== undefined && hint !== '' && <div className="text-xs text-muted-foreground">{hint}</div>}
       </div>
       {reset}
       {children}
@@ -162,9 +160,11 @@ export function SAdvanced({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex h-10 w-full items-center gap-1.5 px-4 text-left text-[12px] font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/35 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
+        className="flex h-10 w-full items-center gap-1.5 px-4 text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-accent/35 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
       >
-        <ChevronRight className={cn('size-3.5 shrink-0 transition-transform duration-150', open && 'rotate-90')} />
+        <ChevronRight
+          className={cn('size-(--icon-sm) shrink-0 transition-transform duration-150', open && 'rotate-90')}
+        />
         <span>{label}</span>
       </button>
       {open && <div className="border-t">{children}</div>}
@@ -204,7 +204,7 @@ export function Seg<T extends string | number | boolean | null>({
             aria-selected={on}
             onClick={() => !on && onChange(o.id)}
             className={cn(
-              'inline-flex h-full items-center justify-center rounded-md px-2.5 text-[14px] font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+              'inline-flex h-full items-center justify-center rounded-md px-2.5 text-sm font-medium whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
               on ? 'bg-background text-foreground shadow-sm dark:bg-input/60' : 'hover:text-foreground',
             )}
           >
@@ -231,9 +231,9 @@ export function SelectTrigger({
       )}
       {...props}
     >
-      {icon && <span className="text-muted-foreground [&_svg]:size-[15px]">{icon}</span>}
-      <span className="max-w-[220px] truncate text-[12px] font-medium text-foreground">{label}</span>
-      <ChevronDown className="size-3.5 text-muted-foreground" />
+      {icon && <span className="text-muted-foreground [&_svg]:size-(--icon-md)">{icon}</span>}
+      <span className="max-w-[220px] truncate text-sm font-medium text-foreground">{label}</span>
+      <ChevronDown className="size-(--icon-sm) text-muted-foreground" />
     </button>
   )
 }
@@ -274,17 +274,15 @@ export function Select({
           <div key={gi}>
             {gi > 0 && <DropdownMenuSeparator />}
             {g.heading && (
-              <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">
-                {g.heading}
-              </DropdownMenuLabel>
+              <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">{g.heading}</DropdownMenuLabel>
             )}
             {g.items.map((item) => (
-              <DropdownMenuItem key={item.id} onSelect={item.onSelect} className="items-start gap-2 text-[13px]">
+              <DropdownMenuItem key={item.id} onSelect={item.onSelect} className="items-start gap-2 text-sm">
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{item.label}</span>
-                  {item.hint && <span className="text-[12px] text-muted-foreground">{item.hint}</span>}
+                  {item.hint && <span className="text-xs text-muted-foreground">{item.hint}</span>}
                 </span>
-                <Check className={cn('mt-0.5 size-4', !item.checked && 'invisible')} />
+                <Check className={cn('mt-0.5 size-(--icon-md)', !item.checked && 'invisible')} />
               </DropdownMenuItem>
             ))}
           </div>

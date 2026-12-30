@@ -39,7 +39,7 @@ export function ProviderStack({
             <Mark provider={trail[0].provider} size={size} />
           </span>
         </TooltipTrigger>
-        <TooltipContent side="top" sideOffset={6} className="text-[11.5px]">
+        <TooltipContent side="top" sideOffset={6} className="text-xs">
           {labelOf(trail[0])}
         </TooltipContent>
       </Tooltip>
@@ -88,11 +88,11 @@ export function ProviderStack({
       </TooltipTrigger>
       <TooltipContent side="top" sideOffset={6} className="max-w-[300px] p-2">
         <div className="flex flex-col gap-1">
-          <span className="text-[10.5px] font-medium opacity-75">{t('Handoff history')}</span>
-          <div className="flex flex-wrap items-center gap-1 text-[11.5px]">
+          <span className="text-2xs font-medium opacity-75">{t('Handoff history')}</span>
+          <div className="flex flex-wrap items-center gap-1 text-xs">
             {trail.map((entry, idx) => (
               <span key={`${entry.provider}:${idx}`} className="inline-flex items-center gap-1">
-                {idx > 0 && <ArrowRight className="size-3 opacity-60" />}
+                {idx > 0 && <ArrowRight className="size-(--icon-xs) opacity-60" />}
                 <Mark provider={entry.provider} size={12} />
                 <span className={cn(idx === trail.length - 1 ? 'font-medium' : 'opacity-80')}>{labelOf(entry)}</span>
               </span>

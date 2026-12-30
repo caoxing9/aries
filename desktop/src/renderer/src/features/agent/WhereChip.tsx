@@ -26,13 +26,13 @@ export function WhereChip({ workspaceId, cwd }: { workspaceId?: string; cwd?: st
           aria-label={t('Project folder')}
           onClick={() => void window.aries.revealPath(dir)}
           data-testid="composer-where"
-          className="flex h-7 min-w-0 max-w-[240px] shrink items-center gap-1.5 rounded-full px-2 text-[13px] text-foreground/85 outline-none hover:bg-accent"
+          className="flex h-7 min-w-0 max-w-[240px] shrink items-center gap-1.5 rounded-full px-2 text-sm text-foreground/85 outline-none hover:bg-accent"
         >
-          <Folder className="size-[14px] shrink-0 text-muted-foreground" />
+          <Folder className="size-(--icon-sm) shrink-0 text-muted-foreground" />
           <span className="truncate">{name}</span>
           {branch && (
             <>
-              <GitBranch className="size-[13px] shrink-0 text-muted-foreground" />
+              <GitBranch className="size-(--icon-sm) shrink-0 text-muted-foreground" />
               <span className="truncate text-muted-foreground">{branch}</span>
             </>
           )}
@@ -77,11 +77,11 @@ export function AdditionalDirsChip({
               aria-label={t('Additional folders')}
               data-testid="additional-dirs-chip"
               className={cn(
-                'flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-[12px] outline-none hover:bg-accent',
+                'flex h-7 shrink-0 items-center gap-1 rounded-full px-2 text-xs outline-none hover:bg-accent',
                 dirs.length > 0 ? 'text-foreground/85' : 'text-muted-foreground',
               )}
             >
-              <FolderPlus className="size-[14px] shrink-0" />
+              <FolderPlus className="size-(--icon-sm) shrink-0" />
               {dirs.length > 0 && <span>+{plural(dirs.length, '1 folder', '{} folders')}</span>}
             </button>
           </PopoverTrigger>
@@ -93,30 +93,30 @@ export function AdditionalDirsChip({
       <PopoverContent align="start" className="w-[320px] p-3">
         <div className="flex flex-col gap-2.5">
           <div className="flex flex-col gap-0.5">
-            <span className="text-[13px] font-medium text-foreground">{t('Additional folders')}</span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-sm font-medium text-foreground">{t('Additional folders')}</span>
+            <span className="text-2xs text-muted-foreground">
               {t('Extra directories Antigravity can read and edit in this conversation.')}
             </span>
           </div>
           <div className="flex max-h-[200px] flex-col gap-1 overflow-y-auto">
             {cwd && (
-              <div className="flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-[12px]">
-                <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+              <div className="flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1.5 text-xs">
+                <Folder className="size-(--icon-sm) shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground" title={cwd}>
                   {tildify(cwd)}
                 </span>
-                <span className="shrink-0 text-[10px] text-(--fg-faint)">{t('Primary')}</span>
+                <span className="shrink-0 text-2xs text-(--fg-faint)">{t('Primary')}</span>
               </div>
             )}
             {dirs.map((d) => (
-              <div key={d} className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-[12px]">
+              <div key={d} className="flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs">
                 <button
                   type="button"
                   onClick={() => void window.aries.revealPath(d)}
                   title={d}
                   className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:underline"
                 >
-                  <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                  <Folder className="size-(--icon-sm) shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate font-mono text-foreground">{tildify(d)}</span>
                 </button>
                 <button
@@ -125,13 +125,13 @@ export function AdditionalDirsChip({
                   onClick={() => remove(d)}
                   className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
-                  <X className="size-3" />
+                  <X className="size-(--icon-xs)" />
                 </button>
               </div>
             ))}
           </div>
           <Button size="sm" variant="outline" className="w-full justify-center" onClick={() => void add()}>
-            <Plus className="size-3.5" />
+            <Plus className="size-(--icon-sm)" />
             {t('Add folder…')}
           </Button>
         </div>

@@ -56,9 +56,9 @@ export function Page({
           <button
             type="button"
             onClick={onBack}
-            className="no-drag flex h-7 items-center gap-1 rounded-md pr-2.5 pl-1.5 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="no-drag flex h-7 items-center gap-1 rounded-md pr-2.5 pl-1.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <ChevronLeft className="size-4" />
+            <ChevronLeft className="size-(--icon-md)" />
             {t('Back')}
           </button>
         )}
@@ -77,8 +77,8 @@ export function PageTitle({ title, about, actions }: { title: ReactNode; about?:
   return (
     <header className="mb-6 flex items-end gap-3 pt-2">
       <div className="min-w-0 flex-1">
-        <h1 className="font-serif text-[26px] leading-tight tracking-tight text-foreground/90">{title}</h1>
-        {about && <p className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">{about}</p>}
+        <h1 className="font-serif text-3xl tracking-tight text-foreground/90">{title}</h1>
+        {about && <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">{about}</p>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-1.5 pb-0.5">{actions}</div>}
     </header>
@@ -122,7 +122,7 @@ export function Segmented<T extends string | number | boolean | null>({
           value={String(o.id)}
           title={o.title}
           disabled={o.disabled}
-          className="border-0 px-2.5 text-[12px] text-muted-foreground data-[spacing=0]:rounded-[4px] data-[spacing=0]:first:rounded-[4px] data-[spacing=0]:last:rounded-[4px] data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs [&_svg]:size-3.5"
+          className="border-0 px-2.5 text-xs text-muted-foreground data-[spacing=0]:rounded-[4px] data-[spacing=0]:first:rounded-[4px] data-[spacing=0]:last:rounded-[4px] data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs [&_svg]:size-(--icon-sm)"
         >
           {o.label}
         </ToggleGroupItem>
@@ -136,7 +136,7 @@ export function Input({ className, ...props }: ComponentProps<typeof UIInput>) {
 }
 
 export function Textarea({ className, ...props }: ComponentProps<typeof UITextarea>) {
-  return <UITextarea className={cn('min-h-20 resize-y text-[13px] leading-relaxed', className)} {...props} />
+  return <UITextarea className={cn('min-h-20 resize-y text-sm leading-relaxed', className)} {...props} />
 }
 
 export const SearchField = forwardRef<
@@ -156,7 +156,7 @@ export const SearchField = forwardRef<
       <Search
         className={cn(
           'pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted-foreground',
-          large ? 'size-4' : 'size-3.5',
+          large ? 'size-(--icon-md)' : 'size-(--icon-sm)',
         )}
       />
       <UIInput
@@ -174,7 +174,7 @@ export const SearchField = forwardRef<
           onKeyDown?.(e)
         }}
         placeholder={placeholder}
-        className={cn(large ? 'h-10 rounded-lg pr-8 pl-9 text-[14px]' : 'pr-8 pl-8')}
+        className={cn(large ? 'h-10 rounded-lg pr-8 pl-9 text-base' : 'pr-8 pl-8')}
       />
       {value && (
         <button
@@ -183,7 +183,7 @@ export const SearchField = forwardRef<
           onClick={() => onChange('')}
           className="absolute top-1/2 right-2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          <X className="size-3.5" />
+          <X className="size-(--icon-sm)" />
         </button>
       )}
     </div>
@@ -219,8 +219,8 @@ export function Empty({
     <UIEmpty className={cn('gap-3 rounded-xl border border-dashed px-6 py-10', className)}>
       <EmptyHeader className="gap-1.5">
         {icon && <EmptyMedia variant="icon">{icon}</EmptyMedia>}
-        <EmptyTitle className="text-[13.5px] font-normal text-foreground/80">{title}</EmptyTitle>
-        {children && <EmptyDescription className="text-[12.5px]">{children}</EmptyDescription>}
+        <EmptyTitle className="text-base font-normal text-foreground/80">{title}</EmptyTitle>
+        {children && <EmptyDescription className="text-sm">{children}</EmptyDescription>}
       </EmptyHeader>
     </UIEmpty>
   )
@@ -238,11 +238,11 @@ export function ErrorLine({
   return (
     <div
       className={cn(
-        'flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-[12.5px]',
+        'flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5 text-sm',
         className,
       )}
     >
-      <CircleAlert className="size-4 shrink-0 text-destructive" />
+      <CircleAlert className="size-(--icon-md) shrink-0 text-destructive" />
       <span className="selectable min-w-0 flex-1 break-words">{message}</span>
       {onRetry && (
         <Button size="sm" variant="outline" onClick={onRetry}>
@@ -266,7 +266,7 @@ export function Badge({
     <UIBadge
       variant="secondary"
       className={cn(
-        'h-5 rounded-full border-transparent px-2 text-[11px]',
+        'h-5 rounded-full border-transparent px-2 text-2xs',
         tone === 'muted' && 'bg-muted text-muted-foreground',
         tone === 'success' && 'bg-success/12 text-success',
         tone === 'warning' && 'bg-warning/14 text-warning',
@@ -307,8 +307,8 @@ export function Modal({
         style={{ width: `min(${width}px, calc(100vw - 48px))` }}
       >
         <DialogHeader className="gap-1.5 px-6 pt-5">
-          <DialogTitle className="text-[15px] leading-snug">{title}</DialogTitle>
-          <DialogDescription className={about ? 'text-[13px] leading-relaxed' : 'sr-only'}>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className={about ? 'text-sm leading-relaxed' : 'sr-only'}>
             {about ?? title}
           </DialogDescription>
         </DialogHeader>
@@ -354,7 +354,7 @@ export function Confirm({
 }
 
 export function Keys({ keys, className }: { keys: string; className?: string }) {
-  return <Kbd className={cn('font-sans text-[11.5px] tracking-wider', className)}>{keys}</Kbd>
+  return <Kbd className={cn('font-sans text-xs tracking-wider', className)}>{keys}</Kbd>
 }
 
 export function useListNav<T>(items: T[], onPick: (item: T) => void) {

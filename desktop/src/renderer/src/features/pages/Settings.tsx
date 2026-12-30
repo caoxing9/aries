@@ -487,13 +487,13 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
   }, [needle])
   return (
     <div className="flex h-full flex-col">
-      <div className="drag flex h-10 shrink-0 items-center pl-[calc(var(--titlebar-inset,0px)+1rem)] text-[14px] font-semibold">
+      <div className="drag flex h-10 shrink-0 items-center pl-[calc(var(--titlebar-inset,0px)+1rem)] text-base font-semibold">
         {t('Settings')}
       </div>
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-[220px] shrink-0 flex-col gap-2 px-2 pt-1 pb-4">
           <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-(--icon-sm) -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
               value={query}
@@ -504,7 +504,7 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
               }}
               placeholder={t('Search settings…')}
               aria-label={t('Search settings…')}
-              className="h-8 w-full rounded-md border bg-background/80 pr-7 pl-8 text-[12px] text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className="h-8 w-full rounded-md border bg-background/80 pr-7 pl-8 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             />
             {query && (
               <button
@@ -513,14 +513,14 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                 onClick={() => setQuery('')}
                 className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
               >
-                <X className="size-3" />
+                <X className="size-(--icon-xs)" />
               </button>
             )}
           </div>
           {needle ? (
             <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" role="list">
               {matches.length === 0 ? (
-                <div className="px-2 py-3 text-[12px] text-muted-foreground">{t('No matching settings')}</div>
+                <div className="px-2 py-3 text-xs text-muted-foreground">{t('No matching settings')}</div>
               ) : (
                 matches.map((item) => (
                   <button
@@ -529,8 +529,8 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                     onClick={() => jumpTo(item.tab, item.id)}
                     className="flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
                   >
-                    <span className="truncate text-[12px] text-foreground">{t(item.label)}</span>
-                    <span className="truncate text-[11px] text-muted-foreground">{t(TAB_BY_ID[item.tab].label)}</span>
+                    <span className="truncate text-xs text-foreground">{t(item.label)}</span>
+                    <span className="truncate text-2xs text-muted-foreground">{t(TAB_BY_ID[item.tab].label)}</span>
                   </button>
                 ))
               )}
@@ -543,7 +543,7 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                   className={cn('flex flex-col gap-0.5', !group.heading && gi > 0 && 'border-t pt-3')}
                 >
                   {group.heading && (
-                    <div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground/80">{t(group.heading)}</div>
+                    <div className="px-2 pb-1 text-2xs font-medium text-muted-foreground/80">{t(group.heading)}</div>
                   )}
                   {group.tabs.map((id) => {
                     const x = TAB_BY_ID[id]
@@ -555,7 +555,7 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                         aria-label={t(x.label)}
                         aria-current={x.id === tab ? 'page' : undefined}
                         className={cn(
-                          'flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-left text-[12px] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-[15px]',
+                          'flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-(--icon-md)',
                           x.id === tab ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground',
                         )}
                       >
@@ -573,8 +573,8 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
           <SettingsHighlightProvider targetId={highlightId}>
             <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-1 pb-8">
               <header className="flex flex-col gap-1.5">
-                <h1 className="text-[22px] leading-tight font-semibold">{t(current.label)}</h1>
-                <p className="text-[12px] text-muted-foreground">{t(current.about)}</p>
+                <h1 className="text-2xl font-semibold">{t(current.label)}</h1>
+                <p className="text-sm text-muted-foreground">{t(current.about)}</p>
               </header>
               <div className="flex flex-col gap-8">
                 {tab === 'general' && <General />}
@@ -727,8 +727,8 @@ function SystemPromptCard() {
     <SCard>
       <SBlock id="system-prompt">
         <div className="flex flex-col gap-0.5">
-          <div className="text-[14px]">{t('Extra system prompt')}</div>
-          <div className="text-[12px] text-muted-foreground">{t("Appended to every agent's instructions")}</div>
+          <div className="text-base">{t('Extra system prompt')}</div>
+          <div className="text-xs text-muted-foreground">{t("Appended to every agent's instructions")}</div>
         </div>
         <Textarea
           value={prompt}
@@ -1121,7 +1121,7 @@ function SidebarTreeMaxVisibleRow() {
             e.currentTarget.blur()
           }
         }}
-        className="h-8 w-20 text-center font-mono text-[13px] tabular-nums"
+        className="h-8 w-20 text-center font-mono text-sm tabular-nums"
       />
     </SRow>
   )
@@ -1144,8 +1144,8 @@ function SubtaskNameFormatRow() {
     <SBlock id="subtask-name-format" className="gap-3">
       <div className="flex items-start gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="text-[14px] text-foreground">{t('Sub-agent naming')}</div>
-          <div className="text-[12px] leading-snug text-muted-foreground">
+          <div className="text-base text-foreground">{t('Sub-agent naming')}</div>
+          <div className="text-xs text-muted-foreground">
             {t('Choose how sub-agents are named across the sidebar, conversation bar, and summary')}
           </div>
         </div>
@@ -1168,7 +1168,7 @@ function SubtaskNameFormatRow() {
               aria-checked={active}
               onClick={() => updateSettings({ subtaskNameFormat: preset.template })}
               className={cn(
-                'h-7 rounded-lg border px-2.5 text-[12px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                'h-7 rounded-lg border px-2.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                 active
                   ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
                   : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -1181,9 +1181,9 @@ function SubtaskNameFormatRow() {
       </div>
 
       <div className="flex flex-col gap-1 rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
-        <span className="text-[11px] font-medium text-muted-foreground">{t('Preview')}</span>
+        <span className="text-2xs font-medium text-muted-foreground">{t('Preview')}</span>
         {SUBTASK_NAME_PREVIEW_SAMPLES.map((sample) => (
-          <div key={sample.ctx.seq} className="flex h-6 items-center gap-2 text-[12.5px]">
+          <div key={sample.ctx.seq} className="flex h-6 items-center gap-2 text-sm">
             <Mark provider={sample.provider} size={14} />
             <ChildDisplayTitle ctx={sample.ctx} format={format} className="font-medium text-foreground/90" />
           </div>
@@ -1384,7 +1384,7 @@ function DictationCard() {
             aria-label={t('Dictation key')}
             onClick={() => setRecording((r) => !r)}
             className={cn(
-              'flex h-7 min-w-[120px] items-center justify-center rounded-lg border bg-muted px-3 text-[14px] font-medium hover:bg-accent',
+              'flex h-7 min-w-[120px] items-center justify-center rounded-lg border bg-muted px-3 text-base font-medium hover:bg-accent',
               recording ? 'border-primary text-muted-foreground' : 'text-foreground',
             )}
           >
@@ -1637,8 +1637,8 @@ function Appearance() {
           {window.aries?.platform === 'darwin' && (
             <SBlock>
               <div className="flex flex-col gap-0.5">
-                <div className="text-[14px] text-foreground">{t('App icon')}</div>
-                <div className="text-[12px] leading-snug text-muted-foreground">
+                <div className="text-base text-foreground">{t('App icon')}</div>
+                <div className="text-xs text-muted-foreground">
                   {t('Another icon in the Dock while Aries is open; what shows while it works follows it')}
                 </div>
               </div>
@@ -1780,8 +1780,8 @@ function UsageBarProvidersBlock() {
   return (
     <SBlock>
       <div className="flex flex-col gap-0.5">
-        <div className="text-[14px] text-foreground">{t('Shown in top bar')}</div>
-        <div className="text-[12px] leading-snug text-muted-foreground">
+        <div className="text-base text-foreground">{t('Shown in top bar')}</div>
+        <div className="text-xs text-muted-foreground">
           {t('Click a provider to show or hide its quota in the top bar')}
         </div>
       </div>
@@ -1795,15 +1795,19 @@ function UsageBarProvidersBlock() {
               aria-pressed={shown}
               onClick={() => toggleUsageShown(g.family)}
               className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
+                'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors',
                 shown
                   ? 'border-foreground/20 bg-secondary font-medium text-foreground hover:bg-accent'
                   : 'border-border/70 bg-transparent text-muted-foreground opacity-70 hover:bg-accent/50 hover:opacity-100',
               )}
             >
-              <ProviderMark family={g.family} size={13} />
+              <ProviderMark family={g.family} size={14} />
               <span>{g.name}</span>
-              {shown ? <Eye className="size-3 text-muted-foreground" /> : <EyeOff className="size-3" />}
+              {shown ? (
+                <Eye className="size-(--icon-xs) text-muted-foreground" />
+              ) : (
+                <EyeOff className="size-(--icon-xs)" />
+              )}
             </button>
           )
         })}
@@ -1826,7 +1830,7 @@ function TextSizeControl() {
       </Button>
       <button
         type="button"
-        className="flex h-7 w-10 items-center justify-center rounded-md font-mono text-[14px] hover:bg-accent"
+        className="flex h-7 w-10 items-center justify-center rounded-md font-mono text-base hover:bg-accent"
         aria-label={t('Back to the default size')}
         onClick={() => updateSettings({ fontSize: 14 })}
       >
@@ -1862,7 +1866,7 @@ function WidePercentControl() {
         aria-label={t('Wide width')}
         className="w-40 accent-primary"
       />
-      <span className="w-10 text-right text-[13px] tabular-nums text-muted-foreground">{percent}%</span>
+      <span className="w-10 text-right text-sm tabular-nums text-muted-foreground">{percent}%</span>
     </div>
   )
 }
@@ -1899,15 +1903,15 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
   const editTheme = (patch: Partial<Settings['colorTheme']>) => updateSettings({ colorTheme: { ...theme, ...patch } })
   const group = (title: string, children: ReactNode) => (
     <div className="flex flex-col gap-1">
-      <div className="px-1 pb-1 text-[12px] font-medium text-muted-foreground">{title}</div>
+      <div className="px-1 pb-1 text-xs font-medium text-muted-foreground">{title}</div>
       <div className="flex flex-col divide-y rounded-xl border bg-card">{children}</div>
     </div>
   )
   const row = (title: string, control: ReactNode, hint?: string) => (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2">
       <span className="flex flex-col">
-        <span className="text-[13px]">{title}</span>
-        {hint && <span className="text-[11.5px] text-muted-foreground">{hint}</span>}
+        <span className="text-sm">{title}</span>
+        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
       </span>
       {control}
     </div>
@@ -2235,7 +2239,7 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <div className="flex min-h-0 flex-col gap-2">
-          <div className="px-1 text-[12px] font-medium text-muted-foreground">{t('Preview')}</div>
+          <div className="px-1 text-xs font-medium text-muted-foreground">{t('Preview')}</div>
           <div
             className="scroll-thin min-h-0 flex-1 overflow-y-auto rounded-xl border bg-background p-5"
             data-testid="customize-preview"
@@ -2246,14 +2250,14 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                   <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">
                     {t(PREVIEW_ASK)}
                   </div>
-                  <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums">11:02</span>
+                  <span className="msg-time pt-0.5 text-2xs text-(--fg-faint) tabular-nums">11:02</span>
                 </div>
               </div>
               <div className="font-(family-name:--read-font)">
                 {isTopTurnDuration(s.turnDuration) && (
                   <div
                     className={cn(
-                      'mb-1 flex items-center text-[11.5px] text-(--fg-faint) tabular-nums',
+                      'mb-1 flex items-center text-2xs text-(--fg-faint) tabular-nums',
                       s.turnDuration === 'top-right' ? 'justify-end' : 'justify-start',
                     )}
                   >
@@ -2265,13 +2269,13 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                 <Markdown text={t(PREVIEW_REPLY)} />
                 <div className="mt-0.5 flex min-h-[22px] items-center gap-2">
                   {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-left' && (
-                    <span className="text-[11.5px] text-(--fg-faint) tabular-nums">
+                    <span className="text-2xs text-(--fg-faint) tabular-nums">
                       {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
                     </span>
                   )}
-                  <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums">11:03</span>
+                  <span className="msg-time pt-0.5 text-2xs text-(--fg-faint) tabular-nums">11:03</span>
                   {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-right' && (
-                    <span className="ml-auto text-[11.5px] text-(--fg-faint) tabular-nums">
+                    <span className="ml-auto text-2xs text-(--fg-faint) tabular-nums">
                       {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
                     </span>
                   )}
@@ -2329,7 +2333,7 @@ function Slider({
         aria-label={label}
         className="w-36 accent-primary"
       />
-      <span className="w-12 text-right text-[13px] tabular-nums text-muted-foreground">
+      <span className="w-12 text-right text-sm tabular-nums text-muted-foreground">
         {value}
         {unit}
       </span>
@@ -2391,7 +2395,7 @@ function AppIconPicker({ current, onPick }: { current: AppIconId; onPick: (id: A
             >
               <img src={APP_ICON_IMAGES[icon.id]} alt="" draggable={false} className="block size-14" />
             </span>
-            <span className={cn('text-[11px]', on ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+            <span className={cn('text-2xs', on ? 'font-medium text-foreground' : 'text-muted-foreground')}>
               {t(icon.name)}
             </span>
           </button>
@@ -2412,16 +2416,16 @@ function ThemePicker({ current, onPick }: { current: string; onPick: (preset: st
           className="flex h-7 min-w-[180px] items-center gap-2 rounded-md border bg-background pr-2 pl-1.5 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           <ThemeChip preset={now[0]} />
-          <span className="flex-1 text-left text-[12px]">{t(now[1])}</span>
-          <ChevronDown className="size-3.5 text-muted-foreground" />
+          <span className="flex-1 text-left text-sm">{t(now[1])}</span>
+          <ChevronDown className="size-(--icon-sm) text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[200px]">
         {THEME_PRESETS.map(([key, name]) => (
-          <DropdownMenuItem key={key || 'ivory'} onSelect={() => onPick(key)} className="gap-2 text-[12px]">
+          <DropdownMenuItem key={key || 'ivory'} onSelect={() => onPick(key)} className="gap-2">
             <ThemeChip preset={key} />
             <span className="flex-1">{t(name)}</span>
-            {key === current && <Check className="size-4" />}
+            {key === current && <Check className="size-(--icon-md)" />}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -2471,13 +2475,13 @@ function ColorControl({
             className="flex size-full items-center justify-center rounded-full border-2 border-input bg-background"
             style={own && now !== null ? { background: hexOf(now) } : undefined}
           >
-            {!own && <Plus className="size-3 text-muted-foreground" />}
+            {!own && <Plus className="size-(--icon-xs) text-muted-foreground" />}
           </span>
         </button>
       </div>
       {editing && (
         <Input
-          className="h-7 w-[92px] text-[12px]"
+          className="h-7 w-[92px] text-xs"
           placeholder="#rrggbb"
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
@@ -2527,10 +2531,10 @@ function FontsDialog({ mono, read = false, onClose }: { mono: boolean; read?: bo
       onClick={() => pick(value)}
       className="flex h-[34px] w-full shrink-0 items-center gap-2 rounded-lg px-3 text-left hover:bg-accent"
     >
-      <span className="min-w-0 flex-1 truncate text-[14px]" style={family ? { fontFamily: `"${family}"` } : undefined}>
+      <span className="min-w-0 flex-1 truncate text-base" style={family ? { fontFamily: `"${family}"` } : undefined}>
         {label}
       </span>
-      <span className="w-4 text-primary">{chosen && <Check className="size-3.5" />}</span>
+      <span className="w-4 text-primary">{chosen && <Check className="size-(--icon-sm)" />}</span>
     </button>
   )
   return (
@@ -2669,7 +2673,7 @@ function WorktreesSection({ onOpenMaintenance }: { onOpenMaintenance: () => void
           </SRow>
         </SAdvanced>
       </SCard>
-      <div className="flex items-center justify-between px-1 text-[12px] text-muted-foreground">
+      <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
         <span>{t('Disk usage and one-click cleanup live in Maintenance.')}</span>
         <button
           type="button"
@@ -2677,7 +2681,7 @@ function WorktreesSection({ onOpenMaintenance }: { onOpenMaintenance: () => void
           className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
         >
           {t('Open Maintenance')}
-          <ArrowRight className="size-3.5" />
+          <ArrowRight className="size-(--icon-sm)" />
         </button>
       </div>
     </SSection>
@@ -2717,7 +2721,7 @@ function HostServiceCard() {
 export function RestartDialog({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title={t('Restart service')} onOpenChange={(o) => !o && onClose()}>
-      <p className="text-[14px] leading-5 text-muted-foreground">
+      <p className="text-base text-muted-foreground">
         {t(
           'Running agents stop and resume when the service is back, if resume on startup is on. Terminals keep running',
         )}

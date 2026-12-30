@@ -62,12 +62,12 @@ function Section({
   return (
     <section className="flex flex-col gap-1.5 border-b pb-3 last:border-b-0">
       <div className="flex items-center gap-2">
-        <h3 className="text-[13px] font-medium">{title}</h3>
+        <h3 className="text-sm font-medium">{title}</h3>
         <Badge tone={count ? 'warning' : 'muted'}>{count}</Badge>
         <span className="flex-1" />
         {action}
       </div>
-      {about && <p className="text-[12px] text-muted-foreground">{about}</p>}
+      {about && <p className="text-xs text-muted-foreground">{about}</p>}
       {count > 0 && children}
     </section>
   )
@@ -81,7 +81,7 @@ function Names({ skills, onOpen }: { skills: Skill[]; onOpen: (s: Skill) => void
           key={s.name}
           type="button"
           onClick={() => onOpen(s)}
-          className="rounded-md border px-2 py-0.5 text-[12px] hover:bg-accent"
+          className="rounded-md border px-2 py-0.5 text-xs hover:bg-accent"
         >
           {s.name}
         </button>
@@ -213,7 +213,7 @@ export function SkillsCleanup({
             }
           >
             {broken.length > 0 && (
-              <div className="flex flex-col gap-0.5 font-mono text-[11px] text-muted-foreground">
+              <div className="flex flex-col gap-0.5 font-mono text-2xs text-muted-foreground">
                 {broken.map((b) => (
                   <span key={b.path} className="truncate" title={`${b.path} → ${b.target}`}>
                     {b.path} → {b.target}
@@ -238,7 +238,7 @@ export function SkillsCleanup({
             }
             action={
               <span className="flex items-center gap-0.5">
-                {!usage && <Spinner className="size-3.5" />}
+                {!usage && <Spinner className="size-(--icon-sm)" />}
                 {[30, 60, 90].map((d) => (
                   <Button
                     key={d}
@@ -257,7 +257,7 @@ export function SkillsCleanup({
               {idle.map((s) => (
                 <label
                   key={s.name}
-                  className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-[12.5px] hover:bg-accent/50"
+                  className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-accent/50"
                 >
                   <Checkbox
                     checked={picked.has(s.name)}
@@ -271,7 +271,7 @@ export function SkillsCleanup({
                     }
                   />
                   <span className="min-w-0 flex-1 truncate">{s.name}</span>
-                  <span className="text-[11px] text-muted-foreground">{lastUsed(usage?.[s.name])}</span>
+                  <span className="text-2xs text-muted-foreground">{lastUsed(usage?.[s.name])}</span>
                 </label>
               ))}
             </div>
@@ -316,7 +316,7 @@ export function SkillsCleanup({
                     aria-label={revealLabel()}
                     onClick={() => void window.aries.revealPath(backups.dir)}
                   >
-                    <FolderOpen className="size-3.5" />
+                    <FolderOpen className="size-(--icon-sm)" />
                   </Button>
                   {backups.backups.length > 0 && (
                     <>

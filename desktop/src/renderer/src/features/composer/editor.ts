@@ -477,7 +477,7 @@ const listener = EditorView.updateListener.of((u) => {
 const theme = EditorView.theme({
   '&': { backgroundColor: 'transparent', fontSize: 'inherit' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'inherit', lineHeight: '22px', overflowX: 'hidden' },
+  '.cm-scroller': { fontFamily: 'inherit', lineHeight: 'var(--text-lg--line-height)', overflowX: 'hidden' },
   '.cm-content': { padding: '3px 0', caretColor: 'var(--primary)', whiteSpace: 'pre-wrap' },
   '.cm-line': { padding: '0' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--primary)', borderLeftWidth: '1.5px' },

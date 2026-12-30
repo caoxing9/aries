@@ -143,22 +143,22 @@ function WorkerArtifactsStrip({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[12.5px] font-medium text-foreground"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-medium text-foreground"
         >
           <ChevronDown
-            className={cn('size-3.5 text-muted-foreground transition-transform', !expanded && '-rotate-90')}
+            className={cn('size-(--icon-sm) text-muted-foreground transition-transform', !expanded && '-rotate-90')}
           />
-          <FolderOutput className="size-3.5 text-primary" />
+          <FolderOutput className="size-(--icon-sm) text-primary" />
           <span>{tf(artifacts.length === 1 ? 'Produced {} file' : 'Produced {} files', artifacts.length)}</span>
         </button>
         {!running && canCopy && (
           <Button
             size="sm"
-            className="h-7 px-2.5 text-[12px]"
+            className="h-7 px-2.5 text-xs"
             disabled={copying || selected.size === 0}
             onClick={() => void copyFiles(false)}
           >
-            {copying ? <Loader2 className="size-3.5 animate-spin" /> : <Copy className="size-3.5" />}
+            {copying ? <Loader2 className="size-(--icon-sm) animate-spin" /> : <Copy className="size-(--icon-sm)" />}
             {selected.size === artifacts.length
               ? t('Copy to workspace')
               : tf(selected.size === 1 ? 'Copy {} file' : 'Copy {} files', selected.size)}
@@ -167,15 +167,15 @@ function WorkerArtifactsStrip({
       </div>
 
       {conflictError && (
-        <div className="mt-2 flex items-center gap-2 rounded-lg border border-(--dot-warning)/40 bg-(--warn)/10 px-2.5 py-1.5 text-[12px] text-foreground">
-          <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />
+        <div className="mt-2 flex items-center gap-2 rounded-lg border border-(--dot-warning)/40 bg-(--warn)/10 px-2.5 py-1.5 text-xs text-foreground">
+          <AlertTriangle className="size-(--icon-sm) shrink-0 text-(--warn)" />
           <span className="min-w-0 flex-1 truncate" title={conflictError}>
             {conflictError}
           </span>
           <Button
             size="sm"
             variant="secondary"
-            className="h-6 shrink-0 px-2 text-[11px]"
+            className="h-6 shrink-0 px-2 text-2xs"
             disabled={copying}
             onClick={() => void copyFiles(true)}
           >
@@ -194,7 +194,7 @@ function WorkerArtifactsStrip({
                 <div
                   key={art.relativePath}
                   className={cn(
-                    'flex items-center gap-2 rounded px-2 py-1.5 text-[12px] transition-colors hover:bg-accent/60',
+                    'flex items-center gap-2 rounded px-2 py-1.5 text-xs transition-colors hover:bg-accent/60',
                     active && 'bg-accent',
                   )}
                 >
@@ -210,14 +210,14 @@ function WorkerArtifactsStrip({
                     onClick={() => openPreview(art.relativePath)}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
-                    <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                    <FileText className="size-(--icon-sm) shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate font-mono text-foreground">{art.relativePath}</span>
                     {isApplied && (
-                      <span className="shrink-0 rounded bg-(--ok)/12 px-1.5 py-0 text-[10px] font-medium text-(--ok)">
+                      <span className="shrink-0 rounded bg-(--ok)/12 px-1.5 py-0 text-2xs font-medium text-(--ok)">
                         {t('Applied')}
                       </span>
                     )}
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                    <span className="shrink-0 font-mono text-2xs text-muted-foreground">
                       {formatBytes(art.sizeBytes)}
                     </span>
                   </button>
@@ -228,7 +228,7 @@ function WorkerArtifactsStrip({
 
           {previewPath && (
             <div className="rounded-lg border bg-background">
-              <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11.5px] text-muted-foreground">
+              <div className="flex items-center justify-between border-b px-3 py-1.5 text-xs text-muted-foreground">
                 <span className="truncate font-mono">{previewPath}</span>
                 <button
                   type="button"
@@ -236,33 +236,31 @@ function WorkerArtifactsStrip({
                   onClick={() => setPreviewPath(null)}
                   className="rounded p-0.5 hover:bg-accent hover:text-foreground"
                 >
-                  <X className="size-3.5" />
+                  <X className="size-(--icon-sm)" />
                 </button>
               </div>
               <div className="scroll-thin max-h-64 overflow-y-auto p-3">
                 {previewLoading ? (
-                  <span className="text-[12px] text-muted-foreground">{t('Loading…')}</span>
+                  <span className="text-xs text-muted-foreground">{t('Loading…')}</span>
                 ) : previewError ? (
-                  <span className="text-[12px] text-(--danger)">{previewError}</span>
+                  <span className="text-xs text-(--danger)">{previewError}</span>
                 ) : previewBinary ? (
-                  <span className="text-[12px] text-muted-foreground">
-                    {t('Binary file cannot be previewed inline')}
-                  </span>
+                  <span className="text-xs text-muted-foreground">{t('Binary file cannot be previewed inline')}</span>
                 ) : previewContent ? (
                   <>
                     {previewPath.endsWith('.md') ? (
-                      <Markdown text={previewContent} className="text-[12.5px] leading-relaxed" />
+                      <Markdown text={previewContent} className="text-sm leading-relaxed" />
                     ) : (
-                      <pre className="selectable font-mono text-[12px] leading-relaxed whitespace-pre-wrap break-words text-foreground">
+                      <pre className="selectable font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground">
                         {previewContent}
                       </pre>
                     )}
                     {previewTruncated && (
-                      <p className="mt-2 text-[11px] text-muted-foreground">{t('Preview truncated')}</p>
+                      <p className="mt-2 text-2xs text-muted-foreground">{t('Preview truncated')}</p>
                     )}
                   </>
                 ) : (
-                  <span className="text-[12px] text-muted-foreground">{t('Empty file')}</span>
+                  <span className="text-xs text-muted-foreground">{t('Empty file')}</span>
                 )}
               </div>
             </div>
@@ -335,7 +333,7 @@ export function WorkerView({
   if (!worker || worker.archived) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 text-muted-foreground">
-        <p className="text-[13px]">{t('Worker no longer exists')}</p>
+        <p className="text-sm">{t('Worker no longer exists')}</p>
         {!embedded && (
           <Button size="sm" variant="secondary" onClick={() => closeWorkerView(true)}>
             {t('Back')}
@@ -412,23 +410,23 @@ export function WorkerView({
                 className="h-7 px-2 text-muted-foreground"
                 onClick={() => closeWorkerView(true)}
               >
-                <ArrowLeft className="size-3.5" />
+                <ArrowLeft className="size-(--icon-sm)" />
                 {t('Back')}
               </Button>
               <div className="h-4 w-px bg-border" />
             </>
           )}
-          <Mark provider={worker.provider} size={15} />
+          <Mark provider={worker.provider} size={16} />
           <ChildDisplayTitle
             child={workerAsChild(parentId, worker, seq)}
-            className="text-[13px] font-semibold text-foreground"
+            className="text-sm font-semibold text-foreground"
           />
           <ChildOriginBadge
             badge={childDistinctBadge(workerAsChild(parentId, worker, seq), parent?.provider, nameFormat)}
           />
           {!embedded && (
             <span
-              className="hidden min-w-0 shrink truncate text-[12px] text-(--fg-faint) sm:inline"
+              className="hidden min-w-0 shrink truncate text-xs text-(--fg-faint) sm:inline"
               title={modelTooltip || undefined}
             >
               · {modelDisplay}
@@ -448,12 +446,7 @@ export function WorkerView({
             )}
             {siblingNav}
             {running && (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-6 px-2 text-[11.5px]"
-                onClick={() => stopAgent(worker.id)}
-              >
+              <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => stopAgent(worker.id)}>
                 <Square className="size-2.5" />
                 {t('Stop')}
               </Button>
@@ -468,7 +461,7 @@ export function WorkerView({
                     title={t('More')}
                     aria-label={t('More')}
                   >
-                    <Ellipsis className="size-3.5" />
+                    <Ellipsis className="size-(--icon-sm)" />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" sideOffset={4} className="min-w-48 p-1">
@@ -478,15 +471,15 @@ export function WorkerView({
                         const reply = latestReply || lastAssistantReply(worker.id)
                         sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
                       }}
-                      className="flex items-center gap-2 px-2 py-1.5 text-[12.5px]"
+                      className="flex items-center gap-2 px-2 py-1.5 text-sm"
                     >
-                      <MessageSquareReply className="size-3.5 text-muted-foreground" />
+                      <MessageSquareReply className="size-(--icon-sm) text-muted-foreground" />
                       <span>{lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}</span>
                     </DropdownMenuItem>
                   )}
                   {canChangeModeLive && workerModes.length > 0 && (
                     <>
-                      <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground">
+                      <DropdownMenuLabel className="px-2 pt-1.5 pb-1 text-2xs font-medium text-muted-foreground">
                         {t('Permissions')}
                       </DropdownMenuLabel>
                       {workerModes.map((m) => {
@@ -495,10 +488,10 @@ export function WorkerView({
                           <DropdownMenuItem
                             key={m.id}
                             onSelect={() => pickMode(m.id)}
-                            className="flex items-center gap-2 px-2 py-1.5 text-[12.5px]"
+                            className="flex items-center gap-2 px-2 py-1.5 text-sm"
                           >
                             <span className="min-w-0 flex-1 truncate">{t(m.label)}</span>
-                            {activeMode && <Check className="size-3.5 shrink-0 text-primary" />}
+                            {activeMode && <Check className="size-(--icon-sm) shrink-0 text-primary" />}
                           </DropdownMenuItem>
                         )
                       })}
@@ -507,9 +500,9 @@ export function WorkerView({
                   {!running && (
                     <DropdownMenuItem
                       onSelect={() => void cleanupWorker(worker.id)}
-                      className="flex items-center gap-2 px-2 py-1.5 text-[12.5px] text-(--danger) focus:text-(--danger)"
+                      className="flex items-center gap-2 px-2 py-1.5 text-sm text-(--danger) focus:text-(--danger)"
                     >
-                      <Trash2 className="size-3.5" />
+                      <Trash2 className="size-(--icon-sm)" />
                       <span>{t('Archive worker')}</span>
                     </DropdownMenuItem>
                   )}
@@ -521,10 +514,7 @@ export function WorkerView({
 
         {showActionBar && (
           <div
-            className={cn(
-              'flex h-8 items-center gap-2 border-t border-border/50 text-[12px]',
-              embedded ? 'px-3' : 'px-5',
-            )}
+            className={cn('flex h-8 items-center gap-2 border-t border-border/50 text-xs', embedded ? 'px-3' : 'px-5')}
           >
             {hasDiff && diff && (
               <button
@@ -533,7 +523,7 @@ export function WorkerView({
                 onClick={() => canPreviewDiff && openWorkerDiffDialog(worker)}
                 title={t('Preview diff')}
                 className={cn(
-                  'flex items-center gap-1 rounded px-1 py-0.5 font-mono text-[11.5px] tabular-nums',
+                  'flex items-center gap-1 rounded px-1 py-0.5 font-mono text-2xs tabular-nums',
                   canPreviewDiff && 'hover:bg-accent',
                 )}
               >
@@ -542,19 +532,19 @@ export function WorkerView({
               </button>
             )}
             {lineage?.appliedAt ? (
-              <span className="flex items-center gap-1 text-[11.5px] text-(--ok)">
-                <Check className="size-3" />
+              <span className="flex items-center gap-1 text-xs text-(--ok)">
+                <Check className="size-(--icon-xs)" />
                 {t('Applied')}
               </span>
             ) : isWorktree ? (
               <span
-                className="truncate text-[11.5px] text-(--fg-faint)"
+                className="truncate text-xs text-(--fg-faint)"
                 title={lineage?.fromDirty ? t('Dirty snapshot baseline') : lineage?.worktreeBranch}
               >
                 {lineage?.worktreeBranch || t('Worktree')}
               </span>
             ) : isReadOnly ? (
-              <span className="text-[11.5px] text-(--fg-faint)">{t('Read-only')}</span>
+              <span className="text-xs text-(--fg-faint)">{t('Read-only')}</span>
             ) : null}
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -562,7 +552,7 @@ export function WorkerView({
                 <Button
                   size="sm"
                   variant="secondary"
-                  className="h-6 px-2 text-[11.5px]"
+                  className="h-6 px-2 text-xs"
                   disabled={sending}
                   onClick={() => {
                     setSending(true)
@@ -572,7 +562,7 @@ export function WorkerView({
                   }}
                   data-testid="worker-retry-btn"
                 >
-                  <RotateCw className="size-3" />
+                  <RotateCw className="size-(--icon-xs)" />
                   {t('Retry')}
                 </Button>
               )}
@@ -580,13 +570,13 @@ export function WorkerView({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-6 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
+                  className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
                   onClick={() => {
                     const reply = latestReply || lastAssistantReply(worker.id)
                     sendWorkerFeedbackToParent(parentId, worker, reply, !embedded)
                   }}
                 >
-                  <MessageSquareReply className="size-3" />
+                  <MessageSquareReply className="size-(--icon-xs)" />
                   {lineage?.role === 'reviewer' ? t('Send to fix') : t('Quote to main')}
                 </Button>
               )}
@@ -594,18 +584,18 @@ export function WorkerView({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-6 px-2 text-[11.5px] text-muted-foreground hover:text-foreground"
+                  className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
                   onClick={() => openWorkerDiffDialog(worker)}
                   data-testid="worker-preview-diff-btn"
                 >
-                  <FileDiff className="size-3" />
+                  <FileDiff className="size-(--icon-xs)" />
                   {t('Diff')}
                 </Button>
               )}
               {canApply && (
                 <Button
                   size="sm"
-                  className="h-6 px-2.5 text-[11.5px]"
+                  className="h-6 px-2.5 text-xs"
                   disabled={applying}
                   onClick={async () => {
                     setApplying(true)
@@ -613,7 +603,7 @@ export function WorkerView({
                     setApplying(false)
                   }}
                 >
-                  <Check className="size-3" />
+                  <Check className="size-(--icon-xs)" />
                   {t('Apply changes')}
                 </Button>
               )}
@@ -668,7 +658,7 @@ export function WorkerView({
                 }
               }}
               placeholder={tf('Follow up with {}…', providerLabel)}
-              className="scroll-thin mx-1.5 field-sizing-content max-h-36 min-h-7 min-w-0 flex-1 resize-none bg-transparent py-1 text-[14px] leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+              className="scroll-thin mx-1.5 field-sizing-content max-h-36 min-h-7 min-w-0 flex-1 resize-none bg-transparent py-1 text-base text-foreground outline-none placeholder:text-muted-foreground"
             />
             <button
               type="button"
@@ -678,15 +668,19 @@ export function WorkerView({
               onClick={() => void sendFollowUp()}
               className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors outline-none hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:bg-foreground/[0.06] disabled:text-muted-foreground/60"
             >
-              {sending ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-4" />}
+              {sending ? (
+                <Loader2 className="size-(--icon-sm) animate-spin" />
+              ) : (
+                <ArrowUp className="size-(--icon-md)" />
+              )}
             </button>
           </div>
         ) : (
           <div
             data-testid="worker-status-bar"
-            className="flex h-8 min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border border-border/60 bg-muted/30 px-2.5 text-[12px] text-muted-foreground"
+            className="flex h-8 min-w-0 items-center gap-1.5 overflow-hidden rounded-lg border border-border/60 bg-muted/30 px-2.5 text-xs text-muted-foreground"
           >
-            <Mark provider={worker.provider} size={13} />
+            <Mark provider={worker.provider} size={14} />
             {modelDisplay && (
               <>
                 <span className="min-w-0 truncate font-medium text-foreground/85" title={modelTooltip || undefined}>
@@ -723,7 +717,7 @@ export function WorkerView({
                   setComposerOpen(true)
                   queueMicrotask(() => inputRef.current?.focus())
                 }}
-                className="rounded-md px-2 py-0.5 text-[11.5px] font-medium text-foreground/80 hover:bg-background hover:text-foreground"
+                className="rounded-md px-2 py-0.5 text-xs font-medium text-foreground/80 hover:bg-background hover:text-foreground"
               >
                 {t('Ask follow-up')}
               </button>
@@ -731,7 +725,7 @@ export function WorkerView({
                 <button
                   type="button"
                   onClick={() => closeWorkerView(true)}
-                  className="rounded-md px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-background hover:text-foreground"
+                  className="rounded-md px-2 py-0.5 text-xs text-muted-foreground hover:bg-background hover:text-foreground"
                 >
                   {t('Back to main')}
                 </button>

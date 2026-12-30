@@ -46,7 +46,7 @@ function Reach({ conn }: { conn: SessionState['conn'] }) {
   const away = conn.status === 'closed' || !!conn.error
   return away ? (
     <span
-      className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+      className="flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground"
       title={conn.error}
       data-testid="computer-offline"
     >
@@ -54,7 +54,7 @@ function Reach({ conn }: { conn: SessionState['conn'] }) {
       {t('Offline')}
     </span>
   ) : (
-    <Spinner className="size-3 shrink-0" />
+    <Spinner className="size-(--icon-xs) shrink-0" />
   )
 }
 
@@ -79,14 +79,14 @@ export function ComputerSection({ computer, children }: { computer: Computer; ch
         className="group/computer mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center gap-2 rounded-lg px-2 text-left outline-none hover:bg-sidebar-accent/60 focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         {computer.local ? (
-          <Laptop className="size-[15px] shrink-0 text-muted-foreground" />
+          <Laptop className="size-(--icon-md) shrink-0 text-muted-foreground" />
         ) : (
-          <Monitor className="size-[15px] shrink-0 text-muted-foreground" />
+          <Monitor className="size-(--icon-md) shrink-0 text-muted-foreground" />
         )}
-        <span className="min-w-0 truncate text-[13px] font-semibold">{name}</span>
+        <span className="min-w-0 truncate text-sm font-semibold">{name}</span>
         <ChevronDown
           className={cn(
-            'size-[13px] shrink-0 text-muted-foreground transition-[opacity,transform]',
+            'size-(--icon-sm) shrink-0 text-muted-foreground transition-[opacity,transform]',
             folded
               ? '-rotate-90'
               : 'opacity-0 group-hover/computer:opacity-100 group-focus-visible/computer:opacity-100',
@@ -138,7 +138,7 @@ function ListsOf({ computer, session }: { computer: Computer; session: Session }
   }, [all, organize, providers, grouping])
 
   if (!shown.groups.length && !shown.sections.length)
-    return loaded ? <p className="px-4 py-1 text-[12px] text-muted-foreground">{t('No conversations yet')}</p> : null
+    return loaded ? <p className="px-4 py-1 text-xs text-muted-foreground">{t('No conversations yet')}</p> : null
   const row = (a: Agent) => <OtherRow key={a.id} computer={computer} session={session} agent={a} />
   return (
     <>
@@ -214,8 +214,8 @@ function OtherGroup({
         onClick={() => toggleCollapsed(project.id)}
         className="mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center gap-2 rounded-lg px-2 text-left text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent/60 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
       >
-        <Icon className="size-[15px] shrink-0 opacity-75" />
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{project.name}</span>
+        <Icon className="size-(--icon-md) shrink-0 opacity-75" />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{project.name}</span>
       </button>
       {!folded && <div className="ml-[16px]">{rows}</div>}
     </div>
@@ -255,7 +255,7 @@ function OtherWorkspace({
         <button
           type="button"
           onClick={() => setLimit((l) => l + 20)}
-          className="mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center rounded-lg pl-2 text-[12px] text-muted-foreground hover:bg-sidebar-accent/60"
+          className="mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center rounded-lg pl-2 text-xs text-muted-foreground hover:bg-sidebar-accent/60"
         >
           {tf('Show {} more', more)}
         </button>
@@ -361,7 +361,7 @@ export function RecentsOfAll({ computers, heading }: { computers: Computer[]; he
   const row = ({ agent, computer, session }: Placed) => {
     const extra = computer.local ? undefined : (
       <span
-        className="mr-1.5 ml-1 max-w-[72px] shrink-0 truncate text-[11px] text-muted-foreground"
+        className="mr-1.5 ml-1 max-w-[72px] shrink-0 truncate text-2xs text-muted-foreground"
         title={nameOf(computer)}
       >
         {nameOf(computer)}

@@ -59,23 +59,23 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
   const under = only ? only.detail : work.pieces.map((p) => p.label || fallbackKind(p.kind)).join(t(', '))
   const secs = only ? Math.max(1, Math.floor((now - (firstSeen.get(only.id) ?? now)) / 1000)) : 0
   const link =
-    'shrink-0 rounded-md px-1.5 py-0.5 text-[12px] text-muted-foreground outline-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
+    'shrink-0 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40'
   return (
     <div className="flex flex-col gap-2 px-6 pt-1 pb-2" data-find-skip="" data-testid="background-work">
       <div>
         <div className="flex min-h-[26px] items-center gap-2">
-          <Icon className="size-[15px] shrink-0 text-muted-foreground" />
+          <Icon className="size-(--icon-md) shrink-0 text-muted-foreground" />
           <span
             className={cn(
-              'min-w-0 truncate text-[13px] text-foreground/85',
-              only?.command && only.label === only.command && 'font-mono text-[12px]',
+              'min-w-0 truncate text-sm text-foreground/85',
+              only?.command && only.label === only.command && 'font-mono text-xs',
             )}
             title={work.title}
           >
             {work.title}
           </span>
           <span className="flex-1" />
-          {only && <span className="shrink-0 text-[12px] text-(--fg-faint) tabular-nums">{runTime(secs)}</span>}
+          {only && <span className="shrink-0 text-xs text-(--fg-faint) tabular-nums">{runTime(secs)}</span>}
           <button type="button" className={link} onClick={() => setDetails(true)}>
             {t('Details')}
           </button>
@@ -85,7 +85,7 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
             </button>
           )}
         </div>
-        {under && <div className="truncate pl-[23px] text-[12px] text-(--fg-faint)">{under}</div>}
+        {under && <div className="truncate pl-[23px] text-xs text-(--fg-faint)">{under}</div>}
         <Dialog open={details} onOpenChange={setDetails}>
           <DialogContent className="sm:max-w-[520px]">
             <DialogHeader>
@@ -96,19 +96,19 @@ export function BackgroundWorkLine({ agent }: { agent: Agent }) {
               {work.pieces.map((p) => (
                 <section key={p.id} className="flex flex-col gap-2">
                   <div className="flex items-baseline gap-3">
-                    <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium">
+                    <h3 className="min-w-0 flex-1 truncate text-sm font-medium">
                       {p.label && p.label !== p.command ? p.label : fallbackKind(p.kind)}
                     </h3>
-                    <span className="shrink-0 text-[12px] text-muted-foreground">
+                    <span className="shrink-0 text-xs text-muted-foreground">
                       {p.kind === 'schedule' ? t('Scheduled') : t('Running')}
                     </span>
                   </div>
                   {p.command && (
-                    <pre className="selectable rounded-lg border bg-muted/40 px-3 py-2 font-mono text-[12px] whitespace-pre-wrap break-words">
+                    <pre className="selectable rounded-lg border bg-muted/40 px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words">
                       {p.command}
                     </pre>
                   )}
-                  {p.detail && <span className="text-[12px] text-muted-foreground">{p.detail}</span>}
+                  {p.detail && <span className="text-xs text-muted-foreground">{p.detail}</span>}
                   {p.stopToken && (
                     <div className="flex gap-2">
                       <Button
@@ -139,8 +139,8 @@ export function ElsewhereBar({ agent }: { agent: Agent }) {
   const short = session.slice(0, 8)
   return (
     <div className="flex items-center gap-3 border-b border-border/75 bg-card px-3 py-2" data-testid="elsewhere">
-      <SquareTerminal className="size-[15px] shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 text-[12px] text-muted-foreground">
+      <SquareTerminal className="size-(--icon-md) shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 text-xs text-muted-foreground">
         {tf('Open in a Claude Code background session ({}): messages sent here fail until it is closed there', short)}
       </span>
       <Button size="sm" variant="outline" onClick={() => setAsking(true)}>
@@ -175,7 +175,7 @@ export function JumpToEnd({ shown, onClick }: { shown: boolean; onClick: () => v
         shown ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0',
       )}
     >
-      <ArrowDown className="size-4 text-muted-foreground group-hover/jump:text-foreground" />
+      <ArrowDown className="size-(--icon-md) text-muted-foreground group-hover/jump:text-foreground" />
     </button>
   )
 }

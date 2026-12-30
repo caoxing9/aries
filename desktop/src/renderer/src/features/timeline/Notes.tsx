@@ -32,15 +32,11 @@ function Chip({
         small ? 'h-6' : 'h-7',
       )}
     >
-      <MessageSquare className="size-[13px] text-muted-foreground" />
-      {notes > 0 && (
-        <span className={cn('text-foreground', small ? 'text-[12px]' : 'text-[14px]')}>{countLabel(notes)}</span>
-      )}
-      {notes > 0 && drafts > 0 && <span className="text-[12px] text-(--fg-faint)">·</span>}
+      <MessageSquare className="size-(--icon-sm) text-muted-foreground" />
+      {notes > 0 && <span className={cn('text-foreground', small ? 'text-xs' : 'text-base')}>{countLabel(notes)}</span>}
+      {notes > 0 && drafts > 0 && <span className="text-xs text-(--fg-faint)">·</span>}
       {drafts > 0 && (
-        <span className={cn('text-muted-foreground', small ? 'text-[12px]' : 'text-[14px]')}>
-          {draftsLabel(drafts)}
-        </span>
+        <span className={cn('text-muted-foreground', small ? 'text-xs' : 'text-base')}>{draftsLabel(drafts)}</span>
       )}
     </button>
   )
@@ -49,7 +45,7 @@ function Chip({
 const Quote = ({ text, lines = 2, size = 'sm' }: { text: string; lines?: number; size?: 'sm' | 'base' }) => (
   <div className="border-l-2 border-(--border-strong) pl-2">
     <p
-      className={cn('text-muted-foreground', size === 'sm' ? 'text-[12px] leading-[18px]' : 'text-[14px] leading-5')}
+      className={cn('text-muted-foreground', size === 'sm' ? 'text-xs' : 'text-base')}
       style={{ display: '-webkit-box', WebkitLineClamp: lines, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
     >
       {text}
@@ -69,13 +65,8 @@ function NoteRow({ note, onRemove }: { note: Note; onRemove?: () => void }) {
         <Quote text={note.quote} />
         {(note.comment || note.draft) && (
           <div className="flex items-center gap-1.5">
-            {note.draft && <Pencil className="size-3 text-(--fg-faint)" />}
-            <span
-              className={cn(
-                'flex-1 text-[12px] leading-[18px]',
-                note.draft ? 'text-muted-foreground' : 'text-foreground',
-              )}
-            >
+            {note.draft && <Pencil className="size-(--icon-xs) text-(--fg-faint)" />}
+            <span className={cn('flex-1 text-xs', note.draft ? 'text-muted-foreground' : 'text-foreground')}>
               {note.comment}
             </span>
           </div>
@@ -92,7 +83,7 @@ function NoteRow({ note, onRemove }: { note: Note; onRemove?: () => void }) {
           }}
           className="-mt-[3px] -mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl)"
         >
-          <X className="size-3.5" />
+          <X className="size-(--icon-sm)" />
         </span>
       )}
     </div>
@@ -106,7 +97,7 @@ function DraftEditor({ agentId, index, note, done }: { agentId: string; index: n
     <div className="flex flex-col gap-[3px] rounded-lg border border-dashed border-(--border-strong) px-2 py-1.5">
       <Quote text={note.quote} />
       <div className="flex items-center gap-1.5">
-        <Pencil className="size-3 text-(--fg-faint)" />
+        <Pencil className="size-(--icon-xs) text-(--fg-faint)" />
         <input
           autoFocus
           value={typed}
@@ -129,7 +120,7 @@ function DraftEditor({ agentId, index, note, done }: { agentId: string; index: n
             setNote(agentId, index, { quote: note.quote, comment: typed.trim(), draft: true })
             done()
           }}
-          className="h-5 flex-1 bg-transparent text-[12px] text-foreground outline-none placeholder:text-(--fg-faint)"
+          className="h-5 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-(--fg-faint)"
         />
       </div>
     </div>
@@ -295,8 +286,8 @@ export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<
           style={{ left: left(offer.at.center, 76), top: Math.max(-34, offer.at.top - 28 - GAP) }}
           data-find-skip=""
         >
-          <MessageSquare className="size-[13px] text-foreground" />
-          <span className="text-[12px] font-medium text-foreground">{t('Note')}</span>
+          <MessageSquare className="size-(--icon-sm) text-foreground" />
+          <span className="text-xs font-medium text-foreground">{t('Note')}</span>
         </button>
       )}
       {card && (
@@ -332,7 +323,7 @@ export function NoteLayer({ agentId, root }: { agentId: string; root: RefObject<
               if (typed.trim()) addNote(agentId, { quote: card.words, comment: typed.trim(), draft: true })
               close()
             }}
-            className="h-7 bg-transparent text-[15px] text-foreground outline-none placeholder:text-(--fg-faint)"
+            className="h-7 bg-transparent text-lg text-foreground outline-none placeholder:text-(--fg-faint)"
           />
         </div>
       )}

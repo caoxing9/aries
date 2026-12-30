@@ -197,13 +197,13 @@ function Mark({ plugin }: { plugin: Plugin }) {
   if (plugin.icon) return <img src={plugin.icon} alt="" className={cn(tile, 'object-cover')} />
   if (/^#[0-9a-f]{6}$/i.test(plugin.color) && plugin.name)
     return (
-      <span className={cn(tile, 'text-[16px] font-semibold text-white')} style={{ background: plugin.color }}>
+      <span className={cn(tile, 'text-xl font-semibold text-white')} style={{ background: plugin.color }}>
         {plugin.name.charAt(0).toUpperCase()}
       </span>
     )
   return (
     <span className={cn(tile, 'bg-primary/10 text-primary')}>
-      {plugin.kind === 'plugin' ? <Layers className="size-[18px]" /> : <Zap className="size-[18px]" />}
+      {plugin.kind === 'plugin' ? <Layers className="size-(--icon-lg)" /> : <Zap className="size-(--icon-lg)" />}
     </span>
   )
 }
@@ -221,10 +221,10 @@ function Chip({ value, onRemove }: { value: string; onRemove: () => void }) {
       type="button"
       onClick={onRemove}
       aria-label={t('Remove')}
-      className="flex h-7 items-center gap-1.5 rounded-full bg-foreground/[0.06] px-3 font-mono text-[12px] hover:bg-foreground/10"
+      className="flex h-7 items-center gap-1.5 rounded-full bg-foreground/[0.06] px-3 font-mono text-xs hover:bg-foreground/10"
     >
       {value}
-      <X className="size-3 text-muted-foreground" />
+      <X className="size-(--icon-xs) text-muted-foreground" />
     </button>
   )
 }
@@ -247,12 +247,12 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
   return (
     <div className="flex flex-col gap-4">
       {plugin.params.map((p) => {
-        const hint = p.hint ? <div className="text-[12px] text-muted-foreground">{p.hint}</div> : null
+        const hint = p.hint ? <div className="text-xs text-muted-foreground">{p.hint}</div> : null
         if (p.kind === 'switch')
           return (
             <div key={p.name} className="flex items-center gap-3">
               <div className="flex flex-1 flex-col gap-0.5">
-                <div className="text-[12px]">{p.label}</div>
+                <div className="text-xs">{p.label}</div>
                 {hint}
               </div>
               <Switch
@@ -266,7 +266,7 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
           const picked = pickedOf(p.value)
           return (
             <div key={p.name} className="flex flex-col gap-1.5">
-              <div className="text-[12px]">{p.label}</div>
+              <div className="text-xs">{p.label}</div>
               {hint}
               <div className="flex flex-wrap items-center gap-2">
                 {picked.map((one) => (
@@ -277,9 +277,7 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
                   />
                 ))}
                 {picked.length === 0 && (
-                  <span className="text-[12px] text-muted-foreground">
-                    {p.optional ? t('Any') : t('None picked yet')}
-                  </span>
+                  <span className="text-xs text-muted-foreground">{p.optional ? t('Any') : t('None picked yet')}</span>
                 )}
                 <Button size="sm" variant="outline" onClick={() => setChoosing(p)}>
                   <ListFilter />
@@ -297,7 +295,7 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
               : t('Not filled in yet')
         return (
           <label key={p.name} className="flex flex-col gap-1.5">
-            <div className="text-[12px]">{p.label}</div>
+            <div className="text-xs">{p.label}</div>
             {hint}
             <Input
               type={p.secret ? 'password' : 'text'}
@@ -305,7 +303,7 @@ function ParamFields({ plugin }: { plugin: Plugin }) {
               onChange={(e) => setValues((s) => ({ ...s, [p.name]: e.target.value }))}
               placeholder={placeholder}
               autoComplete="off"
-              className="h-[34px] text-[12px]"
+              className="h-[34px] text-xs"
             />
           </label>
         )
@@ -346,14 +344,14 @@ function Step({
     <div className="flex min-h-8 items-center gap-3">
       {done ? (
         <span className="flex size-5 items-center justify-center rounded-full bg-success/15 text-success">
-          <Check className="size-3" />
+          <Check className="size-(--icon-xs)" />
         </span>
       ) : (
-        <span className="flex size-5 items-center justify-center rounded-full bg-foreground/[0.08] text-[11px] font-medium text-muted-foreground">
+        <span className="flex size-5 items-center justify-center rounded-full bg-foreground/[0.08] text-2xs font-medium text-muted-foreground">
           {number}
         </span>
       )}
-      <span className="w-[72px] text-[12px] font-medium">{title}</span>
+      <span className="w-[72px] text-xs font-medium">{title}</span>
       <div className="min-w-0 flex-1">{status}</div>
       {action}
     </div>
@@ -361,7 +359,7 @@ function Step({
 }
 
 function Small({ children, tone = 'muted', className }: { children: ReactNode; tone?: Tone; className?: string }) {
-  return <div className={cn('text-[12px]', toneText(tone), className)}>{children}</div>
+  return <div className={cn('text-xs', toneText(tone), className)}>{children}</div>
 }
 
 function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: () => void; onRemove: () => void }) {
@@ -378,8 +376,8 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
       <div className="flex items-center gap-3">
         <Mark plugin={plugin} />
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-          <span className="text-[14px] font-medium">{plugin.name}</span>
-          {plugin.version && <span className="text-[12px] text-muted-foreground">v{plugin.version}</span>}
+          <span className="text-base font-medium">{plugin.name}</span>
+          {plugin.version && <span className="text-xs text-muted-foreground">v{plugin.version}</span>}
           <ToneBadge tone={tone}>{label}</ToneBadge>
         </div>
         {plugin.git && (
@@ -396,7 +394,7 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
               )
             }
           >
-            {updating ? <Spinner className="size-4" /> : <RotateCw />}
+            {updating ? <Spinner className="size-(--icon-md)" /> : <RotateCw />}
           </Button>
         )}
         {!plugin.error && !plugin.from && (
@@ -471,7 +469,7 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
               className="-mx-1.5 flex items-center gap-1 self-start rounded-lg px-1.5 py-0.5 hover:bg-accent"
             >
               <Small tone={needTone}>{words}</Small>
-              <ChevronRight className="size-3 text-muted-foreground/60" />
+              <ChevronRight className="size-(--icon-xs) text-muted-foreground/60" />
             </button>
           )
         })}
@@ -556,9 +554,9 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
         <Small>{t('Skills it brings: ')}</Small>
         {plugin.skills.map((k) => (
           <div key={k.name} className="flex items-start gap-2">
-            <Sparkles className="mt-0.5 size-3.5 text-muted-foreground/60" />
+            <Sparkles className="mt-0.5 size-(--icon-sm) text-muted-foreground/60" />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="font-mono text-[12px]">{k.name}</span>
+              <span className="font-mono text-xs">{k.name}</span>
               {k.description && <Small className="line-clamp-2">{k.description}</Small>}
             </div>
           </div>
@@ -568,7 +566,7 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
   if (plugin.mcp.length)
     steps.push(
       <div key="mcp" className="flex items-start gap-2">
-        <Server className="mt-0.5 size-3.5 text-muted-foreground/60" />
+        <Server className="mt-0.5 size-(--icon-sm) text-muted-foreground/60" />
         <Small className="flex-1">{`${t('MCP servers it brings: ')}${plugin.mcp.join(', ')}`}</Small>
       </div>,
     )
@@ -631,7 +629,7 @@ function Actions({ onCancel, children }: { onCancel: () => void; children: React
 function RemoveDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void }) {
   return (
     <Sheet title={plugin.kind === 'plugin' ? t('Remove plugin') : t('Remove integration')} onClose={onClose}>
-      <p className="text-[14px] leading-5 text-muted-foreground">
+      <p className="text-base text-muted-foreground">
         {tf('“{}” goes, and its sign-in and settings with it. To only stop it for now, turn it off', plugin.name)}
       </p>
       <Actions onCancel={onClose}>
@@ -678,11 +676,11 @@ function TickedRow({
           on ? 'border-primary bg-primary text-primary-foreground' : 'border-input',
         )}
       >
-        {on && <Check className="size-3" />}
+        {on && <Check className="size-(--icon-xs)" />}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[12px]">{label}</span>
-        {more && <span className="text-[12px] text-muted-foreground">{more}</span>}
+        <span className="text-xs">{label}</span>
+        {more && <span className="text-xs text-muted-foreground">{more}</span>}
       </span>
     </button>
   )
@@ -730,13 +728,13 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
   const worth = packed.length > 0 || (anySet && settings) || automation !== null
   return (
     <Sheet title={tf('Save “{}” as a file', plugin.name)} width={520} onClose={onClose}>
-      <p className="text-[14px] leading-5 text-muted-foreground">
+      <p className="text-base text-muted-foreground">
         {t('One file with all of it, for someone to add on their computer: nothing to host, and no address to give')}
       </p>
       <div className="-mx-2 flex flex-col gap-0.5">
-        {packed.length > 0 && <div className="px-2 py-1 text-[12px]">{tf('In the file: {}', packed.join(sep))}</div>}
+        {packed.length > 0 && <div className="px-2 py-1 text-xs">{tf('In the file: {}', packed.join(sep))}</div>}
         {named.length > 0 && (
-          <div className="px-2 py-1 text-[12px] text-muted-foreground">
+          <div className="px-2 py-1 text-xs text-muted-foreground">
             {tf('Named, not packed, since it comes with Aries: {}', named.join(sep))}
           </div>
         )}
@@ -768,11 +766,11 @@ function HandOnDialog({ plugin, onClose }: { plugin: Plugin; onClose: () => void
         ))}
       </div>
       {!worth && (
-        <p className="text-[12px] text-warning">
+        <p className="text-xs text-warning">
           {t('Nothing to put in the file yet: it comes with Aries, and nothing is set or made with it here')}
         </p>
       )}
-      <p className="text-[12px] text-muted-foreground">
+      <p className="text-xs text-muted-foreground">
         {t('A sign-in is never in the file: whoever adds it signs in themselves')}
       </p>
       <div className="flex items-center gap-2">
@@ -837,26 +835,24 @@ function TakeInDialog({ file }: { file: HandedFile }) {
           return (
             <div key={p.id || p.name} className="flex items-start gap-3">
               <span className="pt-0.5 text-muted-foreground">
-                {p.kind === 'plugin' ? <Layers className="size-4" /> : <Zap className="size-4" />}
+                {p.kind === 'plugin' ? <Layers className="size-(--icon-md)" /> : <Zap className="size-(--icon-md)" />}
               </span>
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <div className="flex items-center gap-2">
-                  <span className="text-[14px] font-medium">{p.name}</span>
-                  <span className={cn('text-[12px]', toneText(tone))}>{words}</span>
+                  <span className="text-base font-medium">{p.name}</span>
+                  <span className={cn('text-xs', toneText(tone))}>{words}</span>
                 </div>
-                {p.description && (
-                  <span className="line-clamp-2 text-[12px] text-muted-foreground">{p.description}</span>
-                )}
+                {p.description && <span className="line-clamp-2 text-xs text-muted-foreground">{p.description}</span>}
               </div>
             </div>
           )
         })}
         {file.settings.length > 0 && (
           <div className="flex items-start gap-3">
-            <Settings className="mt-0.5 size-4 text-muted-foreground" />
+            <Settings className="mt-0.5 size-(--icon-md) text-muted-foreground" />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-[14px] font-medium">{t('Fills in these settings')}</span>
-              <span className="text-[12px] text-muted-foreground">
+              <span className="text-base font-medium">{t('Fills in these settings')}</span>
+              <span className="text-xs text-muted-foreground">
                 {file.settings
                   .map((x) => (x.secret ? tf('{} · {} (secret)', x.whose, x.label) : `${x.whose} · ${x.label}`))
                   .join(sep)}
@@ -866,10 +862,10 @@ function TakeInDialog({ file }: { file: HandedFile }) {
         )}
         {file.automation && (
           <div className="flex items-start gap-3">
-            <CalendarClock className="mt-0.5 size-4 text-muted-foreground" />
+            <CalendarClock className="mt-0.5 size-(--icon-md) text-muted-foreground" />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="text-[14px] font-medium">{tf('Opens the automation “{}”', file.automation)}</span>
-              <span className="text-[12px] text-muted-foreground">
+              <span className="text-base font-medium">{tf('Opens the automation “{}”', file.automation)}</span>
+              <span className="text-xs text-muted-foreground">
                 {t('Filled in as it was set up. It is made once you pick its project and create it')}
               </span>
             </div>
@@ -877,7 +873,7 @@ function TakeInDialog({ file }: { file: HandedFile }) {
         )}
       </div>
       {installs && (
-        <p className="text-[12px] leading-[18px] text-warning">
+        <p className="text-xs text-warning">
           {t('What it installs runs its scripts on that computer: add only what you trust')}
         </p>
       )}
@@ -956,11 +952,9 @@ export function PluginChoicesDialog({
           </div>
         ) : (
           <div className="flex flex-col gap-0.5">
-            {listed && 'error' in listed && (
-              <div className="px-3 py-2 text-[12px] text-destructive">{listed.error}</div>
-            )}
+            {listed && 'error' in listed && <div className="px-3 py-2 text-xs text-destructive">{listed.error}</div>}
             {shown.length === 0 && (
-              <div className="px-3 py-2 text-[12px] text-muted-foreground">{t('Nothing matches')}</div>
+              <div className="px-3 py-2 text-xs text-muted-foreground">{t('Nothing matches')}</div>
             )}
             {shown.map((c) => {
               const on = picked.includes(c.value)
@@ -977,10 +971,10 @@ export function PluginChoicesDialog({
                       on ? 'border-primary bg-primary text-primary-foreground' : 'border-input',
                     )}
                   >
-                    {on && <Check className="size-3" />}
+                    {on && <Check className="size-(--icon-xs)" />}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{c.label}</span>
-                  {c.hint && <span className="truncate text-[12px] text-muted-foreground">{c.hint}</span>}
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{c.label}</span>
+                  {c.hint && <span className="truncate text-xs text-muted-foreground">{c.hint}</span>}
                 </button>
               )
             })}
@@ -988,7 +982,7 @@ export function PluginChoicesDialog({
         )}
       </div>
       <div className="flex items-center gap-2">
-        <span className="flex-1 text-[12px] text-muted-foreground">{tf('{} picked', picked.length)}</span>
+        <span className="flex-1 text-xs text-muted-foreground">{tf('{} picked', picked.length)}</span>
         <Button variant="secondary" onClick={onClose}>
           {t('Cancel')}
         </Button>
@@ -1030,10 +1024,10 @@ function AddCard({ kind }: { kind: Kind }) {
           placeholder={
             ofPlugins ? t('A git address, or a folder') : t('Settings someone sent you, a git address, or a folder')
           }
-          className="h-9 flex-1 text-[12px]"
+          className="h-9 flex-1 text-xs"
         />
         <Button type="submit" disabled={!source.trim() || adding}>
-          {adding ? <Spinner className="size-4 text-primary-foreground" /> : <Download />}
+          {adding ? <Spinner className="size-(--icon-md) text-primary-foreground" /> : <Download />}
           {t('Add')}
         </Button>
         <Button type="button" variant="outline" onClick={() => fileInput.current?.click()}>
@@ -1122,7 +1116,7 @@ function PluginsList({ kind }: { kind: Kind }) {
           ) : (
             <Workflow className="size-6 text-muted-foreground/60" />
           )}
-          <span className="text-[14px] text-muted-foreground">
+          <span className="text-base text-muted-foreground">
             {ofPlugins ? t('No plugins yet') : t('No integrations yet')}
           </span>
         </div>

@@ -40,17 +40,17 @@ function InboxCard({ item, on, isUnseen }: { item: InboxItem; on: boolean; isUns
       className={cn('flex w-full flex-col rounded-md px-2.5 py-2 text-left hover:bg-accent', on && 'bg-accent')}
     >
       <span className="flex w-full items-center gap-1.5">
-        <GithubMark className="size-[13px] text-foreground" />
-        <span className={cn('[&_svg]:size-3', tone)}>{glyph}</span>
-        <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">
+        <GithubMark className="size-(--icon-sm) text-foreground" />
+        <span className={cn('[&_svg]:size-(--icon-xs)', tone)}>{glyph}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
           {t('Pull request')} · #{item.number}
         </span>
-        <span className="text-[11.5px] text-muted-foreground/70">{agoLong(item.updatedAt)}</span>
+        <span className="text-xs text-muted-foreground/70">{agoLong(item.updatedAt)}</span>
         {isUnseen && <span className="size-1.5 rounded-full bg-[#3b82f6] dark:bg-[#60a5fa]" />}
       </span>
-      <span className="mt-1 w-full truncate text-[13px] font-semibold">{item.title}</span>
+      <span className="mt-1 w-full truncate text-sm font-semibold">{item.title}</span>
       <span className="mt-1 flex w-full items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground/70">{item.repo}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/70">{item.repo}</span>
         {item.reviewRequested && <Chip tone="warning">{t('Review requested')}</Chip>}
         <span className="flex shrink-0 gap-1">
           {item.labels.slice(0, 2).map((l) => (
@@ -69,8 +69,8 @@ function FilterItem({ label, checked, onClick }: { label: string; checked: boole
       onClick={onClick}
       className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent"
     >
-      <span className="min-w-0 flex-1 truncate text-[13px]">{label}</span>
-      <Check className={cn('size-3.5', !checked && 'opacity-0')} />
+      <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+      <Check className={cn('size-(--icon-sm)', !checked && 'opacity-0')} />
     </button>
   )
 }
@@ -78,7 +78,7 @@ function FilterItem({ label, checked, onClick }: { label: string; checked: boole
 function FiltersMenu({ filters, repos }: { filters: Filters; repos: string[] }) {
   const active = narrowed(filters)
   const section = (words: string) => (
-    <div className="px-2 pt-2 pb-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground/70 uppercase">
+    <div className="px-2 pt-2 pb-0.5 text-2xs font-semibold tracking-wide text-muted-foreground/70 uppercase">
       {words}
     </div>
   )
@@ -94,7 +94,7 @@ function FiltersMenu({ filters, repos }: { filters: Filters; repos: string[] }) 
             active && 'bg-accent',
           )}
         >
-          <ListFilter className={cn('size-[13px]', active ? 'text-foreground' : 'text-muted-foreground')} />
+          <ListFilter className={cn('size-(--icon-sm)', active ? 'text-foreground' : 'text-muted-foreground')} />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" sideOffset={4} className="scroll-thin max-h-[480px] w-60 overflow-y-auto p-1">
@@ -157,7 +157,7 @@ function FiltersMenu({ filters, repos }: { filters: Filters; repos: string[] }) 
             <button
               type="button"
               onClick={() => setFilters((f) => ({ ...NO_FILTERS, query: f.query }))}
-              className="flex h-7 w-full items-center justify-center rounded-md text-[13px] text-muted-foreground hover:bg-accent"
+              className="flex h-7 w-full items-center justify-center rounded-md text-sm text-muted-foreground hover:bg-accent"
             >
               {t('Clear filters')}
             </button>
@@ -198,7 +198,7 @@ export function InboxPage() {
     if (!answered && loading)
       listBody = (
         <div className="flex justify-center py-8">
-          <Spinner className="size-[18px]" />
+          <Spinner className="size-(--icon-lg)" />
         </div>
       )
     else {
@@ -209,7 +209,7 @@ export function InboxPage() {
           : narrowed(filters) || filters.query.trim()
             ? t('No pull requests match these filters')
             : t('No pull requests involve you')
-      listBody = <p className="px-3 py-2 text-[13px] text-muted-foreground">{words}</p>
+      listBody = <p className="px-3 py-2 text-sm text-muted-foreground">{words}</p>
     }
   } else
     listBody = (
@@ -232,18 +232,18 @@ export function InboxPage() {
       <div className="flex w-[340px] shrink-0 flex-col border-r">
         <div className="drag flex h-10 shrink-0 items-center border-b px-2 pl-[calc(var(--titlebar-inset,0px)+0.5rem)]">
           <div className="no-drag flex h-7 flex-1 items-center justify-center gap-1.5 rounded-md bg-accent">
-            <GithubMark className="size-3.5" />
-            <span className="text-[13px] font-medium">GitHub</span>
+            <GithubMark className="size-(--icon-sm)" />
+            <span className="text-sm font-medium">GitHub</span>
           </div>
         </div>
         <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
-          <Search className="ml-1.5 size-[13px] shrink-0 text-muted-foreground/70" />
+          <Search className="ml-1.5 size-(--icon-sm) shrink-0 text-muted-foreground/70" />
           <input
             value={filters.query}
             onChange={(e) => setInboxQuery(e.target.value)}
             placeholder={t('Filter inbox')}
             spellCheck={false}
-            className="h-7 min-w-0 flex-1 bg-transparent px-1.5 text-[13px] outline-none placeholder:text-muted-foreground/70"
+            className="h-7 min-w-0 flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-muted-foreground/70"
           />
           <FiltersMenu filters={filters} repos={repos} />
           <button
@@ -256,7 +256,7 @@ export function InboxPage() {
               !anyUnseen && 'opacity-35',
             )}
           >
-            <CheckCheck className="size-3.5 text-muted-foreground" />
+            <CheckCheck className="size-(--icon-sm) text-muted-foreground" />
           </button>
           <button
             type="button"
@@ -265,7 +265,11 @@ export function InboxPage() {
             onClick={refreshInbox}
             className="flex size-[26px] items-center justify-center rounded-md hover:bg-accent"
           >
-            {loading ? <Spinner className="size-[13px]" /> : <RotateCw className="size-[13px] text-muted-foreground" />}
+            {loading ? (
+              <Spinner className="size-(--icon-sm)" />
+            ) : (
+              <RotateCw className="size-(--icon-sm) text-muted-foreground" />
+            )}
           </button>
         </div>
         {listBody}

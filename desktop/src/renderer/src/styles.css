@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+@import './typography.css';
 
 @font-face {
   font-family: 'Symbols Nerd Font Mono';
@@ -15,10 +16,10 @@
   --content-width: 868px;
   --link: var(--primary);
   --link-blue: #1a73e8;
-  --message-size: 15px;
-  --message-leading: 1.6;
+  --message-size: var(--text-lg);
+  --message-leading: var(--leading-relaxed);
   --para: 1;
-  --code-size: 13px;
+  --code-size: var(--text-sm);
   --read-font: var(--font-sans);
   --bubble-radius: 18px;
   --composer-radius: 16px;
@@ -108,9 +109,6 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
-  --font-serif: ui-serif, 'New York', Georgia, 'Songti SC', serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
 }
 
 @layer base {
@@ -123,8 +121,7 @@
     height: 100%;
   }
   body {
-    @apply bg-background text-foreground font-sans antialiased;
-    font-size: 14px;
+    @apply bg-background text-foreground;
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;

@@ -18,7 +18,7 @@ function Fallback({ icon, why, cwd, path }: { icon: ReactNode; why: string; cwd:
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
       <span className="text-muted-foreground/60 [&>svg]:size-10 [&>svg]:stroke-[1.5]">{icon}</span>
-      <p className="text-[14px] text-muted-foreground">{why}</p>
+      <p className="text-base text-muted-foreground">{why}</p>
       <div className="flex gap-2">
         <Button onClick={() => void downloadFile(cwd, path)}>
           <Download />
@@ -96,11 +96,11 @@ export function FilePane({ cwd, path }: { cwd: string; path: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-pane="file" data-path={path}>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b px-4">
-        <FileText className="size-[15px] shrink-0 text-muted-foreground" />
-        <span className="selectable min-w-0 flex-1 truncate font-mono text-[14px]" title={path}>
+        <FileText className="size-(--icon-md) shrink-0 text-muted-foreground" />
+        <span className="selectable min-w-0 flex-1 truncate font-mono text-base" title={path}>
           {path}
         </span>
-        {dirty && <span className="text-[12px] text-muted-foreground">{t('Unsaved')}</span>}
+        {dirty && <span className="text-xs text-muted-foreground">{t('Unsaved')}</span>}
         <Button
           variant="ghost"
           size="icon-sm"
@@ -109,7 +109,7 @@ export function FilePane({ cwd, path }: { cwd: string; path: string }) {
           aria-label={t('Download…')}
           onClick={() => void downloadFile(cwd, path)}
         >
-          <Download className="size-4" />
+          <Download className="size-(--icon-md)" />
         </Button>
         {file.kind === 'text' && (
           <Button
@@ -123,8 +123,8 @@ export function FilePane({ cwd, path }: { cwd: string; path: string }) {
         )}
       </div>
       {file.conflict && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-[12.5px]">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 self-start text-warning" />
+        <div className="flex shrink-0 items-center gap-2 border-b border-warning/30 bg-warning/10 px-4 py-2 text-sm">
+          <TriangleAlert className="mt-0.5 size-(--icon-sm) shrink-0 self-start text-warning" />
           <span className="min-w-0 flex-1">
             {t(
               'This file changed on disk since you opened it. Reload it to see the latest, or overwrite it with yours.',

@@ -361,7 +361,7 @@ function templates(plugins: Plugin[]): Template[] {
 
 function GlyphTile({ children }: { children: ReactNode }) {
   return (
-    <span className="flex size-[34px] shrink-0 items-center justify-center rounded-lg bg-foreground/6 text-muted-foreground [&_svg]:size-4">
+    <span className="flex size-[34px] shrink-0 items-center justify-center rounded-lg bg-foreground/6 text-muted-foreground [&_svg]:size-(--icon-md)">
       {children}
     </span>
   )
@@ -372,7 +372,7 @@ function Seg<T extends string | number | boolean | null>(props: Parameters<typeo
     <Segmented<T>
       {...props}
       className={cn(
-        'h-[34px] w-fit rounded-lg p-[3px] *:data-[slot=toggle-group-item]:h-7 [&_[data-slot=toggle-group-item]]:px-3 [&_[data-slot=toggle-group-item]]:text-[13.5px]',
+        'h-[34px] w-fit rounded-lg p-[3px] *:data-[slot=toggle-group-item]:h-7 [&_[data-slot=toggle-group-item]]:px-3 [&_[data-slot=toggle-group-item]]:text-base',
         props.className,
       )}
     />
@@ -395,8 +395,8 @@ function Gallery() {
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex w-full max-w-[820px] flex-col gap-4 px-6 pt-6 pb-16">
-        <h1 className="text-[24px] leading-tight font-semibold tracking-tight">{t('New automation')}</h1>
-        <p className="text-[14px] text-muted-foreground">
+        <h1 className="text-2xl font-semibold tracking-tight">{t('New automation')}</h1>
+        <p className="text-base text-muted-foreground">
           {t('Begin from one of these, or from nothing. All of it can be changed')}
         </p>
         <Seg<Kind>
@@ -411,7 +411,7 @@ function Gallery() {
         />
         {kind === 'plugins' && fitting.length === 0 ? (
           <div className="flex flex-col items-start gap-3 py-6">
-            <p className="text-[14px] text-muted-foreground">{t('No plugin brings one yet')}</p>
+            <p className="text-base text-muted-foreground">{t('No plugin brings one yet')}</p>
             <Button variant="outline" size="sm" onClick={() => showPage('plugins')}>
               <Layers />
               {t('Open Plugins')}
@@ -483,17 +483,17 @@ function TemplateCard({
       <span className="flex gap-3">
         <GlyphTile>{icon}</GlyphTile>
         <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="text-[14px] font-medium">{title}</span>
-          <span className="line-clamp-3 text-[13px] leading-snug text-muted-foreground">{about}</span>
+          <span className="text-base font-medium">{title}</span>
+          <span className="line-clamp-3 text-sm text-muted-foreground">{about}</span>
         </span>
       </span>
       <span className="flex-1" />
       {when && (
-        <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           {event ? (
-            <Zap className="size-3 text-muted-foreground/70" />
+            <Zap className="size-(--icon-xs) text-muted-foreground/70" />
           ) : (
-            <CalendarClock className="size-3 text-muted-foreground/70" />
+            <CalendarClock className="size-(--icon-xs) text-muted-foreground/70" />
           )}
           <span className="truncate">{when}</span>
         </span>
@@ -787,7 +787,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             placeholder={t('Untitled automation')}
             aria-label={t('Name')}
             spellCheck={false}
-            className="h-11 min-w-0 flex-1 bg-transparent text-[24px] font-semibold tracking-tight outline-none placeholder:text-muted-foreground/70"
+            className="h-11 min-w-0 flex-1 bg-transparent text-2xl font-semibold tracking-tight outline-none placeholder:text-muted-foreground/70"
           />
           {existing ? (
             <>
@@ -819,7 +819,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                   onCheckedChange={(on) => void scheduleOp(existing.id, on ? 'resume' : 'pause')}
                   aria-label={t('Active')}
                 />
-                <span className="text-[13px] text-muted-foreground">{active ? t('Active') : t('Paused')}</span>
+                <span className="text-sm text-muted-foreground">{active ? t('Active') : t('Paused')}</span>
               </label>
               {rule}
             </>
@@ -829,7 +829,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="-ml-2 flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground data-[state=open]:bg-accent [&_svg]:size-3.5"
+                  className="-ml-2 flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground data-[state=open]:bg-accent [&_svg]:size-(--icon-sm)"
                 >
                   <Folder />
                   <span className="max-w-60 truncate">{path ? projectName(path) : t('Project')}</span>
@@ -837,7 +837,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="max-h-80 min-w-52">
-                <DropdownMenuLabel className="text-[12px] text-muted-foreground">{t('Project')}</DropdownMenuLabel>
+                <DropdownMenuLabel className="text-xs text-muted-foreground">{t('Project')}</DropdownMenuLabel>
                 {projectList.map((p) => (
                   <DropdownMenuItem key={p.id} onSelect={() => setPath(p.rootPath)}>
                     <Folder />
@@ -858,7 +858,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                     aria-label={t('More')}
                     className="flex size-7 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-accent data-[state=open]:bg-accent"
                   >
-                    <Ellipsis className="size-4" />
+                    <Ellipsis className="size-(--icon-md)" />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
@@ -875,7 +875,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                 </DropdownMenuContent>
               </DropdownMenu>
               <span className="flex-1" />
-              <span className="truncate text-[13px] text-muted-foreground/70">
+              <span className="truncate text-sm text-muted-foreground/70">
                 {active
                   ? `${t('next')} ${whenLabel(live?.nextRun)} · ${t('last')} ${whenLabel(live?.lastRun)}`
                   : `${t('last')} ${whenLabel(live?.lastRun)}`}
@@ -883,9 +883,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             </>
           )}
         </div>
-        {live?.probeError && (
-          <p className="text-[13px] text-destructive">{`${t('Probe failed: ')}${live.probeError}`}</p>
-        )}
+        {live?.probeError && <p className="text-sm text-destructive">{`${t('Probe failed: ')}${live.probeError}`}</p>}
         {isEdit && (
           <div className="flex gap-5 pt-2" role="tablist">
             {[
@@ -899,7 +897,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                 aria-selected={history === on}
                 onClick={() => setHistory(on as boolean)}
                 className={cn(
-                  'flex h-9 flex-col justify-end gap-2 rounded-md text-[14px] font-medium outline-none',
+                  'flex h-9 flex-col justify-end gap-2 rounded-md text-base font-medium outline-none',
                   history === on ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -942,8 +940,8 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   }
   const optionWords = (title: string, about: string) => (
     <span className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
-      <span className="text-[14px] font-medium">{title}</span>
-      {about && <span className="line-clamp-2 text-[13px] text-muted-foreground">{about}</span>}
+      <span className="text-base font-medium">{title}</span>
+      {about && <span className="line-clamp-2 text-sm text-muted-foreground">{about}</span>}
     </span>
   )
   const current = options.find((o) => sameStarts(o.starts, starts))
@@ -963,7 +961,9 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
         >
           <GlyphTile>{o.glyph}</GlyphTile>
           {optionWords(o.title, o.about)}
-          <span className="w-5">{sameStarts(o.starts, starts) && <Check className="size-4 text-primary" />}</span>
+          <span className="w-5">
+            {sameStarts(o.starts, starts) && <Check className="size-(--icon-md) text-primary" />}
+          </span>
         </button>
       ))}
     </div>
@@ -1032,8 +1032,8 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
         : repeat === 'weekly' && days.length === 0
           ? t('Pick at least one day')
           : t('Type a time, like 9:30 or 18:00')
-  const short = 'h-[34px] rounded-full text-center text-[13px]'
-  const lead = (label: string) => <span className="text-[13px] font-medium text-muted-foreground">{label}</span>
+  const short = 'h-[34px] rounded-full text-center text-sm'
+  const lead = (label: string) => <span className="text-sm font-medium text-muted-foreground">{label}</span>
   const timeRow = (
     <div className="flex items-center gap-2">
       {lead(t('At'))}
@@ -1093,7 +1093,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                   aria-label={dayName(d)}
                   onClick={() => setDays(on ? days.filter((x) => x !== d) : [...days, d])}
                   className={cn(
-                    'h-[34px] min-w-11 rounded-lg border px-3 text-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                    'h-[34px] min-w-11 rounded-lg border px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                     on ? 'border-transparent bg-foreground/8 font-medium' : 'bg-background hover:bg-accent',
                   )}
                 >
@@ -1119,8 +1119,8 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
   const times = (
     <div className="flex flex-col gap-3 border-t px-4 py-3">
       <div className="flex min-h-7 items-center gap-3">
-        <span className="flex-1 text-[14px]">{probing ? t('Looks') : t('Repeats')}</span>
-        <span className="truncate text-[13px] text-muted-foreground">{summary}</span>
+        <span className="flex-1 text-base">{probing ? t('Looks') : t('Repeats')}</span>
+        <span className="truncate text-sm text-muted-foreground">{summary}</span>
         {probing && (
           <Button variant="outline" size="sm" onClick={() => setPacing(!pacing)}>
             {pacing ? t('Done') : t('Change')}
@@ -1133,7 +1133,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
 
   const runsOn = existing ? (existing.provider ? runsOnWords(existing, true) : existing.target) : undefined
   const foot = 'flex min-h-11 items-center gap-2 border-t px-4 py-2'
-  const said = 'text-[13px] text-muted-foreground'
+  const said = 'text-sm text-muted-foreground'
   const doesCard = (
     <div className="overflow-hidden rounded-xl border bg-card">
       <div className="flex px-4 py-3">
@@ -1159,7 +1159,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
               autoCorrect="off"
               placeholder={t("A shell command, run in the project's folder")}
               aria-label={t('Run a command')}
-              className="block h-[132px] w-full resize-none bg-transparent px-4 py-3 font-mono text-[13px] outline-none placeholder:text-muted-foreground/70"
+              className="block h-[132px] w-full resize-none bg-transparent px-4 py-3 font-mono text-sm outline-none placeholder:text-muted-foreground/70"
             />
             <p className={cn(said, 'px-4 pb-3')}>
               {t(
@@ -1167,7 +1167,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
               )}
             </p>
             <div className={foot}>
-              <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground/70" />
+              <SquareTerminal className="size-(--icon-sm) shrink-0 text-muted-foreground/70" />
               <span className={cn(said, 'flex-1')}>
                 {t('No conversation and no model: it does the same each time, and what it prints is kept with the run')}
               </span>
@@ -1183,7 +1183,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             </div>
             {trial === 'running' && (
               <div className={foot}>
-                <LoaderCircle className="size-3.5 animate-spin text-muted-foreground/70" />
+                <LoaderCircle className="size-(--icon-sm) animate-spin text-muted-foreground/70" />
                 <span className={said}>{t('Trying it on that computer…')}</span>
               </div>
             )}
@@ -1196,7 +1196,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                 </div>
                 <pre
                   className={cn(
-                    'selectable line-clamp-[14] font-mono text-[13px] leading-[18px] whitespace-pre-wrap',
+                    'selectable line-clamp-[14] font-mono text-sm whitespace-pre-wrap',
                     trial.ok ? 'text-foreground' : 'text-destructive',
                   )}
                 >
@@ -1218,7 +1218,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
             />
             {runsOn && !repicking ? (
               <div className={foot}>
-                <Cpu className="size-3.5 text-muted-foreground/70" />
+                <Cpu className="size-(--icon-sm) text-muted-foreground/70" />
                 <span className={said}>{runsOn}</span>
                 {existing?.provider && (
                   <Button
@@ -1301,7 +1301,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                   placeholder="4"
                   aria-label={t('Max workers')}
                 />
-                <span className="text-[12px] text-muted-foreground">{t('workers')}</span>
+                <span className="text-xs text-muted-foreground">{t('workers')}</span>
                 <Input
                   className={cn(short, 'w-[76px]')}
                   value={orchRunTimeoutMin}
@@ -1309,7 +1309,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
                   placeholder="∞"
                   aria-label={t('Run timeout (min)')}
                 />
-                <span className="text-[12px] text-muted-foreground">{t('min')}</span>
+                <span className="text-xs text-muted-foreground">{t('min')}</span>
               </div>
             </SettingRow>
           )}
@@ -1325,8 +1325,8 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
           {triggers}
           {unready && (
             <div className="flex items-center gap-2 border-t bg-warning/8 px-4 py-3">
-              <TriangleAlert className="size-3.5 shrink-0 text-warning" />
-              <span className="flex-1 text-[13px]">{unready}</span>
+              <TriangleAlert className="size-(--icon-sm) shrink-0 text-warning" />
+              <span className="flex-1 text-sm">{unready}</span>
             </div>
           )}
           {paramBlocks.map((b) => (
@@ -1368,7 +1368,7 @@ function Editor({ existing, template }: { existing?: Schedule; template: Templat
 function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3">
-      <h2 className="text-[13px] font-medium text-muted-foreground">{title}</h2>
+      <h2 className="text-sm font-medium text-muted-foreground">{title}</h2>
       {children}
     </section>
   )
@@ -1388,8 +1388,8 @@ function SettingRow({
   return (
     <div className={cn('flex items-center gap-4 p-4', border && 'border-t')}>
       <div className="min-w-0 flex-1">
-        <div className="text-[14px]">{title}</div>
-        <div className="mt-0.5 text-[13px] text-muted-foreground">{hint}</div>
+        <div className="text-base">{title}</div>
+        <div className="mt-0.5 text-sm text-muted-foreground">{hint}</div>
       </div>
       {children}
     </div>
@@ -1408,8 +1408,8 @@ function Runs({ id, skipped }: { id: string; skipped: number }) {
     <div className="flex flex-col gap-3">
       {skipped > 0 && (
         <div className="flex items-center gap-2 rounded-lg bg-primary/8 px-3 py-2">
-          <Info className="size-3.5 shrink-0 text-primary" />
-          <span className="flex-1 text-[13px]">
+          <Info className="size-(--icon-sm) shrink-0 text-primary" />
+          <span className="flex-1 text-sm">
             {tf(
               '{} were already waiting when this automation began, and were left: it handles what comes after. Run now handles them.',
               skipped,
@@ -1418,7 +1418,7 @@ function Runs({ id, skipped }: { id: string; skipped: number }) {
         </div>
       )}
       {runs.length === 0 ? (
-        <div className="flex h-[180px] items-center justify-center rounded-lg border text-[13px] text-muted-foreground">
+        <div className="flex h-[180px] items-center justify-center rounded-lg border text-sm text-muted-foreground">
           {t('This automation has not run yet')}
         </div>
       ) : (
@@ -1451,24 +1451,17 @@ function RunEntry({ run }: { run: ScheduleRun }) {
   const body = (
     <div className="flex flex-col gap-1 text-left">
       <div className="flex min-h-7 items-center gap-2">
-        <span className="font-mono text-[13px]">{localTime(run.started, true)}</span>
+        <span className="font-mono text-sm">{localTime(run.started, true)}</span>
         <Badge tone={tone}>{label}</Badge>
-        {took(run) && <span className="text-[13px] text-muted-foreground">{took(run)}</span>}
-        <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-muted-foreground">{run.event ?? ''}</span>
-        {run.agentId && <ChevronRight className="size-3.5 text-muted-foreground/70" />}
+        {took(run) && <span className="text-sm text-muted-foreground">{took(run)}</span>}
+        <span className="min-w-0 flex-1 truncate font-mono text-sm text-muted-foreground">{run.event ?? ''}</span>
+        {run.agentId && <ChevronRight className="size-(--icon-sm) text-muted-foreground/70" />}
       </div>
-      {run.error && <p className="line-clamp-3 text-[13px] leading-[18px] text-destructive">{t(run.error)}</p>}
+      {run.error && <p className="line-clamp-3 text-sm text-destructive">{t(run.error)}</p>}
       {run.replies.map(([action, words], i) => (
-        <p
-          key={i}
-          className="line-clamp-2 text-[13px] leading-[18px]"
-        >{`${action === 'react' ? '☺' : '↩'} ${words}`}</p>
+        <p key={i} className="line-clamp-2 text-sm">{`${action === 'react' ? '☺' : '↩'} ${words}`}</p>
       ))}
-      {run.output && (
-        <p className="line-clamp-4 text-[13px] leading-[18px] whitespace-pre-wrap text-muted-foreground">
-          {run.output}
-        </p>
-      )}
+      {run.output && <p className="line-clamp-4 text-sm whitespace-pre-wrap text-muted-foreground">{run.output}</p>}
     </div>
   )
   return run.agentId ? (
@@ -1499,19 +1492,19 @@ function ListRow({ s, plugins, selected }: { s: Schedule; plugins: Plugin[]; sel
       >
         <span className="flex items-center gap-1.5 pr-11">
           {s.probeError ? (
-            <TriangleAlert className="size-[13px] shrink-0 text-destructive" />
+            <TriangleAlert className="size-(--icon-sm) shrink-0 text-destructive" />
           ) : event ? (
-            <Zap className="size-[13px] shrink-0 text-muted-foreground" />
+            <Zap className="size-(--icon-sm) shrink-0 text-muted-foreground" />
           ) : (
-            <CalendarClock className="size-[13px] shrink-0 text-muted-foreground" />
+            <CalendarClock className="size-(--icon-sm) shrink-0 text-muted-foreground" />
           )}
-          <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{startsWords(s, plugins)}</span>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{startsWords(s, plugins)}</span>
         </span>
-        <span className="truncate text-[14px] font-semibold">{s.givenName ? s.name : t('Untitled automation')}</span>
+        <span className="truncate text-base font-semibold">{s.givenName ? s.name : t('Untitled automation')}</span>
         <span className="flex items-center gap-1.5">
-          {place && <Folder className="size-3 shrink-0 text-muted-foreground/70" />}
-          <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{place}</span>
-          <span className="shrink-0 text-[12px] text-muted-foreground">{withWhat}</span>
+          {place && <Folder className="size-(--icon-xs) shrink-0 text-muted-foreground/70" />}
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{place}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{withWhat}</span>
         </span>
       </button>
       <div className="absolute top-3 right-3">
@@ -1556,7 +1549,7 @@ export function SchedulesPage() {
       <div className="flex w-[300px] shrink-0 flex-col border-r">
         <div className="drag h-12 shrink-0" />
         <div className="flex items-center gap-2 px-5 pt-1 pb-3">
-          <h1 className="flex-1 text-[18px] font-medium">{t('Automations')}</h1>
+          <h1 className="flex-1 text-xl font-medium">{t('Automations')}</h1>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -1570,7 +1563,7 @@ export function SchedulesPage() {
         </div>
         <div className="px-2 pb-2">
           <Input
-            className="h-[34px] text-[13px]"
+            className="h-[34px] text-sm"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder={t('Filter automations')}
@@ -1579,7 +1572,7 @@ export function SchedulesPage() {
         <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-4">
           {error && !list && (
             <div className="flex flex-col items-start gap-2 px-2 py-4">
-              <p className="text-[13px] text-destructive">{error}</p>
+              <p className="text-sm text-destructive">{error}</p>
               <Button variant="outline" size="sm" onClick={() => void loadSchedules()}>
                 {t('Try again')}
               </Button>
@@ -1591,7 +1584,7 @@ export function SchedulesPage() {
             </div>
           )}
           {list && shown.length === 0 && (
-            <p className="px-2 py-4 text-[13px] text-muted-foreground">{t('No automations yet')}</p>
+            <p className="px-2 py-4 text-sm text-muted-foreground">{t('No automations yet')}</p>
           )}
           {shown.map((s) => (
             <ListRow key={s.id} s={s} plugins={plugins} selected={pane.kind === 'edit' && pane.id === s.id} />

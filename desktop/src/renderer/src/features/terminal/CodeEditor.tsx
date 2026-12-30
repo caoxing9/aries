@@ -30,9 +30,9 @@ import './editor.css'
 import { registerDraftBinding, useFiles } from './files'
 
 const theme = EditorView.theme({
-  '&': { height: '100%', fontSize: '12.5px', color: 'var(--foreground)', backgroundColor: 'var(--background)' },
+  '&': { height: '100%', fontSize: 'var(--text-sm)', color: 'var(--foreground)', backgroundColor: 'var(--background)' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'ui-monospace, "SF Mono", Menlo, monospace', lineHeight: '1.6' },
+  '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: 'var(--leading-relaxed)' },
   '.cm-content': { padding: '8px 0', caretColor: 'var(--primary)' },
   '.cm-line': { padding: '0 16px 0 6px' },
   '.cm-gutters': {

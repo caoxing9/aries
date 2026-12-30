@@ -48,8 +48,8 @@ function MenuItem({
     <CM.Item
       onSelect={onSelect}
       className={cn(
-        'relative flex h-8 items-center gap-2.5 rounded-lg px-2 text-[14px] outline-none select-none',
-        'data-[highlighted]:bg-accent data-[disabled]:opacity-50 [&_svg]:size-4 [&_svg]:text-muted-foreground',
+        'relative flex h-8 items-center gap-2.5 rounded-lg px-2 text-base outline-none select-none',
+        'data-[highlighted]:bg-accent data-[disabled]:opacity-50 [&_svg]:size-(--icon-md) [&_svg]:text-muted-foreground',
         destructive && 'text-destructive [&_svg]:text-destructive',
       )}
     >
@@ -101,10 +101,10 @@ const TreeRow = memo(function TreeRow({
       style={{ paddingLeft: 8 + depth * 14 }}
     >
       <span className="flex shrink-0 items-center gap-1">
-        {entry.isDir ? <Chevron className="size-3 text-muted-foreground/60" /> : <span className="w-3" />}
-        <Icon className="size-[15px] text-muted-foreground" strokeWidth={1.75} />
+        {entry.isDir ? <Chevron className="size-(--icon-xs) text-muted-foreground/60" /> : <span className="w-3" />}
+        <Icon className="size-(--icon-md) text-muted-foreground" strokeWidth={1.75} />
       </span>
-      <span className="min-w-0 flex-1 truncate text-[14px]">{entry.name}</span>
+      <span className="min-w-0 flex-1 truncate text-base">{entry.name}</span>
     </div>
   )
 })
@@ -242,7 +242,7 @@ export function FileTree({ workspace }: { workspace: Workspace }) {
               root?.error ? (
                 <div className="flex flex-col items-center gap-3 px-6 pt-16 text-center">
                   <CircleAlert className="size-5 text-destructive" />
-                  <p className="text-[12px] text-muted-foreground">{root.error}</p>
+                  <p className="text-xs text-muted-foreground">{root.error}</p>
                   <Button size="sm" variant="outline" onClick={() => void loadDir(cwd, ROOT)}>
                     <RefreshCw />
                     {t('Try again')}

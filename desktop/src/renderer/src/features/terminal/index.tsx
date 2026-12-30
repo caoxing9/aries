@@ -14,7 +14,7 @@ function later(load: () => Promise<ComponentType<{ workspace: Workspace }>>): Co
   const Panel = lazy(() => load().then((component) => ({ default: component })))
   return function LaterPanel(props) {
     return (
-      <Suspense fallback={<DelayedFallback markClassName="size-4" />}>
+      <Suspense fallback={<DelayedFallback markClassName="size-(--icon-md)" />}>
         <Panel {...props} />
       </Suspense>
     )
@@ -27,7 +27,7 @@ const TerminalPanel = later(() => import('./TerminalPanel').then((m) => m.Termin
 registerPanel({
   id: FILES_PANEL,
   label: 'Files',
-  icon: <Folder className="size-4" />,
+  icon: <Folder className="size-(--icon-md)" />,
   placement: 'right',
   order: 40,
   component: FilesPanel,
@@ -37,7 +37,7 @@ registerPanel({
 registerPanel({
   id: TERMINAL_PANEL,
   label: 'Terminal',
-  icon: <SquareTerminal className="size-4" />,
+  icon: <SquareTerminal className="size-(--icon-md)" />,
   placement: 'bottom',
   order: 60,
   component: TerminalPanel,

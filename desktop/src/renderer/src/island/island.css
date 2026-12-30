@@ -1,4 +1,5 @@
 @import 'tailwindcss' source(none);
+@import '../typography.css';
 @source './main.tsx';
 @source '../features/ProviderMark.tsx';
 
@@ -9,8 +10,6 @@
   --color-foreground: #f5f4ee;
   --color-muted-foreground: #a6a39a;
   --color-primary: #d97757;
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
 }
 
 @layer base {
@@ -21,12 +20,9 @@
     background: transparent !important;
   }
   body {
-    font-family: var(--font-sans);
-    font-size: 14px;
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
-    -webkit-font-smoothing: antialiased;
   }
   button {
     cursor: default;

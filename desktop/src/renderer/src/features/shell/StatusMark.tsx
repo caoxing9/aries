@@ -105,7 +105,7 @@ function subscribeSpark(cb: () => void): () => void {
   }
 }
 
-export function Spark({ size = 13, className }: { size?: number; className?: string }) {
+export function Spark({ size = 14, className }: { size?: number; className?: string }) {
   const [, bump] = useState(0)
   const settingReduced = useSettings((s) => s.motion === 'reduced')
   const mediaReduced = useSyncExternalStore(subscribePrefersReduced, getPrefersReduced, () => true)
@@ -130,16 +130,16 @@ export function StatusMark({ status, title, className }: { status: RowStatus; ti
   const label = title ?? t(STATUS_LABEL[status])
   return (
     <span
-      className={cn('inline-flex size-[15px] shrink-0 items-center justify-center', className)}
+      className={cn('inline-flex size-(--icon-md) shrink-0 items-center justify-center', className)}
       role={status === 'idle' ? undefined : 'img'}
       aria-label={status === 'idle' ? undefined : label}
       title={status === 'idle' ? undefined : label}
       data-status={status}
     >
       {status === 'needs-you' ? (
-        <Hand className="hand-wave size-[13px] text-[var(--dot-warning)]" />
+        <Hand className="hand-wave size-(--icon-sm) text-[var(--dot-warning)]" />
       ) : status === 'waiting' ? (
-        <Clock className="size-[13px] text-muted-foreground" />
+        <Clock className="size-(--icon-sm) text-muted-foreground" />
       ) : status === 'running' ? (
         <Spark />
       ) : status !== 'idle' ? (

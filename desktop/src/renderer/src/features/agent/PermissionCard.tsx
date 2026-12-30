@@ -28,7 +28,7 @@ export interface PermissionSource {
   model?: string
 }
 
-const BIG = 'h-[34px] px-3.5 text-[14px]'
+const BIG = 'h-[34px] px-3.5 text-base'
 
 function Card({
   icon,
@@ -56,15 +56,15 @@ function Card({
       data-testid="permission-card"
     >
       {source && (
-        <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
-          <Mark provider={source.provider} size={13} />
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Mark provider={source.provider} size={14} />
           <span className="truncate font-medium text-foreground">{tf('From worker: {}', source.label)}</span>
-          {source.model && <span className="truncate font-mono text-[11px] opacity-80">{source.model}</span>}
+          {source.model && <span className="truncate font-mono text-2xs opacity-80">{source.model}</span>}
         </div>
       )}
-      <div className="flex items-center gap-2 [&_svg]:size-4 [&_svg]:shrink-0">
+      <div className="flex items-center gap-2 [&_svg]:size-(--icon-md) [&_svg]:shrink-0">
         {icon}
-        <span className="flex-1 text-[14px] font-medium">{title}</span>
+        <span className="flex-1 text-base font-medium">{title}</span>
         {onToggle && (
           <Button
             variant="ghost"
@@ -148,14 +148,14 @@ function Option({
       >
         {on &&
           (multi ? (
-            <Check className="size-[11px] text-primary-foreground" strokeWidth={3} />
+            <Check className="size-(--icon-xs) text-primary-foreground" strokeWidth={3} />
           ) : (
             <span className="size-1.5 rounded-full bg-primary-foreground" />
           ))}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[14px] leading-5 font-medium text-foreground">{label}</span>
-        {detail && <span className="text-[12px] leading-[19px] text-muted-foreground">{detail}</span>}
+        <span className="text-base font-medium text-foreground">{label}</span>
+        {detail && <span className="text-xs text-muted-foreground">{detail}</span>}
       </span>
     </button>
   )
@@ -206,10 +206,7 @@ function AutoResolveCountdown({ permission }: { permission: Permission }) {
   const left = useAutoResolveLeft(permission)
   if (left === undefined) return null
   return (
-    <span
-      className="ml-auto self-center text-[12.5px] text-muted-foreground tabular-nums"
-      data-testid="question-countdown"
-    >
+    <span className="ml-auto self-center text-sm text-muted-foreground tabular-nums" data-testid="question-countdown">
       {tf('Continues without an answer in {}s', left)}
     </span>
   )
@@ -285,9 +282,9 @@ function Questions({
         {questions.map((q, qi) => (
           <div key={qi} className="flex flex-col gap-2">
             {q.header && q.header !== q.question && (
-              <span className="text-[12px] font-medium text-muted-foreground">{q.header}</span>
+              <span className="text-xs font-medium text-muted-foreground">{q.header}</span>
             )}
-            <p className="selectable text-[14px] leading-5">{q.question}</p>
+            <p className="selectable text-base">{q.question}</p>
             {q.options.length > 0 && (
               <div className="flex flex-col gap-1.5">
                 {q.options.map((o) => (
@@ -312,7 +309,7 @@ function Questions({
                   if (!q.multi && val.trim()) setChosen((c) => c.map((list, i) => (i === qi ? [] : list)))
                 }}
                 placeholder={q.options.length ? t('Other…') : t('Your answer')}
-                className="h-9 rounded-lg border bg-background px-3 text-[14px] outline-none placeholder:text-muted-foreground focus:border-primary/60"
+                className="h-9 rounded-lg border bg-background px-3 text-base outline-none placeholder:text-muted-foreground focus:border-primary/60"
               />
             )}
           </div>
@@ -350,13 +347,13 @@ function PermissionPreview({ permission }: { permission: Permission }) {
       return (
         <div className="flex flex-col gap-1.5">
           {cwd && (
-            <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
-              <SquareTerminal className="size-3.5 shrink-0" />
+            <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+              <SquareTerminal className="size-(--icon-sm) shrink-0" />
               <span className="selectable truncate font-mono">{cwd}</span>
             </div>
           )}
           <div className="scroll-thin max-h-44 overflow-auto rounded-lg border bg-secondary px-3 py-2">
-            <pre className="selectable font-mono text-[12.5px] leading-[18px] break-words whitespace-pre-wrap text-foreground">
+            <pre className="selectable font-mono text-sm break-words whitespace-pre-wrap text-foreground">
               {clipPreview(`$ ${cmd}`)}
             </pre>
           </div>
@@ -387,12 +384,10 @@ function PermissionPreview({ permission }: { permission: Permission }) {
         <div className="flex flex-col gap-1.5">
           {path && (
             <div className="flex min-w-0 items-center gap-1.5">
-              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">
-                {path}
-              </span>
+              <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+              <span className="selectable min-w-0 flex-1 font-mono text-sm break-all text-foreground">{path}</span>
               {(added > 0 || removed > 0) && (
-                <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium">
+                <span className="flex shrink-0 items-center gap-1 font-mono text-2xs font-medium">
                   {added > 0 && <span className="text-(--ok)">+{added}</span>}
                   {removed > 0 && <span className="text-(--danger)">-{removed}</span>}
                 </span>
@@ -400,7 +395,7 @@ function PermissionPreview({ permission }: { permission: Permission }) {
             </div>
           )}
           {shown.length > 0 ? (
-            <div className="scroll-thin max-h-56 overflow-auto rounded-lg border bg-secondary py-1 font-mono text-[12px] leading-[18px]">
+            <div className="scroll-thin max-h-56 overflow-auto rounded-lg border bg-secondary py-1 font-mono text-xs">
               {shown.map((line, i) => (
                 <div
                   key={i}
@@ -418,7 +413,7 @@ function PermissionPreview({ permission }: { permission: Permission }) {
             </div>
           ) : content ? (
             <div className="scroll-thin max-h-56 overflow-auto rounded-lg border bg-secondary px-3 py-2">
-              <pre className="selectable font-mono text-[12px] leading-[18px] break-words whitespace-pre-wrap text-foreground">
+              <pre className="selectable font-mono text-xs break-words whitespace-pre-wrap text-foreground">
                 {clipPreview(content)}
               </pre>
             </div>
@@ -431,8 +426,8 @@ function PermissionPreview({ permission }: { permission: Permission }) {
       if (!path) return null
       return (
         <div className="flex min-w-0 items-center gap-1.5 rounded-lg bg-secondary px-3 py-2">
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">{path}</span>
+          <FileText className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+          <span className="selectable min-w-0 flex-1 font-mono text-sm break-all text-foreground">{path}</span>
         </div>
       )
     }
@@ -441,8 +436,8 @@ function PermissionPreview({ permission }: { permission: Permission }) {
       if (!url) return null
       return (
         <div className="flex min-w-0 items-center gap-1.5 rounded-lg bg-secondary px-3 py-2">
-          <Globe className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">{url}</span>
+          <Globe className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+          <span className="selectable min-w-0 flex-1 font-mono text-sm break-all text-foreground">{url}</span>
         </div>
       )
     }
@@ -451,8 +446,8 @@ function PermissionPreview({ permission }: { permission: Permission }) {
       if (!q) return null
       return (
         <div className="flex min-w-0 items-center gap-1.5 rounded-lg bg-secondary px-3 py-2">
-          <Search className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">{q}</span>
+          <Search className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+          <span className="selectable min-w-0 flex-1 font-mono text-sm break-all text-foreground">{q}</span>
         </div>
       )
     }
@@ -481,21 +476,19 @@ export function PermissionCard({
   if (urlTarget) {
     return (
       <Card icon={<ExternalLink className="text-primary" />} title={t(permission.title)} source={source}>
-        {permission.description && (
-          <p className="selectable text-[13.5px] leading-5 text-foreground">{permission.description}</p>
-        )}
+        {permission.description && <p className="selectable text-base text-foreground">{permission.description}</p>}
         <div className="flex items-center gap-2 rounded-lg border bg-secondary px-3 py-2">
-          <Globe className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="selectable min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground">
+          <Globe className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+          <span className="selectable min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
             {urlTarget}
           </span>
           <Button
             size="sm"
             variant="outline"
-            className="h-7 shrink-0 px-2.5 text-[12px]"
+            className="h-7 shrink-0 px-2.5 text-xs"
             onClick={() => void window.aries.openExternal(urlTarget)}
           >
-            <ExternalLink className="size-3" />
+            <ExternalLink className="size-(--icon-xs)" />
             {t('Open link')}
           </Button>
         </div>
@@ -507,7 +500,7 @@ export function PermissionCard({
   if (plan) {
     return (
       <Card icon={<ListTodo className="text-primary" />} title={t('Plan ready for review')} source={source}>
-        <div className="scroll-thin max-h-80 overflow-y-auto [&_.selectable]:text-[14px] [&_.selectable]:leading-[21px]">
+        <div className="scroll-thin max-h-80 overflow-y-auto [&_.selectable]:text-base [&_.selectable]:leading-relaxed">
           <Markdown text={plan} />
         </div>
         <Actions agentId={agentId} permission={permission} />
@@ -540,7 +533,7 @@ export function PermissionCard({
       ) : permission.description ? (
         <div className="rounded-lg bg-secondary px-3 py-2">
           <p
-            className="selectable font-mono text-[12.5px] leading-[18px] break-all whitespace-pre-wrap text-foreground"
+            className="selectable font-mono text-sm break-all whitespace-pre-wrap text-foreground"
             style={{ display: '-webkit-box', WebkitLineClamp: 8, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
           >
             {permission.description}
@@ -548,8 +541,8 @@ export function PermissionCard({
         </div>
       ) : null}
       {permission.warning && (
-        <div className="flex items-start gap-2 rounded-lg border border-(--dot-warn)/40 bg-(--warn)/8 px-3 py-2 text-[12.5px] leading-[18px] text-(--warn)">
-          <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+        <div className="flex items-start gap-2 rounded-lg border border-(--dot-warn)/40 bg-(--warn)/8 px-3 py-2 text-sm text-(--warn)">
+          <TriangleAlert className="mt-0.5 size-(--icon-sm) shrink-0" />
           <span className="selectable flex-1 whitespace-pre-wrap">{permission.warning}</span>
         </div>
       )}

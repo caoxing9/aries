@@ -129,11 +129,11 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
           {thumb ? (
             <img src={thumb} alt="" className="size-4 rounded-[3px] object-cover" />
           ) : isImageName(name) ? (
-            <ImageIcon className="size-[13px] text-muted-foreground" />
+            <ImageIcon className="size-(--icon-sm) text-muted-foreground" />
           ) : (
-            <File className="size-[13px] text-muted-foreground" />
+            <File className="size-(--icon-sm) text-muted-foreground" />
           )}
-          <span className="truncate text-[12px] text-foreground">{chipName(name)}</span>
+          <span className="truncate text-xs text-foreground">{chipName(name)}</span>
         </span>
       </span>
     </PictureHover>
@@ -172,8 +172,8 @@ const SentConversationChip = memo(function SentConversationChip({ name }: { name
         agentId && 'cursor-pointer hover:bg-current/[0.15]',
       )}
     >
-      <Bot className="size-3 shrink-0 opacity-75" />
-      <span className="self-baseline truncate text-[13px] leading-[18px] font-medium">{name}</span>
+      <Bot className="size-(--icon-xs) shrink-0 opacity-75" />
+      <span className="self-baseline truncate text-sm font-medium">{name}</span>
     </span>
   )
 })
@@ -186,9 +186,9 @@ function SentFrom({ from }: { from: { agentId: string; title: string } }) {
       data-testid="sent-from"
       disabled={!here}
       onClick={() => openAgent(from.agentId)}
-      className="inline-flex max-w-full items-center gap-1 text-[12px] text-(--fg-faint) enabled:cursor-pointer enabled:hover:text-(--fg)"
+      className="inline-flex max-w-full items-center gap-1 text-xs text-(--fg-faint) enabled:cursor-pointer enabled:hover:text-(--fg)"
     >
-      <Bot className="size-3 shrink-0" />
+      <Bot className="size-(--icon-xs) shrink-0" />
       <span className="truncate">{tf('From 《{}》', from.title || t('another conversation'))}</span>
     </button>
   )
@@ -201,7 +201,7 @@ function SentModelChip({ mention }: { mention: DirectModelTarget }) {
     <span
       title={parts.full}
       data-testid="sent-model-chip"
-      className="mx-0.5 inline-flex h-[21px] -translate-y-px items-center gap-[5px] rounded-full border border-current/15 bg-current/[0.07] pr-2 pl-1.5 align-middle text-[12.5px] leading-none text-inherit"
+      className="mx-0.5 inline-flex h-[21px] -translate-y-px items-center gap-[5px] rounded-full border border-current/15 bg-current/[0.07] pr-2 pl-1.5 align-middle text-sm leading-none text-inherit"
     >
       <Mark provider={parts.providerId} size={14} />
       <span className="font-medium tracking-[-0.005em]">{parts.primary}</span>
@@ -218,7 +218,7 @@ function SentModelChip({ mention }: { mention: DirectModelTarget }) {
 function MessageTime({ at }: { at?: string }) {
   const time = sentAt(at)
   return time ? (
-    <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums select-none">{time}</span>
+    <span className="msg-time pt-0.5 text-2xs text-(--fg-faint) tabular-nums select-none">{time}</span>
   ) : null
 }
 
@@ -239,8 +239,8 @@ function TurnSubagentsBatchRow({ agentId, row }: { agentId: string; row: Extract
       status,
       title: entry.title,
       titleNode: <ChildDisplayTitle ctx={nameCtx} />,
-      originNode: <ChildOriginMark origin={origin} provider={entry.provider} size={13} />,
-      avatarNode: <ChildOriginMark origin={origin} provider={entry.provider} size={11.5} />,
+      originNode: <ChildOriginMark origin={origin} provider={entry.provider} size={14} />,
+      avatarNode: <ChildOriginMark origin={origin} provider={entry.provider} size={12} />,
       detail: entry.detail,
       additions: entry.additions,
       deletions: entry.deletions,
@@ -280,29 +280,33 @@ function PeerMessageRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
     <div className="flex flex-col items-start py-0.5" data-testid="peer-message">
       <div className="group/peer w-full max-w-[88%] overflow-hidden rounded-2xl border border-border/75 bg-card/80 shadow-xs backdrop-blur-md">
         <div className="flex items-center gap-2 border-b border-border/50 bg-muted/30 px-3.5 py-2 select-none">
-          {provider ? <Mark provider={provider} size={14} /> : <Bot className="size-3.5 shrink-0 text-primary/80" />}
+          {provider ? (
+            <Mark provider={provider} size={14} />
+          ) : (
+            <Bot className="size-(--icon-sm) shrink-0 text-primary/80" />
+          )}
           {canOpen ? (
             <button
               type="button"
               data-testid="sent-from"
               onClick={() => openAgent(fromId)}
-              className="flex min-w-0 items-center gap-1.5 text-left text-[12px] font-medium text-foreground/90 transition-colors hover:text-primary"
+              className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:text-primary"
             >
               <span className="truncate">{tf('Message from {}', senderTitle)}</span>
-              <ChevronRight className="size-3 shrink-0 opacity-60" />
+              <ChevronRight className="size-(--icon-xs) shrink-0 opacity-60" />
             </button>
           ) : (
-            <span data-testid="sent-from" className="min-w-0 truncate text-[12px] font-medium text-foreground/90">
+            <span data-testid="sent-from" className="min-w-0 truncate text-xs font-medium text-foreground/90">
               {tf('Message from {}', senderTitle)}
             </span>
           )}
           {providerLabel && (
-            <span className="shrink-0 rounded-full border border-border/65 bg-background/70 px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">
+            <span className="shrink-0 rounded-full border border-border/65 bg-background/70 px-1.5 py-px text-2xs font-medium text-muted-foreground">
               {providerLabel}
             </span>
           )}
           <span className="flex-1" />
-          {time && <span className="text-[11px] text-(--fg-faint) tabular-nums">{time}</span>}
+          {time && <span className="text-2xs text-(--fg-faint) tabular-nums">{time}</span>}
           {body && (
             <button
               type="button"
@@ -315,7 +319,7 @@ function PeerMessageRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/peer:opacity-100 hover:bg-(--hl) hover:text-foreground focus-visible:opacity-100"
               data-find-skip=""
             >
-              <Copy className="size-3" />
+              <Copy className="size-(--icon-xs)" />
             </button>
           )}
         </div>
@@ -461,7 +465,7 @@ function QuoteWithCopy({ markdown, words }: { markdown: string; words: string })
         className="absolute -top-0.5 right-0 flex size-7 items-center justify-center rounded-md bg-background text-muted-foreground opacity-0 group-hover/quote:opacity-100 hover:bg-(--hl)"
         data-find-skip=""
       >
-        <Copy className="size-3.5" />
+        <Copy className="size-(--icon-sm)" />
       </button>
     </div>
   )
@@ -572,17 +576,17 @@ function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' 
         className="-mx-2 flex min-h-[30px] w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
       >
         <ToolGlyph kind="thinking" />
-        <span className={cn('shrink-0 text-[12px] text-muted-foreground', live && 'light-sweep-text')}>
+        <span className={cn('shrink-0 text-xs text-muted-foreground', live && 'light-sweep-text')}>
           {live ? t('Thinking…') : t('Thinking')}
         </span>
         <span className="size-[3px] shrink-0 rounded-full bg-(--fg-faint)" />
-        <span className="min-w-0 flex-1 truncate text-[12px] text-(--fg-faint)">{gist(item.text, live)}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-(--fg-faint)">{gist(item.text, live)}</span>
         <ChevronDown
-          className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')}
+          className={cn('size-(--icon-sm) shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')}
         />
       </button>
       {open && (
-        <div className="selectable pt-0.5 pb-1 pl-[30px] text-[13px] leading-[19px] whitespace-pre-wrap text-muted-foreground">
+        <div className="selectable pt-0.5 pb-1 pl-[30px] text-sm whitespace-pre-wrap text-muted-foreground">
           {item.text.trim()}
         </div>
       )}
@@ -598,17 +602,17 @@ function CompactionRow({ item }: { item: Compaction }) {
   const content = (
     <>
       {item.status === 'loading' ? (
-        <LoaderCircle className="size-3.5 motion-safe:animate-spin text-primary" />
+        <LoaderCircle className="size-(--icon-sm) motion-safe:animate-spin text-primary" />
       ) : failed ? (
-        <CircleAlert className="size-3.5 text-destructive" />
+        <CircleAlert className="size-(--icon-sm) text-destructive" />
       ) : (
-        <Layers className={cn('size-3.5', item.status === 'completed' && 'text-(--ok)')} />
+        <Layers className={cn('size-(--icon-sm)', item.status === 'completed' && 'text-(--ok)')} />
       )}
       <span className={cn('font-medium', failed && 'text-destructive')}>{title}</span>
       {change && <span className="text-(--fg-faint)">·</span>}
       {change && <span className="font-mono text-foreground/85 tabular-nums">{change}</span>}
       {trigger && <span className="text-(--fg-faint)">· {trigger}</span>}
-      {detail && <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />}
+      {detail && <ChevronDown className={cn('size-(--icon-xs) transition-transform', open && 'rotate-180')} />}
     </>
   )
   const style = 'flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded-md px-1.5 py-1'
@@ -616,7 +620,7 @@ function CompactionRow({ item }: { item: Compaction }) {
     <div
       data-testid="compaction"
       data-status={item.status}
-      className="my-1 flex flex-col items-center text-[12px] text-muted-foreground"
+      className="my-1 flex flex-col items-center text-xs text-muted-foreground"
       aria-live="polite"
     >
       <div className="flex w-full items-center gap-2">
@@ -654,23 +658,25 @@ function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
           type="button"
           onClick={() => item.summary && setOpen(!open)}
           className={cn(
-            'flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-1 text-[11.5px] text-muted-foreground',
+            'flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-1 text-xs text-muted-foreground',
             item.summary && 'hover:border-primary/40 hover:text-foreground',
           )}
         >
-          {item.fromProvider && <Mark provider={item.fromProvider} size={15} />}
+          {item.fromProvider && <Mark provider={item.fromProvider} size={16} />}
           <span className="max-w-44 truncate">{labelOf(item.fromProvider, item.fromModel)}</span>
-          <ArrowRight className="size-3 shrink-0 text-primary" />
-          <Mark provider={item.toProvider} size={15} />
+          <ArrowRight className="size-(--icon-xs) shrink-0 text-primary" />
+          <Mark provider={item.toProvider} size={16} />
           <span className="max-w-44 truncate font-medium text-foreground">
             {labelOf(item.toProvider, item.toModel)}
           </span>
-          {item.summary && <ChevronDown className={cn('size-3 shrink-0 transition-transform', open && 'rotate-180')} />}
+          {item.summary && (
+            <ChevronDown className={cn('size-(--icon-xs) shrink-0 transition-transform', open && 'rotate-180')} />
+          )}
         </button>
         <span className="h-px flex-1 bg-border/70" />
       </div>
       {open && item.summary && (
-        <div className="selectable w-full rounded-lg border border-border/60 bg-muted/30 px-3 py-2 font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap text-muted-foreground">
+        <div className="selectable w-full rounded-lg border border-border/60 bg-muted/30 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground">
           {item.summary}
         </div>
       )}
@@ -712,8 +718,8 @@ function RetryButton({ tone, label = t('Retry'), onClick }: { tone: string; labe
       className="flex h-6 shrink-0 items-center gap-1 rounded-full px-2 active:opacity-60"
       style={{ background: `color-mix(in oklab, ${tone} 12%, transparent)`, color: tone }}
     >
-      <RotateCw className="size-3" />
-      <span className="text-[12px] font-semibold">{label}</span>
+      <RotateCw className="size-(--icon-xs)" />
+      <span className="text-xs font-semibold">{label}</span>
     </button>
   )
 }
@@ -723,14 +729,14 @@ function ContinuesAt({ agentId }: { agentId: string }) {
   if (!at) return null
   return (
     <div className="flex min-h-[26px] items-center gap-2" data-testid="continues-at">
-      <Clock className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="text-[12px] text-muted-foreground">
+      <Clock className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+      <span className="text-xs text-muted-foreground">
         {tf('Continues by itself at {}', chatTime(at, undefined, isZh()))}
       </span>
       <button
         type="button"
         onClick={() => cancelContinue(agentId)}
-        className="flex h-6 shrink-0 items-center rounded-full px-2 text-[12px] font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
+        className="flex h-6 shrink-0 items-center rounded-full px-2 text-xs font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
       >
         {t("Don't continue")}
       </button>
@@ -897,7 +903,7 @@ const RowView = memo(function RowView({
       if (!label) return null
       return (
         <div
-          className="py-1 text-center text-[12px] text-(--fg-faint) tabular-nums select-none"
+          className="py-1 text-center text-xs text-(--fg-faint) tabular-nums select-none"
           data-find-skip=""
           data-testid="time-divider"
         >
@@ -941,7 +947,7 @@ const RowView = memo(function RowView({
   switch (item.kind) {
     case 'user':
       return item.source === 'orchestration' ? null : item.source === 'limit' ? (
-        <p className="text-center text-[12px] text-(--fg-faint) select-none">
+        <p className="text-center text-xs text-(--fg-faint) select-none">
           {t('Usage limit lifted · continued by itself')}
         </p>
       ) : item.source === 'peer' ? (
@@ -975,8 +981,8 @@ const RowView = memo(function RowView({
       return (
         <>
           <div className="flex min-h-[26px] items-center gap-2">
-            <CircleAlert className="size-3.5 shrink-0 text-(--danger)" />
-            <span className="selectable flex-1 text-[12px] leading-[19px] whitespace-pre-wrap break-words text-muted-foreground">
+            <CircleAlert className="size-(--icon-sm) shrink-0 text-(--danger)" />
+            <span className="selectable flex-1 text-xs whitespace-pre-wrap break-words text-muted-foreground">
               {item.message}
             </span>
             {last && !running && !readOnly && (
@@ -995,8 +1001,8 @@ const RowView = memo(function RowView({
       const hostWaiting = hostActive && !item.resuming
       return (
         <div className="flex min-h-[34px] items-center gap-2 rounded-lg bg-(--warn)/8 px-3 py-1 select-none">
-          <RotateCw className={cn('size-3.5 shrink-0 text-(--warn)', running && last && 'animate-spin')} />
-          <span className="flex-1 text-[12px] text-(--warn)">{retryWords(item, running && last)}</span>
+          <RotateCw className={cn('size-(--icon-sm) shrink-0 text-(--warn)', running && last && 'animate-spin')} />
+          <span className="flex-1 text-xs text-(--warn)">{retryWords(item, running && last)}</span>
           {last && !readOnly && hostActive && (
             <>
               {hostWaiting && (
@@ -1011,7 +1017,7 @@ const RowView = memo(function RowView({
               <button
                 type="button"
                 onClick={() => stopAgent(agentId)}
-                className="flex h-6 shrink-0 items-center rounded-full px-2 text-[12px] font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
+                className="flex h-6 shrink-0 items-center rounded-full px-2 text-xs font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
               >
                 {t('Stop')}
               </button>
@@ -1024,7 +1030,7 @@ const RowView = memo(function RowView({
       )
     }
     case 'notice':
-      return <p className="text-center text-[12px] text-(--fg-faint) select-none">{t(item.message)}</p>
+      return <p className="text-center text-xs text-(--fg-faint) select-none">{t(item.message)}</p>
     case 'compaction':
       return <CompactionRow item={item} />
     case 'handoff':
@@ -1350,7 +1356,7 @@ export function Timeline(props: {
         </div>
       )}
       {timeline?.error && items.length === 0 && (
-        <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>
+        <p className="py-16 text-center text-xs text-(--danger)">{timeline.error}</p>
       )}
       <div ref={body} className="rail-gutter relative mx-auto w-full max-w-(--content-width) pt-4 pb-4">
         {rows.map((row, i) => {

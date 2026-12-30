@@ -62,7 +62,7 @@ export function ProjectMenu({ project, className }: { project: Project; classNam
             className,
           )}
         >
-          <MoreHorizontal className="size-3.5" />
+          <MoreHorizontal className="size-(--icon-sm)" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

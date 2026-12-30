@@ -197,7 +197,7 @@ export function WorkingMark({
     if (w && w !== measuredPx) setMeasuredPx(w)
   }, [inferredPx, className, measuredPx])
   const px = inferredPx ?? measuredPx
-  const classes = cn('mark-working size-4 shrink-0 overflow-visible text-primary', className)
+  const classes = cn('mark-working size-(--icon-md) shrink-0 overflow-visible text-primary', className)
   const themed = classes.split(/\s+/).includes('text-primary')
   const look = small.markLook(given ?? inUse)
   const motif = themed || look.motif === 'horns' ? look.motif : 'circle'

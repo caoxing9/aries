@@ -47,11 +47,11 @@ function ModelRow({ model }: { model: SpeechModel }) {
   return (
     <SRow title={model.name} hint={hint(model)}>
       {model.state === 'downloading' && (
-        <span className="text-[12px] text-muted-foreground tabular-nums">
+        <span className="text-xs text-muted-foreground tabular-nums">
           {Math.floor(((model.received ?? 0) / model.bytes) * 100)}%
         </span>
       )}
-      {model.state === 'unpacking' && <Spinner className="size-4" />}
+      {model.state === 'unpacking' && <Spinner className="size-(--icon-md)" />}
       {busy ? (
         <Button
           size="icon-sm"
@@ -85,7 +85,7 @@ function ModelRow({ model }: { model: SpeechModel }) {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="flex items-center gap-3">
-      <span className="w-[72px] shrink-0 text-[13px] text-muted-foreground">{label}</span>
+      <span className="w-[72px] shrink-0 text-sm text-muted-foreground">{label}</span>
       {children}
     </label>
   )
@@ -116,8 +116,8 @@ function CloudForm({ cloud }: { cloud: SpeechCloud }) {
   return (
     <SBlock>
       <div className="flex flex-col gap-0.5">
-        <div className="text-[14px] text-foreground">{t('Cloud speech service')}</div>
-        <div className="text-[12px] leading-snug text-muted-foreground">
+        <div className="text-base text-foreground">{t('Cloud speech service')}</div>
+        <div className="text-xs text-muted-foreground">
           {t(
             "One that answers as OpenAI's /audio/transcriptions does: OpenAI, Groq and the like, with your own key. The key is kept by the service on its computer",
           )}
@@ -125,7 +125,7 @@ function CloudForm({ cloud }: { cloud: SpeechCloud }) {
       </div>
       <Field label={t('Address')}>
         <Input
-          className="h-8 flex-1 font-mono text-[12px]"
+          className="h-8 flex-1 font-mono text-xs"
           aria-label={t('Address')}
           value={baseUrl}
           onChange={(e) => setBaseUrl(e.target.value)}
@@ -136,7 +136,7 @@ function CloudForm({ cloud }: { cloud: SpeechCloud }) {
       </Field>
       <Field label={t('API key')}>
         <Input
-          className="h-8 flex-1 font-mono text-[12px]"
+          className="h-8 flex-1 font-mono text-xs"
           aria-label={t('API key')}
           type="password"
           autoComplete="off"
@@ -159,7 +159,7 @@ function CloudForm({ cloud }: { cloud: SpeechCloud }) {
       </Field>
       <Field label={t('Model')}>
         <Input
-          className="h-8 flex-1 font-mono text-[12px]"
+          className="h-8 flex-1 font-mono text-xs"
           aria-label={t('Model')}
           value={model}
           onChange={(e) => setModel(e.target.value)}
@@ -187,8 +187,8 @@ function TermsField({ terms }: { terms: string }) {
   return (
     <SBlock>
       <div className="flex flex-col gap-0.5">
-        <div className="text-[14px] text-foreground">{t('Terms')}</div>
-        <div className="text-[12px] leading-snug text-muted-foreground">
+        <div className="text-base text-foreground">{t('Terms')}</div>
+        <div className="text-xs text-muted-foreground">
           {t('Names and commands to expect, separated by commas. Qwen3-ASR and the cloud service are told them')}
         </div>
       </div>

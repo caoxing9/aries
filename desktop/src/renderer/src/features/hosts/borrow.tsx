@@ -88,11 +88,11 @@ export function AgentOfLabel({ agentId }: { agentId: string }) {
     <span
       data-testid="agent-of"
       title={t('It runs on that computer, with its sign-in, and works on this folder here')}
-      className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-full px-2 text-[13px] text-foreground/85"
+      className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-full px-2 text-sm text-foreground/85"
     >
-      <Bot className="size-[14px] shrink-0 text-muted-foreground" />
+      <Bot className="size-(--icon-sm) shrink-0 text-muted-foreground" />
       <span className="truncate">{tf('Agent of {}', host.name)}</span>
-      {!there && <span className="shrink-0 text-[12px] text-muted-foreground">{t('Offline')}</span>}
+      {!there && <span className="shrink-0 text-xs text-muted-foreground">{t('Offline')}</span>}
     </span>
   )
 }
@@ -138,22 +138,20 @@ export function AgentsOfChip({
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label={t('Whose agent')} data-testid="agents-of" className={className}>
-          <Bot className="size-[14px] shrink-0 text-muted-foreground" />
+          <Bot className="size-(--icon-sm) shrink-0 text-muted-foreground" />
           <span className="truncate">{chosen ? tf('Agent of {}', chosen.name) : t('Own agent')}</span>
-          <ChevronDown className="size-3 shrink-0 text-muted-foreground/70" />
+          <ChevronDown className="size-(--icon-xs) shrink-0 text-muted-foreground/70" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="max-w-[320px] min-w-[260px]">
-        <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">
-          {t('Whose agent')}
-        </DropdownMenuLabel>
+        <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">{t('Whose agent')}</DropdownMenuLabel>
         {[{ id: null, name: t('This computer') }, ...lenders].map((h) => (
           <DropdownMenuItem key={h.id ?? 'mac'} onSelect={() => onChange(h.id)}>
             <span className="flex-1 truncate">{h.name}</span>
-            {h.id === (chosen?.id ?? null) && <Check className="size-4" />}
+            {h.id === (chosen?.id ?? null) && <Check className="size-(--icon-md)" />}
           </DropdownMenuItem>
         ))}
-        <p className="px-2.5 pt-1 pb-1.5 text-[11.5px] leading-4 text-muted-foreground">
+        <p className="px-2.5 pt-1 pb-1.5 text-xs text-muted-foreground">
           {t("Another computer's agent sends what it reads there")}
         </p>
       </DropdownMenuContent>
@@ -236,26 +234,28 @@ export function BorrowAskDialog() {
                   : tf('The agent of “{}” wants to read a file that may hold secrets', ask.computer)}
               </DialogTitle>
             </DialogHeader>
-            {ask.conversation && <p className="truncate text-[13px] text-muted-foreground">{ask.conversation}</p>}
-            <pre className="selectable scroll-thin max-h-[240px] overflow-auto rounded-lg bg-secondary px-3 py-2.5 font-mono text-[12.5px] leading-5 break-all whitespace-pre-wrap">
+            {ask.conversation && <p className="truncate text-sm text-muted-foreground">{ask.conversation}</p>}
+            <pre className="selectable scroll-thin max-h-[240px] overflow-auto rounded-lg bg-secondary px-3 py-2.5 font-mono text-sm break-all whitespace-pre-wrap">
               {visible(ask.text)}
             </pre>
-            <p className="text-[12px] leading-[18px] break-all text-muted-foreground">
+            <p className="text-xs break-all text-muted-foreground">
               {tf('In {}', ask.cwd === '.' ? ask.folder : `${ask.folder}/${ask.cwd}`)}
             </p>
-            <p className="flex items-center gap-1.5 text-[12px] leading-[18px] text-warning">
-              {ask.network ? <Globe className="size-3.5 shrink-0" /> : <KeyRound className="size-3.5 shrink-0" />}
+            <p className="flex items-center gap-1.5 text-xs text-warning">
+              {ask.network ? (
+                <Globe className="size-(--icon-sm) shrink-0" />
+              ) : (
+                <KeyRound className="size-(--icon-sm) shrink-0" />
+              )}
               {askWarning(ask)}
             </p>
             {ask.kind === 'command' && !ask.signIn && !ask.outside && (
-              <p className="text-[12px] leading-[18px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 {t('It can change only this folder, and cannot read your other files or use your apps')}
               </p>
             )}
             <div className="flex items-center justify-end gap-2">
-              {more > 0 && (
-                <span className="flex-1 text-[12px] text-muted-foreground">{tf('{} more waiting', more)}</span>
-              )}
+              {more > 0 && <span className="flex-1 text-xs text-muted-foreground">{tf('{} more waiting', more)}</span>}
               <Button variant="secondary" onClick={() => answer('no')}>
                 {t('Deny')}
               </Button>

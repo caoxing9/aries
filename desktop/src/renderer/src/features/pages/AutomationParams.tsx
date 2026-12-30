@@ -56,8 +56,8 @@ function ParamRow({
   const [choosing, setChoosing] = useState(false)
   const words = (
     <div className="min-w-0 flex-1">
-      <div className="text-[14px]">{param.label}</div>
-      {param.hint && <div className="selectable mt-0.5 text-[12.5px] text-muted-foreground">{param.hint}</div>}
+      <div className="text-base">{param.label}</div>
+      {param.hint && <div className="selectable mt-0.5 text-sm text-muted-foreground">{param.hint}</div>}
     </div>
   )
   if (param.kind === 'switch') {
@@ -80,7 +80,7 @@ function ParamRow({
       <div className="flex flex-col gap-2 border-t px-4 py-3">
         <div className="flex items-center gap-3">
           {words}
-          <span className="text-[12.5px] text-muted-foreground">
+          <span className="text-sm text-muted-foreground">
             {all.length === 0 ? (param.optional ? t('Any') : t('None picked yet')) : tf('{} picked', all.length)}
           </span>
           <Button variant="outline" size="sm" onClick={() => setChoosing(true)}>
@@ -96,10 +96,10 @@ function ParamRow({
                 type="button"
                 aria-label={t('Remove')}
                 onClick={() => onChange(all.filter((x) => x !== one).join(','))}
-                className="flex h-7 items-center gap-1.5 rounded-full bg-foreground/6 px-3 text-[12.5px] hover:bg-foreground/10"
+                className="flex h-7 items-center gap-1.5 rounded-full bg-foreground/6 px-3 text-sm hover:bg-foreground/10"
               >
                 <span className="font-mono">{one}</span>
-                <X className="size-3 text-muted-foreground" />
+                <X className="size-(--icon-xs) text-muted-foreground" />
               </button>
             ))}
           </div>
@@ -119,7 +119,7 @@ function ParamRow({
     <div className="flex items-center gap-4 border-t px-4 py-3">
       {words}
       <Input
-        className="h-8 w-[260px] text-[13px]"
+        className="h-8 w-[260px] text-sm"
         defaultValue={value}
         onChange={(e) => onChange(e.target.value.trim())}
         placeholder={param.optional ? t('Optional') : t('Not filled in yet')}
@@ -181,7 +181,7 @@ function ChoicesDialog({
       width={520}
       footer={
         <div className="flex w-full items-center gap-2">
-          <span className="flex-1 text-[12.5px] text-muted-foreground">{tf('{} picked', chosen.length)}</span>
+          <span className="flex-1 text-sm text-muted-foreground">{tf('{} picked', chosen.length)}</span>
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}
           </Button>
@@ -204,10 +204,8 @@ function ChoicesDialog({
           </div>
         ) : (
           <>
-            {typeof listed === 'string' && <p className="px-2 py-2 text-[12.5px] text-destructive">{listed}</p>}
-            {choices.length === 0 && (
-              <p className="px-2 py-2 text-[12.5px] text-muted-foreground">{t('Nothing matches')}</p>
-            )}
+            {typeof listed === 'string' && <p className="px-2 py-2 text-sm text-destructive">{listed}</p>}
+            {choices.length === 0 && <p className="px-2 py-2 text-sm text-muted-foreground">{t('Nothing matches')}</p>}
             {choices.map((c) => {
               const on = chosen.includes(c.value)
               return (
@@ -223,10 +221,10 @@ function ChoicesDialog({
                       on ? 'border-primary bg-primary text-primary-foreground' : 'border-border',
                     )}
                   >
-                    {on && <Check className="size-3" />}
+                    {on && <Check className="size-(--icon-xs)" />}
                   </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{c.label}</span>
-                  {c.hint && <span className="truncate text-[12.5px] text-muted-foreground">{c.hint}</span>}
+                  <span className="min-w-0 flex-1 truncate font-mono text-sm">{c.label}</span>
+                  {c.hint && <span className="truncate text-sm text-muted-foreground">{c.hint}</span>}
                 </button>
               )
             })}
@@ -456,28 +454,28 @@ function ParamGuide({ plugin, param }: { plugin: string; param: PluginParam }) {
         <div className="flex items-start gap-2.5">
           <div className="mt-1.5 flex size-2 shrink-0 items-center justify-center">
             {action !== null || (checking && !result) ? (
-              <Spinner className="size-3 text-muted-foreground" />
+              <Spinner className="size-(--icon-xs) text-muted-foreground" />
             ) : (
               <span className={cn('size-2 rounded-full', dotClass)} />
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="selectable text-[13px] font-medium">{statusText}</div>
+            <div className="selectable text-sm font-medium">{statusText}</div>
             {result?.detail && !checkError && (
-              <div className="selectable mt-0.5 text-[12px] text-muted-foreground">{result.detail}</div>
+              <div className="selectable mt-0.5 text-xs text-muted-foreground">{result.detail}</div>
             )}
-            {actionError && <div className="selectable mt-1 text-[12px] text-destructive">{actionError}</div>}
+            {actionError && <div className="selectable mt-1 text-xs text-destructive">{actionError}</div>}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {showInstall && (
               <Button
                 variant="default"
                 size="sm"
-                className="h-7 px-2.5 text-[12px]"
+                className="h-7 px-2.5 text-xs"
                 disabled={busy}
                 onClick={() => void runParamAction(cacheKey, requestTarget(), 'install', param.checkable)}
               >
-                <Download className="size-3.5" />
+                <Download className="size-(--icon-sm)" />
                 {installLabel}
               </Button>
             )}
@@ -491,20 +489,20 @@ function ParamGuide({ plugin, param }: { plugin: string; param: PluginParam }) {
                 title={removeLabel}
                 onClick={() => void runParamAction(cacheKey, requestTarget(), 'remove', param.checkable)}
               >
-                <Trash2 className="size-3.5" />
+                <Trash2 className="size-(--icon-sm)" />
               </Button>
             )}
             {param.checkable && (
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 px-2 text-[12px]"
+                className="h-7 px-2 text-xs"
                 disabled={busy}
                 onClick={() =>
                   void refreshParamCheck(cacheKey, requestTarget(), { showSpinner: true, clearError: true })
                 }
               >
-                <RotateCw className={cn('size-3', checking && 'animate-spin')} />
+                <RotateCw className={cn('size-(--icon-xs)', checking && 'animate-spin')} />
                 {t('Check again')}
               </Button>
             )}
@@ -517,18 +515,22 @@ function ParamGuide({ plugin, param }: { plugin: string; param: PluginParam }) {
             const copied = copiedKey === item.command
             return (
               <div key={item.command} className="flex flex-col gap-1">
-                {item.label && <div className="text-[12px] text-muted-foreground">{item.label}</div>}
+                {item.label && <div className="text-xs text-muted-foreground">{item.label}</div>}
                 <div className="flex items-center gap-2 rounded-md border bg-background/80 px-2.5 py-1.5">
-                  <code className="selectable min-w-0 flex-1 overflow-x-auto font-mono text-[12px] text-foreground">
+                  <code className="selectable min-w-0 flex-1 overflow-x-auto font-mono text-xs text-foreground">
                     {item.command}
                   </code>
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-6 shrink-0 px-2 text-[11.5px]"
+                    className="h-6 shrink-0 px-2 text-xs"
                     onClick={() => copyCommand(item.command)}
                   >
-                    {copied ? <Check className="size-3 text-emerald-500" /> : <Copy className="size-3" />}
+                    {copied ? (
+                      <Check className="size-(--icon-xs) text-emerald-500" />
+                    ) : (
+                      <Copy className="size-(--icon-xs)" />
+                    )}
                     {copied ? t('Copied') : t('Copy')}
                   </Button>
                 </div>
@@ -542,10 +544,10 @@ function ParamGuide({ plugin, param }: { plugin: string; param: PluginParam }) {
           <button
             type="button"
             onClick={() => void window.aries?.openExternal(param.guide!.docsUrl)}
-            className="inline-flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground"
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
             <span>{param.guide.docsLabel || param.guide.docsUrl}</span>
-            <ExternalLink className="size-3" />
+            <ExternalLink className="size-(--icon-xs)" />
           </button>
         </div>
       )}

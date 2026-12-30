@@ -107,7 +107,7 @@ function Panel({
   return (
     <div className="overflow-hidden rounded-lg border bg-secondary">
       <div className="flex h-[26px] items-center border-b pr-1.5 pl-3 select-none">
-        <span className="flex-1 text-[11px] font-semibold text-muted-foreground">{title}</span>
+        <span className="flex-1 text-2xs font-semibold text-muted-foreground">{title}</span>
         {copy !== undefined && (
           <button
             type="button"
@@ -119,7 +119,7 @@ function Panel({
             }}
             className="flex size-[22px] items-center justify-center rounded-md text-(--fg-faint) hover:bg-(--hl)"
           >
-            <Copy className="size-3" />
+            <Copy className="size-(--icon-xs)" />
           </button>
         )}
       </div>
@@ -134,9 +134,7 @@ function Code({ title, text, maxH }: { title: string; text: string; maxH: number
   const s = clip(text)
   return (
     <Panel title={title} copy={s} maxH={maxH}>
-      <pre className="selectable px-3 py-2 font-mono text-[12.5px] leading-[18px] whitespace-pre-wrap break-words text-foreground">
-        {s}
-      </pre>
+      <pre className="selectable px-3 py-2 font-mono text-sm whitespace-pre-wrap break-words text-foreground">{s}</pre>
     </Panel>
   )
 }
@@ -155,7 +153,7 @@ function DiffBlock({ lines }: { lines: DiffLine[] }) {
   }
   return (
     <Panel title={t('Changes')} maxH={320}>
-      <div className="selectable py-1 font-mono text-[12.5px] leading-[18px]">
+      <div className="selectable py-1 font-mono text-sm">
         {shown.map((line, i) => (
           <div
             key={i}
@@ -178,14 +176,14 @@ function DiffBlock({ lines }: { lines: DiffLine[] }) {
 function PathRow({ icon: Icon, path }: { icon: typeof Wrench; path: string }) {
   return (
     <div className="flex min-w-0 items-center gap-1.5">
-      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="selectable min-w-0 flex-1 font-mono text-[12.5px] break-all text-foreground">{path}</span>
+      <Icon className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+      <span className="selectable min-w-0 flex-1 font-mono text-sm break-all text-foreground">{path}</span>
     </div>
   )
 }
 
 const Label = ({ children }: { children: React.ReactNode }) => (
-  <div className="mt-0.5 text-[11px] font-semibold text-muted-foreground">{children}</div>
+  <div className="mt-0.5 text-2xs font-semibold text-muted-foreground">{children}</div>
 )
 
 function toolSubagentIds(tool: Tool): string[] {
@@ -224,10 +222,10 @@ function SubAgentLink({ tool }: { tool: Tool }) {
       <button
         type="button"
         onClick={() => openSubagentView(ctx.agentId, matches[0].id)}
-        className="flex h-6 items-center gap-1 self-start rounded-md px-2 text-[12px] text-primary hover:bg-primary/10"
+        className="flex h-6 items-center gap-1 self-start rounded-md px-2 text-xs text-primary hover:bg-primary/10"
       >
         {t('Open conversation')}
-        <ArrowUpRight className="size-3.5" />
+        <ArrowUpRight className="size-(--icon-sm)" />
       </button>
     )
   }
@@ -238,10 +236,10 @@ function SubAgentLink({ tool }: { tool: Tool }) {
           key={m.id}
           type="button"
           onClick={() => openSubagentView(ctx.agentId, m.id)}
-          className="flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-primary hover:bg-primary/10"
+          className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-primary hover:bg-primary/10"
         >
           {m.title}
-          <ArrowUpRight className="size-3.5" />
+          <ArrowUpRight className="size-(--icon-sm)" />
         </button>
       ))}
     </div>
@@ -253,10 +251,10 @@ function ArtifactCallout({ artifact, path }: { artifact: ToolArtifact; path?: st
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2">
       <div className="flex flex-wrap items-center gap-1.5">
-        <Sparkles className="size-3.5 shrink-0 text-primary" />
-        <span className="text-[11px] font-semibold text-primary">{t('Artifact')}</span>
+        <Sparkles className="size-(--icon-sm) shrink-0 text-primary" />
+        <span className="text-2xs font-semibold text-primary">{t('Artifact')}</span>
         {artifact.requestFeedback && (
-          <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium text-primary">
+          <span className="rounded-full bg-primary/15 px-2 py-0.5 text-2xs font-medium text-primary">
             {t('Feedback requested')}
           </span>
         )}
@@ -265,7 +263,7 @@ function ArtifactCallout({ artifact, path }: { artifact: ToolArtifact; path?: st
           <button
             type="button"
             onClick={() => openPageFromConversation(path) || openPathFromConversation(path)}
-            className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/10"
+            className="rounded-md px-1.5 py-0.5 text-2xs font-medium text-primary hover:bg-primary/10"
           >
             {t('Open')}
           </button>
@@ -274,15 +272,13 @@ function ArtifactCallout({ artifact, path }: { artifact: ToolArtifact; path?: st
           <button
             type="button"
             onClick={() => ctx.focusComposer?.()}
-            className="rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20"
+            className="rounded-md bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:bg-primary/20"
           >
             {t('Reply')}
           </button>
         )}
       </div>
-      {artifact.summary && (
-        <p className="selectable text-[12.5px] leading-[18px] text-foreground">{artifact.summary}</p>
-      )}
+      {artifact.summary && <p className="selectable text-sm text-foreground">{artifact.summary}</p>}
     </div>
   )
 }
@@ -311,7 +307,7 @@ export function ToolBody({ tool }: { tool: Tool }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <ToolDetail tool={withoutMark(tool)} />
-      <div className="flex items-center gap-2 text-[12px] text-muted-foreground" data-testid="tool-whole">
+      <div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="tool-whole">
         {failed ? (
           <>
             <span>{t('Could not load the whole output')}</span>
@@ -321,7 +317,7 @@ export function ToolBody({ tool }: { tool: Tool }) {
           </>
         ) : (
           <>
-            <LoaderCircle className="size-3.5 animate-spin" />
+            <LoaderCircle className="size-(--icon-sm) animate-spin" />
             <span>{t('Loading the whole output…')}</span>
           </>
         )}
@@ -344,7 +340,7 @@ function ToolDetail({ tool }: { tool: Tool }) {
         parts.push(
           <span
             key="x"
-            className="self-start rounded-md bg-(--danger)/10 px-2 py-0.5 text-[11px] font-semibold text-(--danger)"
+            className="self-start rounded-md bg-(--danger)/10 px-2 py-0.5 text-2xs font-semibold text-(--danger)"
           >
             {tf('Exit code {}', code)}
           </span>,
@@ -392,8 +388,8 @@ function ToolDetail({ tool }: { tool: Tool }) {
           <div key="w" className="flex flex-col gap-1.5">
             {webs.map((r, i) => (
               <div key={i} className="flex min-w-0 flex-col gap-px">
-                <span className="truncate text-[12px] text-foreground">{String(r.title)}</span>
-                <span className="truncate font-mono text-[11px] text-muted-foreground">{String(r.url)}</span>
+                <span className="truncate text-xs text-foreground">{String(r.title)}</span>
+                <span className="truncate font-mono text-2xs text-muted-foreground">{String(r.url)}</span>
               </div>
             ))}
           </div>,
@@ -415,7 +411,7 @@ function ToolDetail({ tool }: { tool: Tool }) {
       const out = str(d, 'output')
       if (desc)
         parts.push(
-          <p key="desc" className="selectable text-[13.5px] leading-5 text-foreground">
+          <p key="desc" className="selectable text-base text-foreground">
             {desc}
           </p>,
         )
@@ -428,7 +424,7 @@ function ToolDetail({ tool }: { tool: Tool }) {
       const s = str(d, 'description') ?? str(d, 'text') ?? str(d, 'title')
       if (s)
         parts.push(
-          <p key="s" className="selectable text-[14px] leading-5 text-foreground">
+          <p key="s" className="selectable text-base text-foreground">
             {s}
           </p>,
         )
@@ -443,10 +439,8 @@ function ToolDetail({ tool }: { tool: Tool }) {
   if (tool.error !== undefined)
     parts.push(
       <div key="e" className="flex gap-2 rounded-lg bg-(--danger)/8 px-3 py-2">
-        <CircleAlert className="mt-px size-[15px] shrink-0 text-(--danger)" />
-        <span className="selectable flex-1 text-[12px] whitespace-pre-wrap break-words text-(--danger)">
-          {tool.error}
-        </span>
+        <CircleAlert className="mt-px size-(--icon-md) shrink-0 text-(--danger)" />
+        <span className="selectable flex-1 text-xs whitespace-pre-wrap break-words text-(--danger)">{tool.error}</span>
       </div>,
     )
   return <div className="flex min-w-0 flex-col gap-2">{parts}</div>
@@ -455,7 +449,7 @@ function ToolDetail({ tool }: { tool: Tool }) {
 export function Lines({ added, removed, className }: { added: number; removed: number; className?: string }) {
   if (added + removed === 0) return null
   return (
-    <span className={cn('flex shrink-0 gap-1 font-mono text-[11px]', className)}>
+    <span className={cn('flex shrink-0 gap-1 font-mono text-2xs', className)}>
       {added > 0 && <span className="text-(--ok)">+{added}</span>}
       {removed > 0 && <span className="text-(--danger)">−{removed}</span>}
     </span>
@@ -494,20 +488,20 @@ function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
           >
             <span className="flex size-4 shrink-0 items-center justify-center">
               {running ? (
-                <LoaderCircle className="size-3.5 animate-spin text-primary" />
+                <LoaderCircle className="size-(--icon-sm) animate-spin text-primary" />
               ) : failed ? (
-                <XCircle className="size-3.5 text-(--danger)" />
+                <XCircle className="size-(--icon-sm) text-(--danger)" />
               ) : stopped ? (
-                <CircleX className="size-3.5 text-muted-foreground/70" />
+                <CircleX className="size-(--icon-sm) text-muted-foreground/70" />
               ) : (
-                <Check className="size-3.5 text-muted-foreground/70" />
+                <Check className="size-(--icon-sm) text-muted-foreground/70" />
               )}
             </span>
-            <ChildOriginMark origin={origin} size={13} />
+            <ChildOriginMark origin={origin} size={14} />
             <ChildDisplayTitle
               child={child}
               className={cn(
-                'text-[12.5px] font-medium',
+                'text-sm font-medium',
                 running ? 'light-sweep-text' : failed ? 'text-foreground' : 'text-foreground/80',
               )}
             />
@@ -515,7 +509,7 @@ function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
             {detail && (
               <span
                 className={cn(
-                  'hidden min-w-0 flex-1 truncate text-[12px] sm:inline',
+                  'hidden min-w-0 flex-1 truncate text-xs sm:inline',
                   failed ? 'text-(--danger)/85' : 'text-(--fg-faint)',
                 )}
                 title={detail}
@@ -523,10 +517,10 @@ function NativeSubAgentCardRow({ tool }: { tool: Tool }) {
                 {detail}
               </span>
             )}
-            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11.5px] text-(--fg-faint)">
+            <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-(--fg-faint)">
               {failed && <span className="text-(--danger)">{t('Failed')}</span>}
               {stopped && <span>{t('Stopped')}</span>}
-              <ChevronRight className="size-3.5 opacity-60 transition-opacity group-hover/sub:opacity-100" />
+              <ChevronRight className="size-(--icon-sm) opacity-60 transition-opacity group-hover/sub:opacity-100" />
             </span>
           </button>
         )
@@ -557,19 +551,19 @@ function WorkflowRow({ tool, open, expandable }: { tool: Tool; open: boolean; ex
       >
         <span className="flex size-4 shrink-0 items-center justify-center">
           {running ? (
-            <LoaderCircle className="size-3.5 animate-spin text-primary" />
+            <LoaderCircle className="size-(--icon-sm) animate-spin text-primary" />
           ) : failed ? (
-            <XCircle className="size-3.5 text-(--danger)" />
+            <XCircle className="size-(--icon-sm) text-(--danger)" />
           ) : stopped ? (
-            <CircleX className="size-3.5 text-muted-foreground/70" />
+            <CircleX className="size-(--icon-sm) text-muted-foreground/70" />
           ) : (
-            <Check className="size-3.5 text-muted-foreground/70" />
+            <Check className="size-(--icon-sm) text-muted-foreground/70" />
           )}
         </span>
-        <ChildOriginMark origin={WORKFLOW_ORIGIN} size={13} />
+        <ChildOriginMark origin={WORKFLOW_ORIGIN} size={14} />
         <span
           className={cn(
-            'min-w-0 truncate text-[12.5px] font-medium',
+            'min-w-0 truncate text-sm font-medium',
             running ? 'light-sweep-text' : failed ? 'text-foreground' : 'text-foreground/80',
           )}
           title={title}
@@ -578,17 +572,17 @@ function WorkflowRow({ tool, open, expandable }: { tool: Tool; open: boolean; ex
         </span>
         <ChildOriginBadge badge={WORKFLOW_ORIGIN.badge} />
         {scriptName && (
-          <span className="hidden min-w-0 flex-1 truncate font-mono text-[11.5px] text-(--fg-faint) sm:inline">
+          <span className="hidden min-w-0 flex-1 truncate font-mono text-2xs text-(--fg-faint) sm:inline">
             {scriptName}
           </span>
         )}
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11.5px] text-(--fg-faint)">
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-(--fg-faint)">
           {failed && <span className="text-(--danger)">{t('Failed')}</span>}
           {stopped && <span>{t('Stopped')}</span>}
           {expandable && (
             <ChevronDown
               className={cn(
-                'size-3.5 opacity-60 transition-transform group-hover/wf:opacity-100',
+                'size-(--icon-sm) opacity-60 transition-transform group-hover/wf:opacity-100',
                 open ? 'rotate-180' : '-rotate-90',
               )}
             />
@@ -640,25 +634,25 @@ function OrchestrationToolRow({ tool, open, expandable }: { tool: Tool; open: bo
         >
           <span className="flex size-4 shrink-0 items-center justify-center">
             {running ? (
-              <LoaderCircle className="size-3.5 animate-spin text-primary" />
+              <LoaderCircle className="size-(--icon-sm) animate-spin text-primary" />
             ) : failed ? (
-              <XCircle className="size-3.5 text-(--danger)" />
+              <XCircle className="size-(--icon-sm) text-(--danger)" />
             ) : stopped ? (
-              <CircleX className="size-3.5 text-muted-foreground/70" />
+              <CircleX className="size-(--icon-sm) text-muted-foreground/70" />
             ) : (
-              <Check className="size-3.5 text-muted-foreground/70" />
+              <Check className="size-(--icon-sm) text-muted-foreground/70" />
             )}
           </span>
           {info.providerId ? (
             <span className="flex shrink-0 items-center">
-              <Mark provider={info.providerId} size={13} />
+              <Mark provider={info.providerId} size={14} />
             </span>
           ) : (
-            <Users className="size-3.5 shrink-0 text-primary/80" />
+            <Users className="size-(--icon-sm) shrink-0 text-primary/80" />
           )}
           <span
             className={cn(
-              'shrink-0 text-[12.5px] font-medium',
+              'shrink-0 text-sm font-medium',
               running ? 'light-sweep-text' : failed ? 'text-foreground' : 'text-foreground/90',
             )}
           >
@@ -666,17 +660,17 @@ function OrchestrationToolRow({ tool, open, expandable }: { tool: Tool; open: bo
           </span>
           {info.summary && (
             <span
-              className={cn('min-w-0 flex-1 truncate text-[12px]', failed ? 'text-(--danger)/85' : 'text-(--fg-faint)')}
+              className={cn('min-w-0 flex-1 truncate text-xs', failed ? 'text-(--danger)/85' : 'text-(--fg-faint)')}
               title={info.summary}
             >
               {info.summary}
             </span>
           )}
           {canOpenWorker && (
-            <ArrowUpRight className="ml-auto size-3.5 shrink-0 text-muted-foreground opacity-65 transition-opacity group-hover/orch:text-primary group-hover/orch:opacity-100" />
+            <ArrowUpRight className="ml-auto size-(--icon-sm) shrink-0 text-muted-foreground opacity-65 transition-opacity group-hover/orch:text-primary group-hover/orch:opacity-100" />
           )}
         </button>
-        <div className="flex shrink-0 items-center gap-1.5 text-[11.5px] text-(--fg-faint)">
+        <div className="flex shrink-0 items-center gap-1.5 text-xs text-(--fg-faint)">
           {failed && <span className="text-(--danger)">{t('Failed')}</span>}
           {stopped && <span>{t('Stopped')}</span>}
           {expandable && (
@@ -687,7 +681,7 @@ function OrchestrationToolRow({ tool, open, expandable }: { tool: Tool; open: bo
               onClick={() => toggleTool(tool.callId)}
               className="flex size-5 items-center justify-center rounded-md text-(--fg-faint) transition-colors hover:bg-(--hl) hover:text-foreground"
             >
-              <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
+              <ChevronDown className={cn('size-(--icon-sm) transition-transform', open && 'rotate-180')} />
             </button>
           )}
         </div>
@@ -778,10 +772,10 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
         >
           <Check className="size-[7px] text-white" strokeWidth={4} />
         </span>
-        <span className="shrink-0 text-[12px] text-muted-foreground">{toolVerb(tool.detailType, tool.name)}</span>
+        <span className="shrink-0 text-sm text-muted-foreground">{toolVerb(tool.detailType, tool.name)}</span>
         {target && <span className="size-[3px] shrink-0 rounded-full bg-(--fg-faint)" />}
         {isFile && tool.summary ? (
-          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-(--fg-faint)">
+          <span className="min-w-0 flex-1 truncate font-mono text-sm text-(--fg-faint)">
             <span
               role="link"
               aria-label={tool.summary.split('/').pop()}
@@ -796,25 +790,25 @@ export const ToolRow = memo(function ToolRow({ tool }: { tool: Tool }) {
             </span>
           </span>
         ) : (
-          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-(--fg-faint)">{target}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-sm text-(--fg-faint)">{target}</span>
         )}
         {artifact?.userFacing && (
-          <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+          <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary">
             {artifact.requestFeedback ? t('Feedback requested') : t('Artifact')}
           </span>
         )}
         {tool.status === 'running' ? (
-          <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
+          <LoaderCircle className="size-(--icon-sm) shrink-0 animate-spin text-muted-foreground" />
         ) : isOrchToolFailed(tool) ? (
-          <X className="size-3.5 shrink-0 text-(--fg-faint)" />
+          <X className="size-(--icon-sm) shrink-0 text-(--fg-faint)" />
         ) : tool.status === 'canceled' ? (
-          <CircleX className="size-3.5 shrink-0 text-(--fg-faint)" />
+          <CircleX className="size-(--icon-sm) shrink-0 text-(--fg-faint)" />
         ) : (
           <Lines added={added} removed={removed} />
         )}
         {expandable && (
           <ChevronDown
-            className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')}
+            className={cn('size-(--icon-sm) shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')}
           />
         )}
       </div>

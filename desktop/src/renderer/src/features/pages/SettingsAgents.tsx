@@ -257,11 +257,11 @@ function AgentRow({
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
             <span className="flex flex-wrap items-center gap-2">
-              <span className="text-[14px] font-medium">{p.label}</span>
-              {installed && <span className="font-mono text-[12px] text-muted-foreground">{weighed ?? installed}</span>}
+              <span className="text-base font-medium">{p.label}</span>
+              {installed && <span className="font-mono text-xs text-muted-foreground">{weighed ?? installed}</span>}
               {update?.updating && (
-                <span className="flex items-center gap-1 text-[12px] text-muted-foreground">
-                  <Spinner className="size-3.5" />
+                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <Spinner className="size-(--icon-sm)" />
                   {t('Updating…')}
                 </span>
               )}
@@ -277,13 +277,13 @@ function AgentRow({
                     void updateAgent(d.path!, [p.id])
                   }}
                 >
-                  <ArrowUp className="size-3.5" />
+                  <ArrowUp className="size-(--icon-sm)" />
                 </span>
               )}
               {gateway && (
                 <span
                   className={cn(
-                    'rounded-full border px-2 text-[11px] leading-5',
+                    'rounded-full border px-2 text-2xs',
                     native ? 'border-warning/50 text-warning' : 'text-muted-foreground',
                   )}
                 >
@@ -291,9 +291,7 @@ function AgentRow({
                 </span>
               )}
               {manualOnly && (
-                <span className="rounded-full border px-2 text-[11px] leading-5 text-muted-foreground">
-                  {t('Manual only')}
-                </span>
+                <span className="rounded-full border px-2 text-2xs text-muted-foreground">{t('Manual only')}</span>
               )}
             </span>
             <span className="flex items-center gap-1.5">
@@ -305,7 +303,7 @@ function AgentRow({
               />
               <span
                 className={cn(
-                  'line-clamp-2 min-w-0 flex-1 text-[12px]',
+                  'line-clamp-2 min-w-0 flex-1 text-xs',
                   standing === 'missing' && !installing ? 'text-destructive' : 'text-muted-foreground',
                 )}
               >
@@ -341,24 +339,24 @@ function AgentRow({
 function Field({ label, children, center }: { label: string; children: ReactNode; center?: boolean }) {
   return (
     <div className={cn('flex gap-3', center ? 'items-center' : 'items-start')}>
-      <span className={cn('w-[120px] shrink-0 text-[12px] text-muted-foreground', !center && 'pt-0.5')}>{label}</span>
+      <span className={cn('w-[120px] shrink-0 text-xs text-muted-foreground', !center && 'pt-0.5')}>{label}</span>
       <div className="min-w-0 flex-1">{children}</div>
     </div>
   )
 }
 
 const Muted = ({ children, className }: { children: ReactNode; className?: string }) => (
-  <span className={cn('text-[12px] text-muted-foreground', className)}>{children}</span>
+  <span className={cn('text-xs text-muted-foreground', className)}>{children}</span>
 )
 const Mono = ({ children }: { children: ReactNode }) => (
-  <span className="selectable font-mono text-[12px] break-all">{children}</span>
+  <span className="selectable font-mono text-xs break-all">{children}</span>
 )
 
 function WarningLine({ children }: { children: ReactNode }) {
   return (
     <div className="flex items-start gap-1.5 text-warning">
-      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
-      <span className="flex-1 text-[12px]">{children}</span>
+      <TriangleAlert className="mt-0.5 size-(--icon-sm) shrink-0" />
+      <span className="flex-1 text-xs">{children}</span>
     </div>
   )
 }
@@ -430,7 +428,7 @@ function Details({
             {canLogout && (
               <button
                 type="button"
-                className="h-[22px] rounded-md px-2 text-[12px] font-medium text-muted-foreground hover:bg-accent"
+                className="h-[22px] rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-accent"
                 onClick={() => void signOut(p.id)}
               >
                 {t('Sign out')}
@@ -448,7 +446,7 @@ function Details({
         <AccentSwatches id={p.id} current={accentOf(config, p.id)} />
       </Field>
       <div className="mt-1 flex flex-col gap-3 border-t pt-3">
-        <div className="text-[12px] font-medium">{t('Model & routing')}</div>
+        <div className="text-xs font-medium">{t('Model & routing')}</div>
         {hasModels && (
           <Field label={t('Preferred model')} center>
             <ProviderDefaultModelField provider={p} config={config} />
@@ -465,10 +463,10 @@ function Details({
             type="button"
             aria-expanded={runtimeOpen}
             onClick={() => setRuntimeOpen((o) => !o)}
-            className="flex h-7 items-center gap-1.5 rounded-md px-1 text-[12px] font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="flex h-7 items-center gap-1.5 rounded-md px-1 text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             <ChevronRight
-              className={cn('size-3.5 shrink-0 transition-transform duration-150', runtimeOpen && 'rotate-90')}
+              className={cn('size-(--icon-sm) shrink-0 transition-transform duration-150', runtimeOpen && 'rotate-90')}
             />
             <span>{t('Runtime')}</span>
           </button>
@@ -491,7 +489,7 @@ function Details({
       {installableHere && <InstallNews id={p.id} />}
       {update?.error && (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[12px] text-destructive">{tf('Update failed: {}', update.error)}</span>
+          <span className="text-xs text-destructive">{tf('Update failed: {}', update.error)}</span>
           {update.command && <Muted className="font-mono">{tf('Run it yourself: {}', update.command)}</Muted>}
         </div>
       )}
@@ -507,7 +505,7 @@ function Details({
               disabled={update?.updating}
               onClick={() => void updateAgent(d.path!, [p.id])}
             >
-              {update?.updating ? <Spinner className="size-3.5" /> : <Download />}
+              {update?.updating ? <Spinner className="size-(--icon-sm)" /> : <Download />}
               {update?.updating ? tf('Updating to {}…', latest) : tf('Update to {}', latest)}
             </Button>
           )}
@@ -518,7 +516,7 @@ function Details({
               disabled={update?.updating}
               onClick={() => void updateAgent(d.path!, [p.id])}
             >
-              {update?.updating ? <Spinner className="size-3.5" /> : <Download />}
+              {update?.updating ? <Spinner className="size-(--icon-sm)" /> : <Download />}
               {update?.updating ? t('Updating…') : t('Update CLI')}
             </Button>
           )}
@@ -541,7 +539,7 @@ function InstallButtons({ id }: { id: string }) {
   return (
     <>
       <Button size="sm" onClick={() => void installAgent(id)} disabled={install?.running}>
-        {install?.running ? <Spinner className="size-3.5" /> : <Download />}
+        {install?.running ? <Spinner className="size-(--icon-sm)" /> : <Download />}
         {install?.running ? t('Installing…') : install?.error ? t('Try again') : t('Install')}
       </Button>
       {install?.running && (
@@ -566,31 +564,31 @@ function InstallNews({ id }: { id: string }) {
   if (!install) return null
   if (install.running)
     return (
-      <div className="flex min-w-0 items-baseline gap-2 text-[12px] text-muted-foreground" aria-live="polite">
+      <div className="flex min-w-0 items-baseline gap-2 text-xs text-muted-foreground" aria-live="polite">
         <span className="shrink-0 tabular-nums">{elapsed(Date.now() - (install.startedAt ?? Date.now()))}</span>
-        <span className="min-w-0 truncate font-mono text-[11px]">{install.line ?? t('Installing…')}</span>
+        <span className="min-w-0 truncate font-mono text-2xs">{install.line ?? t('Installing…')}</span>
       </div>
     )
   if (!install.error) return null
   const log = install.log ?? []
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <span className="text-[12px] text-destructive">{tf('Could not install it: {}', install.error)}</span>
+      <span className="text-xs text-destructive">{tf('Could not install it: {}', install.error)}</span>
       {log.length > 1 && (
         <>
           <button
             type="button"
             aria-expanded={logOpen}
             onClick={() => setLogOpen((o) => !o)}
-            className="flex h-6 items-center gap-1 self-start rounded-md text-[12px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="flex h-6 items-center gap-1 self-start rounded-md text-xs text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             <ChevronRight
-              className={cn('size-3.5 shrink-0 transition-transform duration-150', logOpen && 'rotate-90')}
+              className={cn('size-(--icon-sm) shrink-0 transition-transform duration-150', logOpen && 'rotate-90')}
             />
             {t('Installer output')}
           </button>
           {logOpen && (
-            <pre className="max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted-foreground select-text">
+            <pre className="max-h-48 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-2xs leading-relaxed whitespace-pre-wrap text-muted-foreground select-text">
               {log.join('\n')}
             </pre>
           )}
@@ -611,7 +609,7 @@ function LoginLine({ diagnostic: d }: { diagnostic?: Diagnostic }) {
           ? `${t('Not authenticated')} · ${m}`
           : t('Not authenticated')
         : t('Not signed in')
-    return <span className="text-[12px] text-warning">{label}</span>
+    return <span className="text-xs text-warning">{label}</span>
   }
   const parts = [
     methodName(l.method) ?? t('Signed in'),
@@ -740,7 +738,7 @@ function ProviderRoutingField({ id, config }: { id: string; config: Json | null 
       </div>
       <div className="flex items-center gap-2">
         <Input
-          className="h-8 flex-1 text-[12px]"
+          className="h-8 flex-1 text-xs"
           value={note}
           maxLength={120}
           onChange={(e) => setNote(e.target.value)}
@@ -803,7 +801,7 @@ function PlanNote({ plan }: { plan: ProviderPlan }) {
   return (
     <div
       data-testid="provider-plan"
-      className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground"
+      className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-2xs text-muted-foreground"
     >
       <span>{tf('Plan: {}', plan.name)}</span>
       {link && (
@@ -816,7 +814,7 @@ function PlanNote({ plan }: { plan: ProviderPlan }) {
             onClick={() => void window.aries.openExternal(link)}
           >
             {t('Upgrade plan')}
-            <ExternalLink className="size-3" />
+            <ExternalLink className="size-(--icon-xs)" />
           </button>
         </>
       )}
@@ -873,12 +871,12 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
     .filter(({ m }) => !filtering || m.name.toLowerCase().includes(needle) || m.id.toLowerCase().includes(needle))
   const ids = display.map((m) => m.id)
 
-  const small = 'h-6 rounded-md px-2 text-[11px] text-muted-foreground hover:bg-accent'
+  const small = 'h-6 rounded-md px-2 text-2xs text-muted-foreground hover:bg-accent'
   return (
     <div className="mt-1 flex flex-col gap-2 border-t pt-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[12px] font-medium">{t('Models')}</span>
-        <span className="text-[11px] text-muted-foreground">{stats.join(' · ')}</span>
+        <span className="text-xs font-medium">{t('Models')}</span>
+        <span className="text-2xs text-muted-foreground">{stats.join(' · ')}</span>
         <span className="flex-1" />
         {(family === 'antigravity' || family === 'claude' || family === 'grok') && providerAvailable(p) && (
           <button
@@ -890,7 +888,7 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
               void refreshProviderModels(p.id).finally(() => setRefreshing(false))
             }}
           >
-            <RotateCw className={cn('size-3', refreshing && 'animate-spin')} />
+            <RotateCw className={cn('size-(--icon-xs)', refreshing && 'animate-spin')} />
             {t('Refresh')}
           </button>
         )}
@@ -932,7 +930,7 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
         </div>
       )}
       {visible.length === 0 ? (
-        <div className="rounded-lg border bg-card px-3 py-2 text-[11px] text-muted-foreground">
+        <div className="rounded-lg border bg-card px-3 py-2 text-2xs text-muted-foreground">
           {filtering ? t('No matching models') : t('No models reported for this provider yet')}
         </div>
       ) : (
@@ -964,7 +962,7 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
                   {heading && (
                     <div
                       className={cn(
-                        'px-2 pb-0.5 text-[11px] font-medium text-muted-foreground/70',
+                        'px-2 pb-0.5 text-2xs font-medium text-muted-foreground/70',
                         pos === 0 ? 'pt-1' : 'pt-2.5',
                       )}
                     >
@@ -985,18 +983,19 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
                         onClick={() => toggleFav(m.id)}
                       >
                         <Star
-                          className={cn('size-[13px]', fav ? 'fill-warning text-warning' : 'text-muted-foreground/60')}
+                          className={cn(
+                            'size-(--icon-sm)',
+                            fav ? 'fill-warning text-warning' : 'text-muted-foreground/60',
+                          )}
                         />
                       </button>
                     </Tip>
                     <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                      <span
-                        className={cn('truncate text-[12px]', mHidden ? 'text-muted-foreground' : 'text-foreground')}
-                      >
+                      <span className={cn('truncate text-xs', mHidden ? 'text-muted-foreground' : 'text-foreground')}>
                         {m.name}
                       </span>
                       {m.id !== m.name && (
-                        <span className="truncate font-mono text-[11px] text-muted-foreground/70">{m.id}</span>
+                        <span className="truncate font-mono text-2xs text-muted-foreground/70">{m.id}</span>
                       )}
                     </span>
                     {!mHidden && !filtering && (
@@ -1012,7 +1011,7 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
                               up ? 'hover:bg-accent' : 'opacity-25',
                             )}
                           >
-                            <ArrowUp className="size-3 text-muted-foreground" />
+                            <ArrowUp className="size-(--icon-xs) text-muted-foreground" />
                           </button>
                         </Tip>
                         <Tip label={t('Move down')}>
@@ -1026,7 +1025,7 @@ function ModelsSection({ provider: p, family }: { provider: Provider; family: st
                               down ? 'hover:bg-accent' : 'opacity-25',
                             )}
                           >
-                            <ArrowDown className="size-3 text-muted-foreground" />
+                            <ArrowDown className="size-(--icon-xs) text-muted-foreground" />
                           </button>
                         </Tip>
                       </span>
@@ -1170,7 +1169,7 @@ function SignInBlock({ id, way }: { id: string; way: Way }) {
 function CommandBox({ command }: { command: string }) {
   return (
     <div className="flex items-center gap-2 rounded-lg border bg-muted py-1 pr-1 pl-3">
-      <code className="selectable min-w-0 flex-1 font-mono text-[12px] break-all">{command}</code>
+      <code className="selectable min-w-0 flex-1 font-mono text-xs break-all">{command}</code>
       <Button
         variant="ghost"
         size="icon-sm"
@@ -1212,7 +1211,7 @@ function AppSignIn({ id, brand, command }: { id: string; brand: Brand; command?:
   if (state.step === 'failed')
     return (
       <div className="flex flex-col gap-2">
-        <span className="text-[12px] text-destructive">{tf('The sign-in did not finish: {}', state.error)}</span>
+        <span className="text-xs text-destructive">{tf('The sign-in did not finish: {}', state.error)}</span>
         <div>
           <Button size="sm" onClick={start}>
             {mark}
@@ -1225,7 +1224,7 @@ function AppSignIn({ id, brand, command }: { id: string; brand: Brand; command?:
   if (state.step === 'starting' || state.step === 'verifying')
     return (
       <div className="flex flex-wrap items-center gap-2">
-        <Spinner className="size-3.5" />
+        <Spinner className="size-(--icon-sm)" />
         <Muted>
           {state.step === 'starting' ? t('Opening the sign-in…') : t('Verifying sign-in and loading models…')}
         </Muted>
@@ -1234,8 +1233,8 @@ function AppSignIn({ id, brand, command }: { id: string; brand: Brand; command?:
     )
   if (state.step === 'done')
     return (
-      <span className="flex items-center gap-1.5 text-[12px] text-success">
-        <Check className="size-3.5" />
+      <span className="flex items-center gap-1.5 text-xs text-success">
+        <Check className="size-(--icon-sm)" />
         {t('Signed in')}
       </span>
     )
@@ -1248,7 +1247,7 @@ function AppSignIn({ id, brand, command }: { id: string; brand: Brand; command?:
             : tf('On any device, open {} and enter this code:', state.url)}
         </Muted>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="selectable font-mono text-[16px] font-semibold">{state.code}</span>
+          <span className="selectable font-mono text-xl font-semibold">{state.code}</span>
           <Button
             size="icon-sm"
             variant="ghost"
@@ -1328,15 +1327,15 @@ const sameKind = (a: Kind, b: Kind) =>
     : a.kind === 'endpoint' && b.kind === 'endpoint' && a.preset === b.preset
 
 const Hint = ({ children, className }: { children: ReactNode; className?: string }) => (
-  <p className={cn('text-[12px] leading-[18px] text-muted-foreground', className)}>{children}</p>
+  <p className={cn('text-xs text-muted-foreground', className)}>{children}</p>
 )
 
 function Labelled({ label, about, children }: { label: string; about: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-[12px] font-medium">{label}</span>
+      <span className="text-xs font-medium">{label}</span>
       {children}
-      <span className="text-[11px] text-muted-foreground">{about}</span>
+      <span className="text-2xs text-muted-foreground">{about}</span>
     </div>
   )
 }
@@ -1405,7 +1404,7 @@ function ModelsField({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] font-medium">{t('Models')}</span>
+        <span className="text-xs font-medium">{t('Models')}</span>
         <Button
           data-testid="provider-fetch-models"
           size="sm"
@@ -1413,7 +1412,7 @@ function ModelsField({
           disabled={!ready || busy}
           onClick={load}
         >
-          {busy && <Spinner className="size-3.5" />}
+          {busy && <Spinner className="size-(--icon-sm)" />}
           {t('Fetch from the endpoint')}
         </Button>
       </div>
@@ -1424,7 +1423,7 @@ function ModelsField({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
       />
-      <span className="text-[11px] text-muted-foreground">
+      <span className="text-2xs text-muted-foreground">
         {!canFetch || ready || offered
           ? about
           : `${about}. ${t('With the address and the key in, the endpoint can list them')}`}
@@ -1447,14 +1446,14 @@ function ModelsField({
                 aria-pressed={chosen.includes(id)}
                 onClick={() => onChange(toggleModel(value, id))}
                 className={cn(
-                  'rounded-md border px-2 py-0.5 font-mono text-[11px] hover:bg-accent/60',
+                  'rounded-md border px-2 py-0.5 font-mono text-2xs hover:bg-accent/60',
                   chosen.includes(id) ? 'border-primary bg-primary/10' : 'text-muted-foreground',
                 )}
               >
                 {id}
               </button>
             ))}
-            {!shown.length && <span className="text-[11px] text-muted-foreground">{t('None match')}</span>}
+            {!shown.length && <span className="text-2xs text-muted-foreground">{t('None match')}</span>}
           </div>
         </div>
       )}
@@ -1570,10 +1569,10 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
       >
         <ProviderMark family={family} size={18} />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate text-[14px] font-medium">{t(label)}</span>
-          <span className="truncate text-[11px] text-muted-foreground">{t(note)}</span>
+          <span className="truncate text-base font-medium">{t(label)}</span>
+          <span className="truncate text-2xs text-muted-foreground">{t(note)}</span>
         </span>
-        {selected && <Check className="size-3.5 text-primary" />}
+        {selected && <Check className="size-(--icon-sm) text-primary" />}
       </button>
     )
   }
@@ -1609,13 +1608,13 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
             >
               <span
                 className={cn(
-                  'flex size-5 items-center justify-center rounded-full border text-[11px]',
+                  'flex size-5 items-center justify-center rounded-full border text-2xs',
                   current || done ? 'border-primary text-primary' : 'text-muted-foreground',
                 )}
               >
-                {done ? <Check className="size-3" /> : i + 1}
+                {done ? <Check className="size-(--icon-xs)" /> : i + 1}
               </span>
-              <span className={cn('text-[12px] font-medium', current ? 'text-foreground' : 'text-muted-foreground')}>
+              <span className={cn('text-xs font-medium', current ? 'text-foreground' : 'text-muted-foreground')}>
                 {t(label)}
               </span>
             </div>
@@ -1625,7 +1624,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
       <div className="scroll-thin -mx-1 flex max-h-[60vh] flex-col gap-3 overflow-x-hidden overflow-y-auto px-1">
         {step === 0 && (
           <>
-            <div className="text-[12px] font-medium text-muted-foreground">{t('Accounts')}</div>
+            <div className="text-xs font-medium text-muted-foreground">{t('Accounts')}</div>
             {pair(
               card({ kind: 'account', base: 'claude' }, 'claude', 'Claude Code', 'Claude account'),
               card({ kind: 'account', base: 'codex' }, 'codex', 'Codex', 'ChatGPT account'),
@@ -1643,7 +1642,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
               </div>
               {more && pair(card({ kind: 'account', base: 'gemini' }, 'gemini', 'Gemini CLI', 'Gemini CLI account'))}
             </div>
-            <div className="text-[12px] font-medium text-muted-foreground">{t('API endpoints')}</div>
+            <div className="text-xs font-medium text-muted-foreground">{t('API endpoints')}</div>
             {endpointCards.map((c, i) => (i % 2 === 0 ? <div key={i}>{pair(c, endpointCards[i + 1])}</div> : null))}
           </>
         )}
@@ -1651,8 +1650,8 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
           <>
             {secondAccount && (
               <div className="flex items-start gap-2 rounded-lg bg-primary/[0.06] p-3">
-                <Info className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                <span className="flex-1 text-[12px]">
+                <Info className="mt-0.5 size-(--icon-sm) shrink-0 text-primary" />
+                <span className="flex-1 text-xs">
                   {tf(
                     "A separate work account is fine. Aries does not manage a pile of {} accounts and never switches between them on its own: switching to get around a plan's limits can get them banned",
                     BASE_LABEL[kind.base],
@@ -1692,7 +1691,7 @@ export function AddProviderDialog({ onClose }: { onClose: () => void }) {
                   about={t('A Google account uses its subscription; an API key and Agent Platform are billed by use')}
                 >
                   <Seg<AgyAuth>
-                    className="max-w-full [&>button]:px-2 [&>button]:text-[13px]"
+                    className="max-w-full [&>button]:px-2 [&>button]:text-sm"
                     value={agyAuth}
                     onChange={setAgyAuth}
                     options={AGY_AUTHS.map((a) => ({

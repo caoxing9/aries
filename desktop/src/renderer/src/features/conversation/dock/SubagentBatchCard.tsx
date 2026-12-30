@@ -144,32 +144,29 @@ function LiveChildRow({
         waiting && 'bg-(--dot-warn)/[0.07]',
       )}
     >
-      <ChildOriginMark origin={origin} provider={child.provider} size={13} />
+      <ChildOriginMark origin={origin} provider={child.provider} size={14} />
       <ChildDisplayTitle
         child={child}
         className={cn(
-          'max-w-[260px] shrink-0 text-[12.5px] font-medium',
+          'max-w-[260px] shrink-0 text-sm font-medium',
           single && waitingOnWorkers ? 'light-sweep-text' : 'text-foreground',
         )}
       />
       <span
-        className={cn(
-          'min-w-0 flex-1 truncate text-[12px]',
-          waiting ? 'font-medium text-(--warn)' : 'text-(--fg-faint)',
-        )}
+        className={cn('min-w-0 flex-1 truncate text-xs', waiting ? 'font-medium text-(--warn)' : 'text-(--fg-faint)')}
         title={activity}
       >
         {activity}
       </span>
-      <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-(--fg-faint) tabular-nums">
+      <span className="flex shrink-0 items-center gap-2 text-2xs text-(--fg-faint) tabular-nums">
         {hasDiff && diff && (
-          <span className="font-mono text-[11px]">
+          <span className="font-mono text-2xs">
             {diff.additions > 0 && <span className="text-(--ok)">+{diff.additions}</span>}
             {diff.deletions > 0 && <span className="ml-1 text-(--danger)">−{diff.deletions}</span>}
           </span>
         )}
         {rightTag}
-        <ChevronRight className="size-3.5 text-(--fg-faint)" />
+        <ChevronRight className="size-(--icon-sm) text-(--fg-faint)" />
       </span>
     </button>
   )
@@ -255,13 +252,13 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
         data-phase={phase}
         data-waiting={dock.waitingOnWorkers || undefined}
       >
-        <div className="flex h-9 items-center gap-2 rounded-[14px] border border-border bg-card px-3 text-[12.5px] shadow-2xs">
+        <div className="flex h-9 items-center gap-2 rounded-[14px] border border-border bg-card px-3 text-sm shadow-2xs">
           <CalmDot tone="active" />
           <span className="light-sweep-text font-medium">
             {tf(waitingCount === 1 ? 'Waiting on {} sub-agent' : 'Waiting on {} sub-agents', waitingCount)}
           </span>
           <span className="flex-1" />
-          {waitingElapsed && <span className="text-[11.5px] text-(--fg-faint) tabular-nums">{waitingElapsed}</span>}
+          {waitingElapsed && <span className="text-2xs text-(--fg-faint) tabular-nums">{waitingElapsed}</span>}
         </div>
       </div>
     )
@@ -291,7 +288,7 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
             idx > 0 && '-ml-1.5',
           )}
         >
-          <ChildOriginMark origin={childOrigin(c, agent.provider)} provider={c.provider} size={11.5} />
+          <ChildOriginMark origin={childOrigin(c, agent.provider)} provider={c.provider} size={12} />
         </span>
       ))}
     </span>
@@ -326,24 +323,26 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
           aria-expanded={!collapsed}
           onClick={() => setCollapsed((v) => !v)}
           className={cn(
-            'flex h-9 w-full items-center gap-2 border-b bg-secondary/40 px-3 text-left text-[12.5px] outline-none transition-colors duration-200 hover:bg-secondary/60',
+            'flex h-9 w-full items-center gap-2 border-b bg-secondary/40 px-3 text-left text-sm outline-none transition-colors duration-200 hover:bg-secondary/60',
             collapsed && !inlineWorkerApproval ? 'border-transparent' : 'border-border/65',
           )}
         >
           {leading}
-          {failedCount > 0 && <XCircle className="size-3.5 shrink-0 text-(--danger)" />}
-          {failedCount === 0 && interruptedCount > 0 && <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />}
+          {failedCount > 0 && <XCircle className="size-(--icon-sm) shrink-0 text-(--danger)" />}
+          {failedCount === 0 && interruptedCount > 0 && (
+            <AlertTriangle className="size-(--icon-sm) shrink-0 text-(--warn)" />
+          )}
           <span className={cn('shrink-0 font-medium', dock.waitingOnWorkers ? 'light-sweep-text' : 'text-foreground')}>
             {primaryText}
           </span>
           {detailText && <span className="min-w-0 flex-1 truncate text-muted-foreground">{detailText}</span>}
           {!detailText && <span className="flex-1" />}
           {dock.waitingOnWorkers && waitingElapsed && (
-            <span className="shrink-0 text-[11.5px] text-(--fg-faint) tabular-nums">{waitingElapsed}</span>
+            <span className="shrink-0 text-2xs text-(--fg-faint) tabular-nums">{waitingElapsed}</span>
           )}
           <ChevronDown
             className={cn(
-              'size-3.5 shrink-0 text-(--fg-faint) transition-transform duration-200 ease-out',
+              'size-(--icon-sm) shrink-0 text-(--fg-faint) transition-transform duration-200 ease-out',
               !collapsed && 'rotate-180',
             )}
           />
@@ -374,11 +373,11 @@ export function LiveSubagentBatchCard({ agent, model }: { agent: Agent; model: C
                 type="button"
                 data-testid="subagent-batch-expand-all"
                 onClick={() => setShowAll((v) => !v)}
-                className="flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
+                className="flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
               >
                 <ChevronDown
                   className={cn(
-                    'size-3.5 text-(--fg-faint) transition-transform duration-200 ease-out',
+                    'size-(--icon-sm) text-(--fg-faint) transition-transform duration-200 ease-out',
                     showAll && 'rotate-180',
                   )}
                 />
@@ -406,16 +405,13 @@ function InlineApprovalRow({
   return (
     <div
       data-testid="dock-approval-strip"
-      className="mx-0.5 mb-1 flex items-center gap-2 rounded-[10px] border border-(--dot-warn)/25 bg-(--dot-warn)/[0.085] px-2.5 py-1.5 text-[12.5px]"
+      className="mx-0.5 mb-1 flex items-center gap-2 rounded-[10px] border border-(--dot-warn)/25 bg-(--dot-warn)/[0.085] px-2.5 py-1.5 text-sm"
     >
       <CalmDot tone="warn" />
       <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
         <span className="shrink-0 font-medium text-foreground">{tf('{} needs approval', label)}</span>
         {permission.description && (
-          <span
-            className="min-w-0 truncate font-mono text-[11.5px] text-muted-foreground"
-            title={permission.description}
-          >
+          <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={permission.description}>
             {permission.description}
           </span>
         )}
@@ -423,21 +419,21 @@ function InlineApprovalRow({
       <button
         type="button"
         onClick={() => openChildView({ kind: 'worker', parentId, id: worker.id })}
-        className="h-6 shrink-0 rounded-[7px] border border-border bg-card px-2 text-[11.5px] font-medium text-foreground hover:bg-secondary"
+        className="h-6 shrink-0 rounded-[7px] border border-border bg-card px-2 text-xs font-medium text-foreground hover:bg-secondary"
       >
         {t('Inspect')}
       </button>
       <button
         type="button"
         onClick={() => answerPermission(worker.id, permission.id, false, { actionId: denyActionId })}
-        className="h-6 shrink-0 rounded-[7px] border border-border bg-card px-2 text-[11.5px] font-medium text-foreground hover:bg-secondary"
+        className="h-6 shrink-0 rounded-[7px] border border-border bg-card px-2 text-xs font-medium text-foreground hover:bg-secondary"
       >
         {t('Deny')}
       </button>
       <button
         type="button"
         onClick={() => answerPermission(worker.id, permission.id, true, { actionId: allowActionId })}
-        className="h-6 shrink-0 rounded-[7px] bg-foreground px-2.5 text-[11.5px] font-medium text-background hover:opacity-90"
+        className="h-6 shrink-0 rounded-[7px] bg-foreground px-2.5 text-xs font-medium text-background hover:opacity-90"
       >
         {t('Allow')}
       </button>
@@ -470,13 +466,11 @@ function SettledEntryRow({ entry }: { entry: SettledBatchEntry }) {
   const inner = (
     <>
       {entry.originNode}
-      <span className="max-w-[260px] shrink-0 truncate text-[12.5px] font-medium text-foreground">
-        {entry.titleNode}
-      </span>
+      <span className="max-w-[260px] shrink-0 truncate text-sm font-medium text-foreground">{entry.titleNode}</span>
       {entry.detail && (
         <span
           className={cn(
-            'min-w-0 flex-1 truncate text-[12px]',
+            'min-w-0 flex-1 truncate text-xs',
             entry.status === 'failed'
               ? 'text-(--danger)/85'
               : entry.status === 'interrupted'
@@ -489,9 +483,9 @@ function SettledEntryRow({ entry }: { entry: SettledBatchEntry }) {
         </span>
       )}
       {!entry.detail && <span className="flex-1" />}
-      <span className="flex shrink-0 items-center gap-2 text-[11.5px] text-(--fg-faint) tabular-nums">
+      <span className="flex shrink-0 items-center gap-2 text-2xs text-(--fg-faint) tabular-nums">
         {((entry.additions ?? 0) > 0 || (entry.deletions ?? 0) > 0) && (
-          <span className="font-mono text-[11px]">
+          <span className="font-mono text-2xs">
             {(entry.additions ?? 0) > 0 && <span className="text-(--ok)">+{entry.additions}</span>}
             {(entry.deletions ?? 0) > 0 && <span className="ml-1 text-(--danger)">−{entry.deletions}</span>}
           </span>
@@ -504,7 +498,7 @@ function SettledEntryRow({ entry }: { entry: SettledBatchEntry }) {
         >
           {statusLabel}
         </span>
-        {entry.onOpen && <ChevronRight className="size-3.5 text-(--fg-faint)" />}
+        {entry.onOpen && <ChevronRight className="size-(--icon-sm) text-(--fg-faint)" />}
       </span>
     </>
   )
@@ -583,7 +577,7 @@ export function SettledSubagentBatchCard({
           aria-expanded={open}
           onClick={() => setFold(agentId, foldId, !open)}
           className={cn(
-            'flex h-9 w-full items-center gap-2 border-b bg-secondary/40 px-3 text-left text-[12.5px] outline-none transition-colors duration-200 hover:bg-secondary/60',
+            'flex h-9 w-full items-center gap-2 border-b bg-secondary/40 px-3 text-left text-sm outline-none transition-colors duration-200 hover:bg-secondary/60',
             open ? 'border-border/65' : 'border-transparent',
           )}
         >
@@ -600,14 +594,16 @@ export function SettledSubagentBatchCard({
               </span>
             ))}
           </span>
-          {failedCount > 0 && <XCircle className="size-3.5 shrink-0 text-(--danger)" />}
-          {failedCount === 0 && interruptedCount > 0 && <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />}
+          {failedCount > 0 && <XCircle className="size-(--icon-sm) shrink-0 text-(--danger)" />}
+          {failedCount === 0 && interruptedCount > 0 && (
+            <AlertTriangle className="size-(--icon-sm) shrink-0 text-(--warn)" />
+          )}
           <span className="shrink-0 font-medium text-foreground/90">{heading}</span>
           {statusSummary && <span className="min-w-0 flex-1 truncate text-muted-foreground">{statusSummary}</span>}
           {!statusSummary && <span className="flex-1" />}
           <ChevronDown
             className={cn(
-              'size-3.5 shrink-0 text-(--fg-faint) transition-transform duration-200 ease-out',
+              'size-(--icon-sm) shrink-0 text-(--fg-faint) transition-transform duration-200 ease-out',
               open && 'rotate-180',
             )}
           />
@@ -623,11 +619,11 @@ export function SettledSubagentBatchCard({
                 type="button"
                 data-testid="subagent-batch-expand-all"
                 onClick={() => setShowAll((v) => !v)}
-                className="flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
+                className="flex h-7 w-full items-center gap-1.5 rounded-lg px-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-(--hl) hover:text-foreground"
               >
                 <ChevronDown
                   className={cn(
-                    'size-3.5 text-(--fg-faint) transition-transform duration-200 ease-out',
+                    'size-(--icon-sm) text-(--fg-faint) transition-transform duration-200 ease-out',
                     showAll && 'rotate-180',
                   )}
                 />

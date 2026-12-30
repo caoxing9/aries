@@ -52,7 +52,7 @@ function IslandMark({ animate = false, className }: { animate?: boolean; classNa
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const stroke = `url(#${id})`
   return (
-    <svg viewBox="0 0 24 24" className={cn('size-4 shrink-0', className)} aria-hidden>
+    <svg viewBox="0 0 24 24" className={cn('size-(--icon-md) shrink-0', className)} aria-hidden>
       <defs>
         <linearGradient id={id} x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#ffe6d3" />
@@ -85,9 +85,14 @@ function StageIcon({
 }) {
   if (stage === 'running') return <IslandMark animate={animate} className={className} />
   if (stage === 'waiting' || stage === 'question')
-    return <Hand className={cn(animate && 'hand-wave', 'size-4 shrink-0', TONE[stage], className)} strokeWidth={2.4} />
+    return (
+      <Hand
+        className={cn(animate && 'hand-wave', 'size-(--icon-md) shrink-0', TONE[stage], className)}
+        strokeWidth={2.4}
+      />
+    )
   const Glyph = stage === 'failed' ? TriangleAlert : stage === 'limited' ? Clock : Check
-  return <Glyph className={cn('size-4 shrink-0', TONE[stage], className)} strokeWidth={2.4} />
+  return <Glyph className={cn('size-(--icon-md) shrink-0', TONE[stage], className)} strokeWidth={2.4} />
 }
 
 function since(row: IslandRow, now: number): string {
@@ -117,13 +122,13 @@ function Row({ row, zh, now, animate }: { row: IslandRow; zh: boolean; now: numb
         ) : (
           <StageIcon stage={row.stage} animate={animate} />
         )}
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-white">{row.title}</span>
-        <span className={cn('shrink-0 text-[11.5px] font-medium', TONE[row.stage])}>{word(row.stage, zh)}</span>
-        <span className="w-14 shrink-0 text-right font-mono text-[11px] text-white/45 tabular-nums">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium text-white">{row.title}</span>
+        <span className={cn('shrink-0 text-xs font-medium', TONE[row.stage])}>{word(row.stage, zh)}</span>
+        <span className="w-14 shrink-0 text-right font-mono text-2xs text-white/45 tabular-nums">
           {since(row, now)}
         </span>
       </div>
-      {!!row.detail && <div className="ml-[26px] truncate font-mono text-[11.5px] text-white/50">{row.detail}</div>}
+      {!!row.detail && <div className="ml-[26px] truncate font-mono text-xs text-white/50">{row.detail}</div>}
       {row.permissionId && (
         <div className="mt-1 ml-[26px] flex gap-2">
           {(
@@ -139,7 +144,7 @@ function Row({ row, zh, now, animate }: { row: IslandRow; zh: boolean; now: numb
                 event.stopPropagation()
                 bridge.ask({ kind: 'answer', agentId: row.id, permissionId: row.permissionId!, allow })
               }}
-              className={cn('h-7 flex-1 rounded-full text-[12.5px] font-semibold', tone)}
+              className={cn('h-7 flex-1 rounded-full text-sm font-semibold', tone)}
             >
               {label}
             </button>
@@ -154,13 +159,13 @@ function Quiet({ zh }: { zh: boolean }) {
   return (
     <div className="flex items-center gap-3 px-2.5 pt-1 pb-2">
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-white/85">{word('quiet', zh)}</div>
-        <div className="mt-0.5 text-[11.5px] text-white/45">{word('quietHint', zh)}</div>
+        <div className="text-sm font-medium text-white/85">{word('quiet', zh)}</div>
+        <div className="mt-0.5 text-xs text-white/45">{word('quietHint', zh)}</div>
       </div>
       <button
         type="button"
         onClick={() => bridge.ask({ kind: 'new' })}
-        className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-white/12 pr-3 pl-2 text-[12px] font-medium text-white hover:bg-white/20 [&_svg]:size-3.5"
+        className="flex h-7 shrink-0 items-center gap-1 rounded-full bg-white/12 pr-3 pl-2 text-xs font-medium text-white hover:bg-white/20 [&_svg]:size-(--icon-sm)"
       >
         <Plus />
         {word('newChat', zh)}
@@ -176,15 +181,13 @@ function Usage({ usage, zh }: { usage: IslandState['usage']; zh: boolean }) {
   if (!usage.length) return null
   return (
     <div className="mx-2.5 mt-1.5 border-t border-white/10 pt-2.5">
-      <div className="mb-1.5 text-[11px] text-white/40">{word('quotaLeft', zh)}</div>
+      <div className="mb-1.5 text-2xs text-white/40">{word('quotaLeft', zh)}</div>
       <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
         {usage.slice(0, 4).map((u) => (
           <div key={u.id} className="flex min-w-0 items-center gap-2">
-            <span className="flex w-[84px] shrink-0 items-baseline gap-1 text-[11.5px] text-white/75">
+            <span className="flex w-[84px] shrink-0 items-baseline gap-1 text-xs text-white/75">
               <span className="min-w-0 truncate">{u.name}</span>
-              {u.count && u.count > 1 && (
-                <span className="shrink-0 font-mono text-[10px] text-white/45">×{u.count}</span>
-              )}
+              {u.count && u.count > 1 && <span className="shrink-0 font-mono text-2xs text-white/45">×{u.count}</span>}
             </span>
             {u.segments && u.segments.length >= 2 ? (
               <span className="flex h-1 flex-1 gap-0.5 overflow-hidden">
@@ -199,7 +202,7 @@ function Usage({ usage, zh }: { usage: IslandState['usage']; zh: boolean }) {
                 <span className={cn('block h-full rounded-full', usageTone(u.left))} style={{ width: `${u.left}%` }} />
               </span>
             )}
-            <span className={cn('w-8 shrink-0 text-right font-mono text-[11px]', usageText(u.left))}>{u.left}%</span>
+            <span className={cn('w-8 shrink-0 text-right font-mono text-2xs', usageText(u.left))}>{u.left}%</span>
           </div>
         ))}
       </div>
@@ -218,7 +221,7 @@ function RestRight({ state }: { state: IslandState }) {
           : state.limited > 0
             ? [state.limited, 'text-zinc-300']
             : [state.done, 'text-emerald-400']
-  return <span className={cn('font-mono text-[12px] font-semibold tabular-nums', tone)}>{count}</span>
+  return <span className={cn('font-mono text-xs font-semibold tabular-nums', tone)}>{count}</span>
 }
 
 function OpenAries({ zh }: { zh: boolean }) {
@@ -226,7 +229,7 @@ function OpenAries({ zh }: { zh: boolean }) {
     <button
       type="button"
       onClick={() => bridge.openAries()}
-      className="flex h-6 shrink-0 items-center gap-1 rounded-full bg-white/12 pr-2.5 pl-2 text-[12px] font-medium text-white hover:bg-white/20 [&_svg]:size-3.5"
+      className="flex h-6 shrink-0 items-center gap-1 rounded-full bg-white/12 pr-2.5 pl-2 text-xs font-medium text-white hover:bg-white/20 [&_svg]:size-(--icon-sm)"
     >
       <AppWindow />
       {word('openAries', zh)}
@@ -254,8 +257,8 @@ function MenuBarPanel({ state, now, hidden }: { state: IslandState | null; now: 
     <div ref={panel} className="overflow-hidden rounded-[20px] bg-black text-white select-none">
       <div className="flex h-[30px] items-center justify-between px-3">
         <span className="flex items-center gap-2">
-          {top ? <StageIcon stage={top.stage} animate={animate} /> : <IslandMark className="size-4" />}
-          <span className="text-[12.5px] font-semibold">Aries</span>
+          {top ? <StageIcon stage={top.stage} animate={animate} /> : <IslandMark className="size-(--icon-md)" />}
+          <span className="text-sm font-semibold">Aries</span>
           {top && state && <RestRight state={state} />}
         </span>
         <OpenAries zh={zh} />
@@ -394,8 +397,8 @@ function Island() {
                 className={cn('flex items-center', compact ? 'justify-center' : 'gap-2')}
                 style={compact ? { width: WING } : undefined}
               >
-                <StageIcon stage={top.stage} animate={animate} className={compact ? 'size-3.5' : undefined} />
-                {!compact && <span className="text-[12.5px] font-semibold">Aries</span>}
+                <StageIcon stage={top.stage} animate={animate} className={compact ? 'size-(--icon-sm)' : undefined} />
+                {!compact && <span className="text-sm font-semibold">Aries</span>}
                 {open && <RestRight state={state!} />}
               </span>
               {open ? (
@@ -411,8 +414,8 @@ function Island() {
           ) : open ? (
             <>
               <span className="flex items-center gap-2">
-                <IslandMark className="size-4" />
-                <span className="text-[12.5px] font-semibold">Aries</span>
+                <IslandMark className="size-(--icon-md)" />
+                <span className="text-sm font-semibold">Aries</span>
               </span>
               <OpenAries zh={zh} />
             </>

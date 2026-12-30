@@ -232,9 +232,9 @@ const hitRate = (k: Tokens) => {
 function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-xl border bg-card px-4 py-3">
-      <span className="truncate text-[11px] text-muted-foreground">{label}</span>
-      <span className="truncate text-[18px] font-semibold">{value}</span>
-      {note && <span className="line-clamp-2 text-[11px] text-muted-foreground/70">{note}</span>}
+      <span className="truncate text-2xs text-muted-foreground">{label}</span>
+      <span className="truncate text-xl font-semibold">{value}</span>
+      {note && <span className="line-clamp-2 text-2xs text-muted-foreground/70">{note}</span>}
     </div>
   )
 }
@@ -282,7 +282,7 @@ function DaysChart({ stats, lastDay }: { stats: Stats; lastDay: number }) {
           )
         })}
       </div>
-      <div className="flex text-[11px] text-muted-foreground/70">
+      <div className="flex text-2xs text-muted-foreground/70">
         <span className="flex-1">{dayLabel(lastDay - n + 1)}</span>
         <span>{t('Today')}</span>
       </div>
@@ -293,15 +293,15 @@ function DaysChart({ stats, lastDay }: { stats: Stats; lastDay: number }) {
 const NUM = 'w-[76px] shrink-0 truncate text-right'
 
 function ModelsTable({ stats }: { stats: Stats }) {
-  if (!stats.models.length) return <p className="text-[14px] text-muted-foreground">{t('No sessions in this range')}</p>
-  const head = (s: string) => <span className={cn(NUM, 'text-[11px] text-muted-foreground/70')}>{s}</span>
+  if (!stats.models.length) return <p className="text-base text-muted-foreground">{t('No sessions in this range')}</p>
+  const head = (s: string) => <span className={cn(NUM, 'text-2xs text-muted-foreground/70')}>{s}</span>
   const cell = (s: string, strong = false) => (
-    <span className={cn(NUM, 'font-mono text-[12px]', strong ? 'text-foreground' : 'text-muted-foreground')}>{s}</span>
+    <span className={cn(NUM, 'font-mono text-xs', strong ? 'text-foreground' : 'text-muted-foreground')}>{s}</span>
   )
   return (
     <SectionCard>
       <div className="flex items-center gap-2 border-b px-4 py-2">
-        <span className="flex-1 text-[11px] text-muted-foreground/70">{t('Model')}</span>
+        <span className="flex-1 text-2xs text-muted-foreground/70">{t('Model')}</span>
         {head(t('Input'))}
         {head(t('Output'))}
         {head(t('Cache read'))}
@@ -317,8 +317,8 @@ function ModelsTable({ stats }: { stats: Stats }) {
             className="flex items-center gap-2 border-t px-4 py-2 first-of-type:border-t-0"
           >
             <span className="flex min-w-0 flex-1 items-center gap-2">
-              <ProviderGlyph source={m.source} className="size-3.5" />
-              <span className="selectable truncate font-mono text-[12px]">{m.model}</span>
+              <ProviderGlyph source={m.source} className="size-(--icon-sm)" />
+              <span className="selectable truncate font-mono text-xs">{m.model}</span>
             </span>
             {cell(compact(k.input))}
             {cell(compact(k.output))}
@@ -343,10 +343,10 @@ function HistorySection() {
     <section className="flex flex-col gap-4">
       <div className="flex items-center gap-3">
         <div className="flex flex-1 items-center gap-2">
-          <h2 className="text-[16px] font-medium">
+          <h2 className="text-xl font-medium">
             {remote ? t("Connected computer's sessions") : t("This computer's sessions")}
           </h2>
-          {reading && report && <Spinner className="size-4" />}
+          {reading && report && <Spinner className="size-(--icon-md)" />}
         </div>
         <Segmented<Range>
           value={range}
@@ -359,13 +359,13 @@ function HistorySection() {
         />
       </div>
       {!report && reading && <div className="h-[240px] animate-pulse rounded-xl bg-muted/50" />}
-      {!report && !reading && <p className="text-[14px] text-muted-foreground">{t('No session logs found')}</p>}
+      {!report && !reading && <p className="text-base text-muted-foreground">{t('No session logs found')}</p>}
       {report && stats && (
         <div className="flex flex-col gap-4">
           <TotalsRow totals={stats.totals} />
           {range !== 'today' && <DaysChart stats={stats} lastDay={report.lastDay} />}
           <ModelsTable stats={stats} />
-          <p className="text-[11px] text-muted-foreground/70">
+          <p className="text-2xs text-muted-foreground/70">
             {t(
               'Cost is an estimate at API list prices, not your subscription bill. Models without a known price are left out of it',
             )}
@@ -446,12 +446,12 @@ function WindowCell({
   family: string
 }) {
   if (!w || w.used === undefined) {
-    return <span className="text-[12px] text-muted-foreground/40">—</span>
+    return <span className="text-xs text-muted-foreground/40">—</span>
   }
   const nowMs = Date.now()
   const now = Math.floor(nowMs / 1000)
   const eff = windowEffectiveUsed(w, nowMs)
-  if (!eff) return <span className="text-[12px] text-muted-foreground/40">—</span>
+  if (!eff) return <span className="text-xs text-muted-foreground/40">—</span>
   const used = eff.used
   const left = Math.round(Math.max(0, Math.min(100, 100 - used)))
   const resetsSec = w.resetsAt ? rfc3339(w.resetsAt) : null
@@ -483,10 +483,10 @@ function WindowCell({
               />
             )}
           </span>
-          <span className={cn('w-8 shrink-0 text-right font-mono text-[12px] font-semibold tabular-nums', tone)}>
+          <span className={cn('w-8 shrink-0 text-right font-mono text-xs font-semibold tabular-nums', tone)}>
             {left}%
           </span>
-          <span className="min-w-[44px] shrink-0 text-right font-mono text-[11px] whitespace-nowrap text-muted-foreground/75 tabular-nums">
+          <span className="min-w-[44px] shrink-0 text-right font-mono text-2xs whitespace-nowrap text-muted-foreground/75 tabular-nums">
             {resetsIn || (untouched ? t('Unused') : '')}
           </span>
         </div>
@@ -499,14 +499,14 @@ function WindowCell({
           className="z-50 flex w-[264px] flex-col gap-2 rounded-xl border bg-popover p-3 text-popover-foreground shadow-md outline-hidden data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-[12.5px] font-semibold">{usage.name}</span>
-            <span className={cn('font-mono text-[12px] font-semibold tabular-nums', tone)}>{tf('{}% left', left)}</span>
+            <span className="truncate text-sm font-semibold">{usage.name}</span>
+            <span className={cn('font-mono text-xs font-semibold tabular-nums', tone)}>{tf('{}% left', left)}</span>
           </div>
-          <div className="text-[11.5px] text-muted-foreground">
+          <div className="text-xs text-muted-foreground">
             {w.label} · {tf('{}% used', Math.round(used))}
           </div>
           {current.length >= 2 && <Trend points={current} resets={resetsSec} length={length} tone={tone} />}
-          <div className="flex flex-col gap-0.5 text-[11px] text-muted-foreground">
+          <div className="flex flex-col gap-0.5 text-2xs text-muted-foreground">
             {resetsSec !== null && eff.resets && eff.resets > nowMs ? (
               <span>{tf('Resets {}', timeLabel(resetsSec))}</span>
             ) : untouched ? (
@@ -549,10 +549,10 @@ function ResetLine({
 }) {
   return (
     <div className="flex items-center gap-2">
-      {icon ?? <Ticket className="size-3.5 text-muted-foreground" />}
+      {icon ?? <Ticket className="size-(--icon-sm) text-muted-foreground" />}
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-[12px]">{title}</span>
-        {note && <span className="text-[11px] text-muted-foreground/70">{note}</span>}
+        <span className="truncate text-xs">{title}</span>
+        {note && <span className="text-2xs text-muted-foreground/70">{note}</span>}
       </div>
       {action}
     </div>
@@ -577,12 +577,10 @@ function UpdateCli({ program, provider }: { program: string; provider: string })
           })
         }
       >
-        {update.updating ? <Spinner className="size-4" /> : <Download />}
+        {update.updating ? <Spinner className="size-(--icon-md)" /> : <Download />}
         {update.updating ? t('Updating…') : update.latest ? tf('Update to {}', update.latest) : t('Update CLI')}
       </Button>
-      {update.error && (
-        <span className="text-[12px] text-destructive">{tf('Could not update it: {}', update.error)}</span>
-      )}
+      {update.error && <span className="text-xs text-destructive">{tf('Could not update it: {}', update.error)}</span>}
     </div>
   )
 }
@@ -646,27 +644,27 @@ function FamilyMatrix({
     <div className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex items-center gap-2">
-          <ProviderMark family={group.family} size={17} />
-          <h3 className="text-[14.5px] font-semibold">{group.name}</h3>
+          <ProviderMark family={group.family} size={18} />
+          <h3 className="text-base font-semibold">{group.name}</h3>
         </div>
         {multi && (
-          <span className="rounded-full border bg-secondary px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+          <span className="rounded-full border bg-secondary px-2 py-0.5 text-2xs font-medium text-muted-foreground">
             {tf('{} accounts', group.accounts.length)}
           </span>
         )}
         {multi && availableCount > 0 && (
-          <span className="rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-success">
+          <span className="rounded-full bg-success/12 px-2 py-0.5 text-2xs font-medium text-success">
             {tf('{} available', availableCount)}
           </span>
         )}
         {multi && group.exhaustedCount > 0 && (
-          <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive">
+          <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-2xs font-medium text-destructive">
             {tf('{} exhausted', group.exhaustedCount)}
           </span>
         )}
         <div className="flex-1" />
         {activeSortCol && (
-          <Button size="sm" variant="ghost" className="h-7 px-2 text-[11.5px]" onClick={() => setSortCol(null)}>
+          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setSortCol(null)}>
             {t('Reset order')}
           </Button>
         )}
@@ -675,7 +673,7 @@ function FamilyMatrix({
             size="sm"
             variant={onlyAvailable ? 'secondary' : 'outline'}
             aria-pressed={onlyAvailable}
-            className="h-7 px-2.5 text-[11.5px]"
+            className="h-7 px-2.5 text-xs"
             onClick={() => setOnlyAvailable((v) => !v)}
           >
             {t('Available only')}
@@ -685,7 +683,7 @@ function FamilyMatrix({
 
       <SectionCard>
         {multi && group.accounts.length >= 3 && (
-          <div className="flex items-center justify-between gap-2 border-b bg-secondary/35 px-4 py-2 text-[11.5px] text-muted-foreground">
+          <div className="flex items-center justify-between gap-2 border-b bg-secondary/35 px-4 py-2 text-xs text-muted-foreground">
             <span>
               {tf('{} of {} accounts', rows.length, group.accounts.length)} ·{' '}
               {t('Click a column header to sort by remaining quota')}
@@ -693,9 +691,9 @@ function FamilyMatrix({
           </div>
         )}
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-[12px]">
+          <table className="w-full border-collapse text-xs">
             <thead>
-              <tr className="border-b text-left text-[11.5px] font-medium text-muted-foreground">
+              <tr className="border-b text-left text-xs font-medium text-muted-foreground">
                 <th className="py-2.5 pr-3 pl-4 font-medium whitespace-nowrap">{t('Account')}</th>
                 {hasPlanCol && <th className="px-3 py-2.5 font-medium whitespace-nowrap">{t('Plan')}</th>}
                 {group.columns.map((col) => {
@@ -718,11 +716,11 @@ function FamilyMatrix({
                       >
                         <span>{columnTitle(col)}</span>
                         {multi && col.avgLeft !== null && (
-                          <span className="font-mono text-[10.5px] font-normal text-muted-foreground/75">
+                          <span className="font-mono text-2xs font-normal text-muted-foreground/75">
                             {tf('avg {}%', col.avgLeft)}
                           </span>
                         )}
-                        {sorted && <ArrowDown className="size-3" />}
+                        {sorted && <ArrowDown className="size-(--icon-xs)" />}
                       </button>
                     </th>
                   )
@@ -748,7 +746,7 @@ function FamilyMatrix({
                         {multi && (
                           <span
                             className={cn(
-                              'inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px] font-mono text-[10.5px] font-semibold',
+                              'inline-flex size-[18px] shrink-0 items-center justify-center rounded-[5px] font-mono text-2xs font-semibold',
                               ROW_BADGE_TONES[originalIndex % ROW_BADGE_TONES.length],
                             )}
                           >
@@ -757,11 +755,11 @@ function FamilyMatrix({
                         )}
                         <span className="font-medium text-foreground">{usage.name}</span>
                         {!hasPlanCol && usage.plan && (
-                          <span className="text-[11px] text-muted-foreground">{usage.plan}</span>
+                          <span className="text-2xs text-muted-foreground">{usage.plan}</span>
                         )}
                         {!onlyError && usage.error && (
                           <span title={usage.error} className="inline-flex text-warning">
-                            <AlertCircle className="size-3.5" />
+                            <AlertCircle className="size-(--icon-sm)" />
                           </span>
                         )}
                       </div>
@@ -775,7 +773,7 @@ function FamilyMatrix({
                     {onlyError ? (
                       <td colSpan={windowColSpan} className="px-3 py-2.5 align-middle">
                         <div className="flex flex-wrap items-center gap-3">
-                          {usage.error && <span className="text-[12px] text-muted-foreground">{usage.error}</span>}
+                          {usage.error && <span className="text-xs text-muted-foreground">{usage.error}</span>}
                           {usage.updateProgram && !remote && (
                             <UpdateCli program={usage.updateProgram} provider={usage.id} />
                           )}
@@ -804,7 +802,7 @@ function FamilyMatrix({
                         {credits ? (
                           <div className="flex flex-col gap-1.5">
                             {credits.error && (
-                              <span className="text-[11px] text-muted-foreground/70">
+                              <span className="text-2xs text-muted-foreground/70">
                                 {tf('Resets: {}', credits.error)}
                               </span>
                             )}
@@ -818,17 +816,17 @@ function FamilyMatrix({
                                     className="flex items-center gap-2"
                                     title={expires !== null ? tf('expires {}', timeLabel(expires)) : undefined}
                                   >
-                                    <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
-                                      <Ticket className="size-3" />
+                                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                                      <Ticket className="size-(--icon-xs)" />
                                       {o.label} × {o.count}
                                     </span>
                                     {busy ? (
-                                      <Spinner className="size-3.5" />
+                                      <Spinner className="size-(--icon-sm)" />
                                     ) : (
                                       <Button
                                         size="sm"
                                         variant="outline"
-                                        className="h-6 px-2 text-[11px]"
+                                        className="h-6 px-2 text-2xs"
                                         onClick={() => onUse(usage.id, o)}
                                       >
                                         {t('Use')}
@@ -874,7 +872,7 @@ function UseResetDialog({ provider, option, onClose }: { provider: string; optio
       <DialogContent className="flex flex-col gap-4 sm:max-w-none" style={{ width: 'min(468px, calc(100vw - 48px))' }}>
         <DialogHeader>
           <DialogTitle>{t('Use a reset credit?')}</DialogTitle>
-          <DialogDescription className="text-[14px] leading-5 whitespace-pre-line text-muted-foreground">
+          <DialogDescription className="text-base whitespace-pre-line text-muted-foreground">
             {(option.description ? `${option.description}\n\n` : '') +
               tf(
                 'This uses 1 of your {} {} reset credits ({}). It cannot be undone.',
@@ -919,10 +917,10 @@ function LimitsSection() {
   const groups = list ? groupUsageByFamily(list, agents) : null
   return (
     <section className="flex flex-col gap-5">
-      <h2 className="text-[16px] font-medium">{t('Plan limits')}</h2>
+      <h2 className="text-xl font-medium">{t('Plan limits')}</h2>
       {!groups && <div className="h-[140px] animate-pulse rounded-xl bg-muted/50" />}
       {groups && groups.length === 0 && (
-        <p className="text-[14px] text-muted-foreground">{error ?? t('No usage reported by your providers')}</p>
+        <p className="text-base text-muted-foreground">{error ?? t('No usage reported by your providers')}</p>
       )}
       {groups && groups.length > 0 && (
         <div className="flex flex-col gap-6">

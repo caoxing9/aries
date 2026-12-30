@@ -83,7 +83,7 @@ export function Chip({ children, tone = 'muted' }: { children: ReactNode; tone?:
   return (
     <span
       className={cn(
-        'inline-flex h-5 shrink-0 items-center rounded-full px-2 text-[11px] font-medium',
+        'inline-flex h-5 shrink-0 items-center rounded-full px-2 text-2xs font-medium',
         tone === 'warning' ? 'bg-warning/14 text-warning' : 'bg-muted text-muted-foreground',
       )}
     >
@@ -93,7 +93,7 @@ export function Chip({ children, tone = 'muted' }: { children: ReactNode; tone?:
 }
 
 export const LabelChip = ({ name }: { name: string }) => (
-  <span className="inline-flex h-[18px] max-w-[120px] items-center truncate rounded-full bg-foreground/6 px-1.5 text-[11px] text-muted-foreground">
+  <span className="inline-flex h-[18px] max-w-[120px] items-center truncate rounded-full bg-foreground/6 px-1.5 text-2xs text-muted-foreground">
     {name}
   </span>
 )
@@ -104,12 +104,12 @@ function Person({ login, size }: { login: string; size: number }) {
       <span className="overflow-hidden rounded-full bg-foreground/8" style={{ width: size, height: size }}>
         <img src={`https://github.com/${login}.png?size=${size * 2}`} alt="" className="size-full object-cover" />
       </span>
-      <span className="truncate text-[13px] text-muted-foreground">{login}</span>
+      <span className="truncate text-sm text-muted-foreground">{login}</span>
     </span>
   )
 }
 
-const Dot = () => <span className="text-[13px] text-muted-foreground/60">·</span>
+const Dot = () => <span className="text-sm text-muted-foreground/60">·</span>
 
 function IconButton({
   label,
@@ -129,7 +129,7 @@ function IconButton({
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 [&_svg]:size-3.5"
+      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40 [&_svg]:size-(--icon-sm)"
     >
       {children}
     </button>
@@ -164,8 +164,8 @@ function Head({
   if (compact) {
     return (
       <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
-          <span className={cn('inline-flex items-center gap-1 font-medium [&_svg]:size-3', tone)}>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className={cn('inline-flex items-center gap-1 font-medium [&_svg]:size-(--icon-xs)', tone)}>
             {glyph}
             {state}
           </span>
@@ -178,15 +178,15 @@ function Head({
           {(d.additions > 0 || d.deletions > 0) && (
             <>
               <Dot />
-              <span className="font-mono text-[11.5px]">
+              <span className="font-mono text-xs">
                 <span className="text-success">+{d.additions}</span>{' '}
                 <span className="text-destructive">−{d.deletions}</span>
               </span>
             </>
           )}
         </div>
-        <h1 className="selectable text-[15px] leading-[21px] font-semibold break-words">{d.title}</h1>
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-muted-foreground">
+        <h1 className="selectable text-lg font-semibold break-words">{d.title}</h1>
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
           {d.author && <Person login={d.author} size={15} />}
           {d.updatedAt && (
             <>
@@ -200,9 +200,9 @@ function Head({
             type="button"
             title={t('Copy branch name')}
             onClick={() => void navigator.clipboard.writeText(d.head).then(() => notify(t('Copied')))}
-            className="flex max-w-full items-center gap-1 self-start rounded-md bg-muted/70 px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-accent"
+            className="flex max-w-full items-center gap-1 self-start rounded-md bg-muted/70 px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent"
           >
-            <GitCompare className="size-3 shrink-0" />
+            <GitCompare className="size-(--icon-xs) shrink-0" />
             <span className="min-w-0 truncate font-mono">
               {d.base} ← {d.head}
             </span>
@@ -215,12 +215,12 @@ function Head({
 
   return (
     <div className="flex flex-col gap-2.5">
-      <div className="flex items-center gap-1.5 text-[13px]">
-        <GithubMark className="size-3.5 shrink-0 text-muted-foreground" />
+      <div className="flex items-center gap-1.5 text-sm">
+        <GithubMark className="size-(--icon-sm) shrink-0 text-muted-foreground" />
         <span className="text-muted-foreground">
           {t('Pull request')} #{d.number}
         </span>
-        <span className={cn('[&_svg]:size-[13px]', tone)}>{glyph}</span>
+        <span className={cn('[&_svg]:size-(--icon-sm)', tone)}>{glyph}</span>
         <span className={cn('font-medium', tone)}>{state}</span>
         <span className="min-w-0 flex-1 truncate text-muted-foreground">{repo}</span>
         <div className="flex shrink-0 items-center gap-0.5">
@@ -234,7 +234,7 @@ function Head({
           )}
         </div>
       </div>
-      <h1 className="selectable line-clamp-2 text-[20px] leading-[26px] font-semibold">{d.title}</h1>
+      <h1 className="selectable line-clamp-2 text-2xl font-semibold">{d.title}</h1>
       <div className="flex flex-wrap items-center gap-2">
         {d.author && (
           <>
@@ -243,7 +243,7 @@ function Head({
           </>
         )}
         {d.assignees.length === 0 ? (
-          <span className="text-[13px] text-muted-foreground">{t('Unassigned')}</span>
+          <span className="text-sm text-muted-foreground">{t('Unassigned')}</span>
         ) : (
           <span className="flex gap-2">
             {d.assignees.map((a) => (
@@ -254,17 +254,17 @@ function Head({
         {d.createdAt && (
           <>
             <Dot />
-            <span className="text-[13px] text-muted-foreground">{tf('Created {}', agoLong(d.createdAt))}</span>
+            <span className="text-sm text-muted-foreground">{tf('Created {}', agoLong(d.createdAt))}</span>
           </>
         )}
         <Dot />
-        <span className="text-[13px] text-muted-foreground">{tf('Updated {}', agoLong(d.updatedAt))}</span>
+        <span className="text-sm text-muted-foreground">{tf('Updated {}', agoLong(d.updatedAt))}</span>
         {d.base && d.head && (
           <>
             <Dot />
             <span className="flex items-center gap-1">
-              <GitCompare className="size-3 text-muted-foreground" />
-              <span className="truncate text-[13px] text-muted-foreground">
+              <GitCompare className="size-(--icon-xs) text-muted-foreground" />
+              <span className="truncate text-sm text-muted-foreground">
                 {d.base} ← {d.head}
               </span>
               <button
@@ -274,7 +274,7 @@ function Head({
                 onClick={() => void navigator.clipboard.writeText(d.head).then(() => notify(t('Copied')))}
                 className="flex size-5 items-center justify-center rounded-sm hover:bg-accent"
               >
-                <Copy className="size-[11px] text-muted-foreground/70" />
+                <Copy className="size-(--icon-xs) text-muted-foreground/70" />
               </button>
             </span>
           </>
@@ -282,7 +282,7 @@ function Head({
         {review && (
           <>
             <Dot />
-            <span className={cn('text-[13px]', review[1])}>{review[0]}</span>
+            <span className={cn('text-sm', review[1])}>{review[0]}</span>
           </>
         )}
       </div>
@@ -306,7 +306,7 @@ function Outline({
       type="button"
       onClick={onClick}
       className={cn(
-        'flex h-7 items-center gap-1.5 rounded-md border border-foreground/15 px-3 text-[13px] [&_svg]:size-3.5',
+        'flex h-7 items-center gap-1.5 rounded-md border border-foreground/15 px-3 text-sm [&_svg]:size-(--icon-sm)',
         danger ? 'hover:bg-destructive/8' : 'hover:bg-accent',
       )}
     >
@@ -388,10 +388,14 @@ function Actions({
                   onClick={() => setConfirm(way)}
                   className={cn(
                     'flex items-center gap-1.5 font-medium hover:opacity-85 disabled:opacity-60',
-                    compact ? 'px-2.5 text-[12.5px]' : 'px-3 text-[13px]',
+                    compact ? 'px-2.5 text-sm' : 'px-3 text-sm',
                   )}
                 >
-                  {acting ? <LoaderCircle className="size-3.5 animate-spin" /> : <GitMerge className="size-3.5" />}
+                  {acting ? (
+                    <LoaderCircle className="size-(--icon-sm) animate-spin" />
+                  ) : (
+                    <GitMerge className="size-(--icon-sm)" />
+                  )}
                   {wayWord}
                 </button>
                 <DropdownMenu>
@@ -401,7 +405,7 @@ function Actions({
                       aria-label={t('Merge options')}
                       className="flex w-6 items-center justify-center border-l border-background/25"
                     >
-                      <ChevronDown className="size-3" />
+                      <ChevronDown className="size-(--icon-xs)" />
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="start" className="w-72">
@@ -409,8 +413,8 @@ function Actions({
                       <DropdownMenuItem key={w} onSelect={() => setWay(w)} className="items-start">
                         <Check className={cn('mt-0.5', way !== w && 'opacity-0')} />
                         <span className="flex flex-col gap-0.5">
-                          <span className="text-[13px]">{label}</span>
-                          <span className="text-[12px] text-muted-foreground">{detail}</span>
+                          <span className="text-sm">{label}</span>
+                          <span className="text-xs text-muted-foreground">{detail}</span>
                         </span>
                       </DropdownMenuItem>
                     ))}
@@ -454,7 +458,7 @@ function Actions({
                     title={t('More')}
                     className="flex size-7 items-center justify-center rounded-md border border-foreground/15 text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
-                    <MoreHorizontal className="size-3.5" />
+                    <MoreHorizontal className="size-(--icon-sm)" />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-48">
@@ -506,9 +510,9 @@ function Actions({
               <button
                 type="button"
                 onClick={() => void window.aries.openExternal(externalUrl)}
-                className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[13px] text-muted-foreground hover:bg-accent"
+                className="flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground hover:bg-accent"
               >
-                <ExternalLink className="size-3.5" />
+                <ExternalLink className="size-(--icon-sm)" />
                 {t('Review on GitHub')}
               </button>
             )}
@@ -521,8 +525,8 @@ function Actions({
         >
           {asked && (
             <>
-              <span className="text-[13px] font-medium">{asked.title}</span>
-              <span className="text-[12.5px] text-muted-foreground">{asked.detail}</span>
+              <span className="text-sm font-medium">{asked.title}</span>
+              <span className="text-sm text-muted-foreground">{asked.detail}</span>
               <div className="flex justify-end gap-2 pt-2">
                 <Button variant="ghost" size="sm" onClick={() => setConfirm(null)}>
                   {t('Cancel')}
@@ -534,7 +538,7 @@ function Actions({
                     setConfirm(null)
                     act(repo, d.number, confirm)
                   }}
-                  className={cn('h-7 rounded-md px-3 text-[13px] font-medium', tone)}
+                  className={cn('h-7 rounded-md px-3 text-sm font-medium', tone)}
                 >
                   {asked.word}
                 </button>
@@ -544,29 +548,29 @@ function Actions({
         </PopoverContent>
       </Popover>
       {conflicting && (
-        <p className="text-[12.5px] text-warning">{t('This branch has conflicts: resolve them before merging')}</p>
+        <p className="text-sm text-warning">{t('This branch has conflicts: resolve them before merging')}</p>
       )}
     </div>
   )
 }
 
 function Message({ children }: { children: ReactNode }) {
-  return <div className="flex justify-center py-8 text-center text-[14px] text-muted-foreground">{children}</div>
+  return <div className="flex justify-center py-8 text-center text-base text-muted-foreground">{children}</div>
 }
 
 function Failure({ words, externalUrl, onRetry }: { words: string; externalUrl: string; onRetry?: () => void }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-10">
       <CircleAlert className="size-5 text-destructive" />
-      <p className="max-w-[460px] text-center text-[13px] text-destructive">{words}</p>
+      <p className="max-w-[460px] text-center text-sm text-destructive">{words}</p>
       <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
         <Button size="sm" variant="secondary" onClick={() => void window.aries.openExternal(externalUrl)}>
-          <ExternalLink className="size-3.5" />
+          <ExternalLink className="size-(--icon-sm)" />
           {t('Open in browser')}
         </Button>
         {onRetry && (
           <Button size="sm" variant="ghost" onClick={onRetry}>
-            <RotateCw className="size-3.5" />
+            <RotateCw className="size-(--icon-sm)" />
             {t('Try again')}
           </Button>
         )}
@@ -608,14 +612,14 @@ function Summary({ repo, d, compact }: { repo: string; d: Detail; compact: boole
         {d.body.trim() ? (
           <Markdown
             text={d.body.trim()}
-            className={cn('selectable', compact ? 'text-[13.5px] leading-[22px]' : 'text-[14.5px] leading-6')}
+            className={cn('selectable', compact ? 'text-base' : 'text-lg leading-relaxed')}
           />
         ) : (
-          <p className="text-[13px] text-muted-foreground">{t('No description')}</p>
+          <p className="text-sm text-muted-foreground">{t('No description')}</p>
         )}
         {d.comments.length > 0 && (
           <div className="flex flex-col gap-3 border-t pt-2">
-            <span className="pt-2 text-[11.5px] font-medium text-muted-foreground">
+            <span className="pt-2 text-xs font-medium text-muted-foreground">
               {tf('{} comments', d.comments.length)}
             </span>
             <div className="flex flex-col gap-4">
@@ -632,14 +636,11 @@ function Summary({ repo, d, compact }: { repo: string; d: Detail; compact: boole
                   <div key={`${c.at}-${i}`} className="flex flex-col gap-1.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <Person login={c.author} size={20} />
-                      {review && <span className={cn('text-[13px] font-medium', review[1])}>{review[0]}</span>}
-                      <span className="text-[11.5px] text-muted-foreground/70">{agoLong(c.at)}</span>
+                      {review && <span className={cn('text-sm font-medium', review[1])}>{review[0]}</span>}
+                      <span className="text-xs text-muted-foreground/70">{agoLong(c.at)}</span>
                     </div>
                     {c.body.trim() && (
-                      <Markdown
-                        text={c.body.trim()}
-                        className={cn('selectable text-[13px] leading-[21px]', compact ? 'ml-5' : 'ml-7')}
-                      />
+                      <Markdown text={c.body.trim()} className={cn('selectable text-sm', compact ? 'ml-5' : 'ml-7')} />
                     )}
                   </div>
                 )
@@ -662,7 +663,7 @@ function Summary({ repo, d, compact }: { repo: string; d: Detail; compact: boole
           />
           <div className="flex justify-end">
             <Button variant="secondary" size="sm" disabled={!words.trim() || sending} onClick={() => void send()}>
-              {sending ? <Spinner className="size-3.5" /> : <MessageSquare />}
+              {sending ? <Spinner className="size-(--icon-sm)" /> : <MessageSquare />}
               {t('Comment')}
             </Button>
           </div>
@@ -724,7 +725,7 @@ function Code({
         compact ? 'px-3 py-3' : 'px-8 py-4',
       )}
     >
-      <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span>{plural(files.length, '1 file', '{} files')}</span>
         <span className="font-mono">
           <span className="text-success">+{additions}</span> <span className="text-destructive">−{deletions}</span>
@@ -734,14 +735,14 @@ function Code({
           <button
             type="button"
             onClick={onOpenInTab}
-            className="flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="flex h-6 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <Maximize2 className="size-3" />
+            <Maximize2 className="size-(--icon-xs)" />
             {t('Open in a tab')}
           </button>
         ) : (
           !compact && (
-            <div className="flex items-center rounded-md border p-0.5 text-[11.5px]">
+            <div className="flex items-center rounded-md border p-0.5 text-xs">
               {(['unified', 'split'] as const).map((mode) => (
                 <button
                   key={mode}
@@ -760,7 +761,7 @@ function Code({
         )}
       </div>
       {answer.value.truncated === true && (
-        <p className="text-[13px] text-warning">{t('This diff is long and was cut: GitHub has all of it')}</p>
+        <p className="text-sm text-warning">{t('This diff is long and was cut: GitHub has all of it')}</p>
       )}
       {files.map((f) => {
         const isFolded = shouldFoldPrDiff(f, folded, PR_FOLD_LINES)
@@ -772,13 +773,13 @@ function Code({
               aria-expanded={open}
               onClick={() => setFolded((prev) => ({ ...prev, [f.path]: open }))}
               className={cn(
-                'flex h-8 w-full items-center gap-2 bg-muted/40 px-3 text-left font-mono text-[12px] outline-none hover:bg-accent/60 focus-visible:bg-accent/60',
+                'flex h-8 w-full items-center gap-2 bg-muted/40 px-3 text-left font-mono text-xs outline-none hover:bg-accent/60 focus-visible:bg-accent/60',
                 open && 'border-b',
               )}
             >
               <span
                 className={cn(
-                  'w-2.5 shrink-0 text-[9px] text-muted-foreground transition-transform',
+                  'w-2.5 shrink-0 text-2xs text-muted-foreground transition-transform',
                   !open && '-rotate-90',
                 )}
               >
@@ -820,8 +821,8 @@ function Checks({
       <div className={cn('flex flex-col gap-3', compact ? 'px-3.5 pt-3.5 pb-6' : 'px-8 pt-5 pb-8')}>
         {failing.length > 0 && (
           <div className="flex flex-wrap items-center gap-2.5 rounded-lg bg-destructive/8 p-3">
-            <CircleX className="size-4 shrink-0 text-destructive" />
-            <span className="min-w-0 flex-1 text-[13px]">{tf('{} checks failing', failing.length)}</span>
+            <CircleX className="size-(--icon-md) shrink-0 text-destructive" />
+            <span className="min-w-0 flex-1 text-sm">{tf('{} checks failing', failing.length)}</span>
             {canFix && (
               <Button
                 size="sm"
@@ -853,15 +854,13 @@ function Checks({
                   compact ? 'px-3 py-2.5' : 'px-4 py-3',
                 )}
               >
-                <span className={cn('shrink-0 [&_svg]:size-[15px]', tone)}>{glyph}</span>
+                <span className={cn('shrink-0 [&_svg]:size-(--icon-md)', tone)}>{glyph}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] font-medium">{c.name}</span>
-                  {c.workflow && (
-                    <span className="block truncate text-[11.5px] text-muted-foreground">{c.workflow}</span>
-                  )}
+                  <span className="block truncate text-sm font-medium">{c.name}</span>
+                  {c.workflow && <span className="block truncate text-xs text-muted-foreground">{c.workflow}</span>}
                 </span>
-                <span className={cn('shrink-0 text-[11.5px]', tone)}>{word}</span>
-                {c.url && <ExternalLink className="size-3 shrink-0 text-muted-foreground/60" />}
+                <span className={cn('shrink-0 text-xs', tone)}>{word}</span>
+                {c.url && <ExternalLink className="size-(--icon-xs) shrink-0 text-muted-foreground/60" />}
               </button>
             )
           })}
@@ -876,7 +875,7 @@ function Tab({ label, on, lead, onClick }: { label: string; on: boolean; lead?: 
     <button type="button" onClick={onClick} className="group/tab flex h-9 flex-col justify-end rounded-sm">
       <span
         className={cn(
-          'flex flex-1 items-center gap-1.5 px-0.5 text-[13px] font-medium',
+          'flex flex-1 items-center gap-1.5 px-0.5 text-sm font-medium',
           on ? 'text-foreground' : 'text-muted-foreground group-hover/tab:text-foreground',
         )}
       >
@@ -948,11 +947,8 @@ export function PullRequest({
           <ArrowLeft />
         </IconButton>
       )}
-      <GithubMark className="ml-0.5 size-3.5 shrink-0 text-muted-foreground" />
-      <span
-        className="min-w-0 flex-1 truncate text-[12px] font-medium text-muted-foreground"
-        title={`${repo}#${number}`}
-      >
+      <GithubMark className="ml-0.5 size-(--icon-sm) shrink-0 text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate text-xs font-medium text-muted-foreground" title={`${repo}#${number}`}>
         {repo} #{number}
       </span>
       <IconButton label={t('Refresh')} onClick={onRefresh}>
@@ -976,16 +972,16 @@ export function PullRequest({
         <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 pb-12">
           <WorkingMark className="size-5" />
           {!compact && (
-            <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <span>
                 {repo} #{number}
               </span>
               <button
                 type="button"
                 onClick={() => void window.aries.openExternal(externalUrl)}
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[12.5px] text-foreground hover:bg-accent"
+                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-sm text-foreground hover:bg-accent"
               >
-                <ExternalLink className="size-3.5" />
+                <ExternalLink className="size-(--icon-sm)" />
                 {t('Open in browser')}
               </button>
             </div>
@@ -1010,11 +1006,11 @@ export function PullRequest({
 
   const mark =
     !checks || !checks.length ? null : checks.some((c) => c.state === 'failed') ? (
-      <CircleX className="size-3 text-destructive" />
+      <CircleX className="size-(--icon-xs) text-destructive" />
     ) : checks.some((c) => c.state === 'running') ? (
-      <LoaderCircle className="size-3 animate-spin text-warning" />
+      <LoaderCircle className="size-(--icon-xs) animate-spin text-warning" />
     ) : (
-      <CircleCheck className="size-3 text-success" />
+      <CircleCheck className="size-(--icon-xs) text-success" />
     )
 
   return (
@@ -1045,7 +1041,7 @@ export function PullRequest({
               on={tab === 'code'}
               lead={
                 detail.changedFiles > 0 ? (
-                  <span className="font-mono text-[11px] text-muted-foreground">{detail.changedFiles}</span>
+                  <span className="font-mono text-2xs text-muted-foreground">{detail.changedFiles}</span>
                 ) : undefined
               }
               onClick={() => setTab('code')}

@@ -52,7 +52,7 @@ export function TitlebarControls() {
           focused && 'bg-primary/[0.12] text-primary hover:bg-primary/[0.18] hover:text-primary',
         )}
       >
-        <Crosshair className="size-4" />
+        <Crosshair className="size-(--icon-md)" />
       </button>
       <button
         type="button"
@@ -61,7 +61,7 @@ export function TitlebarControls() {
         onClick={toggleSidebar}
         className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground"
       >
-        <PanelLeft className="size-4" />
+        <PanelLeft className="size-(--icon-md)" />
       </button>
     </div>
   )

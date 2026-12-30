@@ -236,7 +236,7 @@ function InspectorWorkerRow({
             <>
               <CornerDownRight
                 className={cn(
-                  'size-3.5',
+                  'size-(--icon-sm)',
                   (waiting || interruptedRun) && 'text-(--dot-warning)',
                   failedRun && 'text-(--danger)',
                   isSettledCalm && 'opacity-55',
@@ -258,14 +258,14 @@ function InspectorWorkerRow({
           )}
         </span>
         <span className={cn('mt-[3.5px] flex shrink-0 items-center', isSettledCalm && 'opacity-80')}>
-          <Mark provider={w.provider} size={13} />
+          <Mark provider={w.provider} size={14} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <ChildDisplayTitle
               child={child}
               className={cn(
-                'text-[13px] leading-5 font-medium',
+                'text-sm font-medium',
                 activeRun ? 'light-sweep-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
               )}
             />
@@ -274,7 +274,7 @@ function InspectorWorkerRow({
           {activity && (
             <span
               className={cn(
-                'truncate text-[11px]',
+                'truncate text-2xs',
                 waiting || interruptedRun ? 'font-medium text-(--warn)' : 'text-muted-foreground',
               )}
               title={activity}
@@ -283,11 +283,11 @@ function InspectorWorkerRow({
             </span>
           )}
           {activeRun && lineage?.notifyParent === false && (
-            <span className="truncate text-[10.5px] text-muted-foreground/80">{t('Manual check')}</span>
+            <span className="truncate text-2xs text-muted-foreground/80">{t('Manual check')}</span>
           )}
         </span>
         {!canApply && (
-          <span className="flex h-5 shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
+          <span className="flex h-5 shrink-0 items-center gap-1 text-xs text-muted-foreground">
             <span
               className={cn(
                 'tabular-nums',
@@ -309,7 +309,7 @@ function InspectorWorkerRow({
           onClick={() => stopAgent(w.id)}
           className="-mt-0.5 -mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-background hover:text-(--danger) hover:opacity-100"
         >
-          <Square className="size-3 fill-current" />
+          <Square className="size-(--icon-xs) fill-current" />
         </button>
       )}
       {canApply && (
@@ -322,7 +322,7 @@ function InspectorWorkerRow({
               openWorkerDiffDialog(w)
               onOpen?.()
             }}
-            className="-mt-0.5 flex h-6 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 font-mono text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="-mt-0.5 flex h-6 shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 font-mono text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             {hasDiffNums && diff ? (
               <>
@@ -330,13 +330,13 @@ function InspectorWorkerRow({
                 <span className="text-destructive">−{diff.deletions}</span>
               </>
             ) : (
-              <FileDiff className="size-3.5" />
+              <FileDiff className="size-(--icon-sm)" />
             )}
           </button>
           <button
             type="button"
             onClick={() => void applyWorkerChanges(w, false)}
-            className="-mt-0.5 h-6 shrink-0 rounded-md border border-primary/30 bg-primary/10 px-2 text-[11.5px] font-medium text-primary hover:bg-primary/15"
+            className="-mt-0.5 h-6 shrink-0 rounded-md border border-primary/30 bg-primary/10 px-2 text-xs font-medium text-primary hover:bg-primary/15"
           >
             {t('Apply')}
           </button>
@@ -346,7 +346,7 @@ function InspectorWorkerRow({
         <button
           type="button"
           onClick={() => void applyWorkerChanges(w, false)}
-          className="-mt-0.5 h-6 shrink-0 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
+          className="-mt-0.5 h-6 shrink-0 rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground hover:bg-accent"
         >
           {t('Copy')}
         </button>
@@ -410,7 +410,7 @@ function InspectorNativeSubagentRow({
           ) : (
             <>
               <CornerDownRight
-                className={cn('size-3.5', failedRun && 'text-(--danger)', isSettledCalm && 'opacity-55')}
+                className={cn('size-(--icon-sm)', failedRun && 'text-(--danger)', isSettledCalm && 'opacity-55')}
               />
               {failedRun && (
                 <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-(--danger) ring-[1.5px] ring-popover" />
@@ -418,25 +418,25 @@ function InspectorNativeSubagentRow({
             </>
           )}
         </span>
-        <ChildOriginMark origin={origin} size={13} className={cn('mt-[3.5px]', isSettledCalm && 'opacity-75')} />
+        <ChildOriginMark origin={origin} size={14} className={cn('mt-[3.5px]', isSettledCalm && 'opacity-75')} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex min-w-0 items-center gap-1.5">
             <ChildDisplayTitle
               child={child}
               className={cn(
-                'text-[13px] leading-5 font-medium',
+                'text-sm font-medium',
                 running ? 'light-sweep-text' : isSettledCalm ? 'text-foreground/75' : 'text-foreground',
               )}
             />
             <ChildOriginBadge badge={badge} />
           </span>
           {subtitle && (
-            <span className="truncate text-[11px] text-muted-foreground" title={subtitle}>
+            <span className="truncate text-2xs text-muted-foreground" title={subtitle}>
               {subtitle}
             </span>
           )}
         </span>
-        <span className="flex h-5 shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground">
+        <span className="flex h-5 shrink-0 items-center gap-1 text-xs text-muted-foreground">
           <span className={cn('tabular-nums', running && 'font-medium text-primary', failedRun && 'text-(--danger)')}>
             {statusWord}
           </span>
@@ -450,7 +450,7 @@ function InspectorNativeSubagentRow({
           onClick={() => stopBackground(parentId, sub.id, sub.stopToken!)}
           className="-mt-0.5 -mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-70 transition-opacity hover:bg-background hover:text-(--danger) hover:opacity-100"
         >
-          <Square className="size-3 fill-current" />
+          <Square className="size-(--icon-xs) fill-current" />
         </button>
       )}
     </div>
@@ -630,8 +630,8 @@ function SessionInspectorBody({
           (showGitSection || showRelationships) && 'border-b border-border/70',
         )}
       >
-        <div className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-[13px] text-foreground">
-          <Laptop className="size-4 shrink-0 text-muted-foreground" />
+        <div className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-sm text-foreground">
+          <Laptop className="size-(--icon-md) shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1 truncate font-medium">{host}</span>
           {cwd && (
             <button
@@ -641,7 +641,7 @@ function SessionInspectorBody({
               onClick={() => void openEditor('finder')}
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             >
-              <Folder className="size-4" />
+              <Folder className="size-(--icon-md)" />
             </button>
           )}
         </div>
@@ -651,9 +651,9 @@ function SessionInspectorBody({
             <button
               type="button"
               onClick={() => void openEditor(activeEditor)}
-              className="flex h-full min-w-0 flex-1 items-center gap-2.5 px-2 text-left text-[13px] text-foreground"
+              className="flex h-full min-w-0 flex-1 items-center gap-2.5 px-2 text-left text-sm text-foreground"
             >
-              <Terminal className="size-4 shrink-0 text-muted-foreground" />
+              <Terminal className="size-(--icon-md) shrink-0 text-muted-foreground" />
               <span className="truncate">{tf('Open in {}', EDITOR_LABELS[activeEditor])}</span>
             </button>
             <DropdownMenu>
@@ -663,23 +663,23 @@ function SessionInspectorBody({
                   aria-label={t('Choose editor')}
                   className="mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
                 >
-                  <ChevronDown className="size-3.5" />
+                  <ChevronDown className="size-(--icon-sm)" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-44" data-summary-portal="true">
                 {(['cursor', 'vscode', 'zed'] as PreferredEditor[]).map((ed) => (
                   <DropdownMenuItem key={ed} onSelect={() => void openEditor(ed)}>
                     <span className="flex-1">{tf('Open in {}', EDITOR_LABELS[ed])}</span>
-                    {ed === activeEditor && <Check className="size-3.5 text-primary" />}
+                    {ed === activeEditor && <Check className="size-(--icon-sm) text-primary" />}
                   </DropdownMenuItem>
                 ))}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => void openEditor('finder')}>
-                  <Folder className="size-3.5" />
+                  <Folder className="size-(--icon-sm)" />
                   {openFolderLabel()}
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={copyPath}>
-                  <Copy className="size-3.5" />
+                  <Copy className="size-(--icon-sm)" />
                   {t('Copy folder path')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -692,17 +692,15 @@ function SessionInspectorBody({
             <button
               type="button"
               onClick={() => runScript(workspace.id, s.name, !s.running)}
-              className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-[13px] text-foreground"
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-sm text-foreground"
             >
               {s.running ? (
-                <Square className="size-3.5 shrink-0 text-success" />
+                <Square className="size-(--icon-sm) shrink-0 text-success" />
               ) : (
-                <Play className="size-3.5 shrink-0 text-muted-foreground" />
+                <Play className="size-(--icon-sm) shrink-0 text-muted-foreground" />
               )}
               <span className="min-w-0 flex-1 truncate">{s.name}</span>
-              <span className="shrink-0 text-[11px] text-muted-foreground">
-                {s.running ? t('Running') : t('Stopped')}
-              </span>
+              <span className="shrink-0 text-2xs text-muted-foreground">{s.running ? t('Running') : t('Stopped')}</span>
             </button>
             {s.running && s.url && (
               <button
@@ -711,7 +709,7 @@ function SessionInspectorBody({
                 onClick={() => openInBrowser(s.url as string)}
                 className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground"
               >
-                <Globe className="size-3.5" />
+                <Globe className="size-(--icon-sm)" />
               </button>
             )}
           </div>
@@ -727,11 +725,11 @@ function SessionInspectorBody({
                 openDialog({ kind: 'branch', cwd })
                 onOverlayNavigate?.()
               }}
-              className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-left text-[13px] text-foreground hover:bg-accent/60"
+              className="flex h-8 items-center gap-2.5 rounded-lg px-2 text-left text-sm text-foreground hover:bg-accent/60"
             >
-              <GitBranch className="size-4 shrink-0 text-muted-foreground" />
+              <GitBranch className="size-(--icon-md) shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate font-medium">{branch}</span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+              <ChevronDown className="size-(--icon-sm) shrink-0 text-muted-foreground" />
             </button>
           )}
 
@@ -740,7 +738,7 @@ function SessionInspectorBody({
               <button type="button" onClick={openPr} className="flex items-start gap-2.5 text-left">
                 <GitPullRequest
                   className={cn(
-                    'mt-0.5 size-4 shrink-0',
+                    'mt-0.5 size-(--icon-md) shrink-0',
                     prTone(pr) === 'open'
                       ? 'text-success'
                       : prTone(pr) === 'merged'
@@ -748,22 +746,20 @@ function SessionInspectorBody({
                         : 'text-muted-foreground',
                   )}
                 />
-                <span className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-[18px] text-foreground">
-                  {pr.title}
-                </span>
+                <span className="line-clamp-2 min-w-0 flex-1 text-sm text-foreground">{pr.title}</span>
               </button>
               <div className="flex items-center gap-2 pl-[26px]">
-                {pr.number && <span className="text-[12px] text-muted-foreground">#{pr.number}</span>}
-                {prCheckTone === 'pass' && <CheckCircle2 className="size-3.5 text-success" />}
-                {prCheckTone === 'pending' && <Clock className="size-3.5 text-(--warn)" />}
-                {prCheckTone === 'fail' && <XCircle className="size-3.5 text-(--danger)" />}
+                {pr.number && <span className="text-xs text-muted-foreground">#{pr.number}</span>}
+                {prCheckTone === 'pass' && <CheckCircle2 className="size-(--icon-sm) text-success" />}
+                {prCheckTone === 'pending' && <Clock className="size-(--icon-sm) text-(--warn)" />}
+                {prCheckTone === 'fail' && <XCircle className="size-(--icon-sm) text-(--danger)" />}
                 <span className="flex-1" />
                 {prIsOpen(pr) ? (
                   <button
                     type="button"
                     disabled={!!busy}
                     onClick={() => void runGit(cwd, { kind: 'merge-pr', method: 'squash' })}
-                    className="rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                    className="rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:opacity-50"
                   >
                     {t('Merge')}
                   </button>
@@ -771,7 +767,7 @@ function SessionInspectorBody({
                   <button
                     type="button"
                     onClick={openPr}
-                    className="rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-[12px] font-medium text-foreground transition-colors hover:bg-accent"
+                    className="rounded-md border border-border bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-accent"
                   >
                     {t('Open')}
                   </button>
@@ -787,23 +783,23 @@ function SessionInspectorBody({
                 showExplorerTab('changes')
                 onOverlayNavigate?.()
               }}
-              className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-[13px]"
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left text-sm"
             >
-              <FileDiff className="size-4 shrink-0 text-muted-foreground" />
+              <FileDiff className="size-(--icon-md) shrink-0 text-muted-foreground" />
               <span className="shrink-0 text-foreground">{t('Changes')}</span>
               {status?.baseRef && (
-                <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                   {tf('vs {}', status.baseRef)}
                 </span>
               )}
               {!status?.baseRef && <span className="flex-1" />}
               {hasDiff ? (
-                <span className="shrink-0 font-mono text-[12px] tabular-nums">
+                <span className="shrink-0 font-mono text-xs tabular-nums">
                   <span className="text-success">+{diffTotals.additions.toLocaleString()}</span>
                   <span className="ml-1.5 text-destructive">−{diffTotals.deletions.toLocaleString()}</span>
                 </span>
               ) : (
-                <span className="shrink-0 text-[12px] text-muted-foreground">0</span>
+                <span className="shrink-0 text-xs text-muted-foreground">0</span>
               )}
             </button>
             {hasDiff && <ReviewChangesButton workspace={workspace} compact onStarted={onOverlayNavigate} />}
@@ -814,7 +810,7 @@ function SessionInspectorBody({
       {showRelationships && agent && (
         <div className="flex flex-col gap-1.5 px-3.5 py-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11.5px] font-medium text-muted-foreground">
+            <span className="text-xs font-medium text-muted-foreground">
               {workers.length + subs.length > 0
                 ? tf('Sub-agents · {}', workers.length + subs.length)
                 : t('Session relationships')}
@@ -830,9 +826,9 @@ function SessionInspectorBody({
                     openWorkersCompare(agent.id)
                     onOverlayNavigate?.()
                   }}
-                  className="mr-0.5 flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11.5px] font-medium text-foreground hover:bg-accent"
+                  className="mr-0.5 flex h-7 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground hover:bg-accent"
                 >
-                  <Columns2 className="size-3.5 text-primary" />
+                  <Columns2 className="size-(--icon-sm) text-primary" />
                   <span>{t('Compare')}</span>
                 </button>
               )}
@@ -846,7 +842,7 @@ function SessionInspectorBody({
                 }}
                 className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
               >
-                <MessageSquareDashed className="size-4" />
+                <MessageSquareDashed className="size-(--icon-md)" />
               </button>
             </div>
           </div>
@@ -860,18 +856,18 @@ function SessionInspectorBody({
               }}
               className="-mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-accent/70"
             >
-              <CornerUpLeft className="size-3.5 shrink-0 text-muted-foreground" />
+              <CornerUpLeft className="size-(--icon-sm) shrink-0 text-muted-foreground" />
               <Mark provider={parentAgent.provider} size={14} />
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                 {conversationTitle(parentAgent)}
               </span>
-              <span className="shrink-0 text-[11px] text-muted-foreground">{t('From conversation')}</span>
+              <span className="shrink-0 text-2xs text-muted-foreground">{t('From conversation')}</span>
             </button>
           )}
 
           {trail.length > 1 && (
-            <div className="flex items-center gap-2 rounded-lg bg-muted/45 px-2 py-1.5 text-[12px]">
-              <ProviderStack agent={agent} size={13} ringClass="ring-muted" />
+            <div className="flex items-center gap-2 rounded-lg bg-muted/45 px-2 py-1.5 text-xs">
+              <ProviderStack agent={agent} size={14} ringClass="ring-muted" />
               <span className="min-w-0 flex-1 truncate text-muted-foreground">
                 {trail.map((x) => providerLabel(x.provider)).join(' → ')}
               </span>
@@ -880,10 +876,10 @@ function SessionInspectorBody({
 
           {paused && (
             <div
-              className="flex items-center gap-2 rounded-lg border border-(--dot-warning)/40 bg-(--warn)/8 px-2 py-1.5 text-[11.5px]"
+              className="flex items-center gap-2 rounded-lg border border-(--dot-warning)/40 bg-(--warn)/8 px-2 py-1.5 text-xs"
               data-testid="inspector-collaboration-paused"
             >
-              <AlertTriangle className="size-3.5 shrink-0 text-(--warn)" />
+              <AlertTriangle className="size-(--icon-sm) shrink-0 text-(--warn)" />
               <span className="min-w-0 flex-1 truncate text-foreground">
                 {pendingInbox > 0
                   ? tf(pendingInbox === 1 ? '{} result queued' : '{} results queued', pendingInbox)
@@ -894,7 +890,7 @@ function SessionInspectorBody({
               <button
                 type="button"
                 onClick={() => void resumeCollaboration(agent.id)}
-                className="flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                className="flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-2xs font-medium text-foreground hover:bg-accent"
               >
                 <Play className="size-2.5" />
                 {t('Resume')}
@@ -906,7 +902,7 @@ function SessionInspectorBody({
                     setConfirmDismissPaused(false)
                     void dismissProblem(agent.id)
                   }}
-                  className="shrink-0 rounded-md bg-(--danger) px-1.5 py-0.5 text-[11px] font-medium text-white hover:opacity-90"
+                  className="shrink-0 rounded-md bg-(--danger) px-1.5 py-0.5 text-2xs font-medium text-white hover:opacity-90"
                 >
                   {t('Discard')}
                 </button>
@@ -921,17 +917,17 @@ function SessionInspectorBody({
                   }}
                   className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
-                  <X className="size-3" />
+                  <X className="size-(--icon-xs)" />
                 </button>
               )}
             </div>
           )}
           {!paused && activeNotifyingWorkers > 0 && (
             <div
-              className="flex items-center gap-2 rounded-lg border border-primary/15 bg-primary/6 px-2 py-1.5 text-[11.5px]"
+              className="flex items-center gap-2 rounded-lg border border-primary/15 bg-primary/6 px-2 py-1.5 text-xs"
               data-testid="inspector-waiting-workers"
             >
-              <Spark size={11} />
+              <Spark size={12} />
               <span className="min-w-0 flex-1 truncate font-medium text-primary">
                 {tf(
                   activeNotifyingWorkers === 1 ? 'Waiting on {} subtask' : 'Waiting on {} subtasks',
@@ -939,7 +935,7 @@ function SessionInspectorBody({
                 )}
               </span>
               {pendingInbox > 0 && (
-                <span className="shrink-0 text-[10.5px] text-muted-foreground tabular-nums">
+                <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
                   {tf('{} queued', pendingInbox)}
                 </span>
               )}
@@ -947,10 +943,10 @@ function SessionInspectorBody({
           )}
           {!paused && activeNotifyingWorkers === 0 && pendingInbox > 0 && (
             <div
-              className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/6 px-2 py-1.5 text-[11.5px]"
+              className="flex items-center gap-2 rounded-lg border border-primary/20 bg-primary/6 px-2 py-1.5 text-xs"
               data-testid="inspector-pending-inbox"
             >
-              <Spark size={11} />
+              <Spark size={12} />
               <span className="min-w-0 flex-1 truncate text-foreground">
                 {tf(
                   pendingInbox === 1
@@ -962,7 +958,7 @@ function SessionInspectorBody({
               <button
                 type="button"
                 onClick={() => void resumeCollaboration(agent.id)}
-                className="flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                className="flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-2xs font-medium text-foreground hover:bg-accent"
               >
                 <Play className="size-2.5" />
                 {t('Summarize now')}
@@ -974,7 +970,7 @@ function SessionInspectorBody({
             <div className="-mx-1.5 flex flex-col gap-1" data-testid="inspector-workers">
               {cleanableCount > 0 && (
                 <div className="flex items-center justify-between px-1.5 pb-0.5">
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-2xs text-muted-foreground">
                     {tf(cleanableCount === 1 ? '{} worktree settled' : '{} worktrees settled', cleanableCount)}
                   </span>
                   <button
@@ -985,7 +981,7 @@ function SessionInspectorBody({
                       await cleanupSettledWorkers(agent.id)
                       setCleaningSettled(false)
                     }}
-                    className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent disabled:opacity-50"
+                    className="rounded-md border border-border bg-background px-2 py-0.5 text-2xs font-medium text-foreground hover:bg-accent disabled:opacity-50"
                     data-testid="inspector-cleanup-settled-btn"
                   >
                     {t('Clean up settled')}
@@ -1039,12 +1035,14 @@ function SessionInspectorBody({
                       <button
                         type="button"
                         onClick={() => setCollapsedPhases((prev) => ({ ...prev, [phase.id]: !open }))}
-                        className="flex h-6 items-center gap-1.5 rounded-md px-1.5 text-left text-[11px] font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                        className="flex h-6 items-center gap-1.5 rounded-md px-1.5 text-left text-2xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                       >
-                        <ChevronDown className={cn('size-3 shrink-0 transition-transform', !open && '-rotate-90')} />
+                        <ChevronDown
+                          className={cn('size-(--icon-xs) shrink-0 transition-transform', !open && '-rotate-90')}
+                        />
                         <span className="min-w-0 flex-1 truncate">{phase.label}</span>
                         {phase.interruptedCount > 0 && (
-                          <span className="shrink-0 text-[10.5px] text-(--warn)">
+                          <span className="shrink-0 text-2xs text-(--warn)">
                             {tf('{} interrupted', phase.interruptedCount)}
                           </span>
                         )}
@@ -1106,7 +1104,7 @@ function SessionInspectorBody({
                       <button
                         type="button"
                         onClick={() => setShowAllWorkers((v) => !v)}
-                        className="mt-0.5 h-6 self-start rounded-md px-1.5 text-[11.5px] font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                        className="mt-0.5 h-6 self-start rounded-md px-1.5 text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                       >
                         {showAllWorkers ? t('Show less') : tf('Show {} more', hiddenCount)}
                       </button>
@@ -1119,7 +1117,7 @@ function SessionInspectorBody({
           {orchStatsSummary && (
             <div
               data-testid="inspector-orch-stats"
-              className="flex items-center justify-between px-0.5 pt-0.5 text-[11px] text-muted-foreground tabular-nums"
+              className="flex items-center justify-between px-0.5 pt-0.5 text-2xs text-muted-foreground tabular-nums"
             >
               <span className="truncate">{orchStatsSummary}</span>
             </div>
@@ -1128,10 +1126,10 @@ function SessionInspectorBody({
           {board && boardItems.length > 0 && (
             <div className="mt-1 flex flex-col gap-1 border-t border-border/60 pt-2" data-testid="inspector-board">
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-[11.5px] font-medium text-muted-foreground">
-                  <Layers className="size-3.5 text-primary/80" />
+                <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <Layers className="size-(--icon-sm) text-primary/80" />
                   {t('Shared notes')}
-                  <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                  <span className="rounded-full bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground tabular-nums">
                     {board.items.length}
                   </span>
                 </span>
@@ -1148,14 +1146,14 @@ function SessionInspectorBody({
                         })
                       }}
                       data-testid="inspector-board-clear-confirm"
-                      className="rounded-md bg-(--danger)/12 px-1.5 py-0.5 text-[11px] font-medium text-(--danger) hover:bg-(--danger)/20"
+                      className="rounded-md bg-(--danger)/12 px-1.5 py-0.5 text-2xs font-medium text-(--danger) hover:bg-(--danger)/20"
                     >
                       {t('Confirm clear')}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmClearBoard(false)}
-                      className="rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                      className="rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
                       {t('Cancel')}
                     </button>
@@ -1165,14 +1163,14 @@ function SessionInspectorBody({
                     type="button"
                     onClick={() => setConfirmClearBoard(true)}
                     data-testid="inspector-board-clear"
-                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-(--danger)"
+                    className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs text-muted-foreground transition-colors hover:bg-accent hover:text-(--danger)"
                   >
-                    <Trash2 className="size-3" />
+                    <Trash2 className="size-(--icon-xs)" />
                     {t('Clear')}
                   </button>
                 )}
               </div>
-              <p className="text-[11px] text-muted-foreground/80">
+              <p className="text-2xs text-muted-foreground/80">
                 {t('AI-maintained notes · click to edit or remove off-track items')}
               </p>
               <div className="-mx-1.5 flex flex-col gap-0.5">
@@ -1189,13 +1187,13 @@ function SessionInspectorBody({
                       }}
                       className="flex min-w-0 flex-1 items-start gap-2 text-left"
                     >
-                      <span className="mt-0.5 shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                      <span className="mt-0.5 shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary">
                         {boardKindLabel(item.kind)}
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-[12.5px] font-medium text-foreground">{item.title}</span>
+                        <span className="truncate text-sm font-medium text-foreground">{item.title}</span>
                         {item.summary && (
-                          <span className="truncate text-[11px] text-muted-foreground">{item.summary}</span>
+                          <span className="truncate text-2xs text-muted-foreground">{item.summary}</span>
                         )}
                       </span>
                       {item.provider && (
@@ -1217,7 +1215,7 @@ function SessionInspectorBody({
                       }}
                       className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-55 transition-all hover:bg-background hover:text-(--danger) hover:opacity-100 group-hover:opacity-100"
                     >
-                      <X className="size-3" />
+                      <X className="size-(--icon-xs)" />
                     </button>
                   </div>
                 ))}
@@ -1317,19 +1315,19 @@ export function SessionInspectorTrigger({
         !open && hasWarn && 'bg-(--warn)/10 text-(--warn) hover:bg-(--warn)/16',
       )}
     >
-      <InspectorGlyph className="size-[17px] shrink-0" />
+      <InspectorGlyph className="size-(--icon-lg) shrink-0" />
       {hasWarn ? (
-        <span className="flex items-center gap-1 text-[11.5px] font-medium tabular-nums">
+        <span className="flex items-center gap-1 text-2xs font-medium tabular-nums">
           <span className="size-1.5 rounded-full bg-(--dot-warning)" />
           <span>{needsCount || pendingInbox || '!'}</span>
         </span>
       ) : runningTotal > 0 ? (
-        <span className="flex items-center gap-1 text-[11.5px] font-medium tabular-nums">
-          <Spark size={11} />
+        <span className="flex items-center gap-1 text-2xs font-medium tabular-nums">
+          <Spark size={12} />
           <span>{runningTotal}</span>
         </span>
       ) : pendingInbox > 0 ? (
-        <span className="text-[11.5px] font-medium text-primary tabular-nums">{pendingInbox}</span>
+        <span className="text-2xs font-medium text-primary tabular-nums">{pendingInbox}</span>
       ) : readyCount > 0 ? (
         <span className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-(--dot-success) ring-2 ring-background" />
       ) : null}

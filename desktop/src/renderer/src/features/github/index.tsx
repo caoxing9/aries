@@ -56,13 +56,13 @@ function PrRow({ item, onOpen }: { item: InboxItem; onOpen: () => void }) {
       data-testid="repo-pr-row"
     >
       <span className="flex w-full items-center gap-1.5">
-        <span className={cn('flex [&_svg]:size-3', tone)}>{glyph}</span>
-        <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted-foreground">
+        <span className={cn('flex [&_svg]:size-(--icon-xs)', tone)}>{glyph}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
           #{item.number} · {item.author}
         </span>
-        <span className="shrink-0 text-[11.5px] text-muted-foreground/70">{agoLong(item.updatedAt)}</span>
+        <span className="shrink-0 text-xs text-muted-foreground/70">{agoLong(item.updatedAt)}</span>
       </span>
-      <span className="mt-1 line-clamp-2 w-full text-[13px] font-medium">{item.title}</span>
+      <span className="mt-1 line-clamp-2 w-full text-sm font-medium">{item.title}</span>
       {item.labels.length > 0 && (
         <span className="mt-1 flex gap-1">
           {item.labels.slice(0, 3).map((l) => (
@@ -95,13 +95,13 @@ function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentI
   if (!answer)
     body = (
       <div className="flex justify-center py-8">
-        <Spinner className="size-[18px]" />
+        <Spinner className="size-(--icon-lg)" />
       </div>
     )
-  else if (!answer.ok) body = <p className="px-3 py-2 text-[13px] text-muted-foreground">{t(answer.error)}</p>
+  else if (!answer.ok) body = <p className="px-3 py-2 text-sm text-muted-foreground">{t(answer.error)}</p>
   else if (!items.length)
     body = (
-      <p className="px-3 py-2 text-[13px] text-muted-foreground">
+      <p className="px-3 py-2 text-sm text-muted-foreground">
         {t(mine ? 'No pull requests of yours here' : 'No pull requests here')}
       </p>
     )
@@ -126,8 +126,8 @@ function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentI
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-panel-page="pull-requests" data-testid="repo-prs">
       <div className="flex h-9 shrink-0 items-center gap-1.5 border-b px-3">
-        <GithubMark className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium" title={repo}>
+        <GithubMark className="size-(--icon-sm) shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium" title={repo}>
           {repo ?? t('Pull requests')}
         </span>
         <button
@@ -137,7 +137,11 @@ function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentI
           onClick={() => refreshRepoPrs(root, state, mine)}
           className="flex size-[26px] items-center justify-center rounded-md hover:bg-accent"
         >
-          {loading ? <Spinner className="size-[13px]" /> : <RotateCw className="size-[13px] text-muted-foreground" />}
+          {loading ? (
+            <Spinner className="size-(--icon-sm)" />
+          ) : (
+            <RotateCw className="size-(--icon-sm) text-muted-foreground" />
+          )}
         </button>
       </div>
       <div className="flex shrink-0 flex-wrap gap-1 px-2 pt-2">
@@ -147,7 +151,7 @@ function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentI
             type="button"
             onClick={() => setState(id)}
             className={cn(
-              'h-6 rounded-md px-2 text-[12px] transition-colors hover:bg-accent',
+              'h-6 rounded-md px-2 text-xs transition-colors hover:bg-accent',
               state === id ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground',
             )}
           >
@@ -160,12 +164,12 @@ function RepoPullRequests({ workspace, agentId }: { workspace: Workspace; agentI
           title={t('Only pull requests you opened')}
           onClick={() => setMine(!mine)}
           className={cn(
-            'ml-auto flex h-6 items-center gap-1 rounded-md px-2 text-[12px] transition-colors hover:bg-accent',
+            'ml-auto flex h-6 items-center gap-1 rounded-md px-2 text-xs transition-colors hover:bg-accent',
             mine ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground',
           )}
           data-testid="repo-prs-mine"
         >
-          <User className="size-3" />
+          <User className="size-(--icon-xs)" />
           {t('Mine')}
         </button>
       </div>
@@ -239,7 +243,7 @@ export function PullRequestPane({ workspace, pane }: { workspace: Workspace; pan
 registerPanel({
   id: PR_PANEL,
   label: 'Pull requests',
-  icon: <GitPullRequest className="size-4" />,
+  icon: <GitPullRequest className="size-(--icon-md)" />,
   placement: 'right',
   order: 25,
   tabLabel: PrTabLabel,

@@ -91,10 +91,10 @@ function TurnTooltip({
   const reply = useMemo(() => replyPreviewFor(activeItems, turnIndex), [activeItems, turnIndex])
   return (
     <div className="pointer-events-none absolute top-[-14px] left-[30px] flex w-[320px] flex-col gap-1 rounded-xl border bg-popover/95 p-3 shadow-lg backdrop-blur">
-      <span className="truncate text-[14px] font-semibold text-foreground">{message}</span>
+      <span className="truncate text-base font-semibold text-foreground">{message}</span>
       {reply && (
         <span
-          className="text-[12px] leading-[18px] text-muted-foreground"
+          className="text-xs text-muted-foreground"
           style={{
             display: '-webkit-box',
             WebkitLineClamp: 3,

@@ -63,7 +63,7 @@ function Row({
       <span className="mt-0.5 text-muted-foreground">{icon}</span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{label}</span>
-        {detail && <span className="truncate text-[11.5px] text-muted-foreground">{detail}</span>}
+        {detail && <span className="truncate text-xs text-muted-foreground">{detail}</span>}
       </span>
     </DropdownMenuItem>
   )
@@ -143,7 +143,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
             if (e.key === 'Enter') save()
             else if (e.key === 'Escape') setEditing(false)
           }}
-          className="h-7 min-w-[120px] rounded-md border border-ring/60 bg-background px-1.5 text-[14px] font-medium outline-none ring-[3px] ring-ring/20"
+          className="h-7 min-w-[120px] rounded-md border border-ring/60 bg-background px-1.5 text-base font-medium outline-none ring-[3px] ring-ring/20"
           style={{ width: `calc(${Math.max(8, typed.length + 2)}ch + 1rem)`, maxWidth: '100%' }}
           data-testid="title-field"
         />
@@ -156,7 +156,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
           className="flex h-7 min-w-0 items-center rounded-md px-1.5 enabled:hover:bg-accent disabled:cursor-default"
           data-testid="title-text"
         >
-          <span className="min-w-0 truncate text-[14px] font-medium">{title}</span>
+          <span className="min-w-0 truncate text-base font-medium">{title}</span>
         </button>
       )}
       <DropdownMenu open={open} onOpenChange={setOpen}>
@@ -168,7 +168,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
             data-testid="title-menu"
             className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground"
           >
-            <ChevronDown className="size-3.5" />
+            <ChevronDown className="size-(--icon-sm)" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -195,10 +195,10 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
               {t('Where it works')}
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="w-72">
-              <Row icon={<Monitor className="size-4" />} label={host} />
+              <Row icon={<Monitor className="size-(--icon-md)" />} label={host} />
               {dir && (
                 <Row
-                  icon={<Folder className="size-4" />}
+                  icon={<Folder className="size-(--icon-md)" />}
                   label={dir.replace(/\/+$/, '').split('/').pop() ?? dir}
                   detail={tildify(dir)}
                   hint={dir}
@@ -207,7 +207,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
               )}
               {workspace.branch && (
                 <Row
-                  icon={<GitBranch className="size-4" />}
+                  icon={<GitBranch className="size-(--icon-md)" />}
                   label={workspace.branch}
                   detail={workspace.kind === 'worktree' ? t('Worktree') : undefined}
                   onSelect={() => copy(workspace.branch ?? '')}
