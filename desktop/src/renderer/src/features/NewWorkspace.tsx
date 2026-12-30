@@ -66,7 +66,7 @@ import {
 import { AgentsOfChip, startOn, useAgentsOf, useLenders, useTrusted } from './hosts/borrow'
 import { useHosts } from './hosts/store'
 import { ProvidersOf } from './composer/providers'
-import { setNewScreenProject, useFocus } from '@/store/focus'
+import { setNewScreenProject } from '@/store/currentProject'
 import { refreshStatus, searchBranches, useReview } from './review/store'
 
 function useProjectList(): Project[] {
@@ -135,10 +135,6 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   useEffect(() => {
     if (projectId) setProject(projectId)
   }, [projectId])
-  const focus = useFocus((s) => s.projectId)
-  useEffect(() => {
-    if (focus && projects[focus]) setProject(focus)
-  }, [focus, projects])
   useEffect(() => {
     setNewScreenProject(project)
     return () => setNewScreenProject(undefined)

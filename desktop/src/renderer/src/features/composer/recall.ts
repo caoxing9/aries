@@ -2,7 +2,7 @@ import { EditorSelection, type EditorState, StateEffect, StateField, type Transa
 import { messageWords } from '@aries/core/text'
 import type { Item } from '@aries/core/timeline'
 import { isNewComposer, useApp } from '@/store/app'
-import { currentProject, projectOfAgent } from '@/store/focus'
+import { currentProject, projectOfAgent } from '@/store/currentProject'
 import { addChips, type ChipData, chipsOf, inlineMentionChips, type Outgoing, segments } from './doc'
 
 export interface Logged {

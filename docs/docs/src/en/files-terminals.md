@@ -27,6 +27,6 @@ File names in an agent's reply are links: click one to open it.
 | Key | What it does |
 |---|---|
 | `⌘B` | Shows or hides the sidebar |
-| `⌥⌘F` | Focus Mode, with only the conversation |
+| `⌥⌘F` | Focus Mode, with conversations from every project grouped by status |
 | `⌘W` | Closes the file, diff or terminal you are in |
 | `⌘[` and `⌘]` | Back and forward |
