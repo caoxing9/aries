@@ -504,6 +504,19 @@ export function tookLabel(secs: number, zh = isZh()): string {
   return zh ? `用时 ${dur}` : `Took ${dur}`
 }
 
+export function workedLabel(secs: number | undefined, zh = isZh()): string {
+  if (!secs || secs < 1) return zh ? '工作过程' : 'Work details'
+  if (!zh) return `Worked for ${elapsed(secs)}`
+  const hours = Math.floor(secs / 3600)
+  const minutes = Math.floor((secs % 3600) / 60)
+  const seconds = secs % 60
+  const parts = []
+  if (hours) parts.push(`${hours} 小时`)
+  if (minutes) parts.push(`${minutes} 分钟`)
+  if (seconds && !hours) parts.push(`${seconds} 秒`)
+  return `工作了 ${parts.join(' ')}`
+}
+
 export function workingLabel(secs: number, zh = isZh()): string {
   const dur = elapsedLive(secs)
   return zh ? `工作中 ${dur}` : `Working ${dur}`

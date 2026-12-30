@@ -21,8 +21,9 @@ state = readFileSync(join(first.home, STATE), 'utf8')
 
 const rows = []
 const push = (i) => rows.push(JSON.stringify({ s: rows.length + 1, e: rows.length + 1, i }))
-const at = '2026-12-01T00:00:00Z'
 for (let turn = 0; turn < 60; turn++) {
+  const start = Date.UTC(2026, 11, 1, 0, turn)
+  const at = new Date(start).toISOString()
   push({ type: 'user_message', text: `Question ${turn}`, messageId: `m${turn}`, at })
   push({
     type: 'assistant_message',
@@ -43,7 +44,7 @@ for (let turn = 0; turn < 60; turn++) {
         output: `${'x'.repeat(8000)}MIDDLE${'y'.repeat(8000)}`,
       },
     })
-  push({ type: 'assistant_message', text: `Answer ${turn}`, at })
+  push({ type: 'assistant_message', text: `Answer ${turn}`, at: new Date(start + 37_000).toISOString() })
 }
 
 const t = await launch({
@@ -91,13 +92,25 @@ try {
   const collapse = page.getByRole('button', { name: 'Show final replies only' })
   const expand = page.getByRole('button', { name: 'Show full conversation' })
   const question = (n) => timeline.getByTestId('user-message').filter({ hasText: `Question ${n}` })
-  const toggle = (n) => question(n).getByRole('button', { name: /^(Expand|Collapse) turn$/ })
+  const toggles = timeline.getByRole('button', { name: /^Worked for 37s, (Expand|Collapse) turn$/ })
+  const toggle = (n) => toggles.nth(n)
+  const answer = (n) => timeline.getByTestId('assistant-message').filter({ hasText: `Answer ${n}` })
   const progress = (n) => timeline.getByText(`Checking turn ${n}.`, { exact: true })
   await progress(59).waitFor()
+  assert.equal(await timeline.locator('[data-prompt] [data-turn-toggle]').count(), 0)
+  assert.equal(await toggles.last().innerText(), 'Worked for 37s')
   await collapse.click()
   await progress(59).waitFor({ state: 'detached', timeout: 3000 })
-  assert.equal(await toggle(59).getAttribute('aria-expanded'), 'false')
-  await timeline.getByText('Answer 59').waitFor()
+  assert.equal(await toggles.last().getAttribute('aria-expanded'), 'false')
+  const summary = await toggles.last().boundingBox()
+  const reply = await answer(59).boundingBox()
+  assert.ok(Math.abs(summary.x - reply.x) < 1 && summary.y + summary.height <= reply.y)
+  assert.equal(await answer(59).locator('[data-turn-toggle]').count(), 0)
+  const details = answer(59).getByRole('button', { name: 'Turn details' })
+  await details.focus()
+  await details.press('Enter')
+  await page.getByText('This turn', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
   await t.shot('long-conversation-folded')
 
   for (let i = 0; i < 60 && !(await timeline.getByText('Question 0', { exact: true }).count()); i++) {
@@ -123,10 +136,11 @@ try {
   )
   assert.equal(await timeline.getByText('Question 0', { exact: true }).count(), 1)
 
-  const before = await question(58).boundingBox()
+  assert.equal(await toggles.count(), 60)
+  const before = await toggle(58).boundingBox()
   await toggle(58).click()
   await progress(58).waitFor()
-  assert.ok(Math.abs((await question(58).boundingBox()).y - before.y) < 2)
+  assert.ok(Math.abs((await toggle(58).boundingBox()).y - before.y) < 2)
   await toggle(58).click()
   await progress(58).waitFor({ state: 'detached' })
 
@@ -170,11 +184,13 @@ try {
   await progress(30).waitFor()
   await expand.click()
   await progress(0).waitFor()
-  await toggle(30).click()
+  await toggle(30).press('Enter')
   await progress(30).waitFor({ state: 'detached' })
   await progress(0).waitFor()
-  await toggle(30).click()
+  assert.ok(await toggle(30).evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('Space')
   await progress(30).waitFor()
+  assert.equal(await answer(30).locator('[data-turn-toggle]').count(), 0)
 
   await timeline.evaluate((el) => (el.scrollTop = 0))
   await page.waitForTimeout(300)

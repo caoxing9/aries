@@ -145,9 +145,7 @@ export function setAllTurnsOpen(agentId: string, defaultOpen: boolean): void {
 export function setTurnOpen(agentId: string, id: string, open: boolean): void {
   set((s) => {
     const current = s.turnFolds[agentId] ?? OPEN_TURNS
-    const overrides = { ...current.overrides }
-    if (open === current.defaultOpen) delete overrides[id]
-    else overrides[id] = open
+    const overrides = { ...current.overrides, [id]: open }
     return { turnFolds: { ...s.turnFolds, [agentId]: { ...current, overrides } } }
   })
 }

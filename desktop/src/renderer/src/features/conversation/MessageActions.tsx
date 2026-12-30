@@ -293,6 +293,7 @@ export function ReplyActions({
   root,
   inline = false,
   flushLeft = true,
+  details,
   extra,
 }: {
   text: string
@@ -301,6 +302,7 @@ export function ReplyActions({
   root: RefObject<HTMLElement | null>
   inline?: boolean
   flushLeft?: boolean
+  details?: React.ReactNode
   extra?: React.ReactNode
 }) {
   const ctx = useContext(TimelineActionsContext)
@@ -334,6 +336,7 @@ export function ReplyActions({
       <Action label={t('Copy message')} onClick={() => copy(text)}>
         <Copy />
       </Action>
+      {details}
       {ctx && !ctx.readOnly && agent && (
         <>
           <Action label={t('Fork conversation')} onClick={() => void fork(agent)}>

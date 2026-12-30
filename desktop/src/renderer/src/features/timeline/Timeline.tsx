@@ -3,7 +3,6 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
-  ChevronsDownUp,
   CircleAlert,
   Clock,
   Copy,
@@ -40,6 +39,7 @@ import {
   MadeCards,
   ThinkingLine,
   TodoCard,
+  TurnDetailsButton,
   TurnMetaButton,
   TurnMetaRow,
   WorkLine,
@@ -56,7 +56,6 @@ import {
   sameTurnMeta,
   turnArtifacts,
   type TurnDurationPlacement,
-  type TurnFold,
   type TurnFolds,
   turnMade,
   type TurnMeta,
@@ -80,6 +79,7 @@ import {
   sentAt,
   splitNotes,
   splitQuotes,
+  workedLabel,
 } from '@aries/core/text'
 import { ToolGlyph, ToolRow } from './ToolRow'
 import { TurnScrollAnchor } from './TurnScrollAnchor'
@@ -333,44 +333,41 @@ function PeerMessageRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
   )
 }
 
-function TurnToggle({ agentId, fold }: { agentId: string; fold: TurnFold }) {
-  useZh()
-  const label = fold.open ? t('Collapse turn') : t('Expand turn')
+function TurnToggle({
+  agentId,
+  meta,
+  placement,
+}: {
+  agentId: string
+  meta: TurnMeta
+  placement: TurnDurationPlacement
+}) {
+  const zh = useZh()
+  const fold = meta.fold
+  if (!fold) return null
+  const action = fold.open ? t('Collapse turn') : t('Expand turn')
+  const label = workedLabel(placement === 'off' ? undefined : meta.took, zh)
   return (
     <button
       type="button"
       data-find-skip=""
-      data-turn-toggle=""
+      data-turn-toggle={meta.id}
       aria-expanded={fold.open}
-      aria-label={label}
-      title={label}
-      onClick={() => setTurnOpen(agentId, fold.id, !fold.open)}
+      aria-label={`${label}${t(', ')}${action}`}
+      title={action}
+      onClick={() => setTurnOpen(agentId, meta.id, !fold.open)}
       className={cn(
-        'flex h-[26px] min-w-0 items-center justify-center gap-1 rounded-md text-xs text-muted-foreground transition-opacity select-none hover:bg-(--hl) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40',
-        fold.open ? 'w-[26px] opacity-0 group-hover/user:opacity-100 focus-visible:opacity-100' : 'px-1.5',
+        'flex min-w-0 items-center gap-1 rounded-sm text-muted-foreground tabular-nums transition-colors select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40',
+        fold.leading ? 'h-7 text-[length:max(12px,calc(var(--message-size)-2px))]' : 'h-6 text-xs',
       )}
     >
-      {fold.open ? (
-        <ChevronsDownUp className="size-3.5" />
-      ) : (
-        <>
-          <ChevronRight className="size-3.5 shrink-0" />
-          <span className="truncate">{label}</span>
-        </>
-      )}
+      <span className="truncate">{label}</span>
+      <ChevronRight className={cn('size-[1em] shrink-0 transition-transform', fold.open && 'rotate-90')} />
     </button>
   )
 }
 
-function UserRow({
-  item,
-  agentId,
-  turnFold,
-}: {
-  item: Extract<Item, { kind: 'user' }>
-  agentId: string
-  turnFold?: TurnFold
-}) {
+function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; agentId: string }) {
   const sent = useConversation(() => sentOf(item))
   const found = useTimelineUi((s) => s.pictures[picturesKey(item.messageId, item.text)])
   const providers = useApp((s) => s.providers)
@@ -393,21 +390,9 @@ function UserRow({
   const unnamed = pictures.slice(named)
   const unnamedNames = unnamed.map((_, i) => item.images?.[named + i] ?? `image-${named + i + 1}.png`)
   const shown = shownIndex !== null ? (whole[shownIndex] ?? pictures[shownIndex] ?? null) : null
-  const toggle = turnFold && <TurnToggle agentId={agentId} fold={turnFold} />
-  const actions = (
-    <div
-      className={cn(
-        'flex max-w-full items-center gap-2 [[data-bubble-side=left]_&]:flex-row-reverse',
-        turnFold && !turnFold.open && '@max-[315px]/prompt:[&_.hover-time]:hidden',
-      )}
-    >
-      <UserActions item={item} />
-      {toggle}
-    </div>
-  )
   let picture = 0
   return (
-    <div className="@container/prompt group/user flex flex-col items-end" data-prompt="" data-testid="user-message">
+    <div className="flex flex-col items-end" data-prompt="" data-testid="user-message">
       <div className="flex max-w-[82%] flex-col items-end gap-1.5">
         {item.from && <SentFrom from={item.from} />}
         {notes.length > 0 && <SentNotes notes={notes} />}
@@ -417,7 +402,7 @@ function UserRow({
           ) : (
             <div className="group/user flex flex-col items-end gap-1">
               <SentQuotes quotes={quotes} />
-              {actions}
+              <UserActions item={item} />
             </div>
           ))}
         {!body.trim() && unnamed.length > 0 && (
@@ -487,10 +472,9 @@ function UserRow({
                   <SentChip key={`f${i}`} name={name} onOpen={() => {}} />
                 ))}
             </div>
-            {actions}
+            <UserActions item={item} />
           </div>
         )}
-        {!body.trim() && !quotes.length && toggle}
         <MessageTime at={item.at} />
       </div>
       <ImageViewer url={shown} onClose={() => setShownIndex(null)} />
@@ -522,6 +506,7 @@ function QuoteWithCopy({ markdown, words }: { markdown: string; words: string })
 }
 
 function AssistantRow({
+  agentId,
   item,
   items,
   streaming,
@@ -532,6 +517,7 @@ function AssistantRow({
   live,
   dockedSubagents,
 }: {
+  agentId: string
   item: Extract<Item, { kind: 'assistant' }>
   items: Item[]
   streaming: boolean
@@ -549,10 +535,14 @@ function AssistantRow({
   const settledMeta = !turnLive && turnMeta && !turnMeta.live ? turnMeta : undefined
   const trivial = !settledMeta || isTrivialTurn(settledMeta)
   const hasSummary = !!settledMeta && !!formatTurnMeta(settledMeta, isZh())
-  const leftPersistent = turnDuration === 'bottom-left' && !trivial && hasSummary
-  const rightPersistent = turnDuration === 'bottom-right' && !trivial && hasSummary
-  const hoverCompact = bottomClock && !!settledMeta && trivial && settledMeta.took !== undefined
-  const hoverTrace = turnDuration === 'off' && !!settledMeta && settledMeta.hasWork
+  const fold = settledMeta?.fold
+  const persistent = !fold?.leading && !trivial && hasSummary
+  const leftPersistent = turnDuration === 'bottom-left' && persistent
+  const rightPersistent = turnDuration === 'bottom-right' && persistent
+  const hoverCompact = !fold && bottomClock && !!settledMeta && trivial && settledMeta.took !== undefined
+  const hoverTrace = !fold && turnDuration === 'off' && !!settledMeta && settledMeta.hasWork
+  const toggle = fold && !fold.leading && <TurnToggle agentId={agentId} meta={settledMeta} placement={turnDuration} />
+  const hoverToggle = toggle && (turnDuration === 'off' || (turnDuration === 'bottom-left' && !persistent))
   return (
     <div ref={me} className="group/reply relative font-(family-name:--read-font)" data-testid="assistant-message">
       {quoted ? (
@@ -574,9 +564,9 @@ function AssistantRow({
             <LiveRow agent={live} items={items} inline placement={turnDuration} dockedSubagents={dockedSubagents} />
           ) : (
             <>
-              {leftPersistent && settledMeta && (
-                <TurnMetaButton items={items} meta={settledMeta} align="start" flushLeft />
-              )}
+              {leftPersistent &&
+                settledMeta &&
+                (toggle || <TurnMetaButton items={items} meta={settledMeta} align="start" flushLeft />)}
               <MessageTime at={item.at} />
               <ReplyActions
                 text={item.text}
@@ -585,8 +575,11 @@ function AssistantRow({
                 root={me}
                 inline
                 flushLeft={!leftPersistent}
+                details={fold && <TurnDetailsButton items={items} meta={settledMeta} />}
                 extra={
-                  turnDuration === 'bottom-left' && hoverCompact && settledMeta ? (
+                  hoverToggle ? (
+                    <div className="ml-1.5 min-w-0">{toggle}</div>
+                  ) : turnDuration === 'bottom-left' && hoverCompact && settledMeta ? (
                     <TurnMetaButton items={items} meta={settledMeta} align="start" compact />
                   ) : hoverTrace && settledMeta ? (
                     <TurnMetaButton items={items} meta={settledMeta} align="start" traceOnly />
@@ -595,12 +588,19 @@ function AssistantRow({
               />
               {rightPersistent && settledMeta && (
                 <div className="ml-auto flex items-center">
-                  <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight />
+                  {toggle || <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight />}
                 </div>
               )}
-              {turnDuration === 'bottom-right' && hoverCompact && settledMeta && (
-                <div className="ml-auto flex items-center">
-                  <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight compact hoverOnly />
+              {turnDuration === 'bottom-right' && settledMeta && (hoverCompact || (toggle && !persistent)) && (
+                <div
+                  className={cn(
+                    'ml-auto flex items-center',
+                    toggle && 'opacity-0 transition-opacity group-hover/reply:opacity-100 focus-within:opacity-100',
+                  )}
+                >
+                  {toggle || (
+                    <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight compact hoverOnly />
+                  )}
                 </div>
               )}
             </>
@@ -878,8 +878,6 @@ export function areRowPropsEqual(prev: RowProps, next: RowProps): boolean {
         prev.row.index !== n.index ||
         prev.row.grouped !== n.grouped ||
         prev.row.turnEnd !== n.turnEnd ||
-        prev.row.turnFold?.id !== n.turnFold?.id ||
-        prev.row.turnFold?.open !== n.turnFold?.open ||
         prev.inlineLive !== next.inlineLive ||
         prev.isLast !== next.isLast ||
         prev.turnLive !== next.turnLive ||
@@ -968,6 +966,14 @@ const RowView = memo(function RowView({
     case 'thought':
       return <ThinkingLine agentId={agentId} id={row.id} open={row.open} live={row.live} />
     case 'turn-meta':
+      if (row.meta.fold) {
+        const right = !row.meta.fold.leading && turnDuration === 'top-right'
+        return (
+          <div className={cn('flex', right && 'justify-end')}>
+            <TurnToggle agentId={agentId} meta={row.meta} placement={turnDuration} />
+          </div>
+        )
+      }
       return (
         <TurnMetaRow
           agentId={agentId}
@@ -1003,11 +1009,12 @@ const RowView = memo(function RowView({
       ) : item.source === 'peer' ? (
         <PeerMessageRow item={item} />
       ) : (
-        <UserRow item={item} agentId={agentId} turnFold={row.turnFold} />
+        <UserRow item={item} agentId={agentId} />
       )
     case 'assistant': {
       return (
         <AssistantRow
+          agentId={agentId}
           item={item}
           items={items}
           streaming={running && last}

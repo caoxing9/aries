@@ -35,6 +35,7 @@ export interface TurnMeta {
   took?: number
   steps: number
   hasWork: boolean
+  fold?: { open: boolean; leading: boolean }
 }
 
 export function isTrivialTurn(meta: TurnMeta): boolean {
@@ -55,11 +56,6 @@ export interface TurnFolds {
   overrides: Record<string, boolean>
 }
 
-export interface TurnFold {
-  id: string
-  open: boolean
-}
-
 export type Row =
   | { kind: 'time'; at: string; id: string }
   | {
@@ -68,7 +64,6 @@ export type Row =
       grouped: boolean
       turnEnd: boolean
       turnMeta?: TurnMeta
-      turnFold?: TurnFold
       key?: string
     }
   | {
@@ -173,7 +168,7 @@ interface CachedTurn {
   leadMs?: number
   maxMs?: number
   rows: Row[]
-  collapsed?: { id: string; rows: Row[] }
+  collapsed?: { meta: TurnMeta; rows: Row[] }
 }
 
 const turnFoldCache = new WeakMap<Item, Map<string, CachedTurn>>()
@@ -212,17 +207,29 @@ function collapsedTurn(items: Item[], rows: Row[], meta: TurnMeta): CachedTurn['
     const kind = items[row.index].kind
     return kind !== 'assistant' && kind !== 'tool' && kind !== 'reasoning' && kind !== 'todo'
   })
-  if (shown.length < rows.length) return { id: meta.id, rows: shown }
+  if (shown.length < rows.length) return { meta, rows: shown }
 }
 
-function appendTurn(rows: Row[], turn: CachedTurn, folds?: TurnFolds): void {
-  const { collapsed } = turn
-  const open = folds && collapsed ? (folds.overrides[collapsed.id] ?? folds.defaultOpen) : true
-  const shown = collapsed && !open ? collapsed.rows : turn.rows
-  const first = rows.length
-  for (const row of shown) rows.push(cloneRow(row))
-  const prompt = rows[first]
-  if (folds && collapsed && prompt?.kind === 'item') prompt.turnFold = { id: collapsed.id, open }
+function appendTurn(rows: Row[], turn: CachedTurn, placement: TurnDurationPlacement, folds?: TurnFolds): void {
+  if (!folds || !turn.collapsed) {
+    for (const row of turn.rows) rows.push(cloneRow(row))
+    return
+  }
+  const { meta } = turn.collapsed
+  const override = folds.overrides[meta.id]
+  const open = override ?? folds.defaultOpen
+  const leading = !folds.defaultOpen || override !== undefined
+  const top = leading || isTopTurnDuration(placement)
+  const shown = open ? turn.rows : turn.collapsed.rows
+  for (const source of shown) {
+    if (source.kind === 'turn-meta') continue
+    const row = cloneRow(source)
+    if (row.kind === 'item' && row.index === meta.reply) row.turnMeta = { ...meta, fold: { open, leading } }
+    rows.push(row)
+    if (top && row.kind === 'item' && row.index === meta.start) {
+      rows.push({ kind: 'turn-meta', position: 'top', meta: { ...meta, fold: { open, leading } } })
+    }
+  }
 }
 
 function timeRowId(leadItem: Item | undefined, start: number, at: string): string {
@@ -317,7 +324,7 @@ export function foldAs(
           rows.push({ kind: 'time', at: cached.leadAt, id: timeRowId(leadItem, start, cached.leadAt) })
         }
       }
-      appendTurn(rows, cached, turnFolds)
+      appendTurn(rows, cached, placement, turnFolds)
       if (cached.maxMs !== undefined && (prevActivityMs === undefined || cached.maxMs > prevActivityMs)) {
         prevActivityMs = cached.maxMs
       }
@@ -409,7 +416,7 @@ export function foldAs(
         entry.collapsed = collapsedTurn(items, turnRows, meta)
       }
       modeMap.set(modeKey, entry)
-      appendTurn(rows, entry, turnFolds)
+      appendTurn(rows, entry, placement, turnFolds)
     } else {
       const readChoice = (id: string): boolean | undefined => choice[id]
       turn(
@@ -939,7 +946,9 @@ export function sameTurnMeta(a?: TurnMeta, b?: TurnMeta): boolean {
     a.live === b.live &&
     a.took === b.took &&
     a.steps === b.steps &&
-    a.hasWork === b.hasWork
+    a.hasWork === b.hasWork &&
+    a.fold?.open === b.fold?.open &&
+    a.fold?.leading === b.fold?.leading
   )
 }
 

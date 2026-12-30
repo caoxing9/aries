@@ -17,6 +17,7 @@ import {
   FolderOpen,
   Globe,
   ImageIcon,
+  Info,
   Layers,
   LoaderCircle,
   MessageSquare,
@@ -870,6 +871,27 @@ function TurnTrace({ items, meta }: { items: Item[]; meta: TurnMeta }) {
         )}
       </div>
     </div>
+  )
+}
+
+export function TurnDetailsButton({ items, meta }: { items: Item[]; meta: TurnMeta }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          data-testid="turn-meta-button"
+          aria-label={t('Turn details')}
+          title={t('Turn details')}
+          className="flex size-[26px] items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40 data-[state=open]:bg-(--hl)"
+        >
+          <Info className="size-3.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto p-2">
+        <TurnTrace items={items} meta={meta} />
+      </PopoverContent>
+    </Popover>
   )
 }
 

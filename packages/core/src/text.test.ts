@@ -28,6 +28,7 @@ import {
   tookLabel,
   withNotes,
   withQuotes,
+  workedLabel,
 } from './text'
 
 describe('compaction labels', () => {
@@ -194,6 +195,16 @@ describe('chat timestamps and elapsed duration', () => {
     expect(runTime(125)).toBe('2m 5s')
     expect(tookLabel(46 * 60 + 11, true)).toBe('用时 46m 11s')
     expect(tookLabel(46 * 60 + 11, false)).toBe('Took 46m 11s')
+  })
+
+  it('localizes completed work without inventing a duration', () => {
+    expect(workedLabel(undefined, true)).toBe('工作过程')
+    expect(workedLabel(0, false)).toBe('Work details')
+    expect(workedLabel(37, true)).toBe('工作了 37 秒')
+    expect(workedLabel(37, false)).toBe('Worked for 37s')
+    expect(workedLabel(125, true)).toBe('工作了 2 分钟 5 秒')
+    expect(workedLabel(3600, true)).toBe('工作了 1 小时')
+    expect(workedLabel(3901, true)).toBe('工作了 1 小时 5 分钟')
   })
 
   it('formats host recovery and provider retry statuses', () => {

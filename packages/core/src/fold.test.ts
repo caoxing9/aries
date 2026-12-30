@@ -122,18 +122,47 @@ describe('fold', () => {
       const choices = { a: true, 'w:a': true }
       const original = foldAs(items, false, choices, display)
       const folded = foldAs(items, false, choices, display, { turnFolds })
-      expect(folded.map(rowKey)).toEqual(['0', '4', '5', '7'])
-      expect(folded[0]).toMatchObject({ turnFold: { id: 'tm:one', open: false } })
-      expect(folded[1]).toMatchObject({ turnEnd: true, turnMeta: { reply: 4, steps: 1 } })
+      expect(folded.map(rowKey)).toEqual(['0', 'top:tm:one', '4', '5', 'top:tm:two', '7'])
+      expect(folded[1]).toMatchObject({ meta: { id: 'tm:one', fold: { open: false, leading: true } } })
+      expect(folded[2]).toMatchObject({ turnEnd: true, turnMeta: { reply: 4, steps: 1 } })
       const opened = foldAs(items, false, choices, display, {
         turnFolds: { defaultOpen: false, overrides: { 'tm:one': true } },
       })
-      expect(opened[0]).toMatchObject({ turnFold: { id: 'tm:one', open: true } })
-      expect(opened.map(rowKey)).toEqual(original.map(rowKey).filter((key) => key !== '6'))
+      expect(opened[1]).toMatchObject({ meta: { id: 'tm:one', fold: { open: true, leading: true } } })
+      expect(opened.filter((row) => row.kind !== 'turn-meta').map(rowKey)).toEqual(
+        original.map(rowKey).filter((key) => key !== '6'),
+      )
       expect(foldAs(items, false, choices, display, { turnFolds }).map(rowKey)).toEqual(folded.map(rowKey))
       expect(foldAs(items, false, choices, display)).toEqual(original)
       const top = foldAs(items, false, choices, display, { turnFolds, turnDuration: 'top-left' })
-      expect(top.map(rowKey)).toEqual(['0', 'top:tm:one', '4', '5', '7'])
+      expect(top.map(rowKey)).toEqual(folded.map(rowKey))
+    }
+  })
+
+  it('uses the existing duration slot until the turn is folded and keeps its disclosure above the steps thereafter', () => {
+    const items: Item[] = [
+      { kind: 'user', text: 'go', messageId: 'go', at: '2026-12-01T10:00:00Z' },
+      tool('a', 'read', 'completed', 'a'),
+      { kind: 'assistant', text: 'done', at: '2026-12-01T10:00:37Z' },
+    ]
+    for (const turnDuration of ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'off'] as const) {
+      const original = foldAs(items, false, {}, 'quiet', { turnDuration })
+      const full = foldAs(items, false, {}, 'quiet', {
+        turnDuration,
+        turnFolds: { defaultOpen: true, overrides: {} },
+      })
+      expect(full.map(rowKey)).toEqual(original.map(rowKey))
+      expect(full.at(-1)).toMatchObject({ turnMeta: { took: 37, fold: { open: true, leading: false } } })
+      for (const open of [false, true]) {
+        const rows = foldAs(items, false, {}, 'quiet', {
+          turnDuration,
+          turnFolds: { defaultOpen: true, overrides: { 'tm:go': open } },
+        })
+        const meta = { took: 37, fold: { open, leading: true } }
+        expect(rows.filter((row) => row.kind === 'turn-meta')).toHaveLength(1)
+        expect(rows[2]).toMatchObject({ kind: 'turn-meta', position: 'top', meta })
+        expect(rows.at(-1)).toMatchObject({ turnEnd: true, turnMeta: meta })
+      }
     }
   })
 
@@ -160,7 +189,14 @@ describe('fold', () => {
       expect(foldAs(turn, false, {}, 'quiet', { turnFolds })).toEqual(foldAs(turn, false, {}, 'quiet'))
     }
     const streaming = [...items, ...items.map((item) => ({ ...item }))]
-    expect(foldAs(streaming, true, {}, 'quiet', { turnFolds }).map(rowKey)).toEqual(['0', '2', '3', '4', '5'])
+    expect(foldAs(streaming, true, {}, 'quiet', { turnFolds }).map(rowKey)).toEqual([
+      '0',
+      'top:tm:#0',
+      '2',
+      '3',
+      '4',
+      '5',
+    ])
   })
 
   it('allows a failed command to recover before the final reply', () => {
@@ -170,7 +206,7 @@ describe('fold', () => {
     const resolved = [asked('build'), failed, said('Retrying'), passed, said('Done')]
     const unresolved = [asked('build'), passed, failed, said('Failed')]
     for (const display of ['quiet', 'stream'] as const) {
-      expect(foldAs(resolved, false, {}, display, { turnFolds }).map(rowKey)).toEqual(['0', '4'])
+      expect(foldAs(resolved, false, {}, display, { turnFolds }).map(rowKey)).toEqual(['0', 'top:tm:#0', '4'])
       expect(foldAs(unresolved, false, {}, display, { turnFolds })).toEqual(foldAs(unresolved, false, {}, display))
     }
   })
@@ -188,7 +224,7 @@ describe('fold', () => {
     const folded = foldAs(items, false, {}, 'quiet', {
       turnFolds: { defaultOpen: true, overrides: { 'tm:#0': false } },
     })
-    expect(folded.map(rowKey)).toEqual(['0', '2', '3', '4', '5', '6'])
+    expect(folded.map(rowKey)).toEqual(['0', 'top:tm:#0', '2', '3', '4', '5', '6'])
   })
 
   it('shows a live turn step by step, or quietly its words and a line for each run of steps', () => {
@@ -1573,7 +1609,7 @@ describe('fold', () => {
     expect(new Set(mergedKeys).size).toBe(mergedKeys.length)
     expect(mergedKeys.slice(-tailKeysBefore.length)).toEqual(tailKeysBefore)
     const paged = foldAs(merged.items, false, {}, 'quiet', { turnFolds })
-    expect(paged.flatMap((row) => (row.kind === 'item' && row.turnFold ? [row.turnFold.open] : []))).toEqual([
+    expect(paged.flatMap((row) => (row.kind === 'turn-meta' && row.meta.fold ? [row.meta.fold.open] : []))).toEqual([
       false,
       true,
     ])
@@ -1750,7 +1786,7 @@ describe('fold', () => {
       turnSubagents: nativeSnapshot,
       turnFolds: { defaultOpen: false, overrides: {} },
     })
-    expect(focused.map((r) => r.kind)).toEqual(['time', 'item', 'item'])
+    expect(focused.map((r) => r.kind)).toEqual(['time', 'item', 'turn-meta', 'item'])
     const subRow = settledNative.find((r) => r.kind === 'subagents')
     expect(subRow?.kind === 'subagents' && subRow.entries.map((e) => e.key)).toEqual(['n:s3', 'n:s4'])
 
