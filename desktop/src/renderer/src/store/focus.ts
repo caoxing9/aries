@@ -1,10 +1,9 @@
 import { create } from 'zustand'
-import { type Agent, isSupervisedWorker, type Workspace } from '@aries/core/model'
-import { rowStatus, type RowStatus } from '@aries/core/sidebar'
-import { openAgentId, useApp } from './app'
+import type { Agent } from '@aries/core/model'
+import { type Lists, rowStatus, type RowStatus, shownConversations } from '@aries/core/sidebar'
 
 interface Focus {
-  projectId: string | null
+  on: boolean
 }
 
 const KEY = 'aries.focus'
@@ -12,70 +11,22 @@ const KEY = 'aries.focus'
 function load(): Focus {
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Focus> | null
-    if (kept && typeof kept.projectId === 'string') {
-      return { projectId: kept.projectId }
-    }
-  } catch {}
-  return { projectId: null }
+    return { on: kept?.on === true }
+  } catch {
+    return { on: false }
+  }
 }
 
-export const useFocus = create<Focus>(() => (typeof localStorage === 'undefined' ? { projectId: null } : load()))
+export const useFocus = create<Focus>(() => (typeof localStorage === 'undefined' ? { on: false } : load()))
 
 if (typeof localStorage !== 'undefined') {
   useFocus.subscribe((s, prev) => {
-    if (s.projectId !== prev.projectId) localStorage.setItem(KEY, JSON.stringify({ projectId: s.projectId }))
+    if (s.on !== prev.on) localStorage.setItem(KEY, JSON.stringify({ on: s.on }))
   })
 }
 
-export function projectOfAgent(agent: Agent, workspaces: Record<string, Workspace>): string | undefined {
-  return agent.workspaceId ? workspaces[agent.workspaceId]?.projectId : undefined
-}
-
-export function focusedProject(): string | null {
-  const id = useFocus.getState().projectId
-  return id && useApp.getState().projects[id] ? id : null
-}
-
-export function inFocus(agent: Agent | undefined): boolean {
-  const id = focusedProject()
-  if (!id || !agent) return true
-  return projectOfAgent(agent, useApp.getState().workspaces) === id
-}
-
-export function agentsInFocus(agents: Record<string, Agent>): Record<string, Agent> {
-  if (!focusedProject()) return agents
-  return Object.fromEntries(Object.entries(agents).filter(([, a]) => inFocus(a)))
-}
-
-let newScreenProject: string | undefined
-export function setNewScreenProject(id: string | undefined): void {
-  newScreenProject = id
-}
-
-export function currentProject(): string | undefined {
-  const { view, agents, workspaces, projects } = useApp.getState()
-  const open = openAgentId()
-  const fromOpen = open && agents[open] ? projectOfAgent(agents[open], workspaces) : undefined
-  if (fromOpen) return fromOpen
-  if (view.kind === 'workspace') return workspaces[view.workspaceId]?.projectId
-  if (view.kind === 'new' && (newScreenProject || view.projectId)) return newScreenProject ?? view.projectId
-  const latest = Object.values(agents)
-    .filter((a) => !a.archived && projectOfAgent(a, workspaces))
-    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))[0]
-  return (latest && projectOfAgent(latest, workspaces)) ?? Object.keys(projects)[0]
-}
-
-export function enterFocus(projectId = currentProject()): void {
-  if (projectId) useFocus.setState({ projectId })
-}
-
-export function exitFocus(): void {
-  useFocus.setState({ projectId: null })
-}
-
 export function toggleFocus(): void {
-  if (useFocus.getState().projectId) exitFocus()
-  else enterFocus()
+  useFocus.setState((s) => ({ on: !s.on }))
 }
 
 export type FocusSection = 'needs' | 'running' | 'done' | 'rest'
@@ -94,17 +45,11 @@ export interface FocusLists {
   rest: Agent[]
 }
 
-export function focusLists(
-  projectId: string,
-  agents: Record<string, Agent>,
-  workspaces: Record<string, Workspace>,
-): FocusLists {
+export function focusLists(lists: Lists): FocusLists {
   const out: FocusLists = { needs: [], running: [], done: [], rest: [] }
-  const top = Object.values(agents)
-    .filter((a) => !a.archived && !isSupervisedWorker(a))
-    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
-  for (const a of top) {
-    if (projectOfAgent(a, workspaces) === projectId) out[focusSection(rowStatus(a, agents))].push(a)
-  }
+  const latestFirst = shownConversations(lists, { mode: 'list', sort: 'updated', agent: 'all' }).sort((a, b) =>
+    (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''),
+  )
+  for (const a of latestFirst) out[focusSection(rowStatus(a, lists.agents))].push(a)
   return out
 }

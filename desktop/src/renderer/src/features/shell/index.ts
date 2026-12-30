@@ -15,7 +15,7 @@ import {
   useApp,
 } from '@/store/app'
 import { toggleSidebar } from '@/store/layout'
-import { agentsInFocus, inFocus, toggleFocus, useFocus } from '@/store/focus'
+import { toggleFocus } from '@/store/focus'
 import { systemSoundHeard, useSettings } from '@/store/settings'
 import { goBack, goForward, startShell } from '@/store/shell'
 import { seenNow, watchPresence } from './presence'
@@ -135,13 +135,12 @@ function startAppWide(bridge: AriesBridge): void {
 
   let badge = 0
   const setBadge = () => {
-    const waiting = waitingCount(agentsInFocus(useApp.getState().agents))
+    const waiting = waitingCount(useApp.getState().agents)
     if (waiting !== badge) {
       badge = waiting
       bridge.setBadge(waiting)
     }
   }
-  useFocus.subscribe((s, prev) => s.projectId !== prev.projectId && setBadge())
   useApp.subscribe((state, before) => {
     if (state.agents === before.agents) return
     setBadge()
@@ -155,7 +154,6 @@ function startAppWide(bridge: AriesBridge): void {
             ? (settings.notifyApproval ?? settings.notifyOnAttention)
             : settings.notifyOnAttention
       if (!wanted) continue
-      if (!inFocus(alert.agent)) continue
       const onScreen = seenNow(alert.agent.id)
       if (alert.kind === 'finished' && settings.notifyFinished !== 'always' && onScreen) continue
       if ((approval || alert.kind === 'limited') && onScreen) continue

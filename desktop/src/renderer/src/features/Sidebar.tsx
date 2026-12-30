@@ -315,7 +315,7 @@ function useCommandHeld(enabled: boolean): boolean {
   return enabled && held
 }
 
-function SidebarNav({ focused }: { focused: string | null }) {
+function SidebarNav({ focused }: { focused: boolean }) {
   const navKey = useApp((s) =>
     s.view.kind === 'new' && !s.view.scoped ? 'new' : s.view.kind === 'page' ? `page:${s.view.page}` : '',
   )
@@ -323,7 +323,7 @@ function SidebarNav({ focused }: { focused: string | null }) {
   if (focused) {
     return (
       <div className="px-2 pb-2">
-        <NavItem icon={<Plus />} label={t('New')} active={navKey === 'new'} onClick={() => showNewWorkspace(focused)} />
+        <NavItem icon={<Plus />} label={t('New')} active={navKey === 'new'} onClick={() => showNewWorkspace()} />
         <NavItem icon={<Search />} label={t('Search')} onClick={() => openPalette(true)} hint="⌘K" />
       </div>
     )
@@ -357,19 +357,18 @@ function SidebarNav({ focused }: { focused: string | null }) {
 }
 
 export const Sidebar = memo(function Sidebar() {
-  const focus = useFocus((s) => s.projectId)
-  const focused = useApp((s) => (focus && s.projects[focus] ? focus : null))
+  const focused = useFocus((s) => s.on)
   useEffect(() => {
     ensureTodoSubscription()
     followComputers()
   }, [])
   if (focused) {
     return (
-      <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar" data-focus={focused}>
+      <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar" data-focus>
         <div className="drag h-10 shrink-0" />
         <HostLine />
-        <SidebarNav focused={focused} />
-        <FocusList projectId={focused} />
+        <SidebarNav focused />
+        <FocusList />
         <Footer />
       </aside>
     )
@@ -378,7 +377,7 @@ export const Sidebar = memo(function Sidebar() {
     <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar">
       <div className="drag h-10 shrink-0" />
       <HostLine />
-      <SidebarNav focused={null} />
+      <SidebarNav focused={false} />
       <ProjectList />
       <Footer />
     </aside>
@@ -392,18 +391,32 @@ const FOCUS_SECTIONS = [
   ['rest', 'Everything else'],
 ] as const
 
-function FocusList({ projectId }: { projectId: string }) {
-  const agents = useApp((s) => s.agents)
-  const workspaces = useApp((s) => s.workspaces)
-  const lists = useMemo(() => focusLists(projectId, agents, workspaces), [projectId, agents, workspaces])
+function ProjectTag({ agent }: { agent: Agent }) {
+  const name = useApp((s) => {
+    const workspace = agent.workspaceId ? s.workspaces[agent.workspaceId] : undefined
+    return workspace && (s.projects[workspace.projectId]?.name || workspace.projectName)
+  })
+  if (!name) return null
+  return (
+    <span
+      className="mr-1.5 ml-1 max-w-[88px] shrink-0 truncate text-[11px] text-muted-foreground"
+      title={name}
+      data-testid="row-project"
+    >
+      {name}
+    </span>
+  )
+}
+
+function FocusList() {
+  const all = useLists()
+  const lists = useMemo(() => focusLists(all), [all])
   const [restOpen, setRestOpen] = useState(false)
   const [folded, setFolded] = useState<string[]>([])
   const empty = !lists.needs.length && !lists.running.length && !lists.done.length && !lists.rest.length
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="focus-list">
-      {empty && (
-        <div className="mx-4 mt-2 text-[12px] text-muted-foreground">{t('No conversations in this project yet')}</div>
-      )}
+      {empty && <div className="mx-4 mt-2 text-[12px] text-muted-foreground">{t('No conversations yet')}</div>}
       {FOCUS_SECTIONS.map(([key, title]) => {
         const list = lists[key]
         if (!list.length) return null
@@ -415,7 +428,7 @@ function FocusList({ projectId }: { projectId: string }) {
         return (
           <div key={key} className="mb-3" data-testid={`focus-section-${key}`}>
             <SectionHeading title={`${t(title)} · ${list.length}`} folded={isFolded} onToggle={toggle} />
-            {!isFolded && list.map((a) => <ConversationRow key={a.id} agent={a} />)}
+            {!isFolded && list.map((a) => <ConversationRow key={a.id} agent={a} extra={<ProjectTag agent={a} />} />)}
           </div>
         )
       })}

@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Agent, Project, Workspace } from '@aries/core/model'
-import { useApp } from './app'
-import { agentsInFocus, enterFocus, exitFocus, focusLists, inFocus, toggleFocus, useFocus } from './focus'
+import { focusLists, toggleFocus, useFocus } from './focus'
 
 const agent = (id: string, workspaceId: string, over: Partial<Agent> = {}): Agent => ({
   id,
@@ -43,39 +42,28 @@ const agents = {
 }
 const workspaces = { wa: workspace('wa', 'a'), wb: workspace('wb', 'b') }
 
+const lists = { agents, workspaces, projects: { a: project('a'), b: project('b') }, order: [] }
+
 describe('focus mode', () => {
-  beforeEach(() => {
-    useApp.setState({ agents, workspaces, projects: { a: project('a'), b: project('b') } })
-    exitFocus()
+  beforeEach(() => useFocus.setState({ on: false }))
+
+  it("lists every project's conversations, by what each asks of you", () => {
+    const { needs, running, done, rest } = focusLists(lists)
+    expect(needs.map((a) => a.id).sort()).toEqual(['ask', 'other'])
+    expect(running.map((a) => a.id)).toEqual(['run'])
+    expect(done.map((a) => a.id)).toEqual(['done'])
+    expect(rest.map((a) => a.id)).toEqual(['read'])
   })
 
-  it("lists only the project's conversations, by what each asks of you", () => {
-    const lists = focusLists('a', agents, workspaces)
-    expect(lists.needs.map((a) => a.id)).toEqual(['ask'])
-    expect(lists.running.map((a) => a.id)).toEqual(['run'])
-    expect(lists.done.map((a) => a.id)).toEqual(['done'])
-    expect(lists.rest.map((a) => a.id)).toEqual(['read'])
-  })
-
-  it('lets every conversation through out of focus, only its project in it', () => {
-    expect(inFocus(agents.other)).toBe(true)
-    enterFocus('a')
-    expect(inFocus(agents.ask)).toBe(true)
-    expect(inFocus(agents.other)).toBe(false)
-    expect(Object.keys(agentsInFocus(agents))).not.toContain('other')
+  it('puts the latest conversation first, whichever project it is in', () => {
+    const later = { ...agents, other: { ...agents.other, updatedAt: '2026-12-18T03:00:00Z' } }
+    expect(focusLists({ ...lists, agents: later }).needs.map((a) => a.id)).toEqual(['other', 'ask'])
   })
 
   it('is entered and left by the same toggle', () => {
-    useApp.setState({ view: { kind: 'workspace', workspaceId: 'wb', agentId: 'other' } })
     toggleFocus()
-    expect(useFocus.getState().projectId).toBe('b')
+    expect(useFocus.getState().on).toBe(true)
     toggleFocus()
-    expect(useFocus.getState().projectId).toBeNull()
-  })
-
-  it('lets everything through when the project in focus is gone', () => {
-    enterFocus('a')
-    useApp.setState({ projects: { b: project('b') } })
-    expect(inFocus(agents.other)).toBe(true)
+    expect(useFocus.getState().on).toBe(false)
   })
 })

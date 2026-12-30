@@ -31,6 +31,21 @@ async function pass(lang) {
     await sidebar.getByText('Create the invoice notes').waitFor()
     check((await page.getByTestId('project-list').getAttribute('data-organize')) === 'project', 'by project at first')
 
+    await page.getByTestId('focus-toggle').click()
+    const focus = sidebar.getByTestId('focus-list')
+    await focus.getByTestId('focus-section-needs').getByText('Create the invoice notes').waitFor()
+    const rest = focus.getByTestId('focus-section-rest')
+    if (await rest.count()) await rest.getByRole('button').first().click()
+    const focusedProjects = [...new Set(await focus.getByTestId('row-project').allInnerTexts())].sort()
+    check(
+      focusedProjects.join() === 'billing-api,proj-a',
+      `focus lists every project by status: ${focusedProjects.join(', ')}`,
+    )
+    await shot('0-focus')
+    await page.getByTestId('focus-toggle').click()
+    await page.getByTestId('project-list').waitFor()
+    check((await focus.count()) === 0, 'the same button leaves focus')
+
     await organize(T('Organize sidebar', '整理侧边栏'), T('In one list', '单一列表'))
     await page.locator('[data-organize="list"]').waitFor()
     await sidebar.getByText(T('Recents', '最近')).first().waitFor()

@@ -10,7 +10,6 @@ import { accountSummaryLeft, groupUsageByFamily } from './pages/records'
 import { openWorkerView } from './orchestration/store'
 import type { IslandRow, IslandState } from '../../../shared/island'
 import { heardRows, islandRowsOf, islandSound, islandStateOf } from './islandState'
-import { focusedProject, inFocus, useFocus } from '@/store/focus'
 
 function usageLeft(): IslandState['usage'] {
   const hidden = useSettings.getState().hiddenUsage
@@ -108,13 +107,9 @@ if (bridge) {
   let last = ''
   let before: IslandRow[] | null = null
   let bump = 0
-  let scope: string | null = focusedProject()
   const push = () => {
     const { agents, providers, loaded } = useApp.getState()
-    const all = islandRowsOf(agents, providers).filter((r) => inFocus(agents[r.id]))
-    const focusChanged = focusedProject() !== scope
-    scope = focusedProject()
-    if (focusChanged) before = all
+    const all = islandRowsOf(agents, providers)
     const sound = loaded ? islandSound(before, heardRows(all, agents)) : null
     if (loaded) before = all
     if (sound && (islandOn() || menuBarOn())) bump += 1
@@ -131,7 +126,6 @@ if (bridge) {
   })
   onLang(schedulePush)
   useLimits.subscribe(schedulePush)
-  useFocus.subscribe((s, prev) => s.projectId !== prev.projectId && schedulePush())
   push()
 
   let on: boolean | null = null
