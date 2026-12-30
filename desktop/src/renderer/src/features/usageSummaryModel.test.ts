@@ -4,10 +4,12 @@ import { groupUsageByFamily, type ProviderUsage } from './pages/records'
 import { fromFile, toFile } from './pages/look'
 import { defaultSettings } from '@/store/settings'
 import {
+  accountsInOrder,
   activeProvidersFor,
   partitionUsageFamilies,
   resolveUsageFamilies,
   selectUsagePillEntries,
+  shortAccountName,
 } from './usageSummaryModel'
 
 const NOW = Date.parse('2026-12-28T12:00:00Z')
@@ -67,7 +69,7 @@ describe('usageSummaryModel', () => {
     const groups = groupUsageByFamily(FIVE_USAGE, PROVIDERS, NOW)
     const agent = makeAgent({ provider: 'claude' })
     const activeMap = activeProvidersFor(agent, [])
-    const resolved = resolveUsageFamilies(groups, activeMap, {}, NOW)
+    const resolved = resolveUsageFamilies(groups, activeMap, NOW)
 
     const { primaryFamilies, otherFamilies } = partitionUsageFamilies(resolved, 'conversation')
     expect(primaryFamilies.map((r) => r.group.family)).toEqual(['claude'])
@@ -81,7 +83,7 @@ describe('usageSummaryModel', () => {
     const groups = groupUsageByFamily(FIVE_USAGE, PROVIDERS, NOW)
     const agent = makeAgent({ provider: 'claude' })
     const activeMap = activeProvidersFor(agent, [])
-    const resolved = resolveUsageFamilies(groups, activeMap, {}, NOW)
+    const resolved = resolveUsageFamilies(groups, activeMap, NOW)
 
     const { primaryFamilies, otherFamilies } = partitionUsageFamilies(resolved, 'all')
     expect(primaryFamilies.map((r) => r.group.family)).toEqual(['claude', 'codex', 'antigravity', 'gemini', 'grok'])
@@ -103,7 +105,7 @@ describe('usageSummaryModel', () => {
       makeAgent({ id: 'w3', parentId: 'a1', provider: 'grok', updatedAt: '2026-12-28T03:00:00Z' }),
     ]
     const activeMap = activeProvidersFor(agent, workers)
-    const resolved = resolveUsageFamilies(groups, activeMap, {}, NOW)
+    const resolved = resolveUsageFamilies(groups, activeMap, NOW)
 
     const entries = selectUsagePillEntries(resolved, activeMap, [], 'conversation', NOW)
     expect(entries.map((e) => e.family)).toEqual(['claude', 'grok', 'antigravity', 'codex'])
@@ -113,12 +115,43 @@ describe('usageSummaryModel', () => {
     const groups = groupUsageByFamily(FIVE_USAGE, PROVIDERS, NOW)
     const agent = makeAgent({ provider: 'claude' })
     const activeMap = activeProvidersFor(agent, [])
-    const resolved = resolveUsageFamilies(groups, activeMap, {}, NOW)
+    const resolved = resolveUsageFamilies(groups, activeMap, NOW)
 
     expect(
       selectUsagePillEntries(resolved, activeMap, ['claude', 'codex', 'antigravity', 'gemini', 'grok'], 'all', NOW),
     ).toEqual([])
     expect(selectUsagePillEntries(resolved, activeMap, ['claude'], 'conversation', NOW)).toEqual([])
+  })
+
+  it('lists every account of a family, the ones in use first', () => {
+    const usage = [
+      makeUsage('codex', 'Codex', 40),
+      makeUsage('chatgpt', 'Codex (ChatGPT)', 10),
+      makeUsage('codex-work', 'Codex Work', 70),
+    ]
+    const providers = [
+      ...PROVIDERS,
+      { ...makeProvider('chatgpt', 'Codex (ChatGPT)'), family: 'codex' },
+      { ...makeProvider('codex-work', 'Codex Work'), family: 'codex' },
+    ]
+    const groups = groupUsageByFamily(usage, providers, NOW)
+    const idle = resolveUsageFamilies(groups, activeProvidersFor(makeAgent(), []), NOW)
+    expect(accountsInOrder(idle[0]).map((a) => a.id)).toEqual(['codex', 'chatgpt', 'codex-work'])
+    const agent = makeAgent({ provider: 'codex-work' })
+    const workers = [makeAgent({ id: 'w1', parentId: 'a1', provider: 'chatgpt' })]
+    const busy = resolveUsageFamilies(groups, activeProvidersFor(agent, workers), NOW)
+    expect(accountsInOrder(busy[0]).map((a) => a.id)).toEqual(['codex-work', 'chatgpt', 'codex'])
+  })
+
+  it('names an account by what sets it apart from its family', () => {
+    const name = (id: string, label: string) => shortAccountName(makeUsage(id, label, 0), 'codex', 'Codex')
+    expect(name('codex', 'Codex')).toBe('Default')
+    expect(name('codex', 'Codex (Plus)')).toBe('Default')
+    expect(name('chatgpt', 'Codex (ChatGPT)')).toBe('ChatGPT')
+    expect(name('work', 'Codex（工作）')).toBe('工作')
+    expect(name('work', 'Codex Work')).toBe('Work')
+    expect(name('pro', 'Codexify')).toBe('Codexify')
+    expect(name('other', 'Team account')).toBe('Team account')
   })
 
   it('round-trips usageDisplayMode through settings file helpers', () => {

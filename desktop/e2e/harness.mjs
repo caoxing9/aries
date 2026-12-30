@@ -17,6 +17,7 @@ export async function launch({
   height = 820,
   env: extraEnv = {},
   files = {},
+  providers = {},
   serviceBin,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'aries-e2e-'))
@@ -42,6 +43,7 @@ export async function launch({
     JSON.stringify({
       providers: {
         claude: { env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${mock.port}`, ANTHROPIC_API_KEY: 'sk-ant-mock' } },
+        ...providers,
       },
     }),
   )

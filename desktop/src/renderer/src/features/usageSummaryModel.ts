@@ -1,4 +1,5 @@
 import { type Agent, providerTrailOf, supervisedWorkersOf } from '@aries/core/model'
+import { t } from '@/i18n'
 import type { UsageDisplayMode } from '@/store/settings'
 import {
   type AccountQuotaSummary,
@@ -61,7 +62,6 @@ export function activeProvidersFor(
 export function resolveUsageFamilies(
   groups: UsageFamilyGroup[],
   activeMap: Map<string, ActiveProviderInfo>,
-  selectedByFamily: Record<string, string>,
   now: number,
 ): ResolvedUsageFamily[] {
   const activeOrder = [...activeMap.keys()]
@@ -70,16 +70,37 @@ export function resolveUsageFamilies(
       .filter((a) => activeMap.has(a.id) && accountQuotaSummary(a, now, activeMap.get(a.id)?.model).effective !== null)
       .map((a) => a.id)
       .sort((a, b) => activeOrder.indexOf(a) - activeOrder.indexOf(b))
-    const defaultAcct =
+    const focused =
       (activeIds.length ? group.accounts.find((a) => a.id === activeIds[0]) : undefined) ??
       group.accounts.find((a) => accountQuotaSummary(a, now).effective !== null) ??
       group.accounts[0]
-    const manualId = selectedByFamily[group.family]
-    const focused = (manualId ? group.accounts.find((a) => a.id === manualId) : undefined) ?? defaultAcct
     const model = activeMap.get(focused.id)?.model
     const summary = accountQuotaSummary(focused, now, model)
     return { group, focused, summary, activeIds }
   })
+}
+
+export function accountsInOrder({ group, activeIds }: ResolvedUsageFamily): ProviderUsage[] {
+  const rank = (id: string) => {
+    const at = activeIds.indexOf(id)
+    return at === -1 ? activeIds.length : at
+  }
+  return [...group.accounts].sort((a, b) => rank(a.id) - rank(b.id))
+}
+
+const unwrapped = (text: string) => {
+  const inner = /^[(（](.*)[)）]$/.exec(text.trim())
+  return (inner ? inner[1] : text).trim()
+}
+
+export function shortAccountName(acct: ProviderUsage, family: string, familyName: string): string {
+  const trimmed = acct.name.trim()
+  const rest = trimmed.slice(familyName.length)
+  const named = trimmed.toLowerCase().startsWith(familyName.toLowerCase()) && /^[\s(（]/.test(rest)
+  if (acct.id === family && (trimmed.toLowerCase() === familyName.toLowerCase() || (named && /^\s*[(（]/.test(rest)))) {
+    return t('Default')
+  }
+  return (named && unwrapped(rest)) || trimmed
 }
 
 export function partitionUsageFamilies(

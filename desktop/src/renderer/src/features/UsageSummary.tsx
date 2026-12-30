@@ -1,5 +1,5 @@
 import { type Agent } from '@aries/core/model'
-import { Activity, Check, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, RotateCw } from 'lucide-react'
+import { Activity, ChevronDown, ChevronRight, Eye, EyeOff, RotateCw } from 'lucide-react'
 import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -21,12 +21,14 @@ import {
   windowRemainingPct,
 } from './pages/records'
 import {
+  accountsInOrder,
   type ActiveProviderInfo,
   activeProvidersFor,
   partitionUsageFamilies,
   type ResolvedUsageFamily,
   resolveUsageFamilies,
   selectUsagePillEntries,
+  shortAccountName,
   supervisedWorkersOf,
 } from './usageSummaryModel'
 
@@ -46,23 +48,6 @@ function timeLeft(secs: number): string {
 function windowLabel(w: Pick<UsageWindow, 'id' | 'label' | 'kind' | 'group'>): string {
   const { group, cadence } = compactWindowParts(w)
   return group ? `${group} ${cadence}` : cadence
-}
-
-function shortAccountName(acct: ProviderUsage, family: string, familyName: string): string {
-  const trimmed = acct.name.trim()
-  if (
-    acct.id === family &&
-    (trimmed.toLowerCase() === familyName.toLowerCase() ||
-      trimmed.startsWith(`${familyName}（`) ||
-      trimmed.startsWith(`${familyName} (`))
-  ) {
-    return t('Default')
-  }
-  const prefix = `${familyName} `
-  if (trimmed.length > prefix.length && trimmed.toLowerCase().startsWith(prefix.toLowerCase())) {
-    return trimmed.slice(prefix.length).trim()
-  }
-  return trimmed
 }
 
 function QuotaReadout({ summary, compact }: { summary: AccountQuotaSummary; compact?: boolean }) {
@@ -185,15 +170,36 @@ function AccountWindows({
   )
 }
 
+function AccountHeading({
+  acct,
+  family,
+  familyName,
+  active,
+}: {
+  acct: ProviderUsage
+  family: string
+  familyName: string
+  active: boolean
+}) {
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 text-[11.5px]">
+      <Mark provider={acct.id} size={13} />
+      <span className="min-w-0 truncate font-medium text-foreground">{shortAccountName(acct, family, familyName)}</span>
+      {active && (
+        <span className="shrink-0 rounded bg-success/12 px-1 py-px text-[9.5px] font-medium text-success">
+          {t('In use')}
+        </span>
+      )}
+    </div>
+  )
+}
+
 function FamilySection({
   item,
   now,
   wideLabel,
   hidden,
   activeMap,
-  pickerOpen,
-  onTogglePicker,
-  onSelectAccount,
   collapsible,
   onCollapse,
 }: {
@@ -202,33 +208,14 @@ function FamilySection({
   wideLabel: boolean
   hidden: boolean
   activeMap: Map<string, ActiveProviderInfo>
-  pickerOpen: boolean
-  onTogglePicker: () => void
-  onSelectAccount: (acctId: string) => void
   collapsible?: boolean
   onCollapse?: () => void
 }) {
-  const { group: g, focused, activeIds } = item
+  const { group: g, focused } = item
   const multi = g.accounts.length > 1
-  const multiActive = activeIds.length > 1
-  const focusedActive = activeMap.has(focused.id)
-  const activeAccounts = activeIds
-    .map((id) => g.accounts.find((a) => a.id === id))
-    .filter((a): a is ProviderUsage => !!a)
-  const hasInactiveAccounts = g.accounts.length > activeAccounts.length
-  const sortedAccounts = multi
-    ? [...g.accounts].sort((a, b) => {
-        const ai = activeIds.indexOf(a.id)
-        const bi = activeIds.indexOf(b.id)
-        if (ai !== -1 && bi !== -1) return ai - bi
-        if (ai !== -1) return -1
-        if (bi !== -1) return 1
-        return 0
-      })
-    : g.accounts
 
   return (
-    <div className={cn('flex flex-col gap-1.5 px-2', hidden ? 'py-1' : 'py-2')}>
+    <div className={cn('flex flex-col gap-1.5 px-2', hidden ? 'py-1' : 'py-2')} data-testid="usage-family">
       <div className="flex items-center gap-1.5">
         {collapsible && onCollapse && (
           <button
@@ -245,25 +232,8 @@ function FamilySection({
         <span className={cn('shrink-0 text-[13px] font-semibold', hidden && 'font-normal text-(--fg-faint)')}>
           {g.name}
         </span>
-        {!multi && focusedActive && !hidden && (
+        {!multi && activeMap.has(focused.id) && !hidden && (
           <span className="size-1.5 shrink-0 rounded-full bg-success" title={t('In use')} aria-hidden="true" />
-        )}
-        {multi && !multiActive && !hidden && (
-          <button
-            type="button"
-            onClick={onTogglePicker}
-            title={t('Switch account')}
-            aria-expanded={pickerOpen}
-            className="flex min-w-0 max-w-[144px] items-center gap-1 rounded-md border border-border/70 bg-secondary/70 px-1.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-accent"
-          >
-            {focusedActive && <span className="size-1.5 shrink-0 rounded-full bg-success" />}
-            <span className="truncate">{shortAccountName(focused, g.family, g.name)}</span>
-            {pickerOpen ? (
-              <ChevronUp className="size-3 shrink-0 text-muted-foreground" />
-            ) : (
-              <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
-            )}
-          </button>
         )}
         <div className="flex-1" />
         <button
@@ -278,80 +248,17 @@ function FamilySection({
           {hidden ? <EyeOff /> : <Eye />}
         </button>
       </div>
-      {multiActive && !hidden && (
-        <div className="flex flex-wrap items-center gap-1">
-          {activeAccounts.map((acct) => {
-            const selected = acct.id === focused.id
-            return (
-              <button
-                key={acct.id}
-                type="button"
-                aria-pressed={selected}
-                onClick={() => onSelectAccount(acct.id)}
-                className={cn(
-                  'flex max-w-[120px] items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] transition-colors',
-                  selected
-                    ? 'border-foreground/20 bg-secondary font-medium text-foreground'
-                    : 'border-transparent bg-secondary/45 text-muted-foreground hover:bg-accent hover:text-foreground',
-                )}
-              >
-                <span className="size-1.5 shrink-0 rounded-full bg-success" />
-                <span className="truncate">{shortAccountName(acct, g.family, g.name)}</span>
-              </button>
-            )
-          })}
-          {hasInactiveAccounts && (
-            <button
-              type="button"
-              onClick={onTogglePicker}
-              aria-expanded={pickerOpen}
-              className={cn(
-                'flex max-w-[120px] items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[11px] transition-colors',
-                !focusedActive
-                  ? 'border-foreground/20 bg-secondary font-medium text-foreground'
-                  : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
-              )}
-            >
-              <span className="truncate">
-                {!focusedActive ? shortAccountName(focused, g.family, g.name) : t('Other')}
-              </span>
-              {pickerOpen ? <ChevronUp className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}
-            </button>
-          )}
-        </div>
-      )}
-      {pickerOpen && !hidden && (
-        <div className="scroll-thin flex max-h-40 flex-col gap-0.5 overflow-y-auto rounded-lg border bg-secondary/40 p-1">
-          {sortedAccounts.map((acct) => {
-            const isSelected = acct.id === focused.id
-            const isActive = activeMap.has(acct.id)
-            const acctSummary = accountQuotaSummary(acct, now, activeMap.get(acct.id)?.model)
-            return (
-              <button
-                key={acct.id}
-                type="button"
-                aria-pressed={isSelected}
-                onClick={() => onSelectAccount(acct.id)}
-                className={cn(
-                  'flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[11.5px] transition-colors hover:bg-accent',
-                  isSelected && 'bg-accent/80 font-medium',
-                )}
-              >
-                <Check className={cn('size-3 shrink-0', isSelected ? 'opacity-100' : 'opacity-0')} />
-                <Mark provider={acct.id} size={13} />
-                <span className="min-w-0 flex-1 truncate">{shortAccountName(acct, g.family, g.name)}</span>
-                {isActive && (
-                  <span className="shrink-0 rounded bg-success/12 px-1 py-px text-[9.5px] font-medium text-success">
-                    {t('In use')}
-                  </span>
-                )}
-                <QuotaReadout summary={acctSummary} compact />
-              </button>
-            )
-          })}
-        </div>
-      )}
-      {!hidden && <AccountWindows acct={focused} family={g.family} now={now} wideLabel={wideLabel} />}
+      {!hidden &&
+        (multi ? (
+          accountsInOrder(item).map((acct) => (
+            <div key={acct.id} className="flex flex-col gap-1 pt-0.5" data-testid="usage-account">
+              <AccountHeading acct={acct} family={g.family} familyName={g.name} active={activeMap.has(acct.id)} />
+              <AccountWindows acct={acct} family={g.family} now={now} wideLabel={wideLabel} />
+            </div>
+          ))
+        ) : (
+          <AccountWindows acct={focused} family={g.family} now={now} wideLabel={wideLabel} />
+        ))}
     </div>
   )
 }
@@ -362,35 +269,27 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
   const supervisedWorkers = useApp(useShallow((s) => (agent ? supervisedWorkersOf(s.agents, agent.id) : NO_WORKERS)))
   const hidden = useSettings((s) => s.hiddenUsage)
   const mode = useSettings((s) => s.usageDisplayMode)
-  const [selectedByFamily, setSelectedByFamily] = useState<Record<string, string>>({})
-  const [pickerFamily, setPickerFamily] = useState<string | null>(null)
   const [expandedOthers, setExpandedOthers] = useState<Record<string, boolean>>({})
 
   const agentKey = agent?.id ?? ''
   useEffect(() => {
-    setSelectedByFamily({})
-    setPickerFamily(null)
     setExpandedOthers({})
   }, [agentKey])
 
   if (!groups.length) return null
 
   const activeMap = activeProvidersFor(agent, supervisedWorkers)
-  const resolved = resolveUsageFamilies(groups, activeMap, selectedByFamily, now)
+  const resolved = resolveUsageFamilies(groups, activeMap, now)
   const { primaryFamilies, otherFamilies } = partitionUsageFamilies(resolved, mode)
   const visiblePillEntries = selectUsagePillEntries(resolved, activeMap, hidden, mode, now)
-  const hasGroupedWindows = resolved.some((r) => r.focused.windows.some((w) => !!compactWindowParts(w).group))
+  const hasGroupedWindows = resolved.some((r) =>
+    r.group.accounts.some((a) => a.windows.some((w) => !!compactWindowParts(w).group)),
+  )
 
   const setMode = (usageDisplayMode: UsageDisplayMode) => updateSettings({ usageDisplayMode })
 
   return (
-    <HoverCard.Root
-      openDelay={120}
-      closeDelay={180}
-      onOpenChange={(open) => {
-        if (!open) setPickerFamily(null)
-      }}
-    >
+    <HoverCard.Root openDelay={120} closeDelay={180}>
       <HoverCard.Trigger asChild>
         <div
           className="no-drag flex h-7 min-w-0 shrink items-center overflow-hidden rounded-full border bg-card"
@@ -488,12 +387,6 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
                 wideLabel={hasGroupedWindows}
                 hidden={hidden.includes(fam)}
                 activeMap={activeMap}
-                pickerOpen={pickerFamily === fam}
-                onTogglePicker={() => setPickerFamily((prev) => (prev === fam ? null : fam))}
-                onSelectAccount={(acctId) => {
-                  setSelectedByFamily((prev) => ({ ...prev, [fam]: acctId }))
-                  setPickerFamily(null)
-                }}
               />
             )
           })}
@@ -514,38 +407,41 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
                       wideLabel={hasGroupedWindows}
                       hidden={isHidden}
                       activeMap={activeMap}
-                      pickerOpen={pickerFamily === fam}
-                      onTogglePicker={() => setPickerFamily((prev) => (prev === fam ? null : fam))}
-                      onSelectAccount={(acctId) => {
-                        setSelectedByFamily((prev) => ({ ...prev, [fam]: acctId }))
-                        setPickerFamily(null)
-                      }}
                       collapsible
-                      onCollapse={() => {
-                        setExpandedOthers((prev) => ({ ...prev, [fam]: false }))
-                        if (pickerFamily === fam) setPickerFamily(null)
-                      }}
+                      onCollapse={() => setExpandedOthers((prev) => ({ ...prev, [fam]: false }))}
                     />
                   )
                 }
                 const g = item.group
+                const accounts = g.accounts.length > 1 ? accountsInOrder(item) : []
                 return (
                   <button
                     key={fam}
                     type="button"
                     aria-expanded={false}
                     onClick={() => setExpandedOthers((prev) => ({ ...prev, [fam]: true }))}
+                    data-testid="usage-other"
                     className={cn(
-                      'flex h-7 w-full cursor-default items-center gap-1.5 rounded-md px-2 text-left text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                      'flex w-full cursor-default flex-col rounded-md px-2 py-1 text-left text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
                       isHidden && 'opacity-65',
                     )}
                   >
-                    <ChevronRight className="size-3 shrink-0 text-(--fg-faint)" />
-                    <ProviderMark family={fam} size={13} />
-                    <span className="truncate font-medium text-foreground">{g.name}</span>
-                    {isHidden && <EyeOff className="size-3 shrink-0 text-(--fg-faint)" />}
-                    <span className="flex-1" />
-                    <QuotaReadout summary={item.summary} compact />
+                    <span className="flex h-5 w-full items-center gap-1.5">
+                      <ChevronRight className="size-3 shrink-0 text-(--fg-faint)" />
+                      <ProviderMark family={fam} size={13} />
+                      <span className="truncate font-medium text-foreground">{g.name}</span>
+                      {isHidden && <EyeOff className="size-3 shrink-0 text-(--fg-faint)" />}
+                      <span className="flex-1" />
+                      {!accounts.length && <QuotaReadout summary={item.summary} compact />}
+                    </span>
+                    {accounts.map((acct) => (
+                      <span key={acct.id} className="flex h-5 w-full items-center gap-1.5 pl-[18px]">
+                        <Mark provider={acct.id} size={12} />
+                        <span className="min-w-0 truncate">{shortAccountName(acct, fam, g.name)}</span>
+                        <span className="flex-1" />
+                        <QuotaReadout summary={accountQuotaSummary(acct, now)} compact />
+                      </span>
+                    ))}
                   </button>
                 )
               })}
