@@ -173,6 +173,73 @@ async fn drop_session_aborts_inflight_task_and_ignores_stale_generation_events()
 }
 
 #[tokio::test]
+async fn peer_message_limit_tracks_the_sender_and_reloads_between_sends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = Host::new(dir.path().to_owned(), State::default()).unwrap();
+    let (commands, _receiver) = tokio::sync::mpsc::unbounded_channel();
+    for id in ["sender", "a", "b"] {
+        host.state.agents.insert(
+            id.into(),
+            json!({"id":id, "provider":"codex", "status":"idle", "agentToken":id, "cwd":dir.path()}),
+        );
+        host.sessions.live.insert(
+            id.into(),
+            LiveSession {
+                experiments: Default::default(),
+                commands: commands.clone(),
+                session_commands: None,
+                task: tokio::spawn(std::future::pending()),
+                generation: 1,
+            },
+        );
+    }
+    host.append(
+        "sender",
+        json!({"type":"user_message","text":"Aries conversation id: a\nAries conversation id: b"}),
+    )
+    .unwrap();
+    let shared = Rc::new(RefCell::new(host));
+    let send = async |target: &str| {
+        shared.borrow_mut().state.agents.get_mut(target).unwrap()["status"] = json!("idle");
+        let request = json!({
+            "type":"agent.worker.send.request", "token":"sender", "workerId":target, "text":"Review"
+        });
+        crate::orchestration::handle_async(&shared, &request)
+            .await
+            .unwrap()
+    };
+    let set_limit = |limit: u64| {
+        crate::config::update(
+            dir.path(),
+            &json!({"orchestration":{"peerMessageLimit":limit}}),
+        )
+        .unwrap();
+    };
+    set_limit(1);
+    send("a").await.unwrap();
+    assert!(send("b").await.unwrap_err().starts_with("PEER_LIMIT:"));
+    assert_eq!(shared.borrow().state.agents["sender"]["peerRounds"], 1);
+    set_limit(0);
+    for _ in 0..4 {
+        send("b").await.unwrap();
+    }
+    assert_eq!(shared.borrow().state.agents["sender"]["peerRounds"], 5);
+    set_limit(2);
+    assert!(send("a").await.unwrap_err().contains("limit 2"));
+    turns::turn(
+        &shared,
+        &mut shared.borrow_mut(),
+        "sender",
+        "Continue",
+        &Value::Null,
+        &json!({}),
+    )
+    .unwrap();
+    send("a").await.unwrap();
+    assert_eq!(shared.borrow().state.agents["sender"]["peerRounds"], 1);
+}
+
+#[tokio::test]
 async fn predictions_wait_for_the_turn_that_finishes_the_workers_results() {
     let dir = tempfile::tempdir().unwrap();
     let mut host = Host::new(dir.path().to_path_buf(), State::default()).unwrap();

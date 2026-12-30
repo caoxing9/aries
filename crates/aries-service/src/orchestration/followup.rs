@@ -101,9 +101,15 @@ pub(super) fn referred_by_user(host: &mut Host, caller: &str, target: &str) -> b
     })
 }
 
-/// How many messages a conversation may send other conversations between two
-/// messages of the user's: past it, the two talk on only after the user says so.
-pub(crate) const PEER_ROUNDS: u64 = 4;
+const DEFAULT_PEER_MESSAGE_LIMIT: u64 = 4;
+
+fn peer_message_limit(config: &Value) -> u64 {
+    config
+        .pointer("/orchestration/peerMessageLimit")
+        .and_then(Value::as_u64)
+        .filter(|&limit| limit <= 9_007_199_254_740_991)
+        .unwrap_or(DEFAULT_PEER_MESSAGE_LIMIT)
+}
 
 /// Who a conversation is, for a message it sends another: title and provider.
 fn named(host: &Host, agent: &str) -> (String, String) {
@@ -149,9 +155,11 @@ fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Resu
     let rounds = host.state.agents[caller]["peerRounds"]
         .as_u64()
         .unwrap_or(0);
-    if rounds >= PEER_ROUNDS {
+    let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
+    let limit = peer_message_limit(&config);
+    if limit > 0 && rounds >= limit {
         return Err(format!(
-            "PEER_LIMIT: {PEER_ROUNDS} messages sent to other conversations since the user last wrote; stop and tell the user where things stand"
+            "PEER_LIMIT: cross-conversation message limit {limit} reached ({rounds} sent since the user last wrote). Stop and tell the user where things stand."
         ));
     }
     let (title, provider) = named(&host, caller);
@@ -182,7 +190,7 @@ fn send_peer(shared: &Shared, caller: &str, target: &str, message: &str) -> Resu
         true,
         None,
     );
-    host.state.agents.get_mut(caller).unwrap()["peerRounds"] = json!(rounds + 1);
+    host.state.agents.get_mut(caller).unwrap()["peerRounds"] = json!(rounds.saturating_add(1));
     if let Some(agent) = host.state.agents.get_mut(target) {
         execution::set_return_route(agent, caller, &message_id);
     }
@@ -814,6 +822,24 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_peer_limits_keep_the_default_instead_of_disabling_it() {
+        assert_eq!(peer_message_limit(&json!({})), 4);
+        for value in [
+            json!(null),
+            json!(-1),
+            json!(1.5),
+            json!("0"),
+            json!(false),
+            json!(9_007_199_254_740_992_u64),
+        ] {
+            assert_eq!(
+                peer_message_limit(&json!({"orchestration":{"peerMessageLimit":value}})),
+                4
+            );
+        }
+    }
 
     #[test]
     fn only_a_conversation_the_user_pointed_at_may_be_written_to() {

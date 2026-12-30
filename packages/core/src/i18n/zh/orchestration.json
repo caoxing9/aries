@@ -267,6 +267,8 @@
   "Worker result · {}": "子智能体已回传 · {}",
   "Worker results delivered": "已汇总子智能体结果",
   "Worker timeout": "子智能体超时",
+  "Cross-conversation message limit": "跨会话消息上限",
+  "Total messages an agent can send to other conversations between your messages. Set to 0 for no limit.": "限制智能体向其他会话发送的消息总数。每次你发言后重新计数，填 0 表示不限。",
   "Workers · {}": "子智能体 · {}",
   "Working": "运行中",
   "Working…": "正在工作中…",

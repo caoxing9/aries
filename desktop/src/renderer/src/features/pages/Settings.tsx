@@ -333,6 +333,12 @@ const SEARCH_ITEMS: SearchItem[] = [
   { id: 'default-side-chat', tab: 'orchestration', label: 'Default side chat', keywords: 'btw quick question 侧边聊' },
   { id: 'worker-timeout', tab: 'orchestration', label: 'Worker timeout', keywords: 'stalled advanced 超时 高级' },
   {
+    id: 'peer-message-limit',
+    tab: 'orchestration',
+    label: 'Cross-conversation message limit',
+    keywords: 'peer_limit peerMessageLimit mentions unlimited advanced 跨对话 消息 次数 提及 不限 高级',
+  },
+  {
     id: 'env-vars',
     tab: 'environment',
     label: 'Secrets and variables',
@@ -1011,7 +1017,7 @@ function OrchestrationSettingsCard() {
         />
       </SRow>
       <SubtaskNameFormatRow />
-      <SAdvanced label={t('Advanced')} targetIds={['default-side-chat', 'worker-timeout']}>
+      <SAdvanced label={t('Advanced')} targetIds={['default-side-chat', 'worker-timeout', 'peer-message-limit']}>
         <SRow
           id="default-side-chat"
           title={t('Default side chat')}
@@ -1054,8 +1060,63 @@ function OrchestrationSettingsCard() {
             ]}
           />
         </SRow>
+        <PeerMessageLimitRow />
       </SAdvanced>
     </SCard>
+  )
+}
+
+function PeerMessageLimitRow() {
+  const config = usePages((s) => s.config)
+  const path = '/orchestration/peerMessageLimit'
+  const raw = configAt(config, path)
+  const defaultLimit = 4
+  const limit = typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? raw : defaultLimit
+  const title = t('Cross-conversation message limit')
+  return (
+    <SRow
+      id="peer-message-limit"
+      title={title}
+      hint={
+        <span id="peer-message-limit-hint">
+          {t('Total messages an agent can send to other conversations between your messages. Set to 0 for no limit.')}
+        </span>
+      }
+      reset={
+        limit !== defaultLimit && (
+          <SResetButton label={t('Reset to default')} onClick={() => void setConfig(path, defaultLimit)} />
+        )
+      }
+    >
+      <Input
+        key={limit}
+        type="number"
+        inputMode="numeric"
+        min={0}
+        disabled={!config}
+        defaultValue={limit}
+        aria-label={title}
+        aria-describedby="peer-message-limit-hint"
+        onBlur={({ currentTarget: input }) => {
+          const next = input.valueAsNumber
+          if (!/^\d+$/.test(input.value) || !Number.isSafeInteger(next)) {
+            input.value = String(limit)
+            return
+          }
+          input.value = String(next)
+          if (next !== limit) void setConfig(path, next)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            e.currentTarget.value = String(limit)
+            e.currentTarget.blur()
+          }
+        }}
+        className="h-8 w-20 text-center font-mono text-sm tabular-nums"
+      />
+    </SRow>
   )
 }
 
