@@ -74,15 +74,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     [providers, state.agent.provider],
   )
 
-  const initialTargets = useMemo(() => {
-    const raw = state.defaultTargets?.filter((x) => ordered.some((p) => p.id === x.provider)) ?? []
-    return raw
-  }, [ordered, state.defaultTargets])
-
   const initialSelected = useMemo(() => {
-    if (initialTargets.length > 0) {
-      return Array.from(new Set(initialTargets.map((x) => x.provider)))
-    }
     if (state.defaultProviders && state.defaultProviders.length > 0) {
       const valid = Array.from(new Set(state.defaultProviders.filter((id) => ordered.some((p) => p.id === id))))
       if (valid.length > 0) return valid
@@ -90,7 +82,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     const fallback = defaultOtherProvider(state.agent.provider)
     const first = ordered.find((p) => p.id === (fallback?.provider ?? state.agent.provider)) ?? ordered[0]
     return first ? [first.id] : []
-  }, [initialTargets, ordered, state.agent.provider, state.defaultProviders])
+  }, [ordered, state.agent.provider, state.defaultProviders])
 
   const [autoRoute, setAutoRoute] = useState(state.autoRoute === true)
   const [routeStrategy, setRouteStrategy] = useState<'different_provider' | 'different_family'>(
@@ -103,25 +95,16 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const routeSeq = useRef(0)
 
   const [selectedProviders, setSelectedProviders] = useState<string[]>(initialSelected)
-  const [pinnedTargets, setPinnedTargets] = useState(() =>
-    initialTargets.length > initialSelected.length ? initialTargets : null,
-  )
   const [modelsByProvider, setModelsByProvider] = useState<Record<string, string | undefined>>(() => {
     const init: Record<string, string | undefined> = {}
     for (const p of ordered) {
       const def = providerDefaultModel(p)
       init[p.id] = def?.id
     }
-    for (const t of initialTargets) {
-      if (t.model) init[t.provider] = t.model
-    }
     return init
   })
   const roles = useMemo(() => ordered.flatMap((p) => p.roles ?? []), [ordered])
-  const [roleId, setRoleId] = useState(() => {
-    const initialRoleId = initialTargets[0]?.role?.id
-    return initialRoleId && roles.some((r) => r.id === initialRoleId) ? initialRoleId : ''
-  })
+  const [roleId, setRoleId] = useState('')
   const activeRole = roles.find((role) => role.id === roleId)
   const roleSummary = activeRole ? roleSummaryParts(activeRole, ordered, t, tf) : null
 
@@ -171,7 +154,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const toggleProvider = (id: string) => {
     setRoleId('')
     setAutoRoute(false)
-    setPinnedTargets(null)
     setSelectedProviders((prev) => {
       if (prev.includes(id)) {
         if (prev.length <= 1) return prev
@@ -211,18 +193,16 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
       ...(autoRoute
         ? { route: { strategy: routeStrategy, preferQuota } }
         : {
-            targets: (
-              pinnedTargets ?? selectedProviders.map((pid) => ({ provider: pid, model: modelsByProvider[pid] }))
-            ).map((target) => ({
-              provider: target.provider,
-              model: target.model ?? modelsByProvider[target.provider],
+            targets: selectedProviders.map((pid) => ({
+              provider: pid,
+              model: modelsByProvider[pid],
               agentRoleId: activeRole?.id,
               modeId: activeRole
                 ? undefined
-                : target.provider === state.agent.provider
+                : pid === state.agent.provider
                   ? state.agent.modeId
                   : resolveDefaultMode(
-                      providers.find((p) => p.id === target.provider),
+                      providers.find((p) => p.id === pid),
                       useSettings.getState().defaultPermission,
                     ),
             })),
@@ -301,7 +281,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                         const role = roles.find((r) => r.id === id)
                         setRoleId(id)
                         if (role) {
-                          setPinnedTargets(null)
                           setAutoRoute(false)
                           setSelectedProviders([role.provider])
                         }

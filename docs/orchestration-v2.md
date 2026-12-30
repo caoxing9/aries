@@ -14,7 +14,7 @@ A role in `orchestration.roles` stores an `id`, a unique mention `name`, a `prov
 
 Clients use `agentRoleId` in the new conversation's agent config or in `agent.worker.mention.request` and `agent.worker.spawn.request`. The CLI and MCP accept the name as a target, for example `aries delegate --to @reviewer "Check the migration"`. Provider snapshots and target listings omit the instructions. The service resolves the role on creation, pins the account and copies the instructions into the session. Editing or deleting a role only affects future selections. The service checks that the account is enabled and its CLI is available before creating a worktree. If the account is unavailable, the request fails without switching accounts.
 
-The selected provider handles approvals as in a regular conversation. Working in a worktree does not grant additional permissions. Agent-initiated requests respect the parent permission ceiling and account routing policy. Explicit read-only review and side chat keep their existing restrictions.
+The selected provider handles approvals as in a regular conversation. Working in a worktree does not grant additional permissions. Agent-initiated requests respect the parent permission ceiling and account routing policy. A direct mention from a conversation in plan or read-only mode uses the target provider’s read-only mode. Explicit read-only reviews and side chats keep their existing restrictions.
 
 ## 0. Execution Contract
 

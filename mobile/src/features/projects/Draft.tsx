@@ -150,7 +150,7 @@ export function Draft({
       return
     }
     const selected = direct ? mentionChoice(choice, direct.targets[0], providers) : choice
-    if (direct && !direct.prompt && !attachmentsOf(NEW_DRAFT).length) {
+    if (direct && !direct.prompt && !attached.length) {
       chooseForDraft(selected)
       setDraft(NEW_DRAFT, '', 0)
       return

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { cleanModelId, type DirectModelTarget } from '@aries/core/mentions'
+import { cleanModelId } from '@aries/core/mentions'
 import {
   type Agent,
   type BoardItem,
@@ -99,7 +99,6 @@ export interface DelegateDialogOptions {
   includeDiff?: boolean
   notifyParent?: boolean
   defaultProviders?: string[]
-  defaultTargets?: DirectModelTarget[]
   autoRoute?: boolean
   autoRouteStrategy?: 'different_provider' | 'different_family'
 }

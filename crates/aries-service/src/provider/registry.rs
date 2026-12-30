@@ -713,9 +713,11 @@ pub(crate) fn model_catalog(family: Option<&str>, settings: &Value) -> Value {
         (_, Some(family)) => json!(crate::models::list(family, settings)),
         _ => json!([]),
     };
-    let default_model = preference(settings, "defaultModel");
     let default_thinking = preference(settings, "defaultThinking");
-    if let (Some(wanted), Some(list)) = (default_model, models.as_array_mut())
+    let selected = preference(settings, "defaultModel")
+        .or_else(|| default_thinking.and_then(|_| default_model(&models, settings)))
+        .map(str::to_owned);
+    if let (Some(wanted), Some(list)) = (selected.as_deref(), models.as_array_mut())
         && list.iter().any(|m| m["id"].as_str() == Some(wanted))
     {
         for m in list.iter_mut() {

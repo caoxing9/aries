@@ -200,11 +200,7 @@ export function roleNameProblem(rawName: string, taken: ReadonlySet<string>): st
   return null
 }
 
-export function roleFromDraft(
-  draft: RoleDraft,
-  existingId: string | undefined,
-  provider: Provider | undefined,
-): AgentRole {
+export function roleFromDraft(draft: RoleDraft, existingId?: string): AgentRole {
   const role: AgentRole = {
     id: existingId ?? crypto.randomUUID(),
     name: draft.name.trim(),
@@ -216,18 +212,12 @@ export function roleFromDraft(
   if (description) role.description = description
   const instructions = draft.instructions.trim()
   if (instructions) role.instructions = instructions
-  const ready = !!provider && providerAvailable(provider)
   const model = draft.model.trim()
-  if (model && (!ready || provider.models.length > 0)) role.model = model
+  if (model) role.model = model
   const modeId = draft.modeId.trim()
-  if (modeId && (!ready || provider.modes.length > 0)) role.modeId = modeId
+  if (modeId) role.modeId = modeId
   const thinkingOptionId = draft.thinkingOptionId.trim()
-  if (thinkingOptionId) {
-    const opts = roleThinkingOptions(provider, model)
-    if (!ready || opts.some((o) => o.id === thinkingOptionId)) {
-      role.thinkingOptionId = thinkingOptionId
-    }
-  }
+  if (thinkingOptionId) role.thinkingOptionId = thinkingOptionId
   return role
 }
 

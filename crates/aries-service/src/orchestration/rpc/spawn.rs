@@ -281,10 +281,18 @@ fn validate_and_reserve_step1(
         .and_then(|r| r.model.clone())
         .or_else(|| selection("model"))
         .or(resolved_model);
-    let requested_thinking = agent_role
-        .as_ref()
-        .and_then(|r| r.thinking_option_id.clone())
-        .or_else(|| selection("thinkingOptionId"));
+    let target_thinking = match &agent_role {
+        Some(role) => role.thinking_option_id.clone(),
+        None => selection("thinkingOptionId").or_else(|| {
+            let settings = &config["providers"][&prov];
+            if let Some(model) = trimmed_opt(&settings["defaultModel"])
+                && Some(&model) != explicit_model.as_ref()
+            {
+                return None;
+            }
+            trimmed_opt(&settings["defaultThinking"])
+        }),
+    };
     let parent_family = provider::family(parent_prov, &config["providers"][parent_prov])
         .ok_or("Unknown parent provider")?;
     let parent_mode = parent["currentModeId"]
@@ -301,7 +309,7 @@ fn validate_and_reserve_step1(
         provider::offered_mode(family)
     };
     let mode = wanted.as_deref().unwrap_or(default_mode);
-    let child_mode = if agent_initiated {
+    let child_mode = if agent_initiated || (mention && parent_rank == 0) {
         provider::cap_mode(family, Some(mode), parent_rank)
     } else if mention
         && agent_role.is_none()
@@ -314,9 +322,6 @@ fn validate_and_reserve_step1(
     };
     if mention && read_only && provider::capabilities(family)["enforcesReadOnly"] != true {
         return Err("This model cannot enforce read-only access".into());
-    }
-    if mention && !read_only && parent_rank == 0 && provider::mode_rank(family, &child_mode) > 0 {
-        return Err("The current conversation is read-only".into());
     }
     let parent_session_id = parent
         .pointer("/persistence/sessionId")
@@ -370,7 +375,7 @@ fn validate_and_reserve_step1(
             target_model: explicit_model,
             route_reason,
             used_fallback,
-            requested_thinking,
+            target_thinking,
             child_mode,
             agent_role,
             resolved_attachments,

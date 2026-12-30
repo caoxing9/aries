@@ -410,9 +410,7 @@ function RoleEditorDialog({
     [selectedProvider, draft.model],
   )
   const defThinkingOpt = thinkingOpts.find((o) => o.id === defThinkingId)
-  const thinkingUnknown =
-    !!draft.thinkingOptionId &&
-    (thinkingOpts.length > 0 ? !thinkingOpts.some((o) => o.id === draft.thinkingOptionId) : !providerIsAvailable)
+  const thinkingUnknown = !!draft.thinkingOptionId && !thinkingOpts.some((o) => o.id === draft.thinkingOptionId)
   const thinkingSupported = thinkingOpts.length > 0 || thinkingUnknown
   const effectiveThinkingOpt = thinkingOpts.find((o) => o.id === (draft.thinkingOptionId || defThinkingId))
 
@@ -439,7 +437,7 @@ function RoleEditorDialog({
     if (!latestConfig) return
     const currentRoles = agentRolesOf(configAt(latestConfig, '/orchestration/roles'))
     const editId = editingRole?.id
-    const saved = roleFromDraft(draft, editId, selectedProvider)
+    const saved = roleFromDraft(draft, editId)
     const exists = editId ? currentRoles.some((r) => r.id === editId) : false
     const next = exists ? currentRoles.map((r) => (r.id === editId ? saved : r)) : [...currentRoles, saved]
     setSaving(true)

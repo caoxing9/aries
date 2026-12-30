@@ -120,7 +120,7 @@ pub fn update(home: &Path, patch: &Value) -> io::Result<Value> {
         }
     }
     let prior_roles = (changes.pointer("/orchestration/roles").is_some()
-        || changes.get("providers").is_some() && config.pointer("/orchestration/roles").is_some())
+        || changes.get("providers").is_some() && config["orchestration"]["roles"].is_array())
     .then(|| config["orchestration"]["roles"].clone());
     merge(&mut config, &changes);
     if let Some(previous) = prior_roles {

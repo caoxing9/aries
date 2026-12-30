@@ -203,6 +203,45 @@ mod tests {
     }
 
     #[test]
+    fn null_from_an_old_config_does_not_block_account_updates() {
+        let home = tempfile::tempdir().unwrap();
+        let null = json!({"orchestration":{"roles":null}});
+        std::fs::write(home.path().join("config.json"), null.to_string()).unwrap();
+        let providers = json!({"codex":{"label":"Reviews"}});
+        let saved = crate::config::update(home.path(), &json!({"providers":providers})).unwrap();
+        assert_eq!(saved["providers"]["codex"]["label"], "Reviews");
+        assert!(crate::config::update(home.path(), &null).is_err());
+        assert_eq!(crate::config::read(home.path()).unwrap(), saved);
+    }
+
+    #[test]
+    fn account_thinking_applies_to_the_catalog_default_without_pinning_a_model() {
+        let mut config = json!({
+            "providers":{"codex":{
+                "command":[std::env::current_exe().unwrap()],
+                "models":[
+                    {"id":"other","defaultThinkingOptionId":"low"},
+                    {"id":"chosen","isDefault":true,"defaultThinkingOptionId":"medium","thinkingOptions":[{"id":"medium"},{"id":"high"}]}
+                ],
+                "defaultThinking":"high"
+            }},
+            "orchestration":{"roles":[role()]}
+        });
+        let chosen = |config: &Value| resolve(config, Some("r1"), Some("codex")).unwrap().unwrap();
+        let selected = chosen(&config);
+        assert_eq!(selected.model.as_deref(), Some("chosen"));
+        assert_eq!(selected.thinking_option_id.as_deref(), Some("high"));
+        config["orchestration"]["roles"][0]["model"] = json!("other");
+        assert_eq!(chosen(&config).thinking_option_id.as_deref(), Some("low"));
+        config["orchestration"]["roles"][0]["model"] = Value::Null;
+        config["providers"]["codex"]["defaultThinking"] = json!("unavailable");
+        assert_eq!(
+            chosen(&config).thinking_option_id.as_deref(),
+            Some("medium")
+        );
+    }
+
+    #[test]
     fn roles_without_overrides_use_the_account_model_and_its_thinking_level() {
         let config = json!({
             "providers":{"codex":{

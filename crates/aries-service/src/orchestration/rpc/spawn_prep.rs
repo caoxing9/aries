@@ -51,7 +51,7 @@ pub(super) struct SpawnPlan {
     pub(super) target_model: Option<String>,
     pub(super) route_reason: Option<String>,
     pub(super) used_fallback: bool,
-    pub(super) requested_thinking: Option<String>,
+    pub(super) target_thinking: Option<String>,
     pub(super) child_mode: String,
     pub(super) agent_role: Option<crate::roles::AgentRole>,
     pub(super) resolved_attachments: Vec<String>,
@@ -391,18 +391,6 @@ fn build_provider_prompt(
     }
 }
 
-fn resolve_effective_thinking(host: &Host, plan: &SpawnPlan) -> Option<String> {
-    plan.requested_thinking.clone().or_else(|| {
-        let cfg = crate::config::read(&host.home).ok()?;
-        let pcfg = &cfg["providers"][&plan.target_provider];
-        let configured = trimmed_field(pcfg, "defaultModel");
-        if configured.is_some() && configured != plan.target_model.as_deref() {
-            return None;
-        }
-        trimmed_field(pcfg, "defaultThinking").map(str::to_owned)
-    })
-}
-
 pub(super) fn prepare_child_agent(
     host: &mut Host,
     worker_id: &str,
@@ -475,7 +463,7 @@ pub(super) fn prepare_child_agent(
         "parentAgentId": plan.parent_id,
         "status": "idle",
         "model": plan.target_model,
-        "thinkingOptionId": resolve_effective_thinking(host, plan),
+        "thinkingOptionId": plan.target_thinking,
         "labels": {},
         "currentModeId": if prepared.isolation == "shared-readonly" { provider::read_only_mode(plan.target_family) } else { &plan.child_mode },
         "availableModes": provider::modes(plan.target_family),

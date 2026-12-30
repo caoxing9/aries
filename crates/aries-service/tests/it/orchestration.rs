@@ -680,20 +680,38 @@ async fn saved_agent_roles_pin_the_account_and_reuse_its_mode_in_new_chats_and_w
         })
     };
     let before = git_state();
-    let stale = ask(&mut sock,json!({
-        "type":"workspace.create.request","source":{"kind":"worktree","cwd":repo.path(),"branchName":"stale-role","baseBranch":"main"},
-        "agent":{"config":config}
-    })).await;
+    let stale = ask(
+        &mut sock,
+        json!({
+            "type": "workspace.create.request",
+            "source": {
+                "kind": "worktree", "cwd": repo.path(), "branchName": "stale-role", "baseBranch": "main"
+            },
+            "agent": {"config": config}
+        }),
+    ).await;
     assert_eq!(stale["type"], "rpc_error", "{stale}");
     assert_eq!(stale["payload"]["error"], "This role no longer exists");
     assert_eq!(git_state(), before);
     let sparse = json!({"id":"test-role","name":"默认","provider":"review-account"});
-    ask(&mut sock,json!({
-        "type":"set_daemon_config_request","config":{
-            "providers":{"review-account":{"models":[{"id":"default-model","isDefault":true,"defaultThinkingOptionId":"medium"}]}},
-            "orchestration":{"roles":[sparse]}
-        }
-    })).await;
+    let model = json!({
+        "id": "default-model",
+        "isDefault": true,
+        "defaultThinkingOptionId": "medium",
+        "thinkingOptions": [{"id":"medium"},{"id":"high"}]
+    });
+    let saved = ask(
+        &mut sock,
+        json!({
+            "type": "set_daemon_config_request",
+            "config": {
+                "providers": {"review-account": {"defaultThinking": "high", "models": [model]}},
+                "orchestration": {"roles": [sparse]}
+            }
+        }),
+    )
+    .await;
+    assert_ne!(saved["type"], "rpc_error", "{saved}");
     let defaults = ask(
         &mut sock,
         json!({
@@ -704,7 +722,19 @@ async fn saved_agent_roles_pin_the_account_and_reuse_its_mode_in_new_chats_and_w
     let default_agent = &defaults["payload"]["agent"];
     assert_eq!(default_agent["model"], "default-model", "{defaults}");
     assert_eq!(default_agent["currentModeId"], "auto");
-    assert_eq!(default_agent["thinkingOptionId"], "medium");
+    assert_eq!(default_agent["thinkingOptionId"], "high");
+    let delegated = ask(
+        &mut sock,
+        json!({
+            "type":"agent.worker.spawn.request", "parentAgentId":parent_id, "to":"@默认",
+            "notifyParent":false,"prompt":"Check the default effort", "isolation":"worktree"
+        }),
+    )
+    .await;
+    let child = &delegated["payload"]["agent"];
+    assert_eq!(child["model"], "default-model", "{delegated}");
+    assert_eq!(child["thinkingOptionId"], "high");
+    wait_turn_done(&mut sock, child["id"].as_str().unwrap()).await;
     let fetched = ask(
         &mut sock,
         json!({"type":"fetch_agent_request","agentId":parent_id}),
@@ -879,14 +909,40 @@ async fn user_mentions_pin_the_target_preserve_attachments_and_return_to_the_lea
     change["modeId"] = json!("plan");
     let changed = ask(&mut sock, change).await;
     assert_ne!(changed["type"], "rpc_error", "{changed}");
-    let denied = ask(&mut sock, write).await;
-    assert_eq!(denied["type"], "rpc_error", "{denied}");
-    assert!(
-        denied["payload"]["error"]
-            .as_str()
-            .unwrap()
-            .contains("read-only")
-    );
+    let reader = json!({
+        "id": "reader", "name": "reader", "provider": "manual-codex",
+        "modeId": "auto-review", "model": "reader-model"
+    });
+    let saved = ask(
+        &mut sock,
+        json!({"type":"set_daemon_config_request","config":{"orchestration":{"roles":[reader]}}}),
+    )
+    .await;
+    assert_ne!(saved["type"], "rpc_error", "{saved}");
+    write["prompt"] = json!("Inspect the current plan");
+    write["task"] = json!("Inspect the current plan");
+    let mut ordinary = write.clone();
+    ordinary["modeId"] = Value::Null;
+    let mut role_request = ordinary.clone();
+    role_request["agentRoleId"] = json!("reader");
+    for request in [ordinary, write, role_request] {
+        let reading = ask(&mut sock, request.clone()).await;
+        let child = &reading["payload"]["agent"];
+        assert_eq!(child["currentModeId"], "read-only", "{reading}");
+        assert_eq!(child["agentRoleId"], request["agentRoleId"]);
+        if request["agentRoleId"] == "reader" {
+            assert_eq!(child["model"], "reader-model");
+        }
+        wait_turn_done(&mut sock, parent_id).await;
+        let log = fs::read_to_string(home.join("codex.log.rpc")).unwrap();
+        let start = log
+            .lines()
+            .rev()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|msg| msg["method"] == "thread/start" && msg["params"]["ephemeral"] != true)
+            .unwrap();
+        assert_eq!(start["params"]["sandbox"], "read-only", "{start}");
+    }
     let parent = ask(
         &mut sock,
         json!({"type":"fetch_agent_request", "agentId":parent_id}),
