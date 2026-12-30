@@ -4,7 +4,7 @@ import { CircleAlert, Info, Mic, Plus } from 'lucide-react'
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { setDraft, useApp } from '@/store/app'
+import { setDraft, shareDraftsNow, useApp } from '@/store/app'
 import type { SendBehavior } from '@/store/settings'
 import { attachFiles, syncFromDoc, useComposerUi } from '../composer/attach'
 import { SendAs } from '../composer/bars'
@@ -114,6 +114,7 @@ export function Composer({
       if (!went) return
       keep()
       clear()
+      shareDraftsNow()
     })
   }
 

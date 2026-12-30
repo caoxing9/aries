@@ -41,7 +41,7 @@ interface Shared {
   all(): [string, Change][]
 }
 
-const shared = new Map<string, Shared>()
+const shared = new Map<string, Shared & { flush(): void }>()
 
 export interface ShareOptions<S extends object> {
   keys?: (keyof S & string)[]
@@ -137,6 +137,10 @@ channel?.addEventListener('message', ({ data }: MessageEvent<Message>) => {
         channel.postMessage({ type: 'change', store, key, change, to: data.from } satisfies Message)
   }
 })
+
+export function shareNow(name: string): void {
+  shared.get(name)?.flush()
+}
 
 export function catchUp(): void {
   if (!isMainWindow) channel?.postMessage({ type: 'hello', from: windowId } satisfies Message)
