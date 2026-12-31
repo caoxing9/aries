@@ -8,7 +8,7 @@ interface Props {
   onRestore: () => void
 }
 
-type Anchor = { row: HTMLElement; top: number; beforeExpansion?: number; focusTurn?: string } | null
+type Anchor = { row: HTMLElement; top: number; beforeExpansion?: number } | null
 
 export class TurnScrollAnchor extends Component<Props, unknown, Anchor> {
   getSnapshotBeforeUpdate(prev: Props): Anchor {
@@ -18,15 +18,6 @@ export class TurnScrollAnchor extends Component<Props, unknown, Anchor> {
     const toggle = el.querySelector<HTMLElement>('[data-turn-toggle]:focus')
     if (toggle && prev.folds && folds) {
       const beforeExpansion = toggle.getAttribute('aria-expanded') === 'false' ? el.scrollHeight : undefined
-      const reply = toggle.closest<HTMLElement>('[data-turn-anchor]')
-      if (reply) {
-        const frame = el.getBoundingClientRect()
-        return {
-          row: reply,
-          top: Math.max(frame.top + 40, reply.getBoundingClientRect().top),
-          focusTurn: toggle.dataset.turnToggle,
-        }
-      }
       return { row: toggle, top: toggle.getBoundingClientRect().top, beforeExpansion }
     }
     if (atEnd.current) return null
@@ -53,11 +44,6 @@ export class TurnScrollAnchor extends Component<Props, unknown, Anchor> {
       if (top + anchor.row.offsetHeight + growth > frame.bottom) top = Math.min(top, frame.top + frame.height / 3)
     }
     el.scrollTop += anchor.row.getBoundingClientRect().top - top
-    if (anchor.focusTurn) {
-      el.querySelector<HTMLElement>(`[data-turn-toggle="${CSS.escape(anchor.focusTurn)}"]`)?.focus({
-        preventScroll: true,
-      })
-    }
     this.props.onRestore()
   }
 

@@ -389,10 +389,7 @@ function TurnToggle({
       aria-label={`${label}${t(', ')}${action}`}
       title={action}
       onClick={() => setTurnOpen(agentId, meta.id, !fold.open)}
-      className={cn(
-        'flex min-w-0 items-center gap-1 rounded-sm text-muted-foreground tabular-nums transition-colors select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40',
-        fold.leading ? 'h-7 text-[length:max(12px,calc(var(--message-size)-2px))]' : 'h-6 text-xs',
-      )}
+      className="flex h-7 min-w-0 items-center gap-1 rounded-sm text-[length:max(12px,calc(var(--message-size)-2px))] text-muted-foreground tabular-nums transition-colors select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
     >
       <span className="truncate">{label}</span>
       <ChevronRight className={cn('size-[1em] shrink-0 transition-transform', fold.open && 'rotate-90')} />
@@ -539,7 +536,6 @@ function QuoteWithCopy({ markdown, words }: { markdown: string; words: string })
 }
 
 function AssistantRow({
-  agentId,
   item,
   items,
   streaming,
@@ -550,7 +546,6 @@ function AssistantRow({
   live,
   dockedSubagents,
 }: {
-  agentId: string
   item: Extract<Item, { kind: 'assistant' }>
   items: Item[]
   streaming: boolean
@@ -569,13 +564,11 @@ function AssistantRow({
   const trivial = !settledMeta || isTrivialTurn(settledMeta)
   const hasSummary = !!settledMeta && !!formatTurnMeta(settledMeta, isZh())
   const fold = settledMeta?.fold
-  const persistent = !fold?.leading && !trivial && hasSummary
+  const persistent = !fold && !trivial && hasSummary
   const leftPersistent = turnDuration === 'bottom-left' && persistent
   const rightPersistent = turnDuration === 'bottom-right' && persistent
   const hoverCompact = !fold && bottomClock && !!settledMeta && trivial && settledMeta.took !== undefined
   const hoverTrace = !fold && turnDuration === 'off' && !!settledMeta && settledMeta.hasWork
-  const toggle = fold && !fold.leading && <TurnToggle agentId={agentId} meta={settledMeta} placement={turnDuration} />
-  const hoverToggle = toggle && (turnDuration === 'off' || (turnDuration === 'bottom-left' && !persistent))
   return (
     <div ref={me} className="group/reply relative font-(family-name:--read-font)" data-testid="assistant-message">
       {quoted ? (
@@ -597,9 +590,9 @@ function AssistantRow({
             <LiveRow agent={live} items={items} inline placement={turnDuration} dockedSubagents={dockedSubagents} />
           ) : (
             <>
-              {leftPersistent &&
-                settledMeta &&
-                (toggle || <TurnMetaButton items={items} meta={settledMeta} align="start" flushLeft />)}
+              {leftPersistent && settledMeta && (
+                <TurnMetaButton items={items} meta={settledMeta} align="start" flushLeft />
+              )}
               <MessageTime at={item.at} />
               <ReplyActions
                 text={item.text}
@@ -610,9 +603,7 @@ function AssistantRow({
                 flushLeft={!leftPersistent}
                 details={fold && <TurnDetailsButton items={items} meta={settledMeta} />}
                 extra={
-                  hoverToggle ? (
-                    <div className="ml-1.5 min-w-0">{toggle}</div>
-                  ) : turnDuration === 'bottom-left' && hoverCompact && settledMeta ? (
+                  turnDuration === 'bottom-left' && hoverCompact && settledMeta ? (
                     <TurnMetaButton items={items} meta={settledMeta} align="start" compact />
                   ) : hoverTrace && settledMeta ? (
                     <TurnMetaButton items={items} meta={settledMeta} align="start" traceOnly />
@@ -621,19 +612,12 @@ function AssistantRow({
               />
               {rightPersistent && settledMeta && (
                 <div className="ml-auto flex items-center">
-                  {toggle || <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight />}
+                  <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight />
                 </div>
               )}
-              {turnDuration === 'bottom-right' && settledMeta && (hoverCompact || (toggle && !persistent)) && (
-                <div
-                  className={cn(
-                    'ml-auto flex items-center',
-                    toggle && 'opacity-0 transition-opacity group-hover/reply:opacity-100 focus-within:opacity-100',
-                  )}
-                >
-                  {toggle || (
-                    <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight compact hoverOnly />
-                  )}
+              {turnDuration === 'bottom-right' && settledMeta && hoverCompact && (
+                <div className="ml-auto flex items-center">
+                  <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight compact hoverOnly />
                 </div>
               )}
             </>
@@ -1002,9 +986,8 @@ const RowView = memo(function RowView({
       return <ThinkingLine agentId={agentId} id={row.id} open={row.open} live={row.live} />
     case 'turn-meta':
       if (row.meta.fold) {
-        const right = !row.meta.fold.leading && turnDuration === 'top-right'
         return (
-          <div className={cn('flex', right && 'justify-end')}>
+          <div className="flex">
             <TurnToggle agentId={agentId} meta={row.meta} placement={turnDuration} />
           </div>
         )
@@ -1049,7 +1032,6 @@ const RowView = memo(function RowView({
     case 'assistant': {
       return (
         <AssistantRow
-          agentId={agentId}
           item={item}
           items={items}
           streaming={running && last}

@@ -123,12 +123,12 @@ describe('fold', () => {
       const original = foldAs(items, false, choices, display)
       const folded = foldAs(items, false, choices, display, { turnFolds })
       expect(folded.map(rowKey)).toEqual(['0', 'top:tm:one', '4', '5', 'top:tm:two', '7'])
-      expect(folded[1]).toMatchObject({ meta: { id: 'tm:one', fold: { open: false, leading: true } } })
+      expect(folded[1]).toMatchObject({ meta: { id: 'tm:one', fold: { open: false } } })
       expect(folded[2]).toMatchObject({ turnEnd: true, turnMeta: { reply: 4, steps: 1 } })
       const opened = foldAs(items, false, choices, display, {
         turnFolds: { defaultOpen: false, overrides: { 'tm:one': true } },
       })
-      expect(opened[1]).toMatchObject({ meta: { id: 'tm:one', fold: { open: true, leading: true } } })
+      expect(opened[1]).toMatchObject({ meta: { id: 'tm:one', fold: { open: true } } })
       expect(opened.filter((row) => row.kind !== 'turn-meta').map(rowKey)).toEqual(
         original.map(rowKey).filter((key) => key !== '6'),
       )
@@ -139,26 +139,26 @@ describe('fold', () => {
     }
   })
 
-  it('uses the existing duration slot until the turn is folded and keeps its disclosure above the steps thereafter', () => {
+  it('keeps a single disclosure above the steps in both conversation modes and after individual toggles', () => {
     const items: Item[] = [
       { kind: 'user', text: 'go', messageId: 'go', at: '2026-12-01T10:00:00Z' },
       tool('a', 'read', 'completed', 'a'),
       { kind: 'assistant', text: 'done', at: '2026-12-01T10:00:37Z' },
     ]
     for (const turnDuration of ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'off'] as const) {
-      const original = foldAs(items, false, {}, 'quiet', { turnDuration })
       const full = foldAs(items, false, {}, 'quiet', {
         turnDuration,
         turnFolds: { defaultOpen: true, overrides: {} },
       })
-      expect(full.map(rowKey)).toEqual(original.map(rowKey))
-      expect(full.at(-1)).toMatchObject({ turnMeta: { took: 37, fold: { open: true, leading: false } } })
+      expect(full.filter((row) => row.kind === 'turn-meta')).toHaveLength(1)
+      expect(full[2]).toMatchObject({ kind: 'turn-meta', position: 'top', meta: { took: 37, fold: { open: true } } })
+      expect(full.at(-1)).toMatchObject({ turnMeta: { took: 37, fold: { open: true } } })
       for (const open of [false, true]) {
         const rows = foldAs(items, false, {}, 'quiet', {
           turnDuration,
           turnFolds: { defaultOpen: true, overrides: { 'tm:go': open } },
         })
-        const meta = { took: 37, fold: { open, leading: true } }
+        const meta = { took: 37, fold: { open } }
         expect(rows.filter((row) => row.kind === 'turn-meta')).toHaveLength(1)
         expect(rows[2]).toMatchObject({ kind: 'turn-meta', position: 'top', meta })
         expect(rows.at(-1)).toMatchObject({ turnEnd: true, turnMeta: meta })

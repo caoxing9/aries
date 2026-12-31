@@ -136,7 +136,11 @@ export function setFold(agentId: string, id: string, open: boolean): void {
   set((s) => ({ folds: { ...s.folds, [agentId]: { ...s.folds[agentId], [id]: open } } }))
 }
 
-export const OPEN_TURNS: TurnFolds = { defaultOpen: true, overrides: {} }
+const DEFAULT_TURN_FOLDS: TurnFolds = { defaultOpen: false, overrides: {} }
+
+export function turnFoldsOf(state: TimelineUi, agentId: string): TurnFolds {
+  return state.turnFolds[agentId] ?? DEFAULT_TURN_FOLDS
+}
 
 export function setAllTurnsOpen(agentId: string, defaultOpen: boolean): void {
   set((s) => ({ turnFolds: { ...s.turnFolds, [agentId]: { defaultOpen, overrides: {} } } }))
@@ -144,7 +148,7 @@ export function setAllTurnsOpen(agentId: string, defaultOpen: boolean): void {
 
 export function setTurnOpen(agentId: string, id: string, open: boolean): void {
   set((s) => {
-    const current = s.turnFolds[agentId] ?? OPEN_TURNS
+    const current = turnFoldsOf(s, agentId)
     const overrides = { ...current.overrides, [id]: open }
     return { turnFolds: { ...s.turnFolds, [agentId]: { ...current, overrides } } }
   })

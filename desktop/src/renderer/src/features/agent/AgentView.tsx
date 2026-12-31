@@ -38,7 +38,7 @@ import { TimelineActionsContext } from '../conversation/MessageActions'
 import { TurnRail } from '../conversation/Outline'
 import { ComposerNotes } from '../timeline/Notes'
 import { ComposerQuotes } from '../timeline/Quotes'
-import { consumeQuotes, notesOf, OPEN_TURNS, quotesOf, takeNotes, useTimelineUi } from '../timeline/store'
+import { consumeQuotes, notesOf, quotesOf, takeNotes, turnFoldsOf, useTimelineUi } from '../timeline/store'
 import { withNotes, withQuotes } from '@aries/core/text'
 import {
   attachmentsOf,
@@ -133,7 +133,7 @@ export function AgentView({ agent }: { agent: Agent }) {
   }, [agent.id])
   const [far, setFar] = useState(false)
   const [finding, setFinding] = useState(false)
-  const turnFolds = useTimelineUi((s) => s.turnFolds[agent.id] ?? OPEN_TURNS)
+  const turnFolds = useTimelineUi((s) => turnFoldsOf(s, agent.id))
   useEffect(() => setFinding(false), [turnFolds])
   const [dispatching, setDispatching] = useState(false)
   useZh()
