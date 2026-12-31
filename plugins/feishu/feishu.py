@@ -45,13 +45,22 @@ LATEST = (os.environ.get("FEISHU_CLI_LATEST") or
           "https://registry.npmmirror.com/@larksuite/cli/latest https://registry.npmjs.org/@larksuite/cli/latest").split()
 RELEASES = (os.environ.get("FEISHU_CLI_RELEASES") or
             "https://registry.npmmirror.com/-/binary/lark-cli https://github.com/larksuite/cli/releases/download").split()
+LAPSED = "飞书登录已失效，需要重新授权：到 Aries 的「集成」页里点「用飞书账号授权」"
 # Aries 给「授权」一共 900 秒（新用户要下载、在浏览器里建应用、再同意授权）：
 # 赶在它之前收尾，说清楚再点一次就能接着来，而不是被掐掉。
 DEADLINE = time.monotonic() + int(os.environ.get("FEISHU_SETUP_SECONDS") or 885)
 
 
 class Fail(Exception):
-    pass
+    code = 1
+
+
+class TryLater(Fail):
+    code = 75
+
+
+class SignedOut(Fail):
+    code = 77
 
 
 # ---------------------------------------------------------------- 找到 lark-cli
@@ -272,10 +281,55 @@ def auth_status():
     return status
 
 
+def recorded_user(status):
+    return ((status or {}).get("identities") or {}).get("user") or {}
+
+
+def login_lapsed(status):
+    user = recorded_user(status)
+    return bool(user.get("openId")) and not user.get("available")
+
+
+def login_needs_refresh(status):
+    user = recorded_user(status)
+    return "needs_refresh" in (user.get("status"), user.get("tokenStatus"))
+
+
+def mac_is_only_half_awake():
+    pmset = os.environ.get("FEISHU_PMSET") or "/usr/bin/pmset"
+    if not os.path.exists(pmset):
+        return False
+    try:
+        said = subprocess.run([pmset, "-g", "systemstate"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    capabilities = re.search(r"System Capabilities are:(.*)", said)
+    return bool(capabilities) and "Graphics" not in capabilities.group(1).split()
+
+
+def ready_user():
+    status = auth_status()
+    user = me(status or {})
+    if not user:
+        raise SignedOut(LAPSED) if login_lapsed(status) else Fail("飞书 CLI 还没有登录：到 Aries 的「集成」页里点「用飞书账号授权」")
+    if login_needs_refresh(status) and mac_is_only_half_awake():
+        raise TryLater("电脑还在睡眠中，这时刷新飞书登录可能会让它失效：等电脑醒来再试")
+    return user
+
+
+def run_as_me(args, what, data=None):
+    done = run(args, data)
+    if done.returncode == 0:
+        return done
+    if login_lapsed(auth_status()):
+        raise SignedOut(LAPSED)
+    raise failure(done, what)
+
+
 def me(status=None):
     """授权的用户：{"name", "open_id", "scopes"}；还没有用户身份就是 None。"""
     status = status if status is not None else auth_status()
-    user = ((status or {}).get("identities") or {}).get("user") or {}
+    user = recorded_user(status)
     if not user.get("available") or not user.get("openId"):
         return None
     return {"name": user.get("userName") or user["openId"], "open_id": user["openId"], "scopes": (user.get("scope") or "").split()}
@@ -403,20 +457,17 @@ def send(args):
         raise Fail(usage)
     if msg_uuid is not None and (not msg_uuid or len(msg_uuid) > 50):
         raise Fail("幂等键 uuid 须为 1–50 位字符")
+    user = ready_user()
     if to[1] is None:
         # 你自己：lark-cli 里授权的那个人。
-        user = me()
-        if not user:
-            raise Fail("飞书 CLI 还没有登录：到 Aries 的「集成」页里点「用飞书账号授权」")
         to = ("open_id", user["open_id"])
     # 直接调消息接口：按邮箱发也行，飞书不认的人回 230001，和以前一样。
     body = {"receive_id": to[1], "msg_type": "text", "content": json.dumps({"text": text}, ensure_ascii=False)}
     if msg_uuid:
         body["uuid"] = msg_uuid
-    done = run(["api", "POST", "/open-apis/im/v1/messages", "--as", "user",
-                "--params", json.dumps({"receive_id_type": to[0]}), "--data", "-"], json.dumps(body, ensure_ascii=False))
-    if done.returncode != 0:
-        raise failure(done, " /open-apis/im/v1/messages")
+    run_as_me(["api", "POST", "/open-apis/im/v1/messages", "--as", "user",
+               "--params", json.dumps({"receive_id_type": to[0]}), "--data", "-"],
+              " /open-apis/im/v1/messages", json.dumps(body, ensure_ascii=False))
     print("已发送")
 
 
@@ -428,9 +479,8 @@ def find(args):
     query = " ".join(args).strip()
     if not query:
         raise Fail("用法：find 名字")
-    done = run(["contact", "+search-user", "--query", query[:50], "--as", "user", "--format", "json"])
-    if done.returncode != 0:
-        raise failure(done, "找人")
+    ready_user()
+    done = run_as_me(["contact", "+search-user", "--query", query[:50], "--as", "user", "--format", "json"], "找人")
     answer = envelope(done.stdout) or {}
     users = [user for user in (answer.get("data") or {}).get("users") or [] if user.get("open_id")]
     if not users:
@@ -447,9 +497,10 @@ def missing(user):
 def status(_args):
     """本机 lark-cli 里有你的登录就算连上了：缺的权限写在这一行里，不让整个集成卡在「需要授权」。"""
     need_cli()
-    user = me()
+    current = auth_status()
+    user = me(current or {})
     if not user:
-        raise Fail("还没有授权")
+        raise SignedOut("登录已失效，需要重新授权") if login_lapsed(current) else Fail("还没有授权")
     lacking = missing(user)
     if lacking == ["im:message.send_as_user"]:
         print("已授权：%s（能找人；以本人身份发消息要企业管理员批准，批准后点「重新授权」）" % user["name"])
@@ -468,7 +519,7 @@ def main(argv):
         commands[argv[1]](argv[2:])
     except Fail as error:
         print(str(error), file=sys.stderr)
-        return 1
+        return error.code
     return 0
 
 

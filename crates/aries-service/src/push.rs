@@ -500,6 +500,17 @@ impl Pusher {
         }
     }
 
+    pub(crate) fn signed_out(&self, integration: &str) {
+        let Some(tx) = &self.tx else { return };
+        for wants in self.file.devices.iter().filter(|w| w.events.attention) {
+            let _ = tx.send(aries_push::signed_out_push(
+                &self.file.id,
+                integration,
+                wants,
+            ));
+        }
+    }
+
     fn send(&self, notes: &[Note]) {
         let Some(tx) = &self.tx else { return };
         for wants in &self.file.devices {

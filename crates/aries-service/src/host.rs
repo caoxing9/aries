@@ -104,6 +104,7 @@ pub struct Host {
     pub terminals: crate::terminal::Terminals,
     pub probing: HashSet<String>,
     pub push: crate::push::Pusher,
+    pub(crate) outbox: crate::schedule::Outbox,
     pub(crate) worktree_sweep_running: bool,
     pub(crate) orch: OrchestrationRuntime,
     storage: StorageEngine,

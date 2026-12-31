@@ -24,7 +24,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { t, tf } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { client, failed, notify, onConnected, showPage, useApp } from '@/store/app'
+import { client, failed, notify, onConnected, onServiceEvent, showPage, useApp } from '@/store/app'
 import { takeHandedAutomation, useHandedAutomation } from './scheduleStore'
 import {
   awayOf,
@@ -141,6 +141,10 @@ onConnected(() => {
   const view = useApp.getState().view
   if (usePlugins.getState().list || (view.kind === 'page' && (view.page === 'plugins' || view.page === 'integrations')))
     void loadPlugins()
+})
+
+onServiceEvent('plugin.signed_out', () => {
+  if (usePlugins.getState().list) void loadPlugins()
 })
 
 const setParams = (id: string, values: Record<string, string>) =>
@@ -533,7 +537,9 @@ function PluginCard({ plugin, onHandOn, onRemove }: { plugin: Plugin; onHandOn: 
           ) : plugin.account ? (
             <Small>{plugin.account}</Small>
           ) : (
-            <Small tone="warning">{t('Not set up yet')}</Small>
+            <Small tone={plugin.signedOut ? 'danger' : 'warning'}>
+              {plugin.signedOut ? t('Sign-in lost: sign in again') : t('Not set up yet')}
+            </Small>
           )
         }
         action={

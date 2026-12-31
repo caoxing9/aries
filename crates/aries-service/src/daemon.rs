@@ -191,7 +191,10 @@ pub(crate) async fn serve(home: PathBuf) -> Result<(), crate::Error> {
     todos_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
-            _ = schedules.tick() => schedule::due(&host),
+            _ = schedules.tick() => {
+                schedule::due(&host);
+                schedule::send_waiting(&host);
+            }
             _ = todos_tick.tick() => todo::tick(&host),
             _ = checkouts.tick() => host::watch_checkouts(&host),
             _ = models.tick() => {

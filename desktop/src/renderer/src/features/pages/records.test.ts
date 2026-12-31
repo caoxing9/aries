@@ -52,6 +52,23 @@ describe('records', () => {
     expect(took({ ...run, ended: undefined })).toBeUndefined()
   })
 
+  it('tells a reply that waits from one that failed and one that went out', () => {
+    const run = runOf({
+      id: 'r',
+      replies: [
+        { action: 'reply', text: 'sent' },
+        { action: 'reply', text: 'held', waiting: 'asleep' },
+        { action: 'reply', text: 'lost', failed: 'nobody there' },
+        { action: 'reply' },
+      ],
+    })!
+    expect(run.replies).toEqual([
+      { action: 'reply', text: 'sent', waiting: false, failed: undefined },
+      { action: 'reply', text: 'held', waiting: true, failed: undefined },
+      { action: 'reply', text: 'lost', waiting: false, failed: 'nobody there' },
+    ])
+  })
+
   it('reads a plugin and how it stands', () => {
     const p = pluginOf({
       id: 'gh',
@@ -63,6 +80,9 @@ describe('records', () => {
     expect(pluginStanding(p).label).toBe('Needs settings')
     expect(pluginStanding({ ...p, params: [] }).label).toBe('Connected')
     expect(pluginStanding({ ...p, enabled: false }).label).toBe('Turned off')
+    const signIn = { id: 'gh', kind: 'integration', setup: './login' }
+    expect(pluginStanding(pluginOf(signIn)!).label).toBe('Needs setting up')
+    expect(pluginStanding(pluginOf({ ...signIn, signedOut: true })!).label).toBe('Sign-in lost')
     const plugin = pluginOf({
       id: 'rev',
       kind: 'plugin',

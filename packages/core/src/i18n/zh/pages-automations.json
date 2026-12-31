@@ -2,5 +2,7 @@
   "Could not load the runs": "无法加载运行记录",
   "Could not change the automation": "无法更改这个自动化",
   "Could not save the automation": "无法保存这个自动化",
-  "Could not create the automation": "无法创建这个自动化"
+  "Could not create the automation": "无法创建这个自动化",
+  "Not sent yet: it goes out by itself later": "还没发出去，之后会自动补发",
+  "Could not be sent: {}": "没有发出去：{}"
 }
