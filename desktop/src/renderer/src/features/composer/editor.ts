@@ -429,10 +429,11 @@ const keys = Prec.highest(
         return true
       },
     },
+    { key: 'Ctrl-Enter', run: (v) => of(v.state)?.sendQueued?.() ?? false },
     ...(
       [
         ['Mod-Shift-Enter', 'inverted'],
-        ['Mod-Alt-Enter', 'interrupt'],
+        ['Mod-Enter', 'interrupt'],
       ] as const
     ).map(([key, how]) => ({
       key,
@@ -442,8 +443,7 @@ const keys = Prec.highest(
         return true
       },
     })),
-    { key: 'Ctrl-Enter', run: (v) => of(v.state)?.sendQueued?.() ?? false },
-    ...['Shift-Enter', 'Mod-Enter', 'Alt-Enter', 'Ctrl-Enter', 'Ctrl-j'].map((key) => ({ key, run: insertNewline })),
+    ...['Shift-Enter', 'Alt-Enter', 'Ctrl-Enter', 'Ctrl-j'].map((key) => ({ key, run: insertNewline })),
     { key: 'Ctrl-k', run: deleteToLineEnd },
     {
       key: 'Escape',

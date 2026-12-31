@@ -173,7 +173,7 @@ const WORDS: Record<SendBehavior, [string, string]> = {
 function sendKeys(behavior: SendBehavior, now: SendBehavior): string | undefined {
   if (behavior === now) return '⏎'
   if (behavior === invertedBehavior(now)) return '⇧⌘⏎'
-  if (behavior === 'interrupt') return '⌥⌘⏎'
+  if (behavior === 'interrupt') return '⌘⏎'
   return undefined
 }
 

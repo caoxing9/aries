@@ -176,7 +176,8 @@ for (const lang of langs) {
       await page.getByRole('menuitem').first().waitFor()
       await shot('send-as')
       const interruptItem = page.getByRole('menuitem', { name: new RegExp(L('Stop this turn and send')) })
-      expect((await interruptItem.innerText()).includes('⌥⌘⏎'), 'the menu shows the interrupt shortcut')
+      const interruptLines = (await interruptItem.innerText()).split('\n').map((line) => line.trim())
+      expect(interruptLines.includes('⌘⏎'), `the menu shows the interrupt shortcut: ${interruptLines.join(' | ')}`)
       await page.getByRole('menuitem', { name: new RegExp(L('After this turn ends')) }).click()
       await page.locator('[data-testid=queue]').waitFor()
       await box().click()
@@ -269,7 +270,7 @@ for (const lang of langs) {
       await clear()
     })
 
-    await step('Option-Command-Return stops the turn and sends at once', async () => {
+    await step('Command-Return stops the turn and sends at once', async () => {
       await box().click()
       await page.keyboard.type('Keep at it for a while.')
       await page.keyboard.press('Enter')
@@ -277,7 +278,7 @@ for (const lang of langs) {
       await timeline.getByText('sleep 30 && ls -la').last().waitFor({ timeout: 60_000 })
       await box().click()
       await page.keyboard.type('Answer now instead')
-      await page.keyboard.press('Meta+Alt+Enter')
+      await page.keyboard.press('Meta+Enter')
       await timeline.getByText('Answer now instead').last().waitFor({ timeout: 10_000 })
       expect((await page.locator('[data-testid=queue]').count()) === 0, 'sent, not queued')
       expect(!(await text()), 'the box is empty once sent')
