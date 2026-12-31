@@ -30,7 +30,7 @@ import { plural, t, tf } from '@/i18n'
 import { type DirectModelTarget, mentionChoice, mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
 import { type Project, projectOf, providerFamily } from '@aries/core/model'
 import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
-import { groups } from '@aries/core/sidebar'
+import { groups, latestProjectId } from '@aries/core/sidebar'
 import { cn, tildify } from '@/lib/utils'
 import {
   client,
@@ -106,13 +106,23 @@ function Hint({ text, error }: { text?: string | null; error?: string | null }) 
   return <ComposerHint message={error ?? text} error={!!error} />
 }
 
+function useSuggestedProjectId(list: Project[]): string | undefined {
+  const workspaces = useApp((s) => s.workspaces)
+  const agents = useApp((s) => s.agents)
+  return useMemo(() => {
+    const latest = latestProjectId({ workspaces, agents })
+    return list.some((p) => p.id === latest) ? latest : list[0]?.id
+  }, [list, workspaces, agents])
+}
+
 export function NewWorkspace({ projectId }: { projectId?: string }) {
   const list = useProjectList()
+  const suggested = useSuggestedProjectId(list)
   const projects = useApp((s) => s.projects)
   const providers = useApp((s) => s.providers)
   const lastChoice = useApp((s) => s.lastChoice)
 
-  const [project, setProject] = useState(projectId ?? list[0]?.id)
+  const [project, setProject] = useState(projectId ?? suggested)
   const [worktree, setWorktreeState] = useState(() => localStorage.getItem(WORKTREE_KEY) === '1')
   const setWorktree = (on: boolean) => {
     setWorktreeState(on)
@@ -142,8 +152,8 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     return () => setNewScreenProject(undefined)
   }, [project])
   useEffect(() => {
-    if ((!project || !projects[project]) && list[0]) setProject(list[0].id)
-  }, [list, project, projects])
+    if ((!project || !projects[project]) && suggested) setProject(suggested)
+  }, [suggested, project, projects])
   useEffect(() => {
     if (!choice.provider && providers.length) setChoice(initialChoice(providers, lastChoice))
   }, [providers, lastChoice, choice.provider])

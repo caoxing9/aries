@@ -161,7 +161,9 @@ export function expand(key: string): void {
 export function moveProject(ids: string[], id: string, index: number): void {
   const rest = ids.filter((x) => x !== id)
   rest.splice(Math.max(0, Math.min(index, rest.length)), 0, id)
-  useLayout.setState({ projectOrder: rest })
+  useLayout.setState((l) => ({
+    projectOrder: [...rest, ...l.projectOrder.filter((x) => x !== id && !ids.includes(x))],
+  }))
 }
 
 export function setOrganize(patch: Partial<Organize>): void {

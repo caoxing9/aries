@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { closeExplorerTab, showExplorerTab, useLayout } from './layout'
+import { closeExplorerTab, moveProject, showExplorerTab, useLayout } from './layout'
 
 describe('layout explorer tabs', () => {
   beforeEach(() => {
@@ -31,5 +31,13 @@ describe('layout explorer tabs', () => {
     expect(useLayout.getState().explorerTabs).toEqual([])
     expect(useLayout.getState().explorerTab).toBeNull()
     expect(useLayout.getState().explorerOpen).toBe(false)
+  })
+})
+
+describe('project order', () => {
+  it("a drag among this computer's projects keeps the places of another computer's", () => {
+    useLayout.setState({ projectOrder: ['theirs-2', 'a', 'theirs-1', 'b'] })
+    moveProject(['a', 'b'], 'b', 0)
+    expect(useLayout.getState().projectOrder).toEqual(['b', 'a', 'theirs-2', 'theirs-1'])
   })
 })
