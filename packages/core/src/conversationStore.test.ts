@@ -798,7 +798,12 @@ describe('sendOrQueue, deliver, and queue flushing', () => {
     })
     const ctrl = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
     ctrl.bindSession(mock.session)
-    const finish = async (ok: boolean) => {
+    const finish = async (ok: boolean, snapshot?: Partial<Agent>) => {
+      if (ok && snapshot) {
+        mock.sessionStore.setState((s) => ({
+          agents: { ...s.agents, a1: mkAgent('a1', snapshot) },
+        }))
+      }
       resolves.shift()!(ok)
       await new Promise<void>((done) => setTimeout(done, 0))
     }
@@ -857,7 +862,7 @@ describe('sendOrQueue, deliver, and queue flushing', () => {
     expect(queue()).toEqual([])
   })
 
-  it('keeps the second item paused throughout editing, rejection and resubmission of the first', async () => {
+  it('keeps the second item paused throughout editing, rejection and resubmission until the turn finishes idle', async () => {
     const { agent, ctrl, mock, queue, held, finish, payload, next, setupEdit } = pendingMessages()
     setupEdit()
     ctrl.sendOrQueue(agent, payload)
@@ -872,12 +877,18 @@ describe('sendOrQueue, deliver, and queue flushing', () => {
     expect(ctrl.takeQueuedForEdit(agent.id, failedId)).toMatchObject(payload)
     ctrl.sendOrQueue(agent, { ...payload, text: 'fixed' })
     expect(held()).toBe(true)
+    ctrl.flushQueues()
     expect(mock.sendMessage).toHaveBeenCalledTimes(2)
     expect(mock.sendMessage.mock.calls[1][2]?.messageId).not.toBe(failedId)
-    await finish(true)
+    await finish(true, { status: 'running' })
     expect(held()).toBe(false)
+    expect(queue()).toEqual([next])
+    expect(mock.sendMessage.mock.calls.map((call) => call[1])).toEqual([payload.text, 'fixed'])
+    ctrl.flushQueues()
+    expect(mock.sendMessage).toHaveBeenCalledTimes(2)
+    mock.sessionStore.setState({ agents: { a1: mkAgent('a1', { status: 'idle' }) } })
     expect(mock.sendMessage.mock.calls.map((call) => call[1])).toEqual([payload.text, 'fixed', 'next'])
-    await finish(true)
+    await finish(true, { status: 'running' })
     expect(queue()).toEqual([])
   })
 
@@ -891,19 +902,56 @@ describe('sendOrQueue, deliver, and queue flushing', () => {
     expect(mock.sendMessage).toHaveBeenCalledTimes(manual ? 1 : 2)
     if (manual) ctrl.holdQueue(agent.id, false)
     expect(ctrl.takeQueuedForEdit(agent.id, 'q2')).toBeUndefined()
-    await finish(true)
+    await finish(true, { status: 'running' })
     expect(queue()).toEqual([])
   })
 
-  it('keeps a manual pause requested during a pending edit', async () => {
-    const { agent, ctrl, mock, held, finish, payload, setupEdit } = pendingMessages()
+  it('keeps a manual pause requested during a pending edit even after the turn finishes idle', async () => {
+    const { agent, ctrl, mock, queue, held, finish, payload, next, setupEdit } = pendingMessages()
     setupEdit()
     ctrl.sendOrQueue(agent, payload)
     ctrl.holdQueue(agent.id, true)
-    await finish(true)
+    await finish(true, { status: 'running' })
     expect(held()).toBe(true)
     expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+    mock.sessionStore.setState({ agents: { a1: mkAgent('a1', { status: 'idle' }) } })
+    expect(held()).toBe(true)
+    expect(queue()).toEqual([next])
+    expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+    ctrl.holdQueue(agent.id, false)
+    expect(mock.sendMessage).toHaveBeenCalledTimes(2)
+    expect(mock.sendMessage.mock.calls[1]?.[1]).toBe('next')
+    await finish(true, { status: 'running' })
+    expect(queue()).toEqual([])
   })
+
+  it.each(['edit', 'retry'] as const)(
+    'waits for the same agent to update after a legacy %s receipt',
+    async (action) => {
+      const { agent, ctrl, mock, queue, finish, payload, next, setupEdit } = pendingMessages()
+      if (action === 'edit') {
+        setupEdit()
+        ctrl.sendOrQueue(agent, { ...payload, text: 'edited' })
+      } else {
+        ctrl.store.setState({ queues: { a1: [{ id: 'q1', ...payload, failed: true }, next] } })
+        void ctrl.sendQueued('a1', 'q1')
+      }
+      await finish(true)
+      mock.sessionStore.setState((s) => ({ agents: { ...s.agents, a2: mkAgent('a2') } }))
+      ctrl.flushQueues()
+      expect(queue()).toEqual([next])
+      expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+      mock.sessionStore.setState({ agents: { a1: mkAgent('a1', { status: 'running' }) } })
+      expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+      mock.sessionStore.setState({ agents: { a1: mkAgent('a1', { status: 'idle' }) } })
+      expect(mock.sendMessage.mock.calls.map((call) => call[1])).toEqual([
+        action === 'edit' ? 'edited' : payload.text,
+        'next',
+      ])
+      await finish(true)
+      expect(queue()).toEqual([])
+    },
+  )
 
   it('reinstates the edited item at its own position while the agent is busy', () => {
     const { agent, ctrl, queue, held, payload, setupEdit } = pendingMessages(true)

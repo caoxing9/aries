@@ -1398,12 +1398,15 @@ describe('waiting on workers queueing', () => {
       })
       expect(useConversation.getState().held[parent.id]).toBe(true)
 
-      resolvers.shift()!.resolve({})
+      resolvers.shift()!.resolve({ agent: { ...parent, status: 'running' } })
+      await vi.waitFor(() => expect(useConversation.getState().held[parent.id]).toBe(false))
+      expect(request).toHaveBeenCalledTimes(2)
+      useApp.setState((s) => ({ agents: { ...s.agents, [parent.id]: { ...parent } } }))
       await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
       expect(request.mock.calls[2]?.[1]).toMatchObject({ text: 'queued q2' })
-      expect(useConversation.getState().held[parent.id]).toBe(false)
-      resolvers.shift()!.resolve({})
+      resolvers.shift()!.resolve({ agent: { ...parent, status: 'running' } })
       await vi.waitFor(() => expect(useConversation.getState().queues[parent.id]).toEqual([]))
+      useApp.setState((s) => ({ agents: { ...s.agents, [parent.id]: { ...parent } } }))
 
       useConversation.setState({
         queues: {

@@ -1162,6 +1162,8 @@ async fn authenticated_conversation_survives_service_restart() {
     assert_eq!(sent["type"], "send_agent_message_response");
     assert_eq!(sent["payload"]["messageId"], "m2");
     assert_eq!(sent["payload"]["seq"], 4);
+    assert_eq!(&sent["payload"]["agent"]["id"], agent);
+    assert_eq!(sent["payload"]["agent"]["status"], "running");
     finished(&mut socket).await;
     service.cli("stop");
     service.cli("start");
@@ -1171,6 +1173,8 @@ async fn authenticated_conversation_survives_service_restart() {
     assert_eq!(retry["type"], "send_agent_message_response");
     assert_eq!(retry["payload"]["messageId"], sent["payload"]["messageId"]);
     assert_eq!(retry["payload"]["seq"], sent["payload"]["seq"]);
+    assert_eq!(&retry["payload"]["agent"]["id"], agent);
+    assert_eq!(retry["payload"]["agent"]["status"], "idle");
     let timeline = ask(
         &mut socket,
         json!({"type":"fetch_agent_timeline_request","agentId":agent}),

@@ -238,7 +238,7 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
   const sendingQueued = new Set<string>()
   const immediate = new Set<{ agentId: string; resume: boolean }>()
   const edits = new Map<string, { at: number; autoHeld: boolean }>()
-  let skipFlushAgent: string | null = null
+  let sentSnapshots = new WeakSet<Agent>()
   const askingCommands = new Set<string>()
   const subagentLoadGen = new Map<string, number>()
   const subagentPendingUpserts = new Map<string, Map<string, Subagent>>()
@@ -388,6 +388,8 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     const said = textToSend(text, images)
     const fileNames = attachments.map((a) => String(a.fileName ?? 'file'))
     options.onDeliver?.({ agentId, messageId, text: said, images, attachments, fileNames })
+    const gen = sessionGen
+    const before = session?.store?.getState?.()?.agents[agentId]
     const ok = session
       ? await session.sendMessage(agentId, said, {
           messageId,
@@ -397,6 +399,7 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
           ...(roleMentions !== undefined ? { roleMentions } : {}),
         })
       : false
+    if (ok && sessionGen === gen && before) sentSnapshots.add(before)
     options.onDelivered?.({ agentId, messageId, text: said, ok })
     return ok
   }
@@ -452,12 +455,7 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     }
     if (sessionGen !== gen) return ok
     if (ok) {
-      skipFlushAgent = agentId
-      try {
-        removeFromQueue(agentId, id)
-      } finally {
-        skipFlushAgent = null
-      }
+      removeFromQueue(agentId, id)
     } else {
       set((s) => {
         const cur = s.queues[agentId]
@@ -545,11 +543,11 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     const agents = session?.store?.getState?.()?.agents ?? {}
     const pending = new Set(Array.from(immediate, (request) => request.agentId))
     for (const [agentId, list] of Object.entries(queues)) {
-      if (agentId === skipFlushAgent) continue
       const agent = agents[agentId]
       const next = list[0]
       if (!next || next.failed || !agent || held[agentId]) continue
       if (pending.has(agentId)) continue
+      if (sentSnapshots.has(agent)) continue
       if (list.some((q) => sendingQueued.has(q.id))) continue
       if (isBusyOrWaiting(agent) || agent.pending.length > 0) continue
       void sendQueued(agentId, next.id)
@@ -973,6 +971,7 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     for (const id of Array.from(uploads.keys())) resolvePendingUpload(id, { error: t('Not connected') })
     sendingQueued.clear()
     immediate.clear()
+    sentSnapshots = new WeakSet()
     askingCommands.clear()
     subagentLoadGen.clear()
     subagentPendingUpserts.clear()

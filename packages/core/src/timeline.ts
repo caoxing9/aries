@@ -106,6 +106,7 @@ export type Item =
       kind: 'user'
       text: string
       messageId?: string
+      optimistic?: true
       at?: string
       images?: string[]
       files?: string[]
@@ -371,7 +372,8 @@ export function cutBefore(items: Item[], messageId: string): Item[] {
 const saysMore = (row: Item, incoming: Extract<Item, { kind: 'user' }>): boolean =>
   row.kind === 'user' &&
   incoming.messageId !== undefined &&
-  ((!!incoming.images && !row.images) ||
+  ((!!row.optimistic && !incoming.optimistic) ||
+    (!!incoming.images && !row.images) ||
     (!!incoming.files && !row.files) ||
     (!!incoming.source && !row.source) ||
     (!!incoming.from && !row.from))

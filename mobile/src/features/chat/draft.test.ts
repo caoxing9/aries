@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createStore } from 'zustand/vanilla'
 
 vi.mock('@/lib/i18n', () => ({ t: (s: string) => s, tf: (s: string) => s }))
 vi.mock('@/lib/notice', () => ({ notify: () => {} }))
@@ -715,10 +716,13 @@ describe('another conversation mentioned', () => {
       timelines: { other: { items: [{ kind: 'user', text: 'old turn' }] } } as Record<string, unknown>,
     }
     const sendMessage = vi.fn(() => new Promise<boolean>((resolve) => resolves.push(resolve)))
+    const sessionStore = createStore(() => state)
+    const setStatus = (status: string) =>
+      sessionStore.setState({ agents: { ...state.agents, [K]: agent(K, 'Here', status) } })
     bindSession({
       client: { request: vi.fn(async () => ({})) },
       onServiceEvent: () => () => {},
-      store: { subscribe: () => () => {}, getState: () => state },
+      store: sessionStore,
       loadTimeline: vi.fn(async () => {}),
       sendMessage,
     } as unknown as Session)
@@ -803,12 +807,17 @@ describe('another conversation mentioned', () => {
       )
       expect(useChat.getState().held[K]).toBe(true)
 
+      setStatus('running')
       resolves.shift()!(true)
+      await vi.waitFor(() => expect(useChat.getState().held[K]).toBe(false))
+      expect(sendMessage).toHaveBeenCalledTimes(2)
+      setStatus('idle')
       await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(3))
       expect(sendMessage).toHaveBeenLastCalledWith(K, 'second queued', expect.any(Object))
-      expect(useChat.getState().held[K]).toBe(false)
+      setStatus('running')
       resolves.shift()!(true)
       await vi.waitFor(() => expect(useChat.getState().queues[K]).toEqual([]))
+      setStatus('idle')
 
       useChat.setState({
         queues: {

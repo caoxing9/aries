@@ -18,13 +18,16 @@ import { itemOf, stableItemId } from './timeline'
 
 type Message = { type: string; requestId: string; agentIds?: unknown; events?: unknown; [key: string]: unknown }
 
-function fakeLink(options: { failRequestTypes?: Record<string, string>; agentsOnFetch?: unknown[] } = {}) {
+function fakeLink(
+  options: { failRequestTypes?: Record<string, string>; agentsOnFetch?: unknown[]; holdSendMessage?: boolean } = {},
+) {
   let listener: (frame: string | Uint8Array) => void = () => {}
   let end: () => void = () => {}
   const closed = new Promise<void>((resolve) => (end = resolve))
   const say = (message: unknown) =>
     void Promise.resolve().then(() => listener(JSON.stringify({ type: 'session', message })))
   const timelineAsks: Message[] = []
+  const sendAsks: Message[] = []
   const subscriptionUpdates: string[][] = []
   const requests: Message[] = []
   const link: Link = {
@@ -39,6 +42,8 @@ function fakeLink(options: { failRequestTypes?: Record<string, string>; agentsOn
           return
         }
         if (parsed.message.type === 'fetch_agent_timeline_request') timelineAsks.push(parsed.message)
+        else if (parsed.message.type === 'send_agent_message_request' && options.holdSendMessage)
+          sendAsks.push(parsed.message)
         else if (parsed.message.type === 'agent.timeline.set_subscription.request') {
           const ids = Array.isArray(parsed.message.agentIds) ? (parsed.message.agentIds as string[]) : []
           subscriptionUpdates.push([...ids].sort())
@@ -60,8 +65,17 @@ function fakeLink(options: { failRequestTypes?: Record<string, string>; agentsOn
   return {
     link,
     timelineAsks,
+    sendAsks,
     subscriptionUpdates,
     requests,
+    answerSend(payload: Record<string, unknown> = {}, error?: string) {
+      const ask = sendAsks.shift()
+      if (!ask) throw new Error('No pending send')
+      say({
+        type: error ? 'rpc_error' : 'send_agent_message_response',
+        payload: { requestId: ask.requestId, error, ...payload },
+      })
+    },
     answerTimelines() {
       for (const ask of timelineAsks.splice(0))
         say({ type: 'fetch_agent_timeline_response', payload: { requestId: ask.requestId, entries: [] } })
@@ -1009,6 +1023,44 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     expect(result.map((a) => a.id)).toEqual(['top', 'promoted'])
   })
 
+  it.each([false, true])('keeps the server copy in place after a lost receipt (image: %s)', async (image) => {
+    const fake = fakeLink({ holdSendMessage: true })
+    const client = clientFor(fake)
+    const session = createSession(client, { notify: () => {}, watching: () => true })
+    session.start()
+    await settle()
+    session.upsertAgent(mkAgent('a1'))
+    const rows = () => session.store.getState().timelines.a1.items
+    const rejected = session.sendMessage('a1', 'stale', { messageId: 'rejected' })
+    fake.answerSend({}, 'The role changed')
+    expect(await rejected).toBe(false)
+    expect(rows()).toEqual([])
+    const sending = session.sendMessage('a1', 'review', { messageId: 'sent' })
+    const user = { type: 'user_message', messageId: 'sent', text: 'review', ...(image ? { images: ['a.png'] } : {}) }
+    const events = [
+      user,
+      ...Array.from({ length: 4 }, (_, i) => ({ type: 'notification', message: String(i) })),
+      { type: 'assistant_message', text: 'done' },
+    ]
+    events.forEach((item, i) =>
+      fake.emitEvent('agent_stream', {
+        agentId: 'a1',
+        epoch: 'e',
+        seq: i + 1,
+        event: { type: 'timeline', item },
+      }),
+    )
+    await settle()
+    fake.answerSend({}, 'lost receipt')
+    expect(await sending).toBe(false)
+    expect(rows()).toEqual(events.map(itemOf))
+    const retry = session.sendMessage('a1', 'review', { messageId: 'sent' })
+    fake.answerSend({ agent: { id: 'a1', status: 'idle' } })
+    expect(await retry).toBe(true)
+    expect(rows()).toEqual(events.map(itemOf))
+    client.stop()
+  })
+
   it('sendMessage restores an archived agent before sending and aborts if restore fails', async () => {
     const okFake = fakeLink()
     const okClient = clientFor(okFake)
@@ -1216,7 +1268,7 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     })
     expect(fake.requests.some((r) => r.type === 'agent.worker.mention.request')).toBe(false)
 
-    conv.flushQueues()
+    session.upsertAgent(mkAgent('a1', { status: 'idle' }))
     await settle()
     expect(fake.requests).toHaveLength(2)
     expect(fake.requests[1]).toMatchObject({
@@ -1281,6 +1333,41 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     failConv.bindSession(null)
     failClient.stop()
   })
+
+  it.each([
+    { status: 'idle', waitingOnWorkers: 0, released: true },
+    { status: 'running', waitingOnWorkers: 0, released: false },
+    { status: 'idle', waitingOnWorkers: 1, released: false },
+  ])(
+    'uses the retry receipt when status is $status with $waitingOnWorkers waiting',
+    async ({ status, waitingOnWorkers, released }) => {
+      const fake = fakeLink({ holdSendMessage: true })
+      const client = clientFor(fake)
+      const session = createSession(client, { notify: () => {}, watching: () => false })
+      session.start()
+      await settle()
+      session.upsertAgent(mkAgent('a1'))
+      const conv = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
+      conv.bindSession(session)
+      const next = { id: 'next', text: 'follow up', images: [], attachments: [] }
+      conv.store.setState({ queues: { a1: [{ ...next, id: 'original', text: 'review', failed: true }, next] } })
+      const retry = conv.sendQueued('a1', 'original')
+      expect(fake.sendAsks.map((r) => r.messageId)).toEqual(['original'])
+      fake.answerSend({ agent: { id: 'a1', status, waitingOnWorkers } })
+      expect(await retry).toBe(true)
+      expect(fake.sendAsks.map((r) => r.messageId)).toEqual(released ? ['next'] : [])
+      if (!released) {
+        fake.emitEvent('agent_update', { kind: 'upsert', agent: { id: 'a1', status: 'idle' } })
+        await settle()
+        expect(fake.sendAsks.map((r) => r.messageId)).toEqual(['next'])
+      }
+      fake.answerSend({ agent: { id: 'a1', status: 'running' } })
+      await settle()
+      expect(conv.store.getState().queues.a1).toEqual([])
+      conv.bindSession(null)
+      client.stop()
+    },
+  )
 
   it('resetState cancels scheduled streams, drops in-flight tails, and replaces the session slice', async () => {
     const fake = fakeLink()
