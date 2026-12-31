@@ -292,7 +292,7 @@ fn validate_and_reserve_step1(
         context["includeDiff"] = json!(false);
     }
     let context_spec = parse_spawn_context(&context)?;
-    let notify_parent = requested_notify.unwrap_or(true);
+    let notify_parent = requested_notify.unwrap_or(!request["roleShortcut"].is_string());
     let raw_to = agent_role.as_ref().map(|r| r.provider.as_str()).or(raw_to);
     let raw_route = request
         .get("route")

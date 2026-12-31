@@ -682,7 +682,7 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
                 .map(|q| inbox::pending_inbox_preview(q))
                 .unwrap_or_default();
             let _ = host.persist();
-            host.update_agent(worker);
+            operation::publish_followup(&mut host, worker);
             let mut out = json!({
                 "workerId": worker,
                 "operationId": op_id,
@@ -793,7 +793,7 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
                 .map(|q| inbox::pending_inbox_preview(q))
                 .unwrap_or_default();
             let _ = host.persist();
-            host.update_agent(worker);
+            operation::publish_followup(&mut host, worker);
             let mut out = json!({
                 "workerId": worker,
                 "operationId": op_id,

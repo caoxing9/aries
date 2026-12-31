@@ -585,18 +585,24 @@ pub(crate) fn send_next_hint(
     }
 }
 
-pub(super) fn running_worker_hint(worker: &Value) -> String {
+pub(super) fn publish_followup(host: &mut Host, worker_id: &str) {
+    host.update_agents(&tree::ancestors_to_root(&host.state, worker_id));
+}
+
+pub(super) fn running_worker_hint(state: &State, worker: &Value) -> String {
     if tree::is_notifying_worker(worker) {
         "Still working asynchronously. End your turn for automatic delivery. Do not poll."
             .to_owned()
+    } else if tree::has_notifying_task(state, worker["id"].as_str().unwrap_or_default(), worker) {
+        "This turn runs independently. A queued follow-up will return its result automatically. Do not poll.".to_owned()
     } else {
         "Running independently. No automatic delivery. Use read with the worker ID if the result is needed later.".to_owned()
     }
 }
 
 fn worker_status_next_hint(
+    state: &State,
     worker: &Value,
-    status: &str,
     phase: &str,
     waiting_tools: &[String],
     has_unapplied_changes: bool,
@@ -610,8 +616,9 @@ fn worker_status_next_hint(
             waiting_tools.join(", ")
         );
     }
-    if matches!(status, "running" | "initializing") || phase == "settling" {
-        return running_worker_hint(worker);
+    if matches!(worker["status"].as_str(), Some("running" | "initializing")) || phase == "settling"
+    {
+        return running_worker_hint(state, worker);
     }
     if unread_completed {
         return format!(
@@ -731,8 +738,8 @@ pub(crate) fn worker_status_projection(
             == Some(true);
     let has_unapplied_changes = !applied && (has_diff || artifact_count > 0);
     let next = worker_status_next_hint(
+        state,
         worker,
-        status,
         phase,
         &waiting_tools,
         has_unapplied_changes,

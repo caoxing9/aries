@@ -134,7 +134,7 @@ pub(super) async fn handle_read(shared: &Shared, request: &Value) -> Result<Valu
                 offset
             )
         } else if matches!(record["status"].as_str(), Some("running" | "initializing")) {
-            operation::running_worker_hint(&record)
+            operation::running_worker_hint(&host.state, &record)
         } else {
             "Full latest turn reply returned.".to_owned()
         };

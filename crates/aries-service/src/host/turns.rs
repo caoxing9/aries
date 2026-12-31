@@ -365,7 +365,9 @@ pub(crate) fn send_turn(
         && let Some(mentions) = input["roleMentions"].as_array().filter(|m| !m.is_empty())
     {
         let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
-        Some(crate::roles::mention_hint(&config, mentions)?)
+        let can_delegate =
+            crate::orchestration::can_orchestrate_in(Some(&host.home), &host.state, agent_id);
+        Some(crate::roles::mention_hint(&config, mentions, can_delegate)?)
     } else {
         None
     };

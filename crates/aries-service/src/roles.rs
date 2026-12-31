@@ -200,23 +200,45 @@ pub(crate) fn resolve(
     Ok(Some(role))
 }
 
-pub(crate) fn mention_hint(config: &Value, mentions: &[Value]) -> Result<String, String> {
+pub(crate) fn mention_hint(
+    config: &Value,
+    mentions: &[Value],
+    can_delegate: bool,
+) -> Result<String, String> {
     let roles = configured(config);
-    let mut targets = Vec::new();
+    let mut delegated = Vec::new();
+    let mut manual = Vec::new();
     for mention in mentions {
         let role = roles
             .iter()
             .find(|role| mention["id"] == role.id && mention["name"] == role.name)
             .ok_or("The role changed. Select the role again")?;
+        let targets =
+            if can_delegate && config["providers"][&role.provider]["allowAutoRoute"] != false {
+                &mut delegated
+            } else {
+                &mut manual
+            };
         let target = format!("@{}", role.name);
         if !targets.contains(&target) {
             targets.push(target);
         }
     }
-    Ok(format!(
-        "Saved Aries role references: {}. Follow the user's intent. Discussing a role does not request delegation. When asked to involve a role, use orch_delegate or aries delegate with its exact @name, even on the same provider. Write a self-contained task from this conversation with the relevant context, scope and expected result. Never substitute another account. Results return here by default for you to verify and summarize. Set notifyParent=false only for an explicitly independent task.",
-        targets.join(", ")
-    ))
+    let mut lines = Vec::new();
+    if !delegated.is_empty() {
+        lines.push(format!(
+            "Saved Aries role references: {}. When asked to involve these roles, use orch_delegate or aries delegate with their exact @names, even on the same provider. Results return here by default for you to verify and summarize. Set notifyParent=false only for an explicitly independent task.",
+            delegated.join(", ")
+        ));
+    }
+    if !manual.is_empty() {
+        lines.push(format!(
+            "Automatic delegation is unavailable here for {}. If asked to involve them, explain the restriction and prepare a task the user can send manually via /delegate in a desktop conversation. Do not attempt automatic dispatch for these roles.",
+            manual.join(", ")
+        ));
+    }
+    lines.push("Follow the user's intent. Discussing a role does not request delegation. Write self-contained tasks with relevant context, scope and expected results. Never substitute another account.".to_owned());
+    Ok(lines.join("\n"))
 }
 
 #[cfg(test)]
@@ -234,13 +256,29 @@ mod tests {
         let second = json!({"id":"r2","name":"helper","provider":"codex"});
         let config = json!({"orchestration":{"roles":[first,second]}});
         let mentions = [role(), second, role()];
-        let hint = mention_hint(&config, &mentions).unwrap();
+        let hint = mention_hint(&config, &mentions, true).unwrap();
         assert!(hint.contains("@Test-审查员, @helper"));
         assert_eq!(hint.matches("@Test-审查员").count(), 1);
         assert!(!hint.contains("Only the worker sees this"));
         assert!(hint.contains("orch_delegate"));
-        assert!(mention_hint(&config, &[json!({"id":"r1","name":"helper"})]).is_err());
-        assert!(mention_hint(&config, &[json!({"id":"gone","name":"helper"})]).is_err());
+        assert!(mention_hint(&config, &[json!({"id":"r1","name":"helper"})], true).is_err());
+        assert!(mention_hint(&config, &[json!({"id":"gone","name":"helper"})], true).is_err());
+    }
+
+    #[test]
+    fn role_references_respect_manual_accounts_and_conversations_without_delegation() {
+        let other = json!({"id":"r2","name":"helper","provider":"claude"});
+        let config = json!({
+            "orchestration":{"roles":[role(),other]},
+            "providers":{"codex":{"allowAutoRoute":false}}
+        });
+        let mentions = [role(), other];
+        let hint = mention_hint(&config, &mentions, true).unwrap();
+        assert!(hint.starts_with("Saved Aries role references: @helper."));
+        assert!(hint.contains("unavailable here for @Test-审查员."));
+        let disabled = mention_hint(&config, &mentions, false).unwrap();
+        assert!(disabled.contains("/delegate"));
+        assert!(!disabled.contains("orch_delegate"));
     }
 
     #[test]

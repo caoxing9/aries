@@ -152,7 +152,7 @@ pub(crate) fn active_blocking_groups(
                 .and_then(Value::as_str)
                 != Some(parent_id)
             || child.pointer("/lineage/visibility").and_then(Value::as_str) == Some("promoted")
-            || !super::tree::is_notifying_worker(child)
+            || !super::tree::has_notifying_task(state, child_id, child)
         {
             continue;
         }

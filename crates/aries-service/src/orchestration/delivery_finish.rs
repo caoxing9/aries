@@ -340,7 +340,7 @@ fn drain_worker_queue_inner(shared: &Shared, worker_id: &str, canceled_by_parent
     if should_brake {
         operation::cancel_queued_operations_for_target(&mut host.state, worker_id);
         let _ = host.persist();
-        host.update_agent(worker_id);
+        operation::publish_followup(&mut host, worker_id);
         host.notify_worker_waiters();
         return;
     }
@@ -381,8 +381,6 @@ fn drain_worker_queue_inner(shared: &Shared, worker_id: &str, canceled_by_parent
                     operation::DeliveryKind::Dispatched,
                 );
             }
-            let _ = host.persist();
-            host.update_agent(worker_id);
         }
         Err(err) => {
             if let Some(oid) = op_id {
@@ -405,10 +403,11 @@ fn drain_worker_queue_inner(shared: &Shared, worker_id: &str, canceled_by_parent
                     None,
                 );
             }
-            let _ = host.persist();
             eprintln!("Could not dispatch queued follow-up to {worker_id}: {err}");
         }
     }
+    let _ = host.persist();
+    operation::publish_followup(&mut host, worker_id);
 }
 
 pub(crate) fn maybe_release_deferred_parent_notification(shared: &Shared, agent_id: &str) {

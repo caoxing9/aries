@@ -2,7 +2,7 @@ use super::super::{
     inbox, operation,
     settlement::refresh_unapplied_direct_workers,
     text,
-    tree::{AgentIndex, agent_by_token, is_ancestor, is_notifying_worker},
+    tree::{AgentIndex, agent_by_token, has_notifying_task, is_ancestor, is_notifying_worker},
     wake::maybe_flush_inbox,
 };
 use crate::{
@@ -162,7 +162,7 @@ pub(super) async fn handle_wait(shared: &Shared, request: &Value) -> Result<Valu
                 .iter()
                 .filter(|(id, a)| {
                     if !a["archivedAt"].is_null()
-                        || !is_notifying_worker(a)
+                        || !has_notifying_task(&host.state, id, a)
                         || (a["parentAgentId"].as_str() != Some(caller.as_str())
                             && a.pointer("/lineage/parentAgentId").and_then(Value::as_str)
                                 != Some(caller.as_str()))
@@ -509,7 +509,7 @@ pub(super) async fn handle_wait(shared: &Shared, request: &Value) -> Result<Valu
         {
             "Results return automatically to the parent after its turn ends."
         } else {
-            "Only workers with notifyParent=true return results to their parent. Use read for independent workers if needed later."
+            "Each task, including queued follow-ups, returns automatically only with notifyParent=true. Use read for independent tasks if needed later."
         };
         let next_hint = if !waiting_entries.is_empty() {
             let desc: Vec<String> = waiting_entries

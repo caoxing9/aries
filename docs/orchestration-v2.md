@@ -27,9 +27,11 @@ In an existing conversation, a saved `@role` references a collaborator. The desk
 
 Each delegation chooses its own result delivery. The default (`notifyParent: true`) returns the result to the lead for verification and synthesis. For an independent task, select **Sub-agent only** in `/delegate`, pass `notifyParent: false` to `orch_delegate`, or use `aries delegate --no-notify`. Its result stays available in the worker. The service ignores legacy role-level delivery settings. Changing a role leaves in-flight tasks unchanged. Use `/delegate` for direct dispatch of a prepared task.
 
-The desktop side chat and review shortcuts open independent tasks by default. Using the same saved role from the lead or the delegate dialog still defaults to returning the result.
+The desktop side chat and review shortcuts open independent tasks by default, including for older clients that omit the delivery setting. Using the same saved role from the lead or the delegate dialog still defaults to returning the result.
 
-For a follow-up, `orch_send` accepts `notifyParent` and `aries worker send` accepts `--notify` or `--no-notify`. A queued task changes the delivery setting only when it starts. Steering an active turn keeps that turn’s delivery. Asking for a different delivery while steering queues a new turn.
+For a follow-up, `orch_send` accepts `notifyParent` and `aries worker send` accepts `--notify` or `--no-notify`. A queued task changes the delivery setting only when it starts. The lead waits for queued tasks that will return a result, even while the worker runs an independent task. Steering an active turn keeps that turn’s delivery. Asking for a different delivery while steering queues a new turn.
+
+When automatic collaboration is unavailable in the current conversation or an account is reserved for manual use, a role mention still reaches the lead. The lead can prepare a contextual task for the user to send via the desktop delegate dialog. A role mention grants no additional permissions.
 
 Clients pass `agentRoleId` on creation or delegation and `roleShortcut` when invoking a bound action. The service verifies the account and binding before checkout. It copies the role’s instructions into the new session, so changing or deleting a role affects future selections. Provider snapshots and target listings omit instructions. The service refuses unavailable accounts without substitution.
 

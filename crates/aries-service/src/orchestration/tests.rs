@@ -270,6 +270,43 @@ fn strip_internal_fields_removes_fork_and_worker_instruction_metadata() {
 }
 
 #[test]
+fn queued_delivery_keeps_parent_waiting_without_reporting_the_active_turn() {
+    let mut state = State::default();
+    state
+        .agents
+        .insert("lead".into(), json!({"id":"lead","status":"idle"}));
+    state.agents.insert(
+        "child".into(),
+        json!({
+            "id":"child","status":"running",
+            "lineage":{"parentAgentId":"lead","notifyParent":false,"wakeGroupId":"batch"}
+        }),
+    );
+    state
+        .worker_queues
+        .insert("child".into(), vec![json!({"operationId":"second"})]);
+    state.operations.insert(
+        "second".into(),
+        json!({
+            "kind":"followup","phase":"queued","targetAgentId":"child","notifyParent":false
+        }),
+    );
+    assert!(!tree::has_active_notifying_subtree(&state, "lead"));
+    state.operations.get_mut("second").unwrap()["notifyParent"] = json!(true);
+    let index = tree::AgentIndex::build(&state);
+    assert!(index.has_active_notifying_subtree(&state, "lead"));
+    assert_eq!(index.active_notifying_workers(&state, "lead"), 1);
+    assert!(
+        inbox::active_blocking_groups(&state, "lead")
+            .0
+            .contains("batch")
+    );
+    assert!(!tree::is_notifying_worker(&state.agents["child"]));
+    operation::cancel_queued_operations_for_target(&mut state, "child");
+    assert!(!tree::has_active_notifying_subtree(&state, "lead"));
+}
+
+#[test]
 fn is_collaboration_stopped_honors_internal_subtree_stopped_barrier() {
     let mut state = State::default();
     state.agents.insert("root".into(), json!({"id": "root"}));

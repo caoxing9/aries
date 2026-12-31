@@ -911,7 +911,7 @@ async fn editable_presets_drive_shortcuts_permissions_and_context_but_tasks_choo
     let parent = created["payload"]["agent"]["id"].as_str().unwrap();
     wait_turn_done(&mut sock, parent).await;
     let shortcut = json!({"type":"agent.worker.spawn.request","parentAgentId":parent,
-        "to":"codex","agentRoleId":review["id"],"roleShortcut":"review","notifyParent":false,"prompt":"Check the changes"});
+        "to":"codex","agentRoleId":review["id"],"roleShortcut":"review","prompt":"Check the changes"});
     let first = ask(&mut sock, shortcut.clone()).await;
     let reader = &first["payload"]["agent"];
     assert_eq!(reader["lineage"]["isolation"], "shared-readonly", "{first}");
@@ -944,9 +944,11 @@ async fn editable_presets_drive_shortcuts_permissions_and_context_but_tasks_choo
     assert!(!last.contains("READ-ONLY workspace"));
     let mut readonly = shortcut.clone();
     readonly["isolation"] = json!("shared-readonly");
+    readonly["notifyParent"] = json!(true);
     let guarded = ask(&mut sock, readonly).await;
     let child = &guarded["payload"]["agent"];
     assert_eq!(child["currentModeId"], "read-only", "{guarded}");
+    assert_eq!(child["lineage"]["notifyParent"], true, "{guarded}");
     wait_turn_done(&mut sock, child["id"].as_str().unwrap()).await;
     review["name"] = json!("checker");
     review["shortcut"] = json!("btw");
@@ -1639,10 +1641,10 @@ async fn read_only_roles_fork_in_place_unless_an_isolated_workspace_was_selected
     shortcut["to"] = json!("codex");
     shortcut["roleShortcut"] = json!("btw");
     shortcut["agentRoleId"] = json!("notes");
-    shortcut["notifyParent"] = json!(false);
-    for call in [shortcut, request.clone()] {
+    for (call, notify) in [(shortcut, false), (request.clone(), true)] {
         let response = ask(&mut sock, call).await;
         let child = &response["payload"]["agent"];
+        assert_eq!(child["lineage"]["notifyParent"], notify, "{response}");
         assert_eq!(
             child["lineage"]["isolation"], "shared-readonly",
             "{response}"
@@ -9283,6 +9285,16 @@ done
     assert_eq!(listed["payload"]["summary"][0]["notifyParent"], false);
     assert_eq!(listed["payload"]["operation"]["notifyParent"], true);
     assert_eq!(listed["payload"]["operation"]["phase"], "queued");
+    let next = &listed["payload"]["summary"][0]["next"];
+    assert!(next.as_str().unwrap().contains("queued follow-up"));
+    let waiting = ask(
+        &mut sock,
+        json!({"type":"agent.worker.wait.request","token":token,"timeoutSecs":1}),
+    )
+    .await;
+    let active = &waiting["payload"]["stillRunning"][0];
+    assert_eq!(active["workerId"], worker_id, "{waiting}");
+    assert_eq!(&active["next"], next);
 
     fs::write(&turn1_release, "go").unwrap();
 
