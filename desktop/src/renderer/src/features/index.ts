@@ -1,3 +1,4 @@
+import { followPlanLimits } from './planLimits'
 import './shell'
 
 import './terminal'
@@ -10,3 +11,5 @@ import './review'
 import './github'
 import './hosts'
 import './island'
+
+followPlanLimits()

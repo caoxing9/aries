@@ -57,6 +57,7 @@ import {
   type Settings,
   type UpdateEvery,
   type UsageDisplayMode,
+  type UsageRefreshEvery,
   chiptuneHeard,
   menuBarIconOn,
   notchIslandOn,
@@ -264,6 +265,12 @@ const SEARCH_ITEMS: SearchItem[] = [
     tab: 'appearance',
     label: 'Top bar usage',
     keywords: 'usage quota limit top bar provider all conversation 用量 额度 顶栏 服务商 全部 对话',
+  },
+  {
+    id: 'usage-refresh',
+    tab: 'appearance',
+    label: 'Refresh usage',
+    keywords: 'usage quota limit refresh automatic manual interval 用量 额度 刷新 自动 手动 间隔',
   },
   { id: 'tool-calls', tab: 'chat', label: 'Tool calls', keywords: 'quiet full stream 工具调用 精简' },
   {
@@ -1859,6 +1866,24 @@ function Appearance() {
               checked={s.usageSummary}
               onCheckedChange={(usageSummary) => updateSettings({ usageSummary })}
               aria-label={t('Top bar usage')}
+            />
+          </SRow>
+          <SRow
+            id="usage-refresh"
+            title={t('Refresh usage')}
+            hint={t('How often Aries reads plan limits by itself. Manually: only when you press Refresh')}
+          >
+            <Seg<UsageRefreshEvery>
+              label={t('Refresh usage')}
+              value={s.usageRefreshEvery}
+              onChange={(usageRefreshEvery) => updateSettings({ usageRefreshEvery })}
+              options={[
+                { id: 'manual', label: t('Manually') },
+                { id: '5m', label: t('Every 5 min') },
+                { id: '10m', label: t('Every 10 min') },
+                { id: '30m', label: t('Every 30 min') },
+                { id: 'hour', label: t('Hourly') },
+              ]}
             />
           </SRow>
           {s.usageSummary && (

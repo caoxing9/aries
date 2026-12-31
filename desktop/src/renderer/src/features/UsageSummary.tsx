@@ -1,15 +1,16 @@
 import { type Agent } from '@aries/core/model'
+import { timeLabel } from '@aries/core/usage'
 import { Activity, ChevronDown, ChevronRight, Eye, EyeOff, RotateCw } from 'lucide-react'
 import { HoverCard } from 'radix-ui'
 import { type ReactNode, useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { t, useZh } from '@/i18n'
+import { t, tf, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { showPage, useApp } from '@/store/app'
 import { updateSettings, type UsageDisplayMode, useSettings } from '@/store/settings'
 import { ProviderMark } from './ProviderMark'
-import { useLimits } from './composer/bars'
 import { Mark } from './composer/marks'
+import { readPlanLimits, usePlanLimits, usePlanReading } from './planLimits'
 import {
   type AccountQuotaSummary,
   accountQuotaSummary,
@@ -79,19 +80,16 @@ function QuotaReadout({ summary, compact }: { summary: AccountQuotaSummary; comp
 
 const NO_WORKERS: Agent[] = []
 
-export function useFamilyReadings(): { groups: UsageFamilyGroup[]; now: number } {
+export function useFamilyReadings(): { groups: UsageFamilyGroup[]; now: number; readAt: number | null } {
   const [, tick] = useState(0)
   const agents = useApp((s) => s.providers)
   useEffect(() => {
-    const off = useLimits.subscribe(() => tick((n) => n + 1))
     const timer = setInterval(() => tick((n) => n + 1), 60_000)
-    return () => {
-      off()
-      clearInterval(timer)
-    }
+    return () => clearInterval(timer)
   }, [])
   const now = Date.now()
-  const raw = useLimits.get()
+  const reading = usePlanReading()
+  const raw = reading?.list ?? []
   const enabled = agents.length
     ? raw.filter((u) => {
         const known = agents.find((a) => a.id === u.id)
@@ -99,7 +97,7 @@ export function useFamilyReadings(): { groups: UsageFamilyGroup[]; now: number }
       })
     : raw
   const groups = groupUsageByFamily(enabled, agents, now).filter((g) => g.summaryLeft !== null)
-  return { groups, now }
+  return { groups, now, readAt: reading?.at ?? null }
 }
 
 export function toggleUsageShown(id: string): void {
@@ -265,7 +263,9 @@ function FamilySection({
 
 export function UsageSummary({ agent }: { agent?: Agent }) {
   useZh()
-  const { groups, now } = useFamilyReadings()
+  const { groups, now, readAt } = useFamilyReadings()
+  const loading = usePlanLimits((s) => s.loading)
+  const byHand = useSettings((s) => s.usageRefreshEvery === 'manual')
   const supervisedWorkers = useApp(useShallow((s) => (agent ? supervisedWorkersOf(s.agents, agent.id) : NO_WORKERS)))
   const hidden = useSettings((s) => s.hiddenUsage)
   const mode = useSettings((s) => s.usageDisplayMode)
@@ -276,7 +276,8 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
     setExpandedOthers({})
   }, [agentKey])
 
-  if (!groups.length) return null
+  const waitingToBeAsked = readAt === null && byHand
+  if (!groups.length && !waitingToBeAsked) return null
 
   const activeMap = activeProvidersFor(agent, supervisedWorkers)
   const resolved = resolveUsageFamilies(groups, activeMap, now)
@@ -447,16 +448,31 @@ export function UsageSummary({ agent }: { agent?: Agent }) {
               })}
             </>
           )}
-          <div className="mx-1 my-1.5 h-px bg-border" />
+          {groups.length > 0 && <div className="mx-1 my-1.5 h-px bg-border" />}
           <Action icon={<Activity />} label={t('Open usage')} onClick={() => showPage('usage')} />
-          <Action icon={<RotateCw />} label={t('Refresh')} onClick={() => useLimits.refresh()} />
+          <Action
+            icon={<RotateCw className={cn(loading && 'animate-spin')} />}
+            label={t('Refresh')}
+            note={readAt === null ? undefined : tf('Updated {}', timeLabel(Math.floor(readAt / 1000)))}
+            onClick={() => void readPlanLimits()}
+          />
         </HoverCard.Content>
       </HoverCard.Portal>
     </HoverCard.Root>
   )
 }
 
-function Action({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+function Action({
+  icon,
+  label,
+  note,
+  onClick,
+}: {
+  icon: ReactNode
+  label: string
+  note?: string
+  onClick: () => void
+}) {
   return (
     <button
       type="button"
@@ -465,6 +481,7 @@ function Action({ icon, label, onClick }: { icon: ReactNode; label: string; onCl
     >
       {icon}
       <span>{label}</span>
+      {note && <span className="ml-auto text-2xs text-(--fg-faint) tabular-nums">{note}</span>}
     </button>
   )
 }

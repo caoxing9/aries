@@ -28,6 +28,9 @@ export type PreferredEditor = 'cursor' | 'vscode' | 'zed'
 export type NotifyWhen = 'never' | 'away' | 'always'
 export type UpdateEvery = '5m' | 'hour' | 'day' | 'manual'
 
+export const USAGE_REFRESH_EVERY = ['manual', '5m', '10m', '30m', 'hour'] as const
+export type UsageRefreshEvery = (typeof USAGE_REFRESH_EVERY)[number]
+
 export interface DefaultModel {
   provider: string
   model: string
@@ -67,6 +70,7 @@ export interface Settings {
   tableZebra: boolean
   usageSummary: boolean
   usageDisplayMode: UsageDisplayMode
+  usageRefreshEvery: UsageRefreshEvery
   timestamps: boolean
   radius: number
   composerShape: 'round' | 'soft' | 'square'
@@ -147,6 +151,7 @@ export const defaultSettings: Settings = {
   tableZebra: false,
   usageSummary: true,
   usageDisplayMode: 'conversation',
+  usageRefreshEvery: 'manual',
   timestamps: false,
   radius: 8,
   composerShape: 'round',
@@ -266,6 +271,9 @@ function load(): Settings {
       saved.usageDisplayMode !== 'all'
     ) {
       delete saved.usageDisplayMode
+    }
+    if (saved.usageRefreshEvery !== undefined && !USAGE_REFRESH_EVERY.includes(saved.usageRefreshEvery)) {
+      delete saved.usageRefreshEvery
     }
     if (saved.sidebarTreeMaxVisible !== undefined) {
       saved.sidebarTreeMaxVisible = clampSidebarTreeMaxVisible(saved.sidebarTreeMaxVisible)

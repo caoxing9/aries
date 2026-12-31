@@ -5,8 +5,9 @@ import { answerPermission, newChatHere, openAgent, useApp } from '@/store/app'
 import { create } from 'zustand'
 import { chiptuneHeard, menuBarIconOn, notchIslandOn, useSettings } from '@/store/settings'
 import { playTune } from '@/lib/chiptune'
-import { useLimits } from './composer/bars'
+import { useHosts } from './hosts/store'
 import { accountSummaryLeft, groupUsageByFamily } from './pages/records'
+import { planLimitsRead, usePlanLimits } from './planLimits'
 import { openWorkerView } from './orchestration/store'
 import type { IslandRow, IslandState } from '../../../shared/island'
 import { heardRows, islandRowsOf, islandSound, islandStateOf } from './islandState'
@@ -15,7 +16,7 @@ function usageLeft(): IslandState['usage'] {
   const hidden = useSettings.getState().hiddenUsage
   const agents = useApp.getState().providers
   const now = Date.now()
-  const raw = useLimits.get()
+  const raw = planLimitsRead()
   const enabled = agents.length
     ? raw.filter((u) => {
         const known = agents.find((a) => a.id === u.id)
@@ -125,7 +126,10 @@ if (bridge) {
     if (s.agents !== prev.agents || s.providers !== prev.providers || s.loaded !== prev.loaded) schedulePush()
   })
   onLang(schedulePush)
-  useLimits.subscribe(schedulePush)
+  usePlanLimits.subscribe(schedulePush)
+  useHosts.subscribe((s, prev) => {
+    if (s.state?.current !== prev.state?.current) schedulePush()
+  })
   push()
 
   let on: boolean | null = null

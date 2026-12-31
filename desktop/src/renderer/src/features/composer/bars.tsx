@@ -20,9 +20,10 @@ import { isZh, t, tf, useZh } from '@/i18n'
 import type { Agent } from '@aries/core/model'
 import { formatBytes } from '@aries/core/text'
 import { cn } from '@/lib/utils'
-import { client, onConnected, showPage } from '@/store/app'
+import { showPage } from '@/store/app'
 import { type SendBehavior, useSettings } from '@/store/settings'
-import { limitWindow, type ProviderUsage, usageOf } from '../pages/records'
+import { limitWindow } from '../pages/records'
+import { usePlanReading } from '../planLimits'
 import { removeAttachment, useConversation } from '../conversation/store'
 import type { Queued } from '@aries/core/conversation'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
@@ -277,53 +278,6 @@ export function ContextMeter({ agent }: { agent: Agent }) {
   )
 }
 
-export const useLimits = create_()
-
-function create_() {
-  let list: ProviderUsage[] = []
-  const listeners = new Set<() => void>()
-  const tell = () => listeners.forEach((l) => l())
-  let atReset: ReturnType<typeof setTimeout> | undefined
-  const untilNextReset = () => {
-    clearTimeout(atReset)
-    const now = Date.now()
-    const next = Math.min(
-      ...list.flatMap((p) => p.windows.map((w) => Date.parse(w.resetsAt ?? ''))).filter((at) => at > now),
-    )
-    if (Number.isFinite(next))
-      atReset = setTimeout(
-        () => {
-          tell()
-          void load()
-        },
-        Math.min(next - now + 2_000, 2 ** 31 - 1),
-      )
-  }
-  const load = () =>
-    client
-      .request('provider.usage.list.request', {}, 90_000)
-      .then((p) => {
-        list = usageOf(p)
-        tell()
-        untilNextReset()
-      })
-      .catch(() => {})
-  let started = false
-  return {
-    get: () => list,
-    refresh: () => void load(),
-    subscribe(l: () => void) {
-      if (!started) {
-        started = true
-        onConnected(() => void load())
-        setInterval(() => void load(), 10 * 60_000)
-      }
-      listeners.add(l)
-      return () => listeners.delete(l)
-    },
-  }
-}
-
 export { limitWindow }
 
 const heard = new Set<string>()
@@ -331,13 +285,7 @@ const heard = new Set<string>()
 export function LimitBanner({ provider, model }: { provider: string; model?: string }) {
   const [, tick] = useState(0)
   useZh()
-  useEffect(() => {
-    const off = useLimits.subscribe(() => tick((n) => n + 1))
-    return () => {
-      off()
-    }
-  }, [])
-  const p = useLimits.get().find((x) => x.id === provider)
+  const p = usePlanReading()?.list.find((x) => x.id === provider)
   if (!p) return null
   const found = (
     [

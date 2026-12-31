@@ -30,8 +30,18 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { t, tf, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { client, notify, onConnected, useApp } from '@/store/app'
+import { useSettings } from '@/store/settings'
 import { ProviderMark } from '../ProviderMark'
 import { onAnotherComputer, useHosts } from '../hosts/store'
+import {
+  connectedComputer,
+  planLimitsRead,
+  planReading,
+  readPlanLimits,
+  usePlanLimits,
+  usePlanReading,
+} from '../planLimits'
+import { refreshIntervalMs } from '../planLimitsSchedule'
 import {
   compactWindowParts,
   groupUsageByFamily,
@@ -39,7 +49,6 @@ import {
   type UsageColumn,
   type UsageFamilyGroup,
   type UsageWindow,
-  usageOf,
   windowEffectiveUsed,
   windowRemainingPct,
 } from './records'
@@ -68,8 +77,6 @@ interface ResetCredits {
 }
 
 interface UsageState {
-  limits: ProviderUsage[] | null
-  limitsError?: string
   report: Report | null
   reading: boolean
   credits: ResetCredits[] | null
@@ -89,7 +96,6 @@ function loadHistory(): LimitHistory {
 }
 
 const useUsage = create<UsageState>(() => ({
-  limits: null,
   report: null,
   reading: false,
   credits: null,
@@ -113,13 +119,8 @@ function recordLimits(list: ProviderUsage[]): void {
 }
 
 async function loadLimits(): Promise<void> {
-  try {
-    const list = usageOf(await client.request('provider.usage.list.request', {}, 90_000))
-    recordLimits(list)
-    useUsage.setState({ limits: list, limitsError: undefined })
-  } catch (error) {
-    useUsage.setState({ limits: useUsage.getState().limits ?? [], limitsError: (error as Error).message })
-  }
+  const list = await readPlanLimits()
+  if (list) recordLimits(list)
 }
 
 async function loadCredits(): Promise<void> {
@@ -181,15 +182,31 @@ export function refreshUsage(): void {
   void readLogs()
 }
 
+function readWhatIsMissing(): void {
+  const { report, credits } = useUsage.getState()
+  if (!planReading()) void loadLimits()
+  if (!credits) void loadCredits()
+  if (!report) void readLogs()
+}
+
+function openUsage(): void {
+  if (useSettings.getState().usageRefreshEvery === 'manual') readWhatIsMissing()
+  else refreshUsage()
+}
+
+let readFrom = connectedComputer()
+
 onConnected(() => {
   readSeq += 1
-  useUsage.setState({ report: null, reading: false })
+  const computer = connectedComputer()
+  useUsage.setState(computer === readFrom ? { reading: false } : { reading: false, report: null, credits: null })
+  readFrom = computer
   const view = useApp.getState().view
-  if (view.kind === 'page' && view.page === 'usage') refreshUsage()
+  if (view.kind === 'page' && view.page === 'usage') openUsage()
 })
 
 function providerDisplayName(providerId: string): string {
-  const fromLimits = useUsage.getState().limits?.find((u) => u.id === providerId)?.name
+  const fromLimits = planLimitsRead().find((u) => u.id === providerId)?.name
   if (fromLimits) return fromLimits
   const fromAgents = useApp.getState().providers.find((a) => a.id === providerId)?.label
   if (fromAgents) return fromAgents
@@ -902,8 +919,8 @@ function UseResetDialog({ provider, option, onClose }: { provider: string; optio
 
 function LimitsSection() {
   useZh()
-  const limits = useUsage((s) => s.limits)
-  const error = useUsage((s) => s.limitsError)
+  const error = usePlanLimits((s) => s.error)
+  const limits = usePlanReading()?.list ?? (error ? [] : null)
   const agents = useApp((s) => s.providers)
   const remote = useHosts((s) => onAnotherComputer(s.state))
   const [using, setUsing] = useState<{ provider: string; option: ResetOption } | null>(null)
@@ -941,23 +958,34 @@ function LimitsSection() {
 
 export function UsagePage() {
   useZh()
+  const interval = useSettings((s) => refreshIntervalMs(s.usageRefreshEvery))
+  const loading = usePlanLimits((s) => s.loading)
+  const readAt = usePlanReading()?.at
   useEffect(() => {
-    refreshUsage()
-  }, [])
+    openUsage()
+    if (!interval) return
+    const timer = setInterval(refreshUsage, interval)
+    return () => clearInterval(timer)
+  }, [interval])
   return (
     <TitledPage
       title={t('Usage')}
       actions={
-        <Button
-          variant="ghost"
-          size="icon"
-          title={t('Refresh')}
-          aria-label={t('Refresh')}
-          className="-mr-2 text-muted-foreground"
-          onClick={refreshUsage}
-        >
-          <RotateCw />
-        </Button>
+        <div className="flex items-center gap-1 text-muted-foreground">
+          {readAt !== undefined && (
+            <span className="text-xs tabular-nums">{tf('Updated {}', timeLabel(Math.floor(readAt / 1000)))}</span>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            title={t('Refresh')}
+            aria-label={t('Refresh')}
+            className="-mr-2"
+            onClick={refreshUsage}
+          >
+            <RotateCw className={cn(loading && 'animate-spin')} />
+          </Button>
+        </div>
       }
     >
       <HistorySection />
