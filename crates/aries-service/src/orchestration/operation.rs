@@ -294,8 +294,22 @@ pub(crate) fn create_operation(
         record["wakeGroupId"] = json!(group);
     }
     state.operations.insert(op_id.clone(), record);
+    if kind == OperationKind::Followup && delivery != DeliveryKind::Queued {
+        sync_followup_delivery(state, &op_id);
+    }
     prune_operations(state);
     op_id
+}
+
+fn sync_followup_delivery(state: &mut State, op_id: &str) {
+    if let Some(op) = state.operations.get(op_id)
+        && let Some(worker_id) = op["targetAgentId"].as_str()
+        && let Some(notify) = op["notifyParent"].as_bool()
+        && let Some(worker) = state.agents.get_mut(worker_id)
+        && worker["lineage"].is_object()
+    {
+        worker["lineage"]["notifyParent"] = json!(notify);
+    }
 }
 
 pub(crate) fn mark_dispatched(
@@ -311,6 +325,9 @@ pub(crate) fn mark_dispatched(
         op["delivery"] = json!(delivery.as_str());
         op["dispatchedAt"] = ts.clone();
         op["updatedAt"] = ts;
+        if op["kind"] == OperationKind::Followup.as_str() {
+            sync_followup_delivery(state, op_id);
+        }
     }
 }
 

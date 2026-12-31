@@ -108,7 +108,8 @@ pub(crate) fn tool_schema(tool: OrchMcpTool) -> Value {
                 "properties": {
                     "workerId": {"type": "string"},
                     "prompt": {"type": "string"},
-                    "mode": {"type": "string", "enum": ["queue", "steer", "interrupt"]}
+                    "mode": {"type": "string", "enum": ["queue", "steer", "interrupt"]},
+                    "notifyParent": {"type": "boolean", "description": "Return this worker task's result to the lead. Defaults to true for new tasks. Live steering keeps the current task's delivery."}
                 },
                 "required": ["workerId", "prompt"]
             }

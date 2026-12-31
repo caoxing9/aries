@@ -80,6 +80,7 @@ pub(crate) fn mcp_tool_request(
             "workerId": args["workerId"],
             "text": if args["prompt"].is_string() { args["prompt"].clone() } else { args["text"].clone() },
             "deliveryMode": if args["deliveryMode"].is_string() { args["deliveryMode"].clone() } else { args["mode"].clone() },
+            "notifyParent": args["notifyParent"],
             "operationId": args["operationId"],
         }),
         OrchMcpTool::Read => json!({

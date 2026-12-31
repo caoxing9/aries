@@ -9138,7 +9138,7 @@ done
 }
 
 #[tokio::test]
-async fn busy_worker_followup_queues_drains_and_upgrades_non_notifying_worker() {
+async fn worker_delivery_changes_only_when_each_followup_starts() {
     let dir = tempfile::tempdir().unwrap();
     let repo_dir = dir.path().join("repo");
     fs::create_dir_all(&repo_dir).unwrap();
@@ -9263,6 +9263,7 @@ done
     assert_eq!(queued["type"], "agent.worker.send.response", "{queued}");
     assert_eq!(queued["payload"]["delivery"], "queued");
     assert_eq!(queued["payload"]["queuedPosition"], 1);
+    assert_eq!(queued["payload"]["notifyParent"], true);
     let op2 = queued["payload"]["operationId"]
         .as_str()
         .unwrap()
@@ -9279,7 +9280,8 @@ done
     )
     .await;
     assert_eq!(listed["payload"]["summary"][0]["queuedFollowups"], 1);
-    assert_eq!(listed["payload"]["summary"][0]["notifyParent"], true);
+    assert_eq!(listed["payload"]["summary"][0]["notifyParent"], false);
+    assert_eq!(listed["payload"]["operation"]["notifyParent"], true);
     assert_eq!(listed["payload"]["operation"]["phase"], "queued");
 
     fs::write(&turn1_release, "go").unwrap();
@@ -9307,6 +9309,11 @@ done
     )
     .await;
     assert_eq!(read2["payload"]["lastReply"], "TURN2_REPLY");
+    assert!(
+        !fs::read_to_string(&claude_log)
+            .unwrap()
+            .contains("TURN1_REPLY")
+    );
 
     let t3 = ask(
         &mut sock,
@@ -9314,11 +9321,13 @@ done
             "type": "agent.worker.send.request",
             "token": token,
             "workerId": worker_id,
+            "notifyParent": false,
             "text": "TURN3_EMPTY_SILENT"
         }),
     )
     .await;
     assert_eq!(t3["type"], "agent.worker.send.response", "{t3}");
+    assert_eq!(t3["payload"]["notifyParent"], false);
     wait_turn_done(&mut sock, &worker_id).await;
 
     let read3 = ask(
@@ -9334,6 +9343,12 @@ done
         read3["payload"]["lastReply"], "",
         "empty latest turn must never bleed prior TURN2_REPLY: {read3}"
     );
+    let latest = ask(
+        &mut sock,
+        json!({"type":"agent.worker.list.request","token":token,"workerIds":[worker_id]}),
+    )
+    .await;
+    assert_eq!(latest["payload"]["summary"][0]["notifyParent"], false);
 }
 
 #[tokio::test]
