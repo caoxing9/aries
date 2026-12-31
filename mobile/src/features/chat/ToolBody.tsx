@@ -5,7 +5,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native'
 import { isCut, withoutMark } from '@aries/core/conversation'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import type { Item } from '@aries/core/timeline'
-import { type ToolArtifact, toolArtifactOf } from '@aries/core/tools'
+import { genericToolDetailPanels, type ToolArtifact, toolArtifactOf } from '@aries/core/tools'
 import { Icon } from '@/components/Icon'
 import { session } from '@/lib/app'
 import { t, tf } from '@/lib/i18n'
@@ -287,7 +287,9 @@ function ToolDetail({ tool, agentId, subagents = [] }: BodyProps) {
       break
     }
     default:
-      if (Object.keys(d).length) parts.push(<Code key="d" title={t('Detail')} text={JSON.stringify(d, null, 2)} />)
+      for (const panel of genericToolDetailPanels(tool)) {
+        parts.push(<Code key={panel.key} title={panel.title} text={panel.text} />)
+      }
   }
   if (tool.error !== undefined)
     parts.push(

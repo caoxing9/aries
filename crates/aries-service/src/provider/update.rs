@@ -1,5 +1,7 @@
 mod detect;
 
+pub(crate) use detect::{cask_version, launched_program};
+
 use detect::{
     Install, command_line, current_antigravity_manifest_target, is_brew_token, is_npm_name,
     npm_for, resolve_install, version_of,

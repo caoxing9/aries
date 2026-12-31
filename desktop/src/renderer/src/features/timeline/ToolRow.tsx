@@ -48,7 +48,7 @@ import { openSubagentView, openWorkerView } from '../orchestration/store'
 import { type DiffLine, diffEntriesOf } from '@aries/core/diff'
 import { isOrchestrationTool, linesOf, targetShown } from '@aries/core/fold'
 import { isCut, type Subagent, wholeTool, withoutMark } from '@aries/core/conversation'
-import { hasBody, type ToolArtifact, toolArtifactOf, toolVerb } from '@aries/core/tools'
+import { genericToolDetailPanels, hasBody, type ToolArtifact, toolArtifactOf, toolVerb } from '@aries/core/tools'
 import { extractProposedTodoId, isAriesTodoProposeTool } from '../todos/lib'
 import { TodoProposalCard } from '../todos/TodoProposalCard'
 import { describeOrchestrationTool, orchestrationToolWorkerId } from '@aries/core/orchTool'
@@ -432,8 +432,9 @@ function ToolDetail({ tool }: { tool: Tool }) {
       break
     }
     default: {
-      if (Object.keys(d).length)
-        parts.push(<Code key="d" title={t('Detail')} text={JSON.stringify(d, null, 2)} maxH={280} />)
+      for (const panel of genericToolDetailPanels(tool)) {
+        parts.push(<Code key={panel.key} title={panel.title} text={panel.text} maxH={280} />)
+      }
     }
   }
   if (tool.error !== undefined)

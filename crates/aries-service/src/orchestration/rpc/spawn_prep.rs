@@ -331,7 +331,7 @@ fn build_worker_instructions(
         ))
     } else if let Some(run_dir) = isolated_run_dir {
         let board_note = board_shared
-            .map(|s| format!(" Use `aries board read` to read shared board items. The shared directory `{s}` may require approval. Publish notes and files via `aries_orch` (`action: \"board\", op: \"publish\"`) or `aries board publish`."))
+            .map(|s| format!(" Use `aries board read` to read shared board items. The shared directory `{s}` may require approval. Publish notes and files via `orch_board` (`op: \"publish\"`) or `aries board publish`."))
             .unwrap_or_default();
         Some(format!(
             "You are running in an ISOLATED output directory (`{run_dir}`, your current working directory). Write all new or modified files, reports, notes, scripts, or data inside `{run_dir}`. Treat the main workspace at `{}` as READ-ONLY. Your provider may require approval to read files outside the output directory.{board_note}",
@@ -375,7 +375,7 @@ fn build_provider_prompt(
         format!(
             "[Aries Delegated Task · from parent `{}` · role `{}` · isolation `{}`]{iso_note}\n\
              When finished, summarize your concrete findings/changes clearly in your final reply. \
-             Do NOT call `aries_orch` `send` or `aries worker send` back to your parent.\n\n{}",
+             Do NOT call `orch_send` or `aries worker send` back to your parent.\n\n{}",
             plan.parent_id,
             plan.agent_role.as_ref().map_or(&plan.role, |r| &r.name),
             isolation,

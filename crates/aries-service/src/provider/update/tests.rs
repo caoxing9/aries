@@ -172,6 +172,19 @@ fn recognizes_homebrew_cask_wrapper_scripts_and_ignores_comments_or_options() {
         cask_from_wrapper("#!/bin/sh\nexec /opt/homebrew/Caskroom/agy-cli/2.0/agy \"$@\""),
         Some("agy-cli".into())
     );
+    assert_eq!(
+        cask_from_wrapper(
+            "#!/bin/bash\nA='x y' AGY_CLI_DISABLE_AUTO_UPDATE=\"true\" exec \"/opt/homebrew/Caskroom/antigravity-cli/1.6.6,52/antigravity\"  \"$@\""
+        ),
+        Some("antigravity-cli".into())
+    );
+    assert_eq!(
+        cask_version(Path::new(
+            "/opt/homebrew/Caskroom/antigravity-cli/1.6.6,52/antigravity"
+        )),
+        Some("1.6.6".into())
+    );
+    assert_eq!(cask_version(Path::new("/usr/local/bin/agy")), None);
 }
 
 #[test]

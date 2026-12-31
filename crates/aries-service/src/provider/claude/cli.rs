@@ -187,6 +187,7 @@ pub(crate) async fn background_sessions() -> Vec<String> {
     }
     background_sessions_with(Arc::clone(&BACKGROUND_LIST), || {
         crate::provider::on_host("claude")
+            .filter(|program| !crate::provider::system_asks_first(program))
     })
     .await
 }

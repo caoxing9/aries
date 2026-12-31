@@ -34,11 +34,99 @@ export function toolVerb(kind: string, name: string): string {
   }
 }
 
+export interface ToolDetailPanel {
+  key: 'input' | 'output' | 'detail'
+  title: string
+  text: string
+}
+
+const KNOWN_DETAIL_TYPES = new Set([
+  'shell',
+  'read',
+  'write',
+  'edit',
+  'search',
+  'fetch',
+  'workflow',
+  'sub_agent',
+  'plain_text',
+])
+
+const INTERNAL_DETAIL_KEYS = new Set([
+  'type',
+  'orch',
+  'orchActions',
+  'orchWorkers',
+  'orchMeta',
+  'outputIsError',
+  'peer',
+  'subagentIds',
+  'outputCut',
+])
+
+function extractMcpTextBlocks(value: unknown): string | undefined {
+  if (!Array.isArray(value) || value.length === 0) return undefined
+  const texts: string[] = []
+  for (const part of value) {
+    if (!part || typeof part !== 'object' || Array.isArray(part)) return undefined
+    const block = part as Record<string, unknown>
+    if (block.type !== undefined && block.type !== 'text') return undefined
+    if (typeof block.text !== 'string') return undefined
+    texts.push(block.text)
+  }
+  const joined = texts.join('\n')
+  return joined.trim() ? joined : undefined
+}
+
+function formatDetailValue(value: unknown): string | undefined {
+  if (value === null || value === undefined) return undefined
+  if (typeof value === 'string') return value.trim() ? value : undefined
+  if (Array.isArray(value)) {
+    if (value.length === 0) return undefined
+    return extractMcpTextBlocks(value) ?? JSON.stringify(value, null, 2)
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    const keys = Object.keys(record)
+    if (keys.length === 0) return undefined
+    if (keys.every((k) => k === 'content' || k === 'isError')) {
+      const fromContent = extractMcpTextBlocks(record.content)
+      if (fromContent !== undefined) return fromContent
+    }
+    return JSON.stringify(record, null, 2)
+  }
+  return String(value)
+}
+
+export function genericToolDetailPanels(tool: Tool): ToolDetailPanel[] {
+  const detail = tool.detail
+  const panels: ToolDetailPanel[] = []
+  const inputText = formatDetailValue(detail.input)
+  if (inputText !== undefined) {
+    panels.push({ key: 'input', title: t('Input'), text: inputText })
+  }
+  const outputText = formatDetailValue(detail.output)
+  const errorTrimmed = tool.error?.trim()
+  if (outputText !== undefined && (!errorTrimmed || outputText.trim() !== errorTrimmed)) {
+    panels.push({ key: 'output', title: t('Output'), text: outputText })
+  }
+  const extra: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(detail)) {
+    if (INTERNAL_DETAIL_KEYS.has(k) || k === 'input' || k === 'output' || v === null || v === undefined) continue
+    extra[k] = v
+  }
+  if (Object.keys(extra).length > 0) {
+    panels.push({ key: 'detail', title: t('Detail'), text: JSON.stringify(extra, null, 2) })
+  }
+  return panels
+}
+
 export function hasBody(tool: Tool): boolean {
-  return (
-    tool.error !== undefined ||
-    Object.entries(tool.detail).some(([k, v]) => k !== 'type' && v !== null && v !== undefined)
-  )
+  if (tool.error !== undefined) return true
+  if (!KNOWN_DETAIL_TYPES.has(tool.detailType)) {
+    return genericToolDetailPanels(tool).length > 0
+  }
+  return Object.entries(tool.detail).some(([k, v]) => !INTERNAL_DETAIL_KEYS.has(k) && v !== null && v !== undefined)
 }
 
 export function nowDoing(

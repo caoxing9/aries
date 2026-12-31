@@ -357,6 +357,7 @@ fn schedule(shared: &Shared, host: &mut Host, name: &str, family: &'static str, 
             .as_array()
             .is_some_and(|models| !models.is_empty())
         || !provider::local_signed_in(family, settings)
+        || provider::system_asks_first(&host.models.programs[name].source.program.path)
     {
         return;
     }

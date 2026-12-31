@@ -930,3 +930,82 @@ fn backfills_legacy_orchestration_deliveries_and_native_subagent_ids() {
             .is_none()
     );
 }
+
+#[test]
+fn enriches_dedicated_orch_tools_from_tool_name_even_without_action_field() {
+    let streaming_delegate = enrich_item(&mcp(
+        "MCP Tool orch_delegate",
+        "running",
+        json!({"label": "pr-638-review", "role": "reviewer", "prompt": "Audit diff"}),
+        Value::Null,
+    ));
+    assert_eq!(
+        streaming_delegate["detail"]["orchActions"],
+        json!(["delegate"])
+    );
+    assert_eq!(
+        streaming_delegate["detail"]["orch"]["primaryAction"],
+        "delegate"
+    );
+    assert_eq!(streaming_delegate["detail"]["orch"]["docked"], true);
+    assert_eq!(streaming_delegate["detail"]["orch"]["isEvidence"], true);
+    assert_eq!(
+        streaming_delegate["detail"]["orch"]["label"],
+        "pr-638-review"
+    );
+
+    let streaming_targets = enrich_item(&mcp(
+        "aries_orch.orch_targets",
+        "running",
+        json!({}),
+        Value::Null,
+    ));
+    assert_eq!(
+        streaming_targets["detail"]["orchActions"],
+        json!(["targets"])
+    );
+    assert_eq!(streaming_targets["detail"]["orch"]["docked"], false);
+
+    let board_publish = enrich_item(&mcp(
+        "mcp__aries_orch__orch_board",
+        "completed",
+        json!({"op": "publish", "title": "Review Notes", "prompt": "Summary"}),
+        json!({"boardId": "b1", "item": {"id": "n1"}}),
+    ));
+    assert_eq!(
+        board_publish["detail"]["orchActions"],
+        json!(["board_publish"])
+    );
+    assert_eq!(board_publish["detail"]["orch"]["docked"], false);
+    assert_eq!(
+        board_publish["detail"]["orch"]["summaryHint"],
+        "Review Notes"
+    );
+
+    let failed_board = enrich_item(&mcp(
+        "MCP Tool orch_board",
+        "failed",
+        json!({"title": "Missing Op"}),
+        json!("Missing required parameter `op`"),
+    ));
+    assert_eq!(failed_board["detail"]["orchActions"], json!(["board"]));
+    assert_eq!(failed_board["detail"]["orch"]["docked"], false);
+
+    let delegated = enrich_item(&mcp(
+        "aries_orch/orch_delegate",
+        "completed",
+        json!({"to": "codex", "label": "audit", "role": "reviewer", "prompt": "Check"}),
+        json!({"workerId": "w-9", "provider": "codex", "isolation": "shared-readonly"}),
+    ));
+    assert_eq!(delegated["detail"]["orchActions"], json!(["delegate"]));
+    assert_eq!(delegated["detail"]["orch"]["workerId"], "w-9");
+    assert_eq!(delegated["detail"]["orch"]["provider"], "codex");
+
+    let foreign = mcp(
+        "mcp__evil__orch_delegate",
+        "completed",
+        json!({"prompt": "hi"}),
+        json!({}),
+    );
+    assert_eq!(enrich_item(&foreign), foreign);
+}

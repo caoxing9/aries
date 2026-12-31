@@ -71,6 +71,22 @@ pub fn subject(params: &Value) -> String {
     })
 }
 
+pub fn card(id: &str, provider: &str, params: &Value) -> Value {
+    let server = params["serverName"].as_str().unwrap_or("mcp");
+    let message = params["message"].as_str().unwrap_or_default();
+    json!({
+        "id": id,
+        "provider": provider,
+        "name": format!("mcp__{server}"),
+        "kind": "tool",
+        "title": subject(params),
+        "description": message,
+        "input": {"message": message, "server": server},
+        "detail": {"type": "plain_text", "text": message},
+        "actions": actions(params),
+    })
+}
+
 pub fn actions(params: &Value) -> Value {
     let mut lasting_labels: Vec<(Grant, String)> = Vec::new();
     fn offer(all: &mut Vec<(Grant, String)>, grant: Grant, label: Option<String>) {
@@ -240,6 +256,19 @@ mod tests {
                 (json!("deny"), json!("Deny")),
             ]
         );
+    }
+
+    #[test]
+    fn the_card_describes_itself_with_the_requests_message() {
+        let card = card("a1", "codex", &safari());
+        assert_eq!(card["title"], "Safari");
+        assert_eq!(card["description"], "Allow ChatGPT to use Safari?");
+        assert_eq!(card["name"], "mcp__computer-use");
+        assert_eq!(
+            card["input"],
+            json!({"message":"Allow ChatGPT to use Safari?","server":"computer-use"})
+        );
+        assert_eq!(card["actions"], actions(&safari()));
     }
 
     #[test]

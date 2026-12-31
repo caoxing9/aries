@@ -69,6 +69,7 @@
   "Allow": "允许",
   "Allow all folders": "允许所有文件夹",
   "Allow it on “{}”. The code there must be the same as this one": "请在「{}」上允许，那里显示的确认码应与这里相同",
+  "Allow for this session": "本次会话允许",
   "Allow only if the device shows the same code": "仅当对方设备显示相同的确认码时才允许",
   "Allowed by the system": "系统权限",
   "Already here": "已存在",

@@ -1,6 +1,7 @@
 pub(crate) mod catalog;
 pub(crate) mod discovery;
 pub(crate) mod failure;
+pub(crate) mod first_open;
 pub(crate) mod input;
 pub(crate) mod mcp;
 pub(crate) mod process;
