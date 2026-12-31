@@ -4,7 +4,7 @@ import { type Agent, isRunning } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { useSettings } from '@/store/settings'
 import { clearEmptyPictures, notesOf, quotesOf, takeNotes, takeQuotes } from '../timeline/store'
-import { withNotes, withQuotes } from '@aries/core/text'
+import { messageWords, withNotes, withQuotes } from '@aries/core/text'
 import { client, draftAgent, isNewComposer, notify, session, useApp } from '@/store/app'
 import { isMainWindow } from '@/lib/window'
 import { share } from '@/store/share'
@@ -349,6 +349,8 @@ export const {
   uploading,
   payloadOf,
   deliver,
+  sendQueued,
+  takeQueuedForEdit,
   setSendNextAs,
   removeFromQueue,
   holdQueue,
@@ -461,7 +463,7 @@ function native(agent: Agent, text: string): boolean {
   return false
 }
 
-export function sendFromComposer(agent: Agent, text: string): boolean {
+export function sendFromComposer(agent: Agent, text: string, conversations?: { id: string; name: string }[]): boolean {
   const key = agent.id
   const list = attachmentsOf(key)
   const noted = notesOf(agent.id).some((n) => !n.draft)
@@ -472,13 +474,20 @@ export function sendFromComposer(agent: Agent, text: string): boolean {
     return false
   }
   if (list.length === 0 && !quoted && native(agent, text)) return true
+  const body = conversations?.length ? messageWords(text) : text
   const quotes = takeQuotes(agent.id)
   if (quotes.length) text = withQuotes(quotes, text)
   const notes = takeNotes(agent.id)
   if (notes.length) text = withNotes(notes, text)
   const { images, attachments } = payloadOf(list)
   clearAttachments(key)
-  conv.sendOrQueue(agent, { text, images, attachments })
+  conv.sendOrQueue(agent, {
+    text,
+    images,
+    attachments,
+    ...(conversations?.length ? { conversations } : {}),
+    ...(notes.length || quotes.length ? { draft: { body, notes, quotes } } : {}),
+  })
   return true
 }
 

@@ -68,7 +68,8 @@ pub fn read(home: &Path) -> io::Result<Value> {
             let mut bytes = Vec::with_capacity(meta_before.len() as usize);
             io::Read::read_to_end(&mut file, &mut bytes)?;
             let rev_after = ConfigRev::from_metadata(&file.metadata()?);
-            let value = serde_json::from_slice(&bytes)?;
+            let mut value = serde_json::from_slice(&bytes)?;
+            crate::roles::remove_legacy_delivery(&mut value);
             ((rev_before == rev_after).then_some(rev_before), value)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -126,6 +127,7 @@ pub fn update(home: &Path, patch: &Value) -> io::Result<Value> {
         || changes.get("providers").is_some() && config["orchestration"]["roles"].is_array())
     .then(|| config["orchestration"]["roles"].clone());
     merge(&mut config, &changes);
+    crate::roles::remove_legacy_delivery(&mut config);
     if restore {
         crate::roles::restore(&mut config).map_err(io::Error::other)?;
     }

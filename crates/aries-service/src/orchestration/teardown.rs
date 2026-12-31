@@ -206,7 +206,7 @@ pub(crate) fn on_dismiss_collaboration(
 pub(crate) fn on_parent_cancel(host: &mut Host, agent_id: &str) -> Vec<String> {
     let root = root_of(&host.state, agent_id);
     promote_subtree_ownership(host, agent_id, "parent_canceled");
-    operation::cancel_queued_operations_for_target(&mut host.state, agent_id);
+    operation::abort_queued_followups(&mut host.state, agent_id);
     if agent_id == root {
         let has_children = host.state.agents.values().any(|a| {
             a["archivedAt"].is_null()

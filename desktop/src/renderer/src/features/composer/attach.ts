@@ -64,6 +64,17 @@ export function keptCount(key?: string): number {
 
 const isChipped = (a: Attachment): boolean => !(a.kind === 'file' && a.context)
 
+const suppressedInsertKeys = new Set<string>()
+
+export function withAttachmentInsertSuppressed(key: string, fn: () => void): void {
+  suppressedInsertKeys.add(key)
+  try {
+    fn()
+  } finally {
+    suppressedInsertKeys.delete(key)
+  }
+}
+
 export function syncFromDoc(key: string): void {
   const state = stateOf(key)
   if (!state) return
@@ -98,7 +109,9 @@ useConversation.subscribe((s, prev) => {
     const state = stateOf(key) ?? existingSession(key)
     const inDoc = new Set(state ? chipsOf(state).flatMap((c) => (c.data.kind === 'attachment' ? [c.data.id] : [])) : [])
     const had = new Set(before.map((a) => a.id))
-    const added = next.filter((a) => isChipped(a) && !had.has(a.id) && !inDoc.has(a.id))
+    const added = suppressedInsertKeys.has(key)
+      ? []
+      : next.filter((a) => isChipped(a) && !had.has(a.id) && !inDoc.has(a.id))
     const nowIds = new Set(next.map((a) => a.id))
     const gone = [...had].filter((id) => !nowIds.has(id) && inDoc.has(id))
     if (gone.length) edit(key, (st) => removeChipsSpec(st, (id) => gone.includes(id)))

@@ -31,6 +31,7 @@ fn is_worker_actively_busy(state: &State, worker_id: &str, worker: &Value) -> bo
             == Some(true)
             && worker["status"] != "error"
             && !is_collaboration_stopped(state, worker_id))
+        || has_queued_notification(state, worker_id)
 }
 
 pub(crate) fn root_of(state: &State, agent_id: &str) -> String {
@@ -203,6 +204,21 @@ pub(crate) fn is_notifying_worker(agent: &Value) -> bool {
             .is_some_and(|p| !p.is_empty())
 }
 
+fn has_queued_notification(state: &State, worker_id: &str) -> bool {
+    state.worker_queues.get(worker_id).is_some_and(|queue| {
+        queue.iter().any(|item| {
+            item["operationId"]
+                .as_str()
+                .and_then(|id| state.operations.get(id))
+                .is_some_and(|op| op["notifyParent"] == true)
+        })
+    }) && !is_collaboration_stopped(state, worker_id)
+}
+
+pub(super) fn has_notifying_task(state: &State, worker_id: &str, worker: &Value) -> bool {
+    is_notifying_worker(worker) || has_queued_notification(state, worker_id)
+}
+
 pub(super) fn has_pending_worker_delivery(queue: &[Value]) -> bool {
     queue.iter().any(|item| item["kind"] != "peer")
 }
@@ -227,7 +243,7 @@ pub(super) fn is_notifying_worker_busy(
     };
     if !agent["archivedAt"].is_null()
         || agent.pointer("/lineage/visibility").and_then(Value::as_str) == Some("promoted")
-        || !is_notifying_worker(agent)
+        || !has_notifying_task(state, worker_id, agent)
     {
         return false;
     }
@@ -257,7 +273,6 @@ pub(super) fn has_active_notifying_subtree_inner(
                 .and_then(Value::as_str)
                 == Some(agent_id)
             && child.pointer("/lineage/visibility").and_then(Value::as_str) != Some("promoted")
-            && is_notifying_worker(child)
             && is_notifying_worker_busy(state, child_id, visited)
         {
             return true;
@@ -356,7 +371,7 @@ impl<'a> AgentIndex<'a> {
         if let Some(children) = self.by_lineage_parent.get(agent_id) {
             for &child_id in children {
                 if let Some(child) = state.agents.get(child_id)
-                    && is_notifying_worker(child)
+                    && has_notifying_task(state, child_id, child)
                     && self.is_notifying_worker_busy_indexed(state, child_id, visited)
                 {
                     return true;
@@ -374,7 +389,7 @@ impl<'a> AgentIndex<'a> {
             .iter()
             .filter(|&&child_id| {
                 state.agents.get(child_id).is_some_and(|a| {
-                    is_notifying_worker(a) && {
+                    has_notifying_task(state, child_id, a) && {
                         let mut visited = HashSet::new();
                         visited.insert(parent_id.to_owned());
                         self.is_notifying_worker_busy_indexed(state, child_id, &mut visited)

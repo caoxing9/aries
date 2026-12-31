@@ -137,6 +137,11 @@ while IFS= read -r line; do
                 aries delegate --to codex --group g1 --label w2 "Edit worker2" >/dev/null
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Dispatched two codex workers."}}]}}}}'
                 say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
+            elif printf '%s' "$line" | grep -q "Saved Aries role references: @auditor" && printf '%s' "$line" | grep -q "check it"; then
+                pr=$(sed -n 's/.*We are working on PR \([0-9]*\).*/\1/p' "$LOG" | head -1)
+                aries delegate --to @auditor "Inspect the changes in PR $pr. LONG_REPLY" >/dev/null
+                say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Requested a review."}}]}}}}'
+                say "{{\"type\":\"result\",\"subtype\":\"success\",\"session_id\":\"$SID\"}}"
             elif printf '%s' "$line" | grep -q "DELEGATE_REVIEWER"; then
                 aries delegate --to codex --role reviewer --label rev "LONG_REPLY" >/dev/null
                 say '{{"type":"assistant","message":{{"content":[{{"type":"text","text":"Dispatched read-only reviewer."}}]}}}}'
@@ -514,6 +519,136 @@ async fn handoff_to_a_new_conversation_keeps_a_name_the_user_chose() {
 }
 
 #[tokio::test]
+async fn role_references_reach_the_lead_and_each_delegation_owns_its_reply() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    let home = service.0.path();
+    let parent_log = home.join("claude.log");
+    let child_log = home.join("codex.log");
+    install_mock_claude(home, &parent_log);
+    install_mock_codex(home, &child_log);
+    let role = json!({
+        "id":"r1","name":"auditor","provider":"codex","modeId":"read-only",
+        "context":"clean","instructions":"Check the edge cases","notifyParent":false
+    });
+    fs::write(
+        home.join("config.json"),
+        json!({"orchestration":{"roles":[role]}}).to_string(),
+    )
+    .unwrap();
+    service.start();
+    let mut sock = service.connect().await;
+    let created = ask(&mut sock, json!({
+        "type":"workspace.create.request", "source":{"kind":"directory","path":repo.path()},
+        "agent":{"config":{"provider":"claude","modeId":"default"},"initialPrompt":"We are working on PR 42"}
+    })).await;
+    let parent = created["payload"]["agent"]["id"].as_str().unwrap();
+    wait_turn_done(&mut sock, parent).await;
+    fs::create_dir_all(home.join("uploads")).unwrap();
+    let upload = home.join("uploads/review-input");
+    fs::write(&upload, "notes").unwrap();
+    let request = json!({
+        "type":"send_agent_message_request", "agentId":parent, "messageId":"review-request",
+        "attachments":[{"path":upload, "fileName":"@auditor notes"}],
+        "text":"@auditor check it", "roleMentions":[{"id":"r1","name":"auditor"}]
+    });
+    let mut stale = request.clone();
+    stale["roleMentions"][0]["id"] = json!("deleted");
+    assert_eq!(ask(&mut sock, stale).await["type"], "rpc_error");
+    let sent = ask(&mut sock, request.clone()).await;
+    assert_ne!(sent["type"], "rpc_error", "{sent}");
+    wait_turn_done(&mut sock, parent).await;
+    wait_turn_done(&mut sock, parent).await;
+    assert_eq!(
+        ask(&mut sock, request).await["payload"]["seq"],
+        sent["payload"]["seq"]
+    );
+    let list = json!({"type":"agent.worker.list.request","parentAgentId":parent});
+    let workers = ask(&mut sock, list.clone()).await;
+    let children = workers["payload"]["workers"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["agentRoleId"], "r1");
+    assert_eq!(children[0]["lineage"]["managedBy"], "agent");
+    assert_eq!(children[0]["lineage"]["notifyParent"], true);
+    assert!(children[0]["lineage"].get("userMention").is_none());
+    let prompts = fs::read_to_string(&parent_log).unwrap();
+    assert!(prompts.contains("@auditor check it") && prompts.contains("_REVIEW_TAIL"));
+    assert!(!prompts.contains("Check the edge cases"));
+    let setup = fs::read_to_string(child_log.with_extension("log.rpc")).unwrap();
+    assert!(setup.contains("Check the edge cases"));
+    let child = fs::read_to_string(&child_log).unwrap();
+    assert!(child.contains("Inspect the changes in PR 42"));
+    assert!(!child.contains("@auditor check it"));
+    let timeline = ask(
+        &mut sock,
+        json!({"type":"fetch_agent_timeline_request","agentId":parent}),
+    )
+    .await;
+    let seen = timeline["payload"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["item"]["messageId"] == "review-request")
+        .unwrap();
+    assert_eq!(seen["item"]["text"], "@auditor check it");
+    assert_eq!(seen["item"]["files"], json!(["@auditor notes"]));
+    assert!(!seen["item"].to_string().contains("review-input"));
+
+    let independent = ask(
+        &mut sock,
+        json!({
+            "type":"agent.worker.spawn.request","parentAgentId":parent,"to":"@auditor",
+            "notifyParent":false,"prompt":"Separate check"
+        }),
+    )
+    .await;
+    assert_eq!(
+        independent["payload"]["notifyParent"], false,
+        "{independent}"
+    );
+    let worker = independent["payload"]["workerId"].as_str().unwrap();
+    wait_turn_done(&mut sock, worker).await;
+    let workers = ask(&mut sock, list).await;
+    assert_eq!(workers["payload"]["workers"].as_array().unwrap().len(), 2);
+    assert_eq!(fs::read_to_string(parent_log).unwrap(), prompts);
+    let slow = ask(
+        &mut sock,
+        json!({
+            "type":"agent.worker.spawn.request","parentAgentId":parent,"to":"@auditor",
+            "notifyParent":false,"prompt":"SLOW_WORKER"
+        }),
+    )
+    .await;
+    let waited = ask(
+        &mut sock,
+        json!({
+            "type":"agent.worker.wait.request","parentAgentId":parent,
+            "workerId":slow["payload"]["workerId"],"timeoutSecs":1
+        }),
+    )
+    .await;
+    let result = &waited["payload"];
+    assert_eq!(result["timedOut"], true, "{waited}");
+    assert_eq!(result["stillRunning"][0]["notifyParent"], false);
+    assert!(
+        result["stillRunning"][0]["next"]
+            .as_str()
+            .unwrap()
+            .contains("independently")
+    );
+    assert!(result["next"].as_str().unwrap().contains("independent"));
+    let read = ask(
+        &mut sock,
+        json!({
+            "type":"agent.worker.read.request","workerId":slow["payload"]["workerId"]
+        }),
+    )
+    .await;
+    assert_eq!(read["payload"]["next"], result["stillRunning"][0]["next"]);
+}
+
+#[tokio::test]
 async fn saved_agent_roles_pin_the_account_and_reuse_its_mode_in_new_chats_and_workers() {
     let service = Service(tempfile::tempdir().unwrap());
     let repo = tempfile::tempdir().unwrap();
@@ -745,7 +880,7 @@ async fn saved_agent_roles_pin_the_account_and_reuse_its_mode_in_new_chats_and_w
 }
 
 #[tokio::test]
-async fn editable_presets_drive_shortcuts_permissions_context_and_delivery() {
+async fn editable_presets_drive_shortcuts_permissions_and_context_but_tasks_choose_delivery() {
     let service = Service(tempfile::tempdir().unwrap());
     let repo = tempfile::tempdir().unwrap();
     init_git_repo(repo.path());
@@ -815,9 +950,11 @@ async fn editable_presets_drive_shortcuts_permissions_context_and_delivery() {
     assert!(!last.contains("READ-ONLY workspace"));
     let mut readonly = shortcut.clone();
     readonly["isolation"] = json!("shared-readonly");
+    readonly["notifyParent"] = json!(true);
     let guarded = ask(&mut sock, readonly).await;
     let child = &guarded["payload"]["agent"];
     assert_eq!(child["currentModeId"], "read-only", "{guarded}");
+    assert_eq!(child["lineage"]["notifyParent"], true, "{guarded}");
     wait_turn_done(&mut sock, child["id"].as_str().unwrap()).await;
     review["name"] = json!("checker");
     review["shortcut"] = json!("btw");
@@ -829,7 +966,7 @@ async fn editable_presets_drive_shortcuts_permissions_context_and_delivery() {
     let child = &mention["payload"]["agent"];
     assert_eq!(child["agentRoleName"], "checker", "{mention}");
     assert_eq!(child["currentModeId"], "read-only");
-    assert_eq!(child["lineage"]["notifyParent"], false);
+    assert_eq!(child["lineage"]["notifyParent"], true);
     wait_turn_done(&mut sock, child["id"].as_str().unwrap()).await;
     let cleared = ask(&mut sock, replace(json!([]))).await;
     assert_eq!(
@@ -1510,9 +1647,10 @@ async fn read_only_roles_fork_in_place_unless_an_isolated_workspace_was_selected
     shortcut["to"] = json!("codex");
     shortcut["roleShortcut"] = json!("btw");
     shortcut["agentRoleId"] = json!("notes");
-    for call in [shortcut, request.clone()] {
+    for (call, notify) in [(shortcut, false), (request.clone(), true)] {
         let response = ask(&mut sock, call).await;
         let child = &response["payload"]["agent"];
+        assert_eq!(child["lineage"]["notifyParent"], notify, "{response}");
         assert_eq!(
             child["lineage"]["isolation"], "shared-readonly",
             "{response}"
@@ -9008,7 +9146,16 @@ done
 }
 
 #[tokio::test]
-async fn busy_worker_followup_queues_drains_and_upgrades_non_notifying_worker() {
+async fn worker_delivery_changes_only_when_each_followup_starts() {
+    queued_turn_return(false).await;
+}
+
+#[tokio::test]
+async fn a_failed_independent_turn_wakes_the_parent_for_its_canceled_followup() {
+    queued_turn_return(true).await;
+}
+
+async fn queued_turn_return(fail_first: bool) {
     let dir = tempfile::tempdir().unwrap();
     let repo_dir = dir.path().join("repo");
     fs::create_dir_all(&repo_dir).unwrap();
@@ -9054,6 +9201,10 @@ while IFS= read -r line; do
                 i=0
                 while [ ! -f "$RELEASE" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
                 say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"TURN1_REPLY"}}}}}}'
+                if grep -q fail "$RELEASE"; then
+                    say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"failed","error":{{"message":"private failure","codexErrorInfo":"badRequest"}}}}}}}}'
+                    continue
+                fi
                 say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
             elif printf '%s' "$line" | grep -q "TURN2_FOLLOWUP"; then
                 say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t2\"}}}}}}"
@@ -9133,6 +9284,7 @@ done
     assert_eq!(queued["type"], "agent.worker.send.response", "{queued}");
     assert_eq!(queued["payload"]["delivery"], "queued");
     assert_eq!(queued["payload"]["queuedPosition"], 1);
+    assert_eq!(queued["payload"]["notifyParent"], true);
     let op2 = queued["payload"]["operationId"]
         .as_str()
         .unwrap()
@@ -9149,20 +9301,43 @@ done
     )
     .await;
     assert_eq!(listed["payload"]["summary"][0]["queuedFollowups"], 1);
-    assert_eq!(listed["payload"]["summary"][0]["notifyParent"], true);
+    assert_eq!(listed["payload"]["summary"][0]["notifyParent"], false);
+    assert_eq!(listed["payload"]["operation"]["notifyParent"], true);
     assert_eq!(listed["payload"]["operation"]["phase"], "queued");
+    let next = &listed["payload"]["summary"][0]["next"];
+    assert!(next.as_str().unwrap().contains("queued follow-up"));
+    let waiting = ask(
+        &mut sock,
+        json!({"type":"agent.worker.wait.request","token":token,"timeoutSecs":1}),
+    )
+    .await;
+    let active = &waiting["payload"]["stillRunning"][0];
+    assert_eq!(active["workerId"], worker_id, "{waiting}");
+    assert_eq!(&active["next"], next);
 
-    fs::write(&turn1_release, "go").unwrap();
+    fs::write(&turn1_release, if fail_first { "fail" } else { "go" }).unwrap();
 
     let wake_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
         let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if fail_first && log.contains(&op2) {
+            assert_eq!(log.matches(&op2).count(), 1);
+            assert!(log.contains("Canceled while queued"), "{log}");
+            assert!(!log.contains("TURN1_REPLY") && !log.contains("private failure"));
+            assert!(
+                !fs::read_to_string(&codex_log)
+                    .unwrap()
+                    .contains("TURN2_FOLLOWUP")
+            );
+            return;
+        }
         if log.contains("TURN2_REPLY") {
+            assert!(!fail_first);
             break;
         }
         assert!(
             tokio::time::Instant::now() < wake_deadline,
-            "parent should receive drained TURN2_REPLY automatically: {log}"
+            "parent should receive the requested follow-up result automatically: {log}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -9177,6 +9352,11 @@ done
     )
     .await;
     assert_eq!(read2["payload"]["lastReply"], "TURN2_REPLY");
+    assert!(
+        !fs::read_to_string(&claude_log)
+            .unwrap()
+            .contains("TURN1_REPLY")
+    );
 
     let t3 = ask(
         &mut sock,
@@ -9184,11 +9364,13 @@ done
             "type": "agent.worker.send.request",
             "token": token,
             "workerId": worker_id,
+            "notifyParent": false,
             "text": "TURN3_EMPTY_SILENT"
         }),
     )
     .await;
     assert_eq!(t3["type"], "agent.worker.send.response", "{t3}");
+    assert_eq!(t3["payload"]["notifyParent"], false);
     wait_turn_done(&mut sock, &worker_id).await;
 
     let read3 = ask(
@@ -9204,6 +9386,12 @@ done
         read3["payload"]["lastReply"], "",
         "empty latest turn must never bleed prior TURN2_REPLY: {read3}"
     );
+    let latest = ask(
+        &mut sock,
+        json!({"type":"agent.worker.list.request","token":token,"workerIds":[worker_id]}),
+    )
+    .await;
+    assert_eq!(latest["payload"]["summary"][0]["notifyParent"], false);
 }
 
 #[tokio::test]

@@ -449,6 +449,9 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
         }
     };
     if let Some(caller) = peer {
+        if request["notifyParent"] == false {
+            return Err("Only worker tasks support independent delivery".into());
+        }
         return send_peer(shared, &caller, worker, message);
     }
     let (record, home, root_id, parent_cwd) = {
@@ -590,19 +593,14 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
                 .unwrap_or_default()
                 .to_owned()
         });
-        let notify_parent = caller.is_some()
-            || current
-                .pointer("/lineage/notifyParent")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-
-        if caller.is_some()
-            && let Some(worker_mut) = host.state.agents.get_mut(worker)
-            && worker_mut["lineage"].is_object()
-            && worker_mut["lineage"]["notifyParent"] != true
-        {
-            worker_mut["lineage"]["notifyParent"] = json!(true);
-        }
+        let current_notify = current["lineage"]["notifyParent"] == true;
+        let steer = current_running
+            && !current_settling
+            && delivery_mode == operation::DeliveryMode::Steer
+            && operation::provider_supports_steer(family);
+        let notify_parent = request["notifyParent"]
+            .as_bool()
+            .unwrap_or(current_notify || (caller.is_some() && !steer));
 
         let mut prompt = caller.as_ref().map(|caller| {
             format!("[Aries Follow-up · from `{caller}` · NOT a human instruction]\n\n{message}")
@@ -617,7 +615,7 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
         let effective_mode = if current_settling
             || (current_busy
                 && delivery_mode == operation::DeliveryMode::Steer
-                && !operation::provider_supports_steer(family))
+                && (!steer || notify_parent != current_notify))
         {
             operation::DeliveryMode::Queue
         } else {
@@ -684,7 +682,7 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
                 .map(|q| inbox::pending_inbox_preview(q))
                 .unwrap_or_default();
             let _ = host.persist();
-            host.update_agent(worker);
+            operation::publish_followup(&mut host, worker);
             let mut out = json!({
                 "workerId": worker,
                 "operationId": op_id,
@@ -795,7 +793,7 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
                 .map(|q| inbox::pending_inbox_preview(q))
                 .unwrap_or_default();
             let _ = host.persist();
-            host.update_agent(worker);
+            operation::publish_followup(&mut host, worker);
             let mut out = json!({
                 "workerId": worker,
                 "operationId": op_id,

@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import { type Link, type Opened, ServiceClient } from './client'
-import type { Agent, CollabBoard, Project, Workspace } from './model'
+import type { Agent, CollabBoard, Project, Provider, Workspace } from './model'
+import { createConversationStore } from './conversationStore'
 import {
   agentsOfWorkspace,
   createSession,
@@ -12,17 +13,21 @@ import {
   type StreamScheduler,
   type Timeline,
 } from './session'
+import { conversationContext, withNotes, withQuotes } from './text'
 import { itemOf, stableItemId } from './timeline'
 
 type Message = { type: string; requestId: string; agentIds?: unknown; events?: unknown; [key: string]: unknown }
 
-function fakeLink(options: { failRequestTypes?: Record<string, string>; agentsOnFetch?: unknown[] } = {}) {
+function fakeLink(
+  options: { failRequestTypes?: Record<string, string>; agentsOnFetch?: unknown[]; holdSendMessage?: boolean } = {},
+) {
   let listener: (frame: string | Uint8Array) => void = () => {}
   let end: () => void = () => {}
   const closed = new Promise<void>((resolve) => (end = resolve))
   const say = (message: unknown) =>
     void Promise.resolve().then(() => listener(JSON.stringify({ type: 'session', message })))
   const timelineAsks: Message[] = []
+  const sendAsks: Message[] = []
   const subscriptionUpdates: string[][] = []
   const requests: Message[] = []
   const link: Link = {
@@ -37,6 +42,8 @@ function fakeLink(options: { failRequestTypes?: Record<string, string>; agentsOn
           return
         }
         if (parsed.message.type === 'fetch_agent_timeline_request') timelineAsks.push(parsed.message)
+        else if (parsed.message.type === 'send_agent_message_request' && options.holdSendMessage)
+          sendAsks.push(parsed.message)
         else if (parsed.message.type === 'agent.timeline.set_subscription.request') {
           const ids = Array.isArray(parsed.message.agentIds) ? (parsed.message.agentIds as string[]) : []
           subscriptionUpdates.push([...ids].sort())
@@ -58,8 +65,17 @@ function fakeLink(options: { failRequestTypes?: Record<string, string>; agentsOn
   return {
     link,
     timelineAsks,
+    sendAsks,
     subscriptionUpdates,
     requests,
+    answerSend(payload: Record<string, unknown> = {}, error?: string) {
+      const ask = sendAsks.shift()
+      if (!ask) throw new Error('No pending send')
+      say({
+        type: error ? 'rpc_error' : 'send_agent_message_response',
+        payload: { requestId: ask.requestId, error, ...payload },
+      })
+    },
     answerTimelines() {
       for (const ask of timelineAsks.splice(0))
         say({ type: 'fetch_agent_timeline_response', payload: { requestId: ask.requestId, entries: [] } })
@@ -1058,6 +1074,44 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     expect(result.map((a) => a.id)).toEqual(['top', 'promoted'])
   })
 
+  it.each([false, true])('keeps the server copy in place after a lost receipt (image: %s)', async (image) => {
+    const fake = fakeLink({ holdSendMessage: true })
+    const client = clientFor(fake)
+    const session = createSession(client, { notify: () => {}, watching: () => true })
+    session.start()
+    await settle()
+    session.upsertAgent(mkAgent('a1'))
+    const rows = () => session.store.getState().timelines.a1.items
+    const rejected = session.sendMessage('a1', 'stale', { messageId: 'rejected' })
+    fake.answerSend({}, 'The role changed')
+    expect(await rejected).toBe(false)
+    expect(rows()).toEqual([])
+    const sending = session.sendMessage('a1', 'review', { messageId: 'sent' })
+    const user = { type: 'user_message', messageId: 'sent', text: 'review', ...(image ? { images: ['a.png'] } : {}) }
+    const events = [
+      user,
+      ...Array.from({ length: 4 }, (_, i) => ({ type: 'notification', message: String(i) })),
+      { type: 'assistant_message', text: 'done' },
+    ]
+    events.forEach((item, i) =>
+      fake.emitEvent('agent_stream', {
+        agentId: 'a1',
+        epoch: 'e',
+        seq: i + 1,
+        event: { type: 'timeline', item },
+      }),
+    )
+    await settle()
+    fake.answerSend({}, 'lost receipt')
+    expect(await sending).toBe(false)
+    expect(rows()).toEqual(events.map(itemOf))
+    const retry = session.sendMessage('a1', 'review', { messageId: 'sent' })
+    fake.answerSend({ agent: { id: 'a1', status: 'idle' } })
+    expect(await retry).toBe(true)
+    expect(rows()).toEqual(events.map(itemOf))
+    client.stop()
+  })
+
   it('sendMessage restores an archived agent before sending and aborts if restore fails', async () => {
     const okFake = fakeLink()
     const okClient = clientFor(okFake)
@@ -1090,6 +1144,281 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     expect(notices[0]).toContain('Could not restore the conversation')
     failClient.stop()
   })
+
+  it('attaches deduplicated roleMentions from user body only on real send_agent_message_request payloads and queued flushes', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const providers: Provider[] = [
+      {
+        id: 'codex',
+        label: 'Codex',
+        status: 'ready',
+        enabled: true,
+        signedIn: true,
+        models: [],
+        modes: [],
+        roles: [
+          { id: 'r-rev', name: 'reviewer', provider: 'codex' },
+          { id: 'r-fe', name: '前端开发', provider: 'codex' },
+        ],
+      },
+    ]
+    const session = createSession(
+      client,
+      { notify: () => {}, watching: () => false },
+      { initial: { agents: { a1: mkAgent('a1') } } },
+    )
+    session.start()
+    await settle()
+    session.store.setState({ providers })
+    fake.requests.length = 0
+
+    const img = [{ mimeType: 'image/png', data: 'AA==' }]
+    const file = [{ id: 'f1', fileName: 'diff.patch' }]
+
+    await session.sendMessage('a1', '@reviewer 检查这个改动', {
+      messageId: 'm-lead',
+      images: img,
+      attachments: file,
+    })
+    expect(fake.requests.at(-1)).toMatchObject({
+      type: 'send_agent_message_request',
+      agentId: 'a1',
+      text: '@reviewer 检查这个改动',
+      messageId: 'm-lead',
+      images: img,
+      attachments: file,
+      roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
+    })
+
+    await session.sendMessage('a1', '@codex @Reviewer @前端开发 @reviewer 核对下', { messageId: 'm-mixed' })
+    expect(fake.requests.at(-1)).toMatchObject({
+      type: 'send_agent_message_request',
+      text: '@codex @Reviewer @前端开发 @reviewer 核对下',
+      roleMentions: [
+        { id: 'r-rev', name: 'reviewer' },
+        { id: 'r-fe', name: '前端开发' },
+      ],
+    })
+
+    await session.sendMessage(
+      'a1',
+      '请让 @reviewer 看下，再让 @Reviewer 复核，忽略 dev@reviewer.com、src/@reviewer/a.ts、@reviewer/config.ts 和 @missing',
+      { messageId: 'm-inline' },
+    )
+    expect(fake.requests.at(-1)).toMatchObject({
+      type: 'send_agent_message_request',
+      roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
+    })
+
+    const other = mkAgent('other', { title: '和 @reviewer 讨论' })
+    const attachedConv = conversationContext(other, [{ kind: 'user', text: '@reviewer @前端开发 old turn' } as never])
+    const wrappedNoUserRole = withNotes(
+      [{ quote: 'Ask @reviewer', comment: 'Also @前端开发', draft: false }],
+      withQuotes(
+        [{ source: 'Codex', text: '@reviewer said ok' }],
+        `参考 《和 @reviewer 讨论》 总结这段内容\n\n${attachedConv}`,
+      ),
+    )
+    await session.sendMessage('a1', wrappedNoUserRole, { messageId: 'm-excluded' })
+    expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
+
+    const wrappedWithUserRole = withNotes(
+      [{ quote: 'Ask @reviewer', comment: 'Note @reviewer', draft: false }],
+      withQuotes(
+        [{ source: 'Codex', text: '@reviewer said ok' }],
+        `[@reviewer 1.png] 参考 《和 @reviewer 讨论》 请让 @前端开发 看下\n\n${attachedConv}`,
+      ),
+    )
+    await session.sendMessage('a1', wrappedWithUserRole, { messageId: 'm-wrapped-inline' })
+    expect(fake.requests.at(-1)).toMatchObject({
+      type: 'send_agent_message_request',
+      roleMentions: [{ id: 'r-fe', name: '前端开发' }],
+    })
+
+    await session.sendMessage('a1', '[@reviewer 1.png]', {
+      messageId: 'm-pure-pic',
+      images: [{ name: '@reviewer 1.png', mimeType: 'image/png', data: 'AAAA' }],
+    })
+    expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
+
+    await session.sendMessage('a1', '[@reviewer shot]', {
+      messageId: 'm-pure-pic-no-ext',
+      images: [{ name: '@reviewer shot', mimeType: 'image/png', data: 'AAAA' }],
+    })
+    expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
+
+    await session.sendMessage('a1', '普通消息 @unknownRole @codex', { messageId: 'm-unknown' })
+    expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
+
+    const notes = [{ id: 'f2', fileName: '@reviewer notes' }]
+    const screenshot = [{ name: '@reviewer shot', mimeType: 'image/png', data: 'AAAA' }]
+    await session.sendMessage('a1', '[@reviewer notes]', { messageId: 'm-attachment', attachments: notes })
+    expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
+    await session.sendMessage('a1', '请看 [@reviewer notes] [@reviewer shot] 请 @前端开发 核对', {
+      messageId: 'm-attachment-caption',
+      attachments: notes,
+      images: screenshot,
+    })
+    expect(fake.requests.at(-1)?.roleMentions).toEqual([{ id: 'r-fe', name: '前端开发' }])
+
+    await session.sendMessage('a1', '', { messageId: 'm-empty' })
+    expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
+
+    const conv = createConversationStore({
+      notify: () => {},
+      defaultBehavior: () => 'queue',
+    })
+    conv.bindSession(session)
+    const busy = mkAgent('a1', { status: 'running' })
+    session.upsertAgent(busy)
+    fake.requests.length = 0
+
+    expect(
+      conv.sendOrQueue(busy, {
+        text: '请让 @reviewer 看下附件',
+        images: [],
+        attachments: file,
+      }),
+    ).toBe('queued')
+    expect(
+      conv.sendOrQueue(busy, {
+        text: '普通词 @lateRole 不应事后识别 [@reviewer notes]',
+        images: [],
+        attachments: notes,
+      }),
+    ).toBe('queued')
+    expect(conv.store.getState().queues.a1.map((item) => item.roleMentions)).toEqual([
+      [{ id: 'r-rev', name: 'reviewer' }],
+      [],
+    ])
+    expect(fake.requests).toEqual([])
+
+    session.store.setState({
+      providers: [
+        {
+          ...providers[0],
+          roles: [
+            { id: 'r-rev-recreated', name: 'reviewer', provider: 'codex' },
+            { id: 'r-fe', name: '前端开发', provider: 'codex' },
+            { id: 'r-late', name: 'lateRole', provider: 'codex' },
+          ],
+        },
+      ],
+    })
+
+    session.upsertAgent(mkAgent('a1', { status: 'idle' }))
+    await settle()
+    expect(fake.requests).toHaveLength(1)
+    expect(fake.requests[0]).toMatchObject({
+      type: 'send_agent_message_request',
+      agentId: 'a1',
+      text: '请让 @reviewer 看下附件',
+      attachments: file,
+      roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
+    })
+    expect(fake.requests.some((r) => r.type === 'agent.worker.mention.request')).toBe(false)
+
+    session.upsertAgent(mkAgent('a1', { status: 'idle' }))
+    await settle()
+    expect(fake.requests).toHaveLength(2)
+    expect(fake.requests[1]).toMatchObject({
+      type: 'send_agent_message_request',
+      agentId: 'a1',
+      text: '普通词 @lateRole 不应事后识别 [@reviewer notes]',
+      attachments: notes,
+    })
+    expect(fake.requests[1]).not.toHaveProperty('roleMentions')
+
+    conv.bindSession(null)
+    client.stop()
+
+    const failTypes: Record<string, string> = { send_agent_message_request: 'Role changed' }
+    const failFake = fakeLink({ failRequestTypes: failTypes })
+    const failClient = clientFor(failFake)
+    const failSession = createSession(
+      failClient,
+      { notify: () => {}, watching: () => false },
+      { initial: { agents: { a1: mkAgent('a1', { status: 'running' }) }, providers } },
+    )
+    failSession.start()
+    await settle()
+    failSession.store.setState({ providers })
+    const failConv = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
+    failConv.bindSession(failSession)
+
+    failConv.sendOrQueue(mkAgent('a1', { status: 'running' }), {
+      text: '请让 @reviewer 看下附件',
+      images: [],
+      attachments: file,
+    })
+    failConv.sendOrQueue(mkAgent('a1', { status: 'running' }), {
+      text: '普通词 @lateRole 后续消息',
+      images: [],
+      attachments: [],
+    })
+    const [staleItem, plainItem] = failConv.store.getState().queues.a1
+    failFake.requests.length = 0
+    failSession.upsertAgent(mkAgent('a1', { status: 'idle' }))
+    await settle()
+
+    expect(failFake.requests).toHaveLength(1)
+    expect(failFake.requests[0]).toMatchObject({
+      type: 'send_agent_message_request',
+      roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
+    })
+    expect(failConv.store.getState().queues.a1).toEqual([{ ...staleItem, failed: true }, plainItem])
+
+    delete failTypes.send_agent_message_request
+    failConv.removeFromQueue('a1', staleItem.id)
+    await settle()
+
+    expect(failFake.requests).toHaveLength(2)
+    expect(failFake.requests[1]).toMatchObject({
+      type: 'send_agent_message_request',
+      text: '普通词 @lateRole 后续消息',
+    })
+    expect(failFake.requests[1]).not.toHaveProperty('roleMentions')
+    expect(failConv.store.getState().queues.a1).toEqual([])
+
+    failConv.bindSession(null)
+    failClient.stop()
+  })
+
+  it.each([
+    { status: 'idle', waitingOnWorkers: 0, released: true },
+    { status: 'running', waitingOnWorkers: 0, released: false },
+    { status: 'idle', waitingOnWorkers: 1, released: false },
+  ])(
+    'uses the retry receipt when status is $status with $waitingOnWorkers waiting',
+    async ({ status, waitingOnWorkers, released }) => {
+      const fake = fakeLink({ holdSendMessage: true })
+      const client = clientFor(fake)
+      const session = createSession(client, { notify: () => {}, watching: () => false })
+      session.start()
+      await settle()
+      session.upsertAgent(mkAgent('a1'))
+      const conv = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
+      conv.bindSession(session)
+      const next = { id: 'next', text: 'follow up', images: [], attachments: [] }
+      conv.store.setState({ queues: { a1: [{ ...next, id: 'original', text: 'review', failed: true }, next] } })
+      const retry = conv.sendQueued('a1', 'original')
+      expect(fake.sendAsks.map((r) => r.messageId)).toEqual(['original'])
+      fake.answerSend({ agent: { id: 'a1', status, waitingOnWorkers } })
+      expect(await retry).toBe(true)
+      expect(fake.sendAsks.map((r) => r.messageId)).toEqual(released ? ['next'] : [])
+      if (!released) {
+        fake.emitEvent('agent_update', { kind: 'upsert', agent: { id: 'a1', status: 'idle' } })
+        await settle()
+        expect(fake.sendAsks.map((r) => r.messageId)).toEqual(['next'])
+      }
+      fake.answerSend({ agent: { id: 'a1', status: 'running' } })
+      await settle()
+      expect(conv.store.getState().queues.a1).toEqual([])
+      conv.bindSession(null)
+      client.stop()
+    },
+  )
 
   it('resetState cancels scheduled streams, drops in-flight tails, and replaces the session slice', async () => {
     const fake = fakeLink()

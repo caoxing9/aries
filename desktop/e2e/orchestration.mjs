@@ -60,6 +60,9 @@ while IFS= read -r line; do
           fi
           say '{"type":"assistant","message":{"content":[{"type":"text","text":"Synthesized both Codex workers cleanly."}]}}'
         fi
+      elif printf '%s' "$line" | grep -q "Saved Aries role references: @auditor"; then
+        aries-service delegate --to @auditor --label "Audit cache expiry" "Review this fix for stale cache entries" >/dev/null
+        say '{"type":"assistant","message":{"content":[{"type":"text","text":"Delegated cache expiry audit to @auditor."}]}}'
       elif printf '%s' "$line" | grep -qE "Side Chat|Side Question|What is in README.md"; then
         say '{"type":"assistant","message":{"content":[{"type":"text","text":"README.md contains the heading # A."}]}}'
       elif printf '%s' "$line" | grep -qiE "Cross-Model Review|uncommitted changes"; then
@@ -397,7 +400,7 @@ try {
     await field('thinking').selectOption('high')
     await field('workspace').selectOption('isolated')
     await field('context').selectOption('clean')
-    await field('notify-parent').selectOption('true')
+    assert.equal(await field('notify-parent').count(), 0)
     await field('description').fill('Review changes and report regressions')
     await save()
     const created = (await roles()).find((role) => role.name === 'auditor')
@@ -409,7 +412,6 @@ try {
       ['thinking', 'high'],
       ['workspace', 'isolated'],
       ['context', 'clean'],
-      ['notify-parent', 'true'],
     ]) {
       assert.equal(await field(id).inputValue(), expected)
     }
@@ -418,14 +420,14 @@ try {
     await save()
     const edited = (await roles()).find((role) => role.id === created.id)
     assert.equal(edited.id, created.id)
-    assert.equal(edited.notifyParent, true)
+    assert.equal('notifyParent' in edited, false)
     assert.equal(edited.context, 'clean')
     assert.equal(edited.workspace, 'isolated')
     assert.equal(edited.instructions, 'List findings by severity.')
     await returnToChat()
   })
 
-  await step('a saved role selects the configured account and permission mode from @', async () => {
+  await step('a saved role routes through the main assistant and delegates with --to @auditor', async () => {
     const role = (await roles()).find((item) => item.name === 'auditor')
     const box = composer()
     await box.fill('@aud')
@@ -436,12 +438,17 @@ try {
     if ((await box.textContent()).trim() !== '@auditor') throw new Error('Role was not inserted')
     await box.fill('@auditor Review this fix for stale cache entries')
     await box.press('Enter')
+    await page.getByText('Delegated cache expiry audit to @auditor.').first().waitFor({ timeout: 30_000 })
     await page.getByText('I verified the Codex cache expiry finding.').nth(1).waitFor({ timeout: 30_000 })
     const { entries } = await t.request('fetch_agents_request', { page: { limit: 50 } })
-    const worker = entries.find((agent) => agent.lineage?.userMention && agent.agentRoleId === role.id)
-    if (worker?.provider !== role.provider || worker.currentModeId !== role.modeId) {
+    const roleWorkers = entries.filter((agent) => agent.agentRoleId === role.id)
+    assert.equal(roleWorkers.length, 1)
+    const [worker] = roleWorkers
+    if (worker.provider !== role.provider || worker.currentModeId !== role.modeId) {
       throw new Error('Expected the saved Codex role and its read-only mode')
     }
+    assert.equal(worker.lineage?.managedBy, 'agent')
+    assert.equal(Boolean(worker.lineage?.userMention), false)
     assert.equal(worker.model, 'thorough')
     assert.equal(worker.thinkingOptionId, 'high')
     await openRoles()
@@ -570,6 +577,33 @@ try {
     await box.press('Enter')
     const dlg = page.getByTestId('delegate-dialog')
     await dlg.waitFor({ timeout: 10_000 })
+    const notifyTrue = dlg.getByTestId('delegate-notify-true')
+    const notifyFalse = dlg.getByTestId('delegate-notify-false')
+    await notifyTrue.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.equal(await dlg.getByTestId('delegate-options-panel').count(), 0)
+    assert.equal(await notifyTrue.getAttribute('aria-pressed'), 'true')
+    assert.equal(await notifyFalse.getAttribute('aria-pressed'), 'false')
+    const summaryText = (await dlg.getByTestId('delegate-options-toggle').textContent()) ?? ''
+    assert(!/Return to main|Sub-agent only|Return result to main|Pause for my review/.test(summaryText))
+    await notifyFalse.click()
+    assert.equal(await notifyTrue.getAttribute('aria-pressed'), 'false')
+    assert.equal(await notifyFalse.getAttribute('aria-pressed'), 'true')
+    const savedRoles = await roles()
+    const codexRole = savedRoles.find((role) => role.provider === 'codex') ?? savedRoles[0]
+    const otherRole = savedRoles.find((role) => role.id !== codexRole?.id)
+    const roleSelect = dlg.locator('#delegate-role')
+    for (const role of [otherRole, codexRole].filter(Boolean)) {
+      await roleSelect.selectOption(role.id)
+      assert.equal(await notifyFalse.getAttribute('aria-pressed'), 'true')
+      assert.equal(await notifyTrue.isDisabled(), false)
+      assert.equal(await notifyFalse.isDisabled(), false)
+    }
+    await roleSelect.selectOption('')
+    assert.equal(await notifyFalse.getAttribute('aria-pressed'), 'true')
+    await notifyTrue.click()
+    assert.equal(await notifyTrue.getAttribute('aria-pressed'), 'true')
+    assert.equal(await notifyFalse.getAttribute('aria-pressed'), 'false')
+    await shot('delegate-dialog')
     await dlg.getByTestId('delegate-submit-btn').click()
     await dlg.waitFor({ state: 'hidden', timeout: 10_000 })
     const panel = page.getByTestId('workers-panel')

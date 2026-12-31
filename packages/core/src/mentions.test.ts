@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
+import { textToSend } from './conversation'
 import { type Agent, type Model, type Provider, providerDefaultModel } from './model'
+import { conversationContext, withNotes, withQuotes } from './text'
 import {
+  conversationMentions,
   filterMentionableProviders,
   formatModelDisplay,
   mentionableRoles,
@@ -17,6 +20,7 @@ import {
   parseLeadingModelMentions,
   parseModelMentionPath,
   plainMentionToken,
+  roleMentionsOf,
   sendDirectMentions,
   splitModelMentions,
 } from './mentions'
@@ -175,6 +179,154 @@ describe('agent role mentions', () => {
       thinkingId: 'high',
     })
     expect(parseLeadingModelMentions('@reviewer2 task', entries)).toBeNull()
+  })
+
+  it('keeps the entire request with the parent when any leading target is a saved role', () => {
+    for (const message of [
+      '@Reviewer check',
+      '@前端，检查',
+      '@reviewer @前端 check',
+      '@codex @reviewer check',
+      '@reviewer @codex check',
+    ]) {
+      expect(conversationMentions(message, message, entries, [], true)).toEqual({ direct: null, issue: undefined })
+    }
+    expect(
+      conversationMentions('[shot.png] @reviewer check', ' @reviewer check', entries, [{ kind: 'image' }], true),
+    ).toEqual({ direct: null, issue: undefined })
+    expect(
+      conversationMentions(
+        '[shot.png] @codex @reviewer check',
+        ' @codex @reviewer check',
+        entries,
+        [{ kind: 'image' }],
+        false,
+      ),
+    ).toEqual({ direct: null, issue: undefined })
+    expect(
+      conversationMentions('[shot.png] @codex check', ' @codex check', entries, [{ kind: 'image' }], false).issue,
+    ).toBeTruthy()
+    expect(conversationMentions('@reviewer', '@reviewer', entries, [], false).issue).toBeTruthy()
+    expect(
+      conversationMentions('@reviewer check', '', entries, [{ kind: 'file', status: 'uploading' }], false).issue,
+    ).toBeTruthy()
+    expect(conversationMentions('@codex check', '', entries, [], false).direct?.prompt).toBe('check')
+    expect(conversationMentions('@codex check', '', entries, [], true).issue).toBeTruthy()
+  })
+
+  it('extracts deduplicated inline and leading role mentions only from the user body', () => {
+    expect(roleMentionsOf('请让 @reviewer 看下', entries)).toEqual([{ id: 'r-1', name: 'reviewer' }])
+    expect(roleMentionsOf('@Reviewer @前端 @reviewer @codex 检查下', entries)).toEqual([
+      { id: 'r-1', name: 'reviewer' },
+      { id: 'r-2', name: '前端' },
+    ])
+    expect(roleMentionsOf('先改好，再让 @前端 和 @Reviewer 看，最后 @reviewer 复核', entries)).toEqual([
+      { id: 'r-2', name: '前端' },
+      { id: 'r-1', name: 'reviewer' },
+    ])
+    expect(
+      roleMentionsOf(
+        '忽略 dev@reviewer.com、a+b@reviewer、src/@reviewer/a.ts、@reviewer/config.ts、@reviewer.ts、src\\@reviewer、@reviewer\\a.ts、@reviewer2、@unknown 和 @codex',
+        entries,
+      ),
+    ).toEqual([])
+    expect(roleMentionsOf('', entries)).toEqual([])
+
+    const otherAgent = { id: 'other-1', title: 'Old Chat', provider: 'codex', cwd: '/repo' } as Agent
+    const attached = conversationContext(otherAgent, [
+      { kind: 'user', text: '@reviewer @前端 check previous diff' } as never,
+    ])
+    const quotedOnly = withNotes(
+      [{ quote: 'Ask @reviewer', comment: 'Ping @前端', draft: false }],
+      withQuotes([{ source: 'Codex', text: '@reviewer found an issue' }], `只总结这段\n\n${attached}`),
+    )
+    expect(roleMentionsOf(quotedOnly, entries)).toEqual([])
+
+    const quotedWithUserRole = withNotes(
+      [{ quote: 'Ask @reviewer', comment: 'Note @reviewer', draft: false }],
+      withQuotes([{ source: 'Codex', text: '@reviewer said hi' }], `请让 @前端 看下\n\n${attached}`),
+    )
+    expect(roleMentionsOf(quotedWithUserRole, entries)).toEqual([{ id: 'r-2', name: '前端' }])
+
+    const quotePlusAttachedOnly = withQuotes([{ source: 'Codex', text: '@reviewer' }], `\n\n${attached}`)
+    expect(roleMentionsOf(quotePlusAttachedOnly, entries)).toEqual([])
+
+    const titledAgent = { id: 'other-2', title: '和 @reviewer 讨论 PR', provider: 'codex', cwd: '/repo' } as Agent
+    const titledAttached = conversationContext(titledAgent, [{ kind: 'user', text: '@前端 old' } as never])
+    expect(roleMentionsOf(`请参考 《和 @reviewer 讨论 PR》 总结一下\n\n${titledAttached}`, entries)).toEqual([])
+    expect(roleMentionsOf('未附加会话时 《和 @reviewer 讨论 PR》 仍算正文', entries)).toEqual([
+      { id: 'r-1', name: 'reviewer' },
+    ])
+    expect(roleMentionsOf('[@reviewer 1.png]', entries)).toEqual([])
+    expect(roleMentionsOf('[@reviewer 1.png] 看下这张图', entries)).toEqual([])
+    expect(roleMentionsOf('[@reviewer report.pdf] 看下文档', entries)).toEqual([])
+    expect(
+      roleMentionsOf(textToSend('', [{ name: '@reviewer 1.png', mime: 'image/png', data: 'a' }]), entries),
+    ).toEqual([])
+    expect(
+      roleMentionsOf(textToSend('', [{ name: '@reviewer [1].png', mime: 'image/png', data: 'a' }]), entries),
+    ).toEqual([])
+    expect(
+      roleMentionsOf(textToSend('', [{ name: '@reviewer shot', mime: 'image/png', data: 'a' }]), entries, [
+        '@reviewer shot',
+      ]),
+    ).toEqual([])
+    expect(
+      roleMentionsOf(
+        withNotes(
+          [{ quote: 'Ask @reviewer', comment: 'Note @前端', draft: false }],
+          withQuotes(
+            [{ source: 'Codex', text: '@reviewer' }],
+            `[@reviewer 1.png] 参考 《和 @reviewer 讨论 PR》 请 @前端 和 @Reviewer 再让 @reviewer 复核\n\n${titledAttached}`,
+          ),
+        ),
+        entries,
+        ['@reviewer 1.png'],
+      ),
+    ).toEqual([
+      { id: 'r-2', name: '前端' },
+      { id: 'r-1', name: 'reviewer' },
+    ])
+  })
+
+  it('excludes full referenced titles before splitting attachment labels', () => {
+    for (const title of [
+      '和 @reviewer 讨论 [图.png]',
+      '和 [图.png] @reviewer 讨论',
+      '和 @reviewer 讨论《合同》',
+      '标题" (和 @reviewer 讨论)',
+      '长'.repeat(201) + ' @reviewer 讨论',
+    ]) {
+      const context = conversationContext({ id: 'ref', title, provider: 'codex', cwd: '/demo' } as Agent, [])
+      expect(roleMentionsOf('请看《' + title + '》，请 @前端 核对\n\n' + context, entries)).toEqual([
+        { id: 'r-2', name: '前端' },
+      ])
+    }
+  })
+
+  it('uses uploaded names even when a chip has no short extension and a caption follows it', () => {
+    for (const name of ['@reviewer shot', '@reviewer spec.webmanifest', '@reviewer ' + '长'.repeat(180)]) {
+      expect(roleMentionsOf('请看 [' + name + '] 并让 @前端 处理', entries, [name])).toEqual([
+        { id: 'r-2', name: '前端' },
+      ])
+    }
+    expect(roleMentionsOf('请看 [@reviewer notes]', entries, ['notes'])).toEqual([{ id: 'r-1', name: 'reviewer' }])
+  })
+
+  it('accepts questions about an unavailable role in existing chats while blocking direct dispatch', () => {
+    for (const entry of [
+      { ...entries[0], enabled: false },
+      { ...entries[0], status: 'unavailable' as const },
+    ]) {
+      const unavailable = [entry]
+      for (const text of ['@reviewer 为什么不可用？', '为什么 @reviewer 不可用？']) {
+        expect(conversationMentions(text, text, unavailable, [], false)).toEqual({ direct: null, issue: undefined })
+        expect(roleMentionsOf(text, unavailable)).toEqual([{ id: 'r-1', name: 'reviewer' }])
+      }
+      const direct = '@reviewer review'
+      expect(mentionIssue(parseLeadingModelMentions(direct, unavailable), direct, unavailable, [])).toBeTruthy()
+      expect(conversationMentions('@codex review', '@codex review', unavailable, [], false).issue).toBeTruthy()
+    }
   })
 
   it('requires a task whenever any leading mention target is a role', () => {

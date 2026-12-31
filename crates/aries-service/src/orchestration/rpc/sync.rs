@@ -132,7 +132,7 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
 
         "agent.worker.cancel.request" => (|| {
             let worker_id = text(request, "workerId")?.to_owned();
-            let (force_canceled, pending_inbox) = {
+            let (force_canceled, pending_inbox, parent_id) = {
                 let mut host = shared.borrow_mut();
                 let from_token = request["token"]
                     .as_str()
@@ -153,7 +153,14 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                 if !host.state.agents.contains_key(&worker_id) {
                     return Err("Unknown worker".into());
                 }
-                operation::cancel_queued_operations_for_target(&mut host.state, &worker_id);
+                let parent_id = host.state.agents[&worker_id]["lineage"]["parentAgentId"]
+                    .as_str()
+                    .map(str::to_owned);
+                if from_token.is_some() {
+                    operation::cancel_queued_operations_for_target(&mut host.state, &worker_id);
+                } else {
+                    operation::abort_queued_followups(&mut host.state, &worker_id);
+                }
                 if from_token.is_some()
                     && let Some(worker) = host.state.agents.get_mut(&worker_id)
                 {
@@ -167,10 +174,12 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
                     .unwrap_or_default();
                 let _ = host.persist();
                 host.notify_worker_waiters();
-                (canceled, pending)
+                (canceled, pending, parent_id)
             };
             if force_canceled {
                 on_finished(shared, &worker_id, &Outcome::Canceled, None);
+            } else if let Some(parent_id) = parent_id {
+                maybe_flush_inbox(shared, &parent_id);
             }
             let mut out = json!({
                 "workerId": worker_id,

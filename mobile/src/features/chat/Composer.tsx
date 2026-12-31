@@ -7,9 +7,9 @@ import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { type Queued, sentSegments } from '@aries/core/conversation'
+import { type Queued, queueStatus, sentParts, queuedContent } from '@aries/core/conversation'
 import { visibleHabitSuggestions } from '@aries/core/experiments'
-import { mentionIssue, parseLeadingModelMentions, plainMentionToken } from '@aries/core/mentions'
+import { conversationMentions, parseLeadingModelMentions, plainMentionToken } from '@aries/core/mentions'
 import {
   type Agent,
   isBusyOrWaiting,
@@ -20,7 +20,6 @@ import {
 } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
 import { native, type Native } from '@aries/core/slash'
-import { splitConversationMentions } from '@aries/core/text'
 import { ChipInput } from '@/components/ChipInput'
 import { PictureViewer } from '@/components/PictureViewer'
 import { Glass } from '@/components/Glass'
@@ -42,7 +41,6 @@ import {
   nextSendBehavior,
   OBJECT,
   payloadOf,
-  queuedWords,
   removeAttachment,
   removeFromQueue,
   sendFromComposer,
@@ -184,17 +182,14 @@ export function Chips({ chatKey, className }: { chatKey: string; className?: str
 
 const Queue = memo(function Queue({ agent }: { agent: Agent }) {
   const queue = useChat((s) => s.queues[agent.id] ?? NO_LIST)
+  const held = useChat((s) => !!s.held[agent.id])
   const [shown, setShown] = useState<string | null>(null)
   if (!queue.length) return null
   return (
     <View className="mx-3 mb-2 rounded-2xl border border-border bg-card px-3 pt-2 pb-1">
       <View className="flex-row items-center gap-1.5 pb-1">
         <Icon sf="clock.arrow.circlepath" md="history" size={12} color="faint" />
-        <Text className="text-xs text-faint">
-          {queue.length === 1
-            ? t('Queued · sent when this turn ends')
-            : tf('Queued · {}, sent one by one as each turn ends', queue.length)}
-        </Text>
+        <Text className="text-xs text-faint">{queueStatus(queue, held)}</Text>
       </View>
       {queue.map((q) => (
         <View key={q.id} className="min-h-9 flex-row items-center gap-1">
@@ -236,20 +231,24 @@ function QueuedLine({ item, onOpen }: { item: Queued; onOpen: (uri: string) => v
     [item.images],
   )
   const free = [...pictures]
-  const names = new Set(item.conversations?.map((c) => c.name))
-  const parts = sentSegments(queuedWords(item).replace(/\n/g, ' '))
+  const unpacked = queuedContent(item)
+  const names = new Set(unpacked.conversations.map((c) => c.name))
+  const parts = sentParts(
+    unpacked.body.replace(/\n/g, ' '),
+    names,
+    pictures.map((p) => p.name),
+    item.attachments.map((f) => String(f.fileName ?? '')),
+  )
   const chip = (name: string, key: string | number) => {
     const at = free.findIndex((p) => p.name === name)
     const thumb = at >= 0 ? free.splice(at, 1)[0].uri : undefined
     return <SentChip key={key} name={name} thumb={thumb} scale={1} onOpen={() => thumb && onOpen(thumb)} />
   }
-  const line = parts.map((p, i) =>
-    'text' in p
-      ? splitConversationMentions(p.text, names).map((c, j) =>
-          'text' in c ? c.text : <SentConversationChip key={`${i}-${j}`} name={c.conversation} scale={1} />,
-        )
-      : chip(p.chip, i),
-  )
+  const line = parts.map((p, i) => {
+    if ('text' in p) return p.text
+    if ('conversation' in p) return <SentConversationChip key={i} name={p.conversation} scale={1} />
+    return chip(p.chip, i)
+  })
   const rest = [...free].map((p) => chip(p.name, `rest-${p.name}`))
   return (
     <Text
@@ -493,10 +492,13 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
         void runNativeOnPhone(cmd, target, currentCwd, currentProviders)
         return
       }
-      const direct = parseLeadingModelMentions(rawMsg, currentProviders)
-      const issue = mentionIssue(direct, currentText.replaceAll(OBJECT, ''), currentProviders, attached, {
-        queued: isLive && nextSendBehavior() === 'queue',
-      })
+      const { direct, issue } = conversationMentions(
+        rawMsg,
+        currentText.replaceAll(OBJECT, ''),
+        currentProviders,
+        attached,
+        isLive && nextSendBehavior() === 'queue',
+      )
       if (issue) {
         setSendNextAs(null)
         notify(issue, 'error')

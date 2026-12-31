@@ -2,7 +2,7 @@ use super::super::{
     inbox, operation,
     settlement::refresh_unapplied_direct_workers,
     text,
-    tree::{AgentIndex, agent_by_token, is_ancestor, is_notifying_worker},
+    tree::{AgentIndex, agent_by_token, has_notifying_task, is_ancestor, is_notifying_worker},
     wake::maybe_flush_inbox,
 };
 use crate::{
@@ -162,7 +162,7 @@ pub(super) async fn handle_wait(shared: &Shared, request: &Value) -> Result<Valu
                 .iter()
                 .filter(|(id, a)| {
                     if !a["archivedAt"].is_null()
-                        || !is_notifying_worker(a)
+                        || !has_notifying_task(&host.state, id, a)
                         || (a["parentAgentId"].as_str() != Some(caller.as_str())
                             && a.pointer("/lineage/parentAgentId").and_then(Value::as_str)
                                 != Some(caller.as_str()))
@@ -449,6 +449,7 @@ pub(super) async fn handle_wait(shared: &Shared, request: &Value) -> Result<Valu
                     "model": worker["model"],
                     "status": worker["status"],
                     "phase": "waiting_human",
+                    "notifyParent": is_notifying_worker(worker),
                     "count": tools.len(),
                     "tools": tools,
                 }));
@@ -501,6 +502,15 @@ pub(super) async fn handle_wait(shared: &Shared, request: &Value) -> Result<Valu
             .get(&caller)
             .map(|q| inbox::pending_inbox_preview(q))
             .unwrap_or_default();
+        let delivery = if waiting_entries
+            .iter()
+            .chain(&running_entries)
+            .all(|w| w["notifyParent"] == true)
+        {
+            "Results return automatically to the parent after its turn ends."
+        } else {
+            "Each task, including queued follow-ups, returns automatically only with notifyParent=true. Use read for independent tasks if needed later."
+        };
         let next_hint = if !waiting_entries.is_empty() {
             let desc: Vec<String> = waiting_entries
                 .iter()
@@ -516,7 +526,7 @@ pub(super) async fn handle_wait(shared: &Shared, request: &Value) -> Result<Valu
                 })
                 .collect();
             format!(
-                "Worker approval needed for {}. Tell the user what needs approval and end your turn; results will arrive automatically once approved.",
+                "Worker approval needed for {}. Tell the user what needs approval and end your turn. {delivery}",
                 desc.join("; ")
             )
         } else if timed_out && !running_entries.is_empty() {
@@ -525,7 +535,7 @@ pub(super) async fn handle_wait(shared: &Shared, request: &Value) -> Result<Valu
                 .filter_map(|w| w["workerId"].as_str())
                 .collect();
             format!(
-                "Timed out while {} worker(s) are still running ({}). End your turn so remaining results arrive automatically instead of calling wait repeatedly.",
+                "Timed out while {} worker(s) are still running ({}). Do not poll. {delivery}",
                 running_entries.len(),
                 ids.join(", ")
             )
@@ -546,7 +556,7 @@ pub(super) async fn handle_wait(shared: &Shared, request: &Value) -> Result<Valu
             )
         } else if !running_entries.is_empty() {
             format!(
-                "Returned completed worker(s) while {} sibling(s) are still running. Inspect these results or end your turn to receive remaining results automatically.",
+                "Returned completed worker(s) while {} sibling(s) are still running. Inspect these results. {delivery}",
                 running_entries.len()
             )
         } else {

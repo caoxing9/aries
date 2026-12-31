@@ -361,6 +361,16 @@ pub(crate) fn send_turn(
     if let Err(error) = host.catch_up(agent_id) {
         eprintln!("Reading what was said outside Aries: {error}");
     }
+    let role_hint = if input["type"] == "send_agent_message_request"
+        && let Some(mentions) = input["roleMentions"].as_array().filter(|m| !m.is_empty())
+    {
+        let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
+        let can_delegate =
+            crate::orchestration::can_orchestrate_in(Some(&host.home), &host.state, agent_id);
+        Some(crate::roles::mention_hint(&config, mentions, can_delegate)?)
+    } else {
+        None
+    };
     let pending_handoff = if source.is_none() {
         crate::orchestration::on_human_message(host, agent_id)
     } else {
@@ -371,6 +381,9 @@ pub(crate) fn send_turn(
         (None, Some(handoff)) => format!("{handoff}\n\n{prompt}"),
         (None, None) => prompt.to_owned(),
     };
+    if let Some(hint) = role_hint {
+        provider_prompt = format!("{hint}\n\n{provider_prompt}");
+    }
     let is_compact_cmd =
         prompt.trim_start().starts_with("/compact") || prompt.trim_start().starts_with("/compress");
     if !is_compact_cmd
@@ -380,6 +393,7 @@ pub(crate) fn send_turn(
     {
         provider_prompt = format!("{subagents}\n\n{provider_prompt}");
     }
+    let mut files = Vec::new();
     for attachment in input["attachments"].as_array().into_iter().flatten() {
         let path =
             std::fs::canonicalize(text(attachment, "path")?).map_err(|error| error.to_string())?;
@@ -388,11 +402,9 @@ pub(crate) fn send_turn(
         if path.parent() != Some(root.as_path()) || !path.is_file() {
             return Err("Unknown uploaded file".into());
         }
-        provider_prompt.push_str(&format!(
-            "\n\nAttached file {}: {}",
-            text(attachment, "fileName")?,
-            path.display()
-        ));
+        let name = text(attachment, "fileName")?;
+        files.push(name);
+        provider_prompt.push_str(&format!("\n\nAttached file {name}: {}", path.display()));
     }
     let commands = session(shared, host, agent_id)?;
     let running = host.state.agents[agent_id]["status"] == "running";
@@ -413,6 +425,9 @@ pub(crate) fn send_turn(
     }
     if !pictures.is_empty() {
         said["images"] = json!(pictures);
+    }
+    if !files.is_empty() {
+        said["files"] = json!(files);
     }
     let seq = host.append(agent_id, said)?;
     host.sessions.stopping.remove(agent_id);

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import {
   bracketName,
+  queuedContent,
   capRecord,
   FILE_BEGIN,
   FILE_CHUNK,
@@ -19,8 +20,9 @@ import {
   createConversationStore,
   emptyConversationCore,
 } from './conversationStore'
-import type { Agent } from './model'
+import type { Agent, Provider } from './model'
 import { emptySession, type Session, type SessionState } from './session'
+import { conversationContext } from './text'
 import type { Item } from './timeline'
 
 type Json = Record<string, unknown>
@@ -49,12 +51,14 @@ function createMockSession(
     request?: (type: string, body?: Json, timeoutMs?: number) => Promise<Json>
     sendMessage?: (agentId: string, text: string, extra?: Json) => Promise<boolean>
     agents?: Record<string, Agent>
+    providers?: Provider[]
     loaded?: boolean
   } = {},
 ) {
   const sessionStore = createStore<SessionState>(() => ({
     ...emptySession(),
     agents: opts.agents ?? {},
+    providers: opts.providers ?? [],
     loaded: opts.loaded ?? false,
   }))
   const handlers = new Map<string, Set<(payload: Json, type: string) => void>>()
@@ -559,6 +563,414 @@ describe('sendOrQueue, deliver, and queue flushing', () => {
     const qId = ctrl.store.getState().queues.a1[0].id
     ctrl.removeFromQueue('a1', qId)
     expect(ctrl.store.getState().queues.a1).toEqual([])
+  })
+
+  it('forwards queued roleMentions snapshots through sendQueued, deduplicates same-id sends, and allows concurrent different items', async () => {
+    const resolves: ((ok: boolean) => void)[] = []
+    const mock = createMockSession({
+      agents: { a1: mkAgent('a1', { status: 'running' }) },
+      sendMessage: () => new Promise<boolean>((resolve) => resolves.push(resolve)),
+    })
+    const ctrl = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
+    ctrl.bindSession(mock.session)
+    ctrl.store.setState({
+      queues: {
+        a1: [
+          {
+            id: 'q1',
+            text: '@reviewer check',
+            images: [],
+            attachments: [],
+            roleMentions: [{ id: 'r1', name: 'reviewer' }],
+          },
+          { id: 'q2', text: '@later plain', images: [], attachments: [], roleMentions: [] },
+        ],
+      },
+    })
+
+    const p1 = ctrl.sendQueued('a1', 'q1', 'steer')
+    expect(await ctrl.sendQueued('a1', 'q1', 'steer')).toBe(false)
+    const p2 = ctrl.sendQueued('a1', 'q2', 'steer')
+    expect(mock.sendMessage).toHaveBeenCalledTimes(2)
+    expect(mock.sendMessage).toHaveBeenNthCalledWith(
+      1,
+      'a1',
+      '@reviewer check',
+      expect.objectContaining({ activeTurnBehavior: 'steer', roleMentions: [{ id: 'r1', name: 'reviewer' }] }),
+    )
+    expect(mock.sendMessage).toHaveBeenNthCalledWith(
+      2,
+      'a1',
+      '@later plain',
+      expect.objectContaining({ activeTurnBehavior: 'steer', roleMentions: [] }),
+    )
+    expect(ctrl.store.getState().queues.a1.map((q) => q.id)).toEqual(['q1', 'q2'])
+
+    resolves.shift()!(true)
+    resolves.shift()!(true)
+    expect(await p1).toBe(true)
+    expect(await p2).toBe(true)
+    expect(ctrl.store.getState().queues.a1).toEqual([])
+
+    const p3 = ctrl.deliver('a1', 'direct', [], [])
+    resolves.shift()!(true)
+    await p3
+    expect(mock.sendMessage.mock.calls.at(-1)?.[2]).not.toHaveProperty('roleMentions')
+  })
+
+  it('marks failed queued sends in place with full payload, avoids retry loops and cross-session bleed, resumes after removal, and preserves manual hold', async () => {
+    const img = { name: '@reviewer 1.png', mime: 'image/png', data: 'AAAA' }
+    const file = { fileName: 'spec.md', path: '/tmp/spec.md' }
+    const convs = [{ id: 'other', name: '和 @reviewer 讨论' }]
+    const providers: Provider[] = [
+      {
+        id: 'codex',
+        label: 'Codex',
+        status: 'ready',
+        enabled: true,
+        signedIn: true,
+        models: [],
+        modes: [],
+        roles: [
+          { id: 'r-rev', name: 'reviewer', provider: 'codex' },
+          { id: 'r-fe', name: '前端', provider: 'codex' },
+        ],
+      },
+    ]
+    const failAgents = new Set(['a1'])
+    const mock = createMockSession({
+      agents: { a1: mkAgent('a1', { status: 'running' }), a2: mkAgent('a2', { status: 'running' }) },
+      providers,
+      sendMessage: async (agentId) => !failAgents.has(agentId),
+    })
+    const ctrl = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
+    ctrl.bindSession(mock.session)
+
+    const attached = conversationContext(mkAgent('other', { title: '和 @reviewer 讨论' }), [])
+    ctrl.sendOrQueue(mkAgent('a1', { status: 'running' }), {
+      text: `[@reviewer 1.png] 参考 《和 @reviewer 讨论》 让 @reviewer 看\n\n${attached}`,
+      images: [img],
+      attachments: [file],
+      conversations: convs,
+    })
+    ctrl.sendOrQueue(mkAgent('a1', { status: 'running' }), {
+      text: '[@reviewer 1.png] 普通消息',
+      images: [img],
+      attachments: [],
+    })
+    ctrl.sendOrQueue(mkAgent('a2', { status: 'running' }), {
+      text: 'other agent msg',
+      images: [],
+      attachments: [],
+    })
+
+    const [q1, q2] = ctrl.store.getState().queues.a1
+    expect(q1.roleMentions).toEqual([{ id: 'r-rev', name: 'reviewer' }])
+    expect(q2.roleMentions).toEqual([])
+
+    mock.sessionStore.setState({
+      agents: { a1: mkAgent('a1', { status: 'idle' }), a2: mkAgent('a2', { status: 'idle' }) },
+    })
+    await vi.waitFor(() => {
+      expect(mock.sendMessage).toHaveBeenCalledTimes(2)
+      expect(ctrl.store.getState().queues.a2).toEqual([])
+      expect(ctrl.store.getState().queues.a1).toEqual([{ ...q1, failed: true }, q2])
+    })
+    expect(ctrl.store.getState().held.a1).toBe(false)
+
+    ctrl.flushQueues()
+    mock.sessionStore.setState({
+      agents: { a1: mkAgent('a1', { status: 'idle', updatedAt: '2026-01-02T00:00:00Z' }), a2: mkAgent('a2') },
+    })
+    await Promise.resolve()
+    expect(mock.sendMessage).toHaveBeenCalledTimes(2)
+
+    expect(await ctrl.sendQueued('a1', q2.id)).toBe(false)
+    expect(ctrl.store.getState().queues.a1).toEqual([
+      { ...q1, failed: true },
+      { ...q2, failed: true },
+    ])
+    expect(ctrl.store.getState().queues.a1[1].roleMentions).toEqual([])
+
+    ctrl.holdQueue('a1', true)
+    expect(await ctrl.sendQueued('a1', q1.id, 'steer')).toBe(false)
+    expect(ctrl.store.getState().held.a1).toBe(true)
+    expect(ctrl.store.getState().queues.a1).toEqual([
+      { ...q1, failed: true },
+      { ...q2, failed: true },
+    ])
+
+    failAgents.delete('a1')
+    ctrl.removeFromQueue('a1', q1.id)
+    await Promise.resolve()
+    expect(ctrl.store.getState().held.a1).toBe(true)
+    expect(ctrl.store.getState().queues.a1).toEqual([{ ...q2, failed: true }])
+
+    expect(await ctrl.sendQueued('a1', q2.id)).toBe(true)
+    expect(ctrl.store.getState().held.a1).toBe(true)
+    expect(ctrl.store.getState().queues.a1).toEqual([])
+
+    ctrl.holdQueue('a1', false)
+    failAgents.add('a1')
+    const runningA1 = mkAgent('a1', { status: 'running' })
+    mock.sessionStore.setState({ agents: { a1: runningA1, a2: mkAgent('a2') } })
+    ctrl.sendOrQueue(runningA1, { text: 'bad', images: [], attachments: [] })
+    ctrl.sendOrQueue(runningA1, { text: 'next', images: [], attachments: [] })
+    const [bad, next] = ctrl.store.getState().queues.a1
+    const callsBeforeBad = mock.sendMessage.mock.calls.length
+    mock.sessionStore.setState({
+      agents: { a1: mkAgent('a1', { status: 'idle', updatedAt: '2026-01-03T00:00:00Z' }), a2: mkAgent('a2') },
+    })
+    await vi.waitFor(() => {
+      expect(mock.sendMessage).toHaveBeenCalledTimes(callsBeforeBad + 1)
+      expect(ctrl.store.getState().queues.a1).toEqual([{ ...bad, failed: true }, next])
+    })
+    failAgents.delete('a1')
+    ctrl.removeFromQueue('a1', bad.id)
+    await vi.waitFor(() => expect(mock.sendMessage).toHaveBeenCalledTimes(callsBeforeBad + 2))
+    expect(mock.sendMessage).toHaveBeenLastCalledWith('a1', 'next', expect.objectContaining({ roleMentions: [] }))
+    await vi.waitFor(() => expect(ctrl.store.getState().queues.a1).toEqual([]))
+  })
+
+  it('ignores in-flight queued settlements after session switch, disconnect, item removal, or agent removal', async () => {
+    const resolves: ((ok: boolean) => void)[] = []
+    const mock1 = createMockSession({
+      agents: { a1: mkAgent('a1', { status: 'running' }), a2: mkAgent('a2', { status: 'running' }) },
+      sendMessage: () => new Promise<boolean>((resolve) => resolves.push(resolve)),
+    })
+    const mock2 = createMockSession({ agents: { a1: mkAgent('a1', { status: 'running' }) } })
+    const ctrl = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
+    ctrl.bindSession(mock1.session)
+
+    ctrl.sendOrQueue(mkAgent('a1', { status: 'running' }), { text: 'from s1', images: [], attachments: [] })
+    const q1 = ctrl.store.getState().queues.a1[0]
+    const p1 = ctrl.sendQueued('a1', q1.id, 'steer')
+    ctrl.bindSession(mock2.session)
+    resolves.shift()!(false)
+    expect(await p1).toBe(false)
+    expect(ctrl.store.getState().queues.a1).toEqual([q1])
+
+    const pending2 = new Promise<boolean>((resolve) => resolves.push(resolve))
+    mock2.sendMessage.mockImplementationOnce(() => pending2)
+    const p2 = ctrl.sendQueued('a1', q1.id, 'steer')
+    ctrl.removeFromQueue('a1', q1.id)
+    resolves.shift()!(false)
+    expect(await p2).toBe(false)
+    expect(ctrl.store.getState().queues.a1).toEqual([])
+
+    ctrl.sendOrQueue(mkAgent('a1', { status: 'running' }), { text: 'before disconnect', images: [], attachments: [] })
+    const q2 = ctrl.store.getState().queues.a1[0]
+    const pending3 = new Promise<boolean>((resolve) => resolves.push(resolve))
+    mock2.sendMessage.mockImplementationOnce(() => pending3)
+    const p3 = ctrl.sendQueued('a1', q2.id, 'steer')
+    ctrl.bindSession(null)
+    resolves.shift()!(false)
+    expect(await p3).toBe(false)
+    expect(ctrl.store.getState().queues.a1).toEqual([q2])
+
+    ctrl.bindSession(mock1.session)
+    ctrl.sendOrQueue(mkAgent('a2', { status: 'running' }), { text: 'before delete', images: [], attachments: [] })
+    const q3 = ctrl.store.getState().queues.a2[0]
+    const p4 = ctrl.sendQueued('a2', q3.id, 'steer')
+    mock1.sessionStore.setState({ agents: { a1: mkAgent('a1', { status: 'running' }) } })
+    resolves.shift()!(false)
+    expect(await p4).toBe(false)
+    expect(ctrl.store.getState().queues.a2).toBeUndefined()
+  })
+
+  function pendingMessages(running = false) {
+    const agent = mkAgent('a1', { status: running ? 'running' : 'idle' })
+    const resolves: ((ok: boolean) => void)[] = []
+    const provider: Provider = {
+      id: 'codex',
+      label: 'Codex',
+      status: 'ready',
+      enabled: true,
+      signedIn: true,
+      models: [],
+      modes: [],
+      roles: [{ id: 'r1', name: 'reviewer', provider: 'codex' }],
+    }
+    const mock = createMockSession({
+      agents: { a1: agent },
+      providers: [provider],
+      sendMessage: () => new Promise<boolean>((resolve) => resolves.push(resolve)),
+    })
+    const ctrl = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
+    ctrl.bindSession(mock.session)
+    const finish = async (ok: boolean, snapshot?: Partial<Agent>) => {
+      if (ok && snapshot) {
+        mock.sessionStore.setState((s) => ({
+          agents: { ...s.agents, a1: mkAgent('a1', snapshot) },
+        }))
+      }
+      resolves.shift()!(ok)
+      await new Promise<void>((done) => setTimeout(done, 0))
+    }
+    const queue = () => ctrl.store.getState().queues.a1 ?? []
+    const held = () => ctrl.store.getState().held.a1
+    const payload = {
+      text: '请 @reviewer 看 [@reviewer shot][@reviewer notes]',
+      images: [{ name: '@reviewer shot', mime: 'image/png', data: 'AAAA' }],
+      attachments: [{ fileName: '@reviewer notes', path: '/tmp/notes' }],
+      conversations: [{ id: 'c1', name: 'Note' }],
+    }
+    const next = { id: 'q2', text: 'next', images: [], attachments: [] }
+    const setupEdit = (manual = false) => {
+      ctrl.store.setState({
+        queues: { a1: [{ id: 'q1', ...payload, failed: true }, next] },
+        held: { a1: manual },
+      })
+      expect(ctrl.takeQueuedForEdit('a1', 'q1')).toMatchObject(payload)
+      expect(held()).toBe(true)
+      expect(queue()).toEqual([next])
+      expect(mock.sendMessage).not.toHaveBeenCalled()
+    }
+    return { agent, ctrl, mock, queue, held, finish, payload, next, setupEdit }
+  }
+
+  it.each(['idle', 'steer', 'interrupt'] as const)(
+    'retains a rejected %s message and retries its original role and message ID',
+    async (mode) => {
+      const { agent, ctrl, mock, queue, finish, payload, next } = pendingMessages(mode !== 'idle')
+      if (mode !== 'idle') ctrl.store.setState({ queues: { a1: [next] } })
+      expect(ctrl.sendOrQueue(agent, { ...payload, behavior: mode === 'idle' ? 'queue' : mode })).toBe('delivered')
+      const original = mock.sendMessage.mock.calls[0][2]
+      expect(original).toMatchObject({
+        activeTurnBehavior: mode === 'idle' ? undefined : mode,
+        roleMentions: [{ id: 'r1', name: 'reviewer' }],
+      })
+      mock.sessionStore.setState({ providers: [] })
+      await finish(false)
+      expect(queue()[0]).toMatchObject({ ...payload, failed: true, roleMentions: original?.roleMentions })
+      ctrl.flushQueues()
+      expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+      const retry = ctrl.sendQueued(agent.id, queue()[0].id, mode === 'idle' ? undefined : mode)
+      expect(mock.sendMessage.mock.calls[1][2]).toEqual(original)
+      await finish(true)
+      expect(await retry).toBe(true)
+      expect(queue()).toEqual(mode === 'idle' ? [] : [next])
+    },
+  )
+
+  it.each(['removed', 'rebound'])('ignores an immediate rejection after the agent was %s', async (change) => {
+    const { agent, ctrl, mock, payload, queue, finish } = pendingMessages()
+    ctrl.sendOrQueue(agent, payload)
+    if (change === 'removed') mock.sessionStore.setState({ agents: {} })
+    else ctrl.bindSession(createMockSession({ agents: { a1: agent } }).session)
+    await finish(false)
+    expect(queue()).toEqual([])
+  })
+
+  it('keeps the second item paused throughout editing, rejection and resubmission until the turn finishes idle', async () => {
+    const { agent, ctrl, mock, queue, held, finish, payload, next, setupEdit } = pendingMessages()
+    setupEdit()
+    ctrl.sendOrQueue(agent, payload)
+    ctrl.flushQueues()
+    mock.sessionStore.setState({ agents: { a1: mkAgent('a1') } })
+    expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+    await finish(false)
+    expect(queue()[0]).toMatchObject({ ...payload, failed: true })
+    expect(queue()[1]).toEqual(next)
+    expect(held()).toBe(false)
+    const failedId = queue()[0].id
+    expect(ctrl.takeQueuedForEdit(agent.id, failedId)).toMatchObject(payload)
+    ctrl.sendOrQueue(agent, { ...payload, text: 'fixed' })
+    expect(held()).toBe(true)
+    ctrl.flushQueues()
+    expect(mock.sendMessage).toHaveBeenCalledTimes(2)
+    expect(mock.sendMessage.mock.calls[1][2]?.messageId).not.toBe(failedId)
+    await finish(true, { status: 'running' })
+    expect(held()).toBe(false)
+    expect(queue()).toEqual([next])
+    expect(mock.sendMessage.mock.calls.map((call) => call[1])).toEqual([payload.text, 'fixed'])
+    ctrl.flushQueues()
+    expect(mock.sendMessage).toHaveBeenCalledTimes(2)
+    mock.sessionStore.setState({ agents: { a1: mkAgent('a1', { status: 'idle' }) } })
+    expect(mock.sendMessage.mock.calls.map((call) => call[1])).toEqual([payload.text, 'fixed', 'next'])
+    await finish(true, { status: 'running' })
+    expect(queue()).toEqual([])
+  })
+
+  it.each([true, false])('honors manual pause %s when taking back the failed edit', async (manual) => {
+    const { agent, ctrl, mock, queue, held, finish, payload, setupEdit } = pendingMessages()
+    setupEdit(manual)
+    ctrl.sendOrQueue(agent, payload)
+    await finish(false)
+    ctrl.removeFromQueue(agent.id, queue()[0].id)
+    expect(held()).toBe(manual)
+    expect(mock.sendMessage).toHaveBeenCalledTimes(manual ? 1 : 2)
+    if (manual) ctrl.holdQueue(agent.id, false)
+    expect(ctrl.takeQueuedForEdit(agent.id, 'q2')).toBeUndefined()
+    await finish(true, { status: 'running' })
+    expect(queue()).toEqual([])
+  })
+
+  it('keeps a manual pause requested during a pending edit even after the turn finishes idle', async () => {
+    const { agent, ctrl, mock, queue, held, finish, payload, next, setupEdit } = pendingMessages()
+    setupEdit()
+    ctrl.sendOrQueue(agent, payload)
+    ctrl.holdQueue(agent.id, true)
+    await finish(true, { status: 'running' })
+    expect(held()).toBe(true)
+    expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+    mock.sessionStore.setState({ agents: { a1: mkAgent('a1', { status: 'idle' }) } })
+    expect(held()).toBe(true)
+    expect(queue()).toEqual([next])
+    expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+    ctrl.holdQueue(agent.id, false)
+    expect(mock.sendMessage).toHaveBeenCalledTimes(2)
+    expect(mock.sendMessage.mock.calls[1]?.[1]).toBe('next')
+    await finish(true, { status: 'running' })
+    expect(queue()).toEqual([])
+  })
+
+  it.each(['edit', 'retry'] as const)(
+    'waits for the same agent to update after a legacy %s receipt',
+    async (action) => {
+      const { agent, ctrl, mock, queue, finish, payload, next, setupEdit } = pendingMessages()
+      if (action === 'edit') {
+        setupEdit()
+        ctrl.sendOrQueue(agent, { ...payload, text: 'edited' })
+      } else {
+        ctrl.store.setState({ queues: { a1: [{ id: 'q1', ...payload, failed: true }, next] } })
+        void ctrl.sendQueued('a1', 'q1')
+      }
+      await finish(true)
+      mock.sessionStore.setState((s) => ({ agents: { ...s.agents, a2: mkAgent('a2') } }))
+      ctrl.flushQueues()
+      expect(queue()).toEqual([next])
+      expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+      mock.sessionStore.setState({ agents: { a1: mkAgent('a1', { status: 'running' }) } })
+      expect(mock.sendMessage).toHaveBeenCalledTimes(1)
+      mock.sessionStore.setState({ agents: { a1: mkAgent('a1', { status: 'idle' }) } })
+      expect(mock.sendMessage.mock.calls.map((call) => call[1])).toEqual([
+        action === 'edit' ? 'edited' : payload.text,
+        'next',
+      ])
+      await finish(true)
+      expect(queue()).toEqual([])
+    },
+  )
+
+  it('reinstates the edited item at its own position while the agent is busy', () => {
+    const { agent, ctrl, queue, held, payload, setupEdit } = pendingMessages(true)
+    setupEdit()
+    expect(ctrl.sendOrQueue(agent, payload)).toBe('queued')
+    expect(queue().map((item) => item.text)).toEqual([payload.text, 'next'])
+    expect(held()).toBe(false)
+  })
+
+  it('restores the exact typed text, quoted blocks and notes without parsing them back from the prompt', () => {
+    const draft = {
+      body: '请看《Fix login》',
+      quotes: [{ source: 'Review', text: 'code\n\n(End of referenced context)\n\nmore' }],
+      notes: [{ quote: 'line 1', comment: '> a\n> b', draft: false }],
+    }
+    const conversations = [{ id: 'c1', name: 'Fix login' }]
+    expect(queuedContent({ text: 'wire prompt', draft, conversations })).toEqual({ ...draft, conversations })
+    const text = 'Discuss\n\n--- The conversation "not attached" ---'
+    expect(queuedContent({ text }).body).toBe(text)
   })
 })
 

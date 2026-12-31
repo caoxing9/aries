@@ -16,12 +16,24 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+fn clear_settling(host: &mut host::Host, worker_id: &str) -> bool {
+    let mut cleared = host.orch.settling_workers.remove(worker_id);
+    if let Some(worker) = host.state.agents.get_mut(worker_id) {
+        cleared |= worker["lineage"]["settling"] == true;
+        execution::clear_settling(worker);
+    }
+    if cleared {
+        host.update_agent(worker_id);
+    }
+    cleared
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finish_worker_delivery(
     shared: &Shared,
     agent_id: &str,
     notify_parent: bool,
-    parent_id: Option<String>,
+    mut parent_id: Option<String>,
     canceled_by_parent: bool,
     active_op_id: Option<String>,
     failure_info: Option<operation::FailureInfo>,
@@ -50,18 +62,13 @@ pub(super) fn finish_worker_delivery(
         let _ = host.persist();
     }
 
-    if notify_parent && let Some(parent_id) = parent_id {
+    if notify_parent && let Some(parent_id) = parent_id.take() {
         let failed = delivery["status"] == "failed";
         let interrupted = delivery["status"] == "interrupted";
         let canceled = delivery["status"] == "canceled";
         let (breaker_active, parent_stopped, canceled_children, nested_escalation) = {
             let mut host = shared.borrow_mut();
-            let mut settling_cleared = host.orch.settling_workers.remove(agent_id);
-            if let Some(worker) = host.state.agents.get_mut(agent_id) {
-                settling_cleared = settling_cleared
-                    || worker.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true);
-                execution::clear_settling(worker);
-            }
+            let settling_cleared = clear_settling(&mut host, agent_id);
             let cleared_deferred = host
                 .state
                 .agents
@@ -235,6 +242,7 @@ pub(super) fn finish_worker_delivery(
                 escalated,
             );
         }
+        drain_worker_queue_inner(shared, agent_id, canceled_by_parent);
         if !breaker_active && !parent_stopped {
             maybe_flush_inbox(shared, &parent_id);
         }
@@ -252,7 +260,17 @@ pub(super) fn finish_worker_delivery(
                 refresh_unapplied_direct_workers(&mut host, &parent_id);
             }
         }
-    } else if let Some(parent_id) = parent_id {
+    } else {
+        let mut host = shared.borrow_mut();
+        if clear_settling(&mut host, agent_id) || parent_id.is_none() {
+            let _ = host.persist();
+        }
+        host.notify_worker_waiters();
+        drop(host);
+        drain_worker_queue_inner(shared, agent_id, canceled_by_parent);
+    }
+
+    if let Some(parent_id) = parent_id {
         {
             let mut host = shared.borrow_mut();
             let root = root_of(&host.state, &parent_id);
@@ -262,18 +280,8 @@ pub(super) fn finish_worker_delivery(
             }
             host.notify_worker_waiters();
         }
-        maybe_release_deferred_parent_notification(shared, &parent_id);
-    } else {
-        let mut host = shared.borrow_mut();
-        host.orch.settling_workers.remove(agent_id);
-        if let Some(worker) = host.state.agents.get_mut(agent_id) {
-            execution::clear_settling(worker);
-        }
-        let _ = host.persist();
-        host.notify_worker_waiters();
+        maybe_flush_inbox(shared, &parent_id);
     }
-
-    drain_worker_queue_inner(shared, agent_id, canceled_by_parent);
     maybe_flush_inbox(shared, agent_id);
     {
         let mut host = shared.borrow_mut();
@@ -294,6 +302,16 @@ pub(super) fn finish_worker_delivery(
 
 pub(crate) fn drain_worker_queue(shared: &Shared, worker_id: &str) {
     drain_worker_queue_inner(shared, worker_id, false);
+    let parent = shared
+        .borrow()
+        .state
+        .agents
+        .get(worker_id)
+        .and_then(|w| w["lineage"]["parentAgentId"].as_str())
+        .map(str::to_owned);
+    if let Some(parent_id) = parent {
+        maybe_flush_inbox(shared, &parent_id);
+    }
 }
 
 fn drain_worker_queue_inner(shared: &Shared, worker_id: &str, canceled_by_parent: bool) {
@@ -338,9 +356,9 @@ fn drain_worker_queue_inner(shared: &Shared, worker_id: &str, canceled_by_parent
         _ => false,
     };
     if should_brake {
-        operation::cancel_queued_operations_for_target(&mut host.state, worker_id);
+        operation::abort_queued_followups(&mut host.state, worker_id);
         let _ = host.persist();
-        host.update_agent(worker_id);
+        operation::publish_followup(&mut host, worker_id);
         host.notify_worker_waiters();
         return;
     }
@@ -381,8 +399,6 @@ fn drain_worker_queue_inner(shared: &Shared, worker_id: &str, canceled_by_parent
                     operation::DeliveryKind::Dispatched,
                 );
             }
-            let _ = host.persist();
-            host.update_agent(worker_id);
         }
         Err(err) => {
             if let Some(oid) = op_id {
@@ -404,11 +420,15 @@ fn drain_worker_queue_inner(shared: &Shared, worker_id: &str, canceled_by_parent
                     None,
                     None,
                 );
+                inbox::report_undispatched(&mut host.state, worker_id, &oid);
             }
-            let _ = host.persist();
+            operation::abort_queued_followups(&mut host.state, worker_id);
             eprintln!("Could not dispatch queued follow-up to {worker_id}: {err}");
         }
     }
+    let _ = host.persist();
+    operation::publish_followup(&mut host, worker_id);
+    host.notify_worker_waiters();
 }
 
 pub(crate) fn maybe_release_deferred_parent_notification(shared: &Shared, agent_id: &str) {

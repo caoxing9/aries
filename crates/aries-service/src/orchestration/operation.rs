@@ -294,8 +294,22 @@ pub(crate) fn create_operation(
         record["wakeGroupId"] = json!(group);
     }
     state.operations.insert(op_id.clone(), record);
+    if kind == OperationKind::Followup && delivery != DeliveryKind::Queued {
+        sync_followup_delivery(state, &op_id);
+    }
     prune_operations(state);
     op_id
+}
+
+fn sync_followup_delivery(state: &mut State, op_id: &str) {
+    if let Some(op) = state.operations.get(op_id)
+        && let Some(worker_id) = op["targetAgentId"].as_str()
+        && let Some(notify) = op["notifyParent"].as_bool()
+        && let Some(worker) = state.agents.get_mut(worker_id)
+        && worker["lineage"].is_object()
+    {
+        worker["lineage"]["notifyParent"] = json!(notify);
+    }
 }
 
 pub(crate) fn mark_dispatched(
@@ -311,6 +325,9 @@ pub(crate) fn mark_dispatched(
         op["delivery"] = json!(delivery.as_str());
         op["dispatchedAt"] = ts.clone();
         op["updatedAt"] = ts;
+        if op["kind"] == OperationKind::Followup.as_str() {
+            sync_followup_delivery(state, op_id);
+        }
     }
 }
 
@@ -449,6 +466,14 @@ pub(crate) fn latest_operation_for_target<'a>(
 }
 
 pub(crate) fn cancel_queued_operations_for_target(state: &mut State, target_agent_id: &str) {
+    cancel_queue(state, target_agent_id, false);
+}
+
+pub(super) fn abort_queued_followups(state: &mut State, target_agent_id: &str) {
+    cancel_queue(state, target_agent_id, true);
+}
+
+fn cancel_queue(state: &mut State, target_agent_id: &str, report: bool) {
     let queued = state.worker_queues.remove(target_agent_id);
     if let Some(items) = queued {
         let ts = now();
@@ -468,6 +493,9 @@ pub(crate) fn cancel_queued_operations_for_target(state: &mut State, target_agen
                     reset_at: None,
                 }
                 .to_value(ts.clone());
+                if report {
+                    inbox::report_undispatched(state, target_agent_id, op_id);
+                }
             }
         }
     }
@@ -499,7 +527,13 @@ pub(crate) fn fail_active_operations_on_restart(state: &mut State) {
             op["error"] = json!(restart_fail.detail);
         }
     }
-    state.worker_queues.clear();
+    for (worker_id, queue) in std::mem::take(&mut state.worker_queues) {
+        for item in queue {
+            if let Some(op_id) = item["operationId"].as_str() {
+                inbox::report_undispatched(state, &worker_id, op_id);
+            }
+        }
+    }
 }
 
 pub(crate) fn prune_operations(state: &mut State) {
@@ -530,7 +564,7 @@ pub(crate) fn prune_operations(state: &mut State) {
 
 pub(crate) fn delegate_next_hint(notify_parent: bool, wake_group: Option<&str>) -> String {
     if !notify_parent {
-        return "Worker started with notifyParent=false (will not auto-report). Inspect later with status/read if needed.".to_owned();
+        return "Worker started independently (notifyParent=false). No automatic delivery. Use orch_read with the workerId if the user later asks for the result.".to_owned();
     }
     match wake_group.filter(|g| !g.is_empty()) {
         Some(group) => format!(
@@ -546,7 +580,7 @@ pub(crate) fn send_next_hint(
     queued_position: Option<usize>,
 ) -> String {
     if !notify_parent {
-        return "Message sent (notifyParent=false). Use status/read later if you need its reply."
+        return "Message sent independently (notifyParent=false). No automatic delivery. Use orch_read with the workerId if the user later asks for the result."
             .to_owned();
     }
     match delivery {
@@ -568,23 +602,40 @@ pub(crate) fn send_next_hint(
     }
 }
 
-pub(crate) fn worker_status_next_hint(
-    worker_id: &str,
-    status: &str,
+pub(super) fn publish_followup(host: &mut Host, worker_id: &str) {
+    host.update_agents(&tree::ancestors_to_root(&host.state, worker_id));
+}
+
+pub(super) fn running_worker_hint(state: &State, worker: &Value) -> String {
+    if tree::is_notifying_worker(worker) {
+        "Still working asynchronously. End your turn for automatic delivery. Do not poll."
+            .to_owned()
+    } else if tree::has_notifying_task(state, worker["id"].as_str().unwrap_or_default(), worker) {
+        "This turn runs independently. A queued follow-up will return its result automatically. Do not poll.".to_owned()
+    } else {
+        "Running independently. No automatic delivery. Use read with the worker ID if the result is needed later.".to_owned()
+    }
+}
+
+fn worker_status_next_hint(
+    state: &State,
+    worker: &Value,
     phase: &str,
     waiting_tools: &[String],
     has_unapplied_changes: bool,
     unread_completed: bool,
     last_failure: Option<&Value>,
 ) -> String {
+    let worker_id = worker["id"].as_str().unwrap_or_default();
     if !waiting_tools.is_empty() {
         return format!(
             "Blocked waiting on user approval for {}. Tell the user what needs approval or wait until they respond.",
             waiting_tools.join(", ")
         );
     }
-    if matches!(status, "running" | "initializing") || phase == "settling" {
-        return "Still working asynchronously. End your turn so results arrive automatically instead of polling.".to_owned();
+    if matches!(worker["status"].as_str(), Some("running" | "initializing")) || phase == "settling"
+    {
+        return running_worker_hint(state, worker);
     }
     if unread_completed {
         return format!(
@@ -704,8 +755,8 @@ pub(crate) fn worker_status_projection(
             == Some(true);
     let has_unapplied_changes = !applied && (has_diff || artifact_count > 0);
     let next = worker_status_next_hint(
-        worker_id,
-        status,
+        state,
+        worker,
         phase,
         &waiting_tools,
         has_unapplied_changes,

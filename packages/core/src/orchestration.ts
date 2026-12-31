@@ -63,7 +63,6 @@ export type ConfiguredAgentRole = AgentRole & {
   shortcut?: RoleShortcut
   workspace?: RoleWorkspace
   context?: RoleContext
-  notifyParent?: boolean
 }
 
 export type ShortcutRoleResolution =
@@ -95,10 +94,8 @@ export interface DelegateRoleState {
   workspaceKind: 'readonly' | 'shared-writable' | 'isolated'
   isolation: 'isolated' | 'readonly'
   contextMode: ContextMode
-  notifyParent: boolean
   roleForcesReadonly: boolean
   contextLockedByRole: boolean
-  notifyLockedByRole: boolean
   rolePerm?: RolePermissionInfo
 }
 
@@ -443,7 +440,6 @@ export function resolveDelegateRoleState(opts: {
   provider?: Provider
   userIsolation: 'isolated' | 'readonly'
   userContextMode: ContextMode
-  userNotifyParent: boolean
   hasGitChanges: boolean
 }): DelegateRoleState {
   const rolePerm = opts.role ? describeRolePermissions(opts.role, opts.provider) : undefined
@@ -457,16 +453,12 @@ export function resolveDelegateRoleState(opts: {
     : opts.userContextMode === 'diff' && !opts.hasGitChanges
       ? 'clean'
       : opts.userContextMode
-  const notifyLockedByRole = opts.role?.notifyParent !== undefined
-  const notifyParent = notifyLockedByRole ? opts.role!.notifyParent! : opts.userNotifyParent
   return {
     workspaceKind,
     isolation,
     contextMode,
-    notifyParent,
     roleForcesReadonly,
     contextLockedByRole,
-    notifyLockedByRole,
     ...(rolePerm ? { rolePerm } : {}),
   }
 }
@@ -522,7 +514,6 @@ export function planDelegateSpawns(opts: PlanDelegateSpawnsOptions): DelegateSpa
           ...(attachments ? { attachments } : {}),
         }
       : contextPayload
-    const entryNotifyParent = role?.notifyParent !== undefined ? role.notifyParent : opts.notifyParent
     return {
       parentAgentId: opts.parent.id,
       ...(agentRoleId ? { agentRoleId } : {}),
@@ -530,7 +521,7 @@ export function planDelegateSpawns(opts: PlanDelegateSpawnsOptions): DelegateSpa
       isolation: entryIsolation,
       ...(!agentRoleId && opts.isolation === 'isolated' && target.modeId ? { modeId: target.modeId } : {}),
       ...(wakeGroupId ? { wakeGroupId } : {}),
-      notifyParent: entryNotifyParent,
+      notifyParent: opts.notifyParent,
       label: labelFor(target.provider),
       prompt: trimmed,
       ...(entryContext ? { context: entryContext } : {}),
@@ -1016,7 +1007,12 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
     else deps.notify(shortcutRoleUnavailableMessage(shortcut, status), 'error')
   }
 
-  async function spawnShortcutReview(parent: Agent, focus?: string, paths?: string[]): Promise<Agent | null> {
+  async function spawnShortcutReview(
+    parent: Agent,
+    focus?: string,
+    paths?: string[],
+    notifyParent = false,
+  ): Promise<Agent | null> {
     const s = deps.getSession()
     if (!s) return null
     const providers = s.store.getState().providers
@@ -1036,6 +1032,7 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
           to: role.provider,
           agentRoleId: role.id,
           roleShortcut: 'review',
+          notifyParent,
           label: trimmedFocus ? `Review · ${trimmedFocus.slice(0, 42)}` : `Review · ${role.name}`,
           prompt: buildShortcutReviewPrompt(trimmedFocus, paths),
         },
@@ -1115,6 +1112,7 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
     prompt: string,
     provider?: string,
     model?: string,
+    notifyParent = false,
   ): Promise<Agent | null> {
     const s = deps.getSession()
     const trimmed = prompt.trim()
@@ -1136,6 +1134,7 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
             to: role.provider,
             agentRoleId: role.id,
             roleShortcut: 'btw',
+            notifyParent,
             label: trimmed.slice(0, 48),
             prompt: trimmed,
           },
@@ -1165,7 +1164,7 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
           origin: 'side',
           isolation: 'shared-readonly',
           context: { mode: 'fork' },
-          notifyParent: false,
+          notifyParent,
           label: trimmed.slice(0, 48),
           prompt: trimmed,
         },

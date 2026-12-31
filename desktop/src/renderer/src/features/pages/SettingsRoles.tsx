@@ -1,6 +1,5 @@
 import {
   ArrowRightLeft,
-  Bell,
   Brain,
   ChevronDown,
   ChevronRight,
@@ -78,8 +77,6 @@ import {
   roleFromDraft,
   roleModeHint,
   roleNameProblem,
-  type RoleNotifyDraft,
-  roleNotifyParentHint,
   roleShortcutHint,
   roleSummaryParts,
   roleThinkingOptions,
@@ -592,7 +589,6 @@ function RoleEditorDialog({
   })
   const workspaceHint = roleWorkspaceHint(draft.workspace)
   const contextHint = roleContextHint(draft.context)
-  const notifyHint = roleNotifyParentHint(draft.notifyParent)
   const shortcutHint = reboundFrom ? undefined : roleShortcutHint(draft.shortcut)
   const activeShortcutLabel = draft.shortcut === 'review' ? t('Review changes (/review)') : '/btw'
 
@@ -900,39 +896,26 @@ function RoleEditorDialog({
                   <option value="fork">{t('Inherit session')}</option>
                 </SelectField>
 
-                <SelectField
-                  id="role-notify-parent"
-                  testId="role-notify-parent-select"
-                  label={t('Auto-notify parent')}
-                  icon={<Bell className="size-(--icon-sm)" />}
-                  value={draft.notifyParent}
-                  disabled={saving}
-                  onChange={(value) => setDraft((prev) => ({ ...prev, notifyParent: value as RoleNotifyDraft }))}
-                  hint={notifyHint ? t(notifyHint) : undefined}
-                >
-                  <option value="">{t('Use delegation setting')}</option>
-                  <option value="true">{t('Notify when done')}</option>
-                  <option value="false">{t('Don’t notify')}</option>
-                </SelectField>
-
-                <SelectField
-                  id="role-shortcut"
-                  testId="role-shortcut-select"
-                  label={t('Shortcut')}
-                  icon={<Slash className="size-(--icon-sm)" />}
-                  value={draft.shortcut}
-                  disabled={saving}
-                  onChange={(value) => setDraft((prev) => ({ ...prev, shortcut: value as '' | AgentRoleShortcut }))}
-                  hint={shortcutHint ? t(shortcutHint) : undefined}
-                >
-                  <option value="">{t('Not bound')}</option>
-                  <option value="review">
-                    {reviewHolder
-                      ? tf('Review changes (/review, bound to @{})', reviewHolder.name)
-                      : t('Review changes (/review)')}
-                  </option>
-                  <option value="btw">{btwHolder ? tf('/btw (bound to @{})', btwHolder.name) : '/btw'}</option>
-                </SelectField>
+                <div className="sm:col-span-2">
+                  <SelectField
+                    id="role-shortcut"
+                    testId="role-shortcut-select"
+                    label={t('Shortcut')}
+                    icon={<Slash className="size-(--icon-sm)" />}
+                    value={draft.shortcut}
+                    disabled={saving}
+                    onChange={(value) => setDraft((prev) => ({ ...prev, shortcut: value as '' | AgentRoleShortcut }))}
+                    hint={shortcutHint ? t(shortcutHint) : undefined}
+                  >
+                    <option value="">{t('Not bound')}</option>
+                    <option value="review">
+                      {reviewHolder
+                        ? tf('Review changes (/review, bound to @{})', reviewHolder.name)
+                        : t('Review changes (/review)')}
+                    </option>
+                    <option value="btw">{btwHolder ? tf('/btw (bound to @{})', btwHolder.name) : '/btw'}</option>
+                  </SelectField>
+                </div>
               </div>
 
               {reboundFrom && draft.shortcut && (

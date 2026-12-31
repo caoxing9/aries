@@ -5,7 +5,7 @@ pub(crate) fn mcp_instructions(messages_only: bool) -> &'static str {
     if messages_only {
         "Send messages to other Aries conversations the user mentioned using orch_send."
     } else {
-        "Cross-provider async collaboration via dedicated orch_* tools (orch_targets, orch_route, orch_delegate, orch_wait, orch_send, orch_status, orch_read, orch_diff, orch_artifacts, orch_apply, orch_cleanup, orch_cancel, orch_board, orch_subagents). Use provider-native tools for same-provider work; never write discovery scripts or polling loops; follow each response's next field."
+        "Cross-provider async collaboration via dedicated orch_* tools (orch_targets, orch_route, orch_delegate, orch_wait, orch_send, orch_status, orch_read, orch_diff, orch_artifacts, orch_apply, orch_cleanup, orch_cancel, orch_board, orch_subagents). Use the requested saved @role even on the same provider. Use agentHost only when the user requests a paired computer. Use native tools for other same-provider work on this computer. Choose notifyParent per task (default true). Follow each response's next field. Never write discovery scripts or polling loops."
     }
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn tool_schema(tool: OrchMcpTool) -> Value {
         }),
         OrchMcpTool::Delegate => json!({
             "name": tool.tool_name(),
-            "description": "Delegate to a provider or saved @role. Use readonly isolation for read-only tasks. Use native tools for same-provider work on this computer.",
+            "description": "Delegate to a saved @role or provider. Use readonly for reviews. Use native tools for other same-provider work on this computer.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -110,7 +110,8 @@ pub(crate) fn tool_schema(tool: OrchMcpTool) -> Value {
                 "properties": {
                     "workerId": {"type": "string"},
                     "prompt": {"type": "string"},
-                    "mode": {"type": "string", "enum": ["queue", "steer", "interrupt"]}
+                    "mode": {"type": "string", "enum": ["queue", "steer", "interrupt"]},
+                    "notifyParent": {"type": "boolean", "description": "Return this worker task's result to the lead. Defaults to true for new tasks. Live steering keeps the current task's delivery."}
                 },
                 "required": ["workerId", "prompt"]
             }

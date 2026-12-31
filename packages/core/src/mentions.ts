@@ -1,6 +1,7 @@
 import type { ServiceClient } from './client'
 import type { NewAgentChoice } from './session'
 import { t } from './i18n'
+import { messageBody, sentContent } from './text'
 import {
   type Agent,
   type AgentRole,
@@ -39,6 +40,11 @@ export interface ModelDisplayParts {
 }
 
 export type MentionTextPart = { text: string } | { mention: DirectModelTarget; raw: string }
+
+export interface RoleMentionRef {
+  id: string
+  name: string
+}
 
 export function cleanModelId(modelId: string): string {
   const trimmed = modelId.trim()
@@ -196,7 +202,7 @@ export function mentionableConversations(
 }
 
 function isBoundary(ch: string | undefined): boolean {
-  return ch === undefined || !/[A-Za-z0-9._/-]/.test(ch)
+  return ch === undefined || !/[A-Za-z0-9._/\\-]/.test(ch)
 }
 
 interface AliasEntry {
@@ -335,7 +341,7 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
     const at = text.indexOf('@', pos)
     if (at < 0 || at + 1 >= text.length) break
     const prev = at > 0 ? text[at - 1] : undefined
-    if (prev !== undefined && /[A-Za-z0-9._%+\-/]/.test(prev)) {
+    if (prev !== undefined && /[A-Za-z0-9._%+\-/\\]/.test(prev)) {
       pos = at + 1
       continue
     }
@@ -382,6 +388,29 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
 
   if (plainStart < text.length) out.push({ text: text.slice(plainStart) })
   return out
+}
+
+export function roleMentionsOf(
+  text: string,
+  providers: readonly Provider[],
+  attachmentNames: readonly string[] = [],
+): RoleMentionRef[] {
+  const { words, referred } = messageBody(text)
+  if (!words || !providers.length || !words.includes('@')) return []
+  const labels = new Set(attachmentNames)
+  const seen = new Set<string>()
+  const roles: RoleMentionRef[] = []
+  for (const seg of sentContent(words, referred, labels)) {
+    if (!('text' in seg)) continue
+    for (const part of splitModelMentions(seg.text, providers)) {
+      if (!('mention' in part) || !part.mention.role) continue
+      const { id, name } = part.mention.role
+      if (seen.has(id)) continue
+      seen.add(id)
+      roles.push({ id, name })
+    }
+  }
+  return roles
 }
 
 export function parseLeadingModelMentions(raw: string, providers: readonly Provider[]): DirectModelDispatch | null {
@@ -485,12 +514,30 @@ export function mentionChoice(
   }
 }
 
+export function conversationMentions(
+  message: string,
+  draft: string,
+  providers: readonly Provider[],
+  attachments: readonly { kind: string; status?: string; file?: unknown }[],
+  queued: boolean,
+) {
+  const mentions = parseLeadingModelMentions(message, providers)
+  const draftMentions = !mentions && attachments.length ? parseLeadingModelMentions(draft, providers) : null
+  const roleAfterAttachment = Boolean(draftMentions?.targets.some((target) => target.role))
+  const effective = roleAfterAttachment ? draftMentions : mentions
+  const viaParent = Boolean(effective?.targets.some((target) => target.role))
+  return {
+    direct: viaParent ? null : mentions,
+    issue: mentionIssue(effective, draft, providers, attachments, { queued: queued && !viaParent, viaParent }),
+  }
+}
+
 export function mentionIssue(
   direct: DirectModelDispatch | null,
   raw: string,
   providers: readonly Provider[],
   attachments: readonly { kind: string; status?: string; file?: unknown }[],
-  options: { queued?: boolean; singleTargetOnly?: boolean } = {},
+  options: { queued?: boolean; singleTargetOnly?: boolean; viaParent?: boolean } = {},
 ): string | undefined {
   if ((!direct && /^\s*@model:/i.test(raw)) || direct?.prompt.startsWith('@model:'))
     return t('The mentioned provider is not available')
@@ -500,7 +547,9 @@ export function mentionIssue(
   }
   if (
     direct.targets.some(
-      (target) => !providers.some((entry) => entry.id === target.provider && providerAvailable(entry)),
+      (target) =>
+        !(options.viaParent && target.role) &&
+        !providers.some((entry) => entry.id === target.provider && providerAvailable(entry)),
     )
   )
     return t('The mentioned provider is not available')

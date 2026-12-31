@@ -32,12 +32,11 @@ pub(crate) fn reconcile_inboxes(shared: &Shared) {
                 && agent.pointer("/lineage/settling").and_then(Value::as_bool) == Some(true)
                 && !host.orch.settling_workers.contains(id)
             {
-                let delivered = host
-                    .state
-                    .inbox
-                    .values()
-                    .flatten()
-                    .any(|delivery| delivery["workerId"].as_str() == Some(id.as_str()));
+                let delivered = is_notifying_worker(agent)
+                    && host.state.inbox.values().flatten().any(|delivery| {
+                        delivery["workerId"].as_str() == Some(id.as_str())
+                            && delivery["delivery"] != "queued"
+                    });
                 if delivered {
                     already_delivered.push(id.clone());
                 } else {

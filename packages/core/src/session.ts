@@ -29,7 +29,8 @@ import {
   type TimelineTailEvent,
   withOlder,
 } from './timeline'
-import { messagePictures, wholeTool } from './conversation'
+import { attachmentNames, messagePictures, wholeTool } from './conversation'
+import { type RoleMentionRef, roleMentionsOf } from './mentions'
 import { type UserGroup, userGroupsOf } from './sidebar'
 import { mergeTurnSubagentsSnapshot, type TurnSubagentsSnapshot, turnSubagentsSnapshotOf } from './turnSubagents'
 
@@ -137,6 +138,7 @@ export interface SendExtra {
   attachments?: Json[]
   activeTurnBehavior?: string
   messageId?: string
+  roleMentions?: RoleMentionRef[]
 }
 
 type EventHandler = (payload: Json, type: string) => void
@@ -1133,11 +1135,17 @@ export function createSession(
       }
       upsertAgent({ ...archived, archived: false })
     }
+    const optimistic: Item = { kind: 'user', text, messageId, at: new Date().toISOString(), optimistic: true }
     patchTimeline(agentId, (t) => ({
-      items: applyLive(t.items, { kind: 'user', text, messageId, at: new Date().toISOString() }),
+      items: t.items.some((item) => item.kind === 'user' && item.messageId === messageId)
+        ? t.items
+        : applyLive(t.items, optimistic),
     }))
     try {
       const body: Json = { agentId, text, messageId }
+      const roles =
+        extra.roleMentions ?? roleMentionsOf(text, get().providers, attachmentNames(extra.images, extra.attachments))
+      if (roles.length) body.roleMentions = roles
       if (extra.activeTurnBehavior) body.activeTurnBehavior = extra.activeTurnBehavior
       if (extra.images?.length) body.images = extra.images
       if (extra.attachments?.length) body.attachments = extra.attachments
@@ -1146,9 +1154,7 @@ export function createSession(
       if (agent) upsertAgent(agent)
       return true
     } catch (error) {
-      patchTimeline(agentId, (t) => ({
-        items: t.items.filter((i) => !(i.kind === 'user' && i.messageId === messageId)),
-      }))
+      patchTimeline(agentId, (t) => ({ items: t.items.filter((item) => item !== optimistic) }))
       failed('Not sent')(error)
       return false
     }

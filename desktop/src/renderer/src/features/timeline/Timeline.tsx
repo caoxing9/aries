@@ -44,6 +44,7 @@ import {
   TurnMetaRow,
   WorkLine,
 } from './Cards'
+import { bracketName, sentParts } from '@aries/core/conversation'
 import {
   clearLiveTurnStart,
   foldAs,
@@ -78,7 +79,6 @@ import {
   CONTEXT_MARK,
   gist,
   referredNames,
-  splitConversationMentions,
   quotePieces,
   retryWords,
   sentAt,
@@ -100,29 +100,24 @@ import { Mark } from '../composer/marks'
 import { ChildDisplayTitle, ChildOriginMark } from '../orchestration/ChildOrigin'
 import { openSubagentView, openWorkerView } from '../orchestration/store'
 
-export function segments(text: string): ({ text: string } | { chip: string })[] {
-  const out: ({ text: string } | { chip: string })[] = []
-  const re = /\[([^[\]\n]{1,160})\]/g
-  let at = 0
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const name = m[1]
-    if (!/\.[A-Za-z0-9]{1,8}$/.test(name) || name.trim() !== name) continue
-    if (m.index > at) out.push({ text: text.slice(at, m.index) })
-    out.push({ chip: name })
-    at = m.index + m[0].length
-  }
-  if (at < text.length) out.push({ text: text.slice(at) })
-  return out
-}
-
-export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff|avif)$/i.test(name)
-
 const chipName = (name: string): string => {
   const chars = Array.from(name)
   return chars.length <= 24 ? name : `${chars.slice(0, 14).join('')}…${chars.slice(-9).join('')}`
 }
 
-function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; big?: string; onOpen: () => void }) {
+function SentChip({
+  name,
+  image,
+  thumb,
+  big,
+  onOpen,
+}: {
+  name: string
+  image?: boolean
+  thumb?: string
+  big?: string
+  onOpen: () => void
+}) {
   return (
     <PictureHover url={big ?? thumb} name={chipName(name)}>
       <span className="mr-[5px] ml-px inline-block align-middle">
@@ -137,7 +132,7 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
         >
           {thumb ? (
             <img src={thumb} alt="" className="size-4 rounded-[3px] object-cover" />
-          ) : isImageName(name) ? (
+          ) : image ? (
             <ImageIcon className="size-(--icon-sm) text-muted-foreground" />
           ) : (
             <File className="size-(--icon-sm) text-muted-foreground" />
@@ -397,17 +392,21 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
   const at = rest.indexOf(CONTEXT_MARK)
   const body = at >= 0 ? rest.slice(0, at).trimEnd() : rest
   const referred = referredNames(rest)
-  const parts = segments(body)
-  const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
+  const imageNames = sent?.imageNames?.length ? sent.imageNames : item.images
+  const fileNames = sent?.files?.length ? sent.files : item.files
+  const parts = sentParts(body, referred, imageNames, fileNames)
+  const named = parts.filter((p) => 'chip' in p && p.image).length
   const pictures = sent?.thumbs.length ? sent.thumbs : (found ?? [])
   const whole = sent?.images.length ? sent.images : found?.length ? found : pictures
   useEffect(() => {
-    if (connected && !sent?.images.length && (named > 0 || item.images?.length || sent?.thumbs.length)) {
+    if (connected && !sent?.images.length && (named > 0 || imageNames?.length || sent?.thumbs.length)) {
       findPictures(agentId, item.messageId, item.text)
     }
-  }, [connected, sent, named, agentId, item.messageId, item.text, item.images])
+  }, [connected, sent, named, agentId, item.messageId, item.text, imageNames])
   const unnamed = pictures.slice(named)
-  const unnamedNames = unnamed.map((_, i) => item.images?.[named + i] ?? `image-${named + i + 1}.png`)
+  const unnamedNames = unnamed.map((_, i) => imageNames?.[named + i] ?? `image-${named + i + 1}.png`)
+  const shownChips = new Set(parts.flatMap((p) => ('chip' in p ? [bracketName(p.chip)] : [])))
+  const extraFiles = (fileNames ?? []).filter((name) => !shownChips.has(bracketName(name)))
   const shown = shownIndex !== null ? (whole[shownIndex] ?? pictures[shownIndex] ?? null) : null
   let picture = 0
   return (
@@ -424,16 +423,20 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
               <UserActions item={item} />
             </div>
           ))}
-        {!body.trim() && unnamed.length > 0 && (
+        {!body.trim() && (unnamed.length > 0 || extraFiles.length > 0) && (
           <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">
             {unnamed.map((url, i) => (
               <SentChip
                 key={`p${i}`}
                 name={unnamedNames[i]}
+                image
                 thumb={url}
                 big={whole[named + i]}
                 onOpen={() => setShownIndex(named + i)}
               />
+            ))}
+            {extraFiles.map((name, i) => (
+              <SentChip key={`f${i}`} name={name} onOpen={() => {}} />
             ))}
           </div>
         )}
@@ -441,20 +444,17 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
           <div className="group/user flex max-w-full min-w-0 flex-col items-end gap-1">
             <div className="user-bubble selectable rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] max-w-full whitespace-pre-wrap break-words text-(--bubble-fg) [overflow-wrap:anywhere]">
               {parts.map((p, i) => {
+                if ('conversation' in p) {
+                  return <SentConversationChip key={i} name={p.conversation} />
+                }
                 if ('text' in p) {
                   return splitPullRequestLinks(p.text).map((part, j) =>
                     'text' in part ? (
-                      splitConversationMentions(part.text, referred).map((c, l) =>
-                        'text' in c ? (
-                          splitModelMentions(c.text, providers).map((seg, k) =>
-                            'text' in seg ? (
-                              <span key={`${i}-${j}-${l}-${k}`}>{seg.text}</span>
-                            ) : (
-                              <SentMention key={`${i}-${j}-${l}-${k}`} part={seg} providers={providers} />
-                            ),
-                          )
+                      splitModelMentions(part.text, providers).map((seg, k) =>
+                        'text' in seg ? (
+                          <span key={`${i}-${j}-${k}`}>{seg.text}</span>
                         ) : (
-                          <SentConversationChip key={`${i}-${j}-${l}`} name={c.conversation} />
+                          <SentMention key={`${i}-${j}-${k}`} part={seg} providers={providers} />
                         ),
                       )
                     ) : (
@@ -462,13 +462,14 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
                     ),
                   )
                 }
-                const imageIndex = isImageName(p.chip) ? picture++ : -1
+                const imageIndex = p.image ? picture++ : -1
                 const thumb = imageIndex >= 0 ? pictures[imageIndex] : undefined
                 const big = thumb ? (whole[imageIndex] ?? thumb) : undefined
                 return (
                   <SentChip
                     key={i}
                     name={p.chip}
+                    image={p.image}
                     thumb={thumb}
                     big={big}
                     onOpen={() => imageIndex >= 0 && setShownIndex(imageIndex)}
@@ -480,16 +481,15 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
                 <SentChip
                   key={`p${i}`}
                   name={unnamedNames[i]}
+                  image
                   thumb={url}
                   big={whole[named + i]}
                   onOpen={() => setShownIndex(named + i)}
                 />
               ))}
-              {sent?.files
-                .filter((name) => !parts.some((p) => 'chip' in p && p.chip === name))
-                .map((name, i) => (
-                  <SentChip key={`f${i}`} name={name} onOpen={() => {}} />
-                ))}
+              {extraFiles.map((name, i) => (
+                <SentChip key={`f${i}`} name={name} onOpen={() => {}} />
+              ))}
             </div>
             <UserActions item={item} />
           </div>

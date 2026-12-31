@@ -4,6 +4,7 @@ import { providerOf } from './model'
 import {
   isImageName,
   sentSegments,
+  sentParts,
   applyPick,
   backgroundOf,
   backgroundWork,
@@ -21,6 +22,7 @@ import {
   onlyPictureNames,
   readableName,
   type Queued,
+  queueStatus,
   relativeTo,
   removeQueued,
   rewindModes,
@@ -419,9 +421,57 @@ describe('sent messages', () => {
     expect(sentSegments('[x.png]')).toEqual([{ chip: 'x.png' }])
     expect(sentSegments('[ x.png]')).toEqual([{ text: '[ x.png]' }])
   })
+  it('keeps referred titles intact and uses real attachment names for image and file chips', () => {
+    const title = '和 [图.png] @reviewer 讨论'
+    expect(
+      sentParts(
+        `请看《${title}》[@reviewer shot][@reviewer notes][plan.png] 请 @reviewer 核对`,
+        new Set([title]),
+        ['@reviewer shot'],
+        ['@reviewer notes', 'plan.png'],
+      ),
+    ).toEqual([
+      { text: '请看' },
+      { conversation: title },
+      { chip: '@reviewer shot', image: true },
+      { chip: '@reviewer notes', image: false },
+      { chip: 'plan.png', image: false },
+      { text: ' 请 @reviewer 核对' },
+    ])
+    expect(sentParts('See [legacy.jpg] [link]', new Set())).toEqual([
+      { text: 'See ' },
+      { chip: 'legacy.jpg', image: true },
+      { text: ' [link]' },
+    ])
+  })
+
   it('tells a picture by its name', () => {
     expect(isImageName('a.HEIC')).toBe(true)
     expect(isImageName('a.md')).toBe(false)
+  })
+  it('describes queued status for normal, held, and failed heads in English and Chinese', () => {
+    const q1: Queued = { id: 'q1', text: 'first', images: [], attachments: [] }
+    const q2: Queued = { id: 'q2', text: 'second', images: [], attachments: [] }
+    try {
+      setZh(false)
+      expect(queueStatus([q1], false)).toBe('Queued · sent when this turn ends')
+      expect(queueStatus([q1, q2], false)).toBe('Queued · 2, sent one by one as each turn ends')
+      expect(queueStatus([q1, q2], true, true)).toBe('Queued · paused — Esc to edit, send to continue')
+      expect(queueStatus([q1, q2], true, false)).toBe('Queued · paused — send to continue')
+      expect(queueStatus([{ ...q1, failed: true }, q2], false, true)).toBe(
+        'Queued · paused — edit, retry, or remove to continue',
+      )
+      expect(queueStatus([{ ...q1, failed: true }, q2], true, false)).toBe(
+        'Queued · paused — edit, retry, or remove to continue',
+      )
+      expect(queueStatus([q1, { ...q2, failed: true }], false)).toBe('Queued · 2, sent one by one as each turn ends')
+      setZh(true)
+      expect(queueStatus([{ ...q1, failed: true }], false)).toBe('排队中 · 发送失败已暂停 — 编辑、重试或移除后继续')
+      expect(queueStatus([q1], true, false)).toBe('排队中 · 已暂停 — 发送则继续')
+      expect(queueStatus([q1], true, true)).toBe('排队中 · 已暂停 — 按 Esc 取回编辑，发送则继续')
+    } finally {
+      setZh(false)
+    }
   })
 })
 

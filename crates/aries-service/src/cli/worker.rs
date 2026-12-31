@@ -15,6 +15,7 @@ pub(super) async fn cli_worker(home: &Path, args: &[String]) -> Result<(), crate
     let mut wait_all = true;
     let mut timeout_secs: Option<u64> = None;
     let mut delivery_mode: Option<String> = None;
+    let mut notify_parent = None;
     let mut tail: Option<u64> = None;
     let mut offset: Option<u64> = None;
     let mut path_arg: Option<String> = None;
@@ -25,7 +26,7 @@ pub(super) async fn cli_worker(home: &Path, args: &[String]) -> Result<(), crate
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker wait [WORKER_ID...] [--group GROUP] [--any] [--timeout SECS] [--json]\n  aries worker send WORKER_ID [--mode queue|steer|interrupt] [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N] [--offset N] [--full]\n  aries worker diff WORKER_ID [--json]\n  aries worker artifacts WORKER_ID [--path REL_PATH] [--json]\n  aries worker apply WORKER_ID [--keep-worktree] [--path REL_PATH]... [--overwrite] [--json]\n  aries worker cleanup WORKER_ID [--force] [--json]\n  aries worker cancel WORKER_ID"
+                    "Usage:\n  aries worker status [WORKER_ID...]\n  aries worker wait [WORKER_ID...] [--group GROUP] [--any] [--timeout SECS] [--json]\n  aries worker send WORKER_ID [--mode queue|steer|interrupt] [--notify|--no-notify] [--prompt-file FILE] [TEXT...]\n  aries worker read WORKER_ID [--tail N] [--offset N] [--full]\n  aries worker diff WORKER_ID [--json]\n  aries worker artifacts WORKER_ID [--path REL_PATH] [--json]\n  aries worker apply WORKER_ID [--keep-worktree] [--path REL_PATH]... [--overwrite] [--json]\n  aries worker cleanup WORKER_ID [--force] [--json]\n  aries worker cancel WORKER_ID"
                 );
                 return Ok(());
             }
@@ -49,6 +50,8 @@ pub(super) async fn cli_worker(home: &Path, args: &[String]) -> Result<(), crate
                 );
             }
             "--mode" => delivery_mode = Some(rest.next().ok_or("--mode needs a value")?.clone()),
+            "--no-notify" => notify_parent = Some(false),
+            "--notify" => notify_parent = Some(true),
             "--prompt-file" => {
                 prompt_file = Some(rest.next().ok_or("--prompt-file needs a value")?.clone())
             }
@@ -218,6 +221,7 @@ pub(super) async fn cli_worker(home: &Path, args: &[String]) -> Result<(), crate
                     "workerId": worker_id,
                     "text": text,
                     "deliveryMode": delivery_mode,
+                    "notifyParent": notify_parent,
                 }),
             )
             .await?;

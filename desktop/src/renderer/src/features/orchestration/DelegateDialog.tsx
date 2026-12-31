@@ -120,7 +120,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
   const [isolation, setIsolation] = useState<'isolated' | 'readonly'>(
     state.isolation ?? (hasAttachments ? 'readonly' : 'isolated'),
   )
-  const [notifyParent, setNotifyParent] = useState<boolean>(state.notifyParent ?? !hasAttachments)
+  const [notifyParent, setNotifyParent] = useState<boolean>(state.notifyParent ?? true)
   const [label, setLabel] = useState(state.label ?? '')
   const [prompt, setPrompt] = useState(state.prompt)
   const [showOptions, setShowOptions] = useState(false)
@@ -157,12 +157,10 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     provider: activeRoleProvider,
     userIsolation: isolation,
     userContextMode: contextMode,
-    userNotifyParent: notifyParent,
     hasGitChanges,
   })
   const effectiveContextMode = roleState.contextMode
   const effectiveIsolation = roleState.isolation
-  const effectiveNotifyParent = roleState.notifyParent
   const includeAttachments = attachments.length > 0 && (effectiveContextMode === 'attach' || contextMode === 'attach')
 
   const toggleProvider = (id: string) => {
@@ -202,7 +200,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
       prompt: q,
       label: label.trim() || (activeRole ? activeRole.name + ' · ' + q.slice(0, 42) : undefined),
       isolation: effectiveIsolation,
-      notifyParent: effectiveNotifyParent,
+      notifyParent,
       context,
       ...(autoRoute
         ? { route: { strategy: routeStrategy, preferQuota } }
@@ -266,8 +264,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
           : effectiveContextMode === 'fork'
             ? t('Fork')
             : t('Clean')
-  const deliverySummary = effectiveNotifyParent ? t('Return result to main') : t('Pause for my review')
-  const optionsSummary = `${isolationSummary} · ${contextSummary} · ${deliverySummary}`
+  const optionsSummary = `${isolationSummary} · ${contextSummary}`
 
   return (
     <Dialog open onOpenChange={(open) => !open && closeDelegateDialog()}>
@@ -382,11 +379,6 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                       {activeRole.context && (
                         <span className="rounded-md border border-border/60 bg-background/85 px-2 py-0.5 text-foreground/90">
                           {t('Context')}: {contextSummary}
-                        </span>
-                      )}
-                      {activeRole.notifyParent !== undefined && (
-                        <span className="rounded-md border border-border/60 bg-background/85 px-2 py-0.5 text-foreground/90">
-                          {t('Delivery')}: {deliverySummary}
                         </span>
                       )}
                     </div>
@@ -536,6 +528,40 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
             className="scroll-thin min-h-[132px] w-full resize-y rounded-xl border bg-background px-3.5 py-2.5 text-base leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
           />
 
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">{t('Result')}</span>
+            <div className="inline-flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs">
+              <button
+                type="button"
+                aria-pressed={notifyParent}
+                onClick={() => setNotifyParent(true)}
+                data-testid="delegate-notify-true"
+                className={cn(
+                  'rounded-md px-2.5 py-1 transition-colors',
+                  notifyParent
+                    ? 'bg-background font-medium text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {t('Return to main')}
+              </button>
+              <button
+                type="button"
+                aria-pressed={!notifyParent}
+                onClick={() => setNotifyParent(false)}
+                data-testid="delegate-notify-false"
+                className={cn(
+                  'rounded-md px-2.5 py-1 transition-colors',
+                  !notifyParent
+                    ? 'bg-background font-medium text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {t('Sub-agent only')}
+              </button>
+            </div>
+          </div>
+
           <div className="flex flex-col overflow-hidden rounded-xl border bg-muted/20">
             <button
               type="button"
@@ -616,66 +642,28 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="mr-0.5 text-xs font-medium text-muted-foreground">{t('Context')}</span>
-                    {contextOptions.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        disabled={roleState.contextLockedByRole}
-                        onClick={() => setContextMode(opt.id)}
-                        data-testid={`delegate-context-${opt.id}`}
-                        className={cn(
-                          'h-7 rounded-md border px-2.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-65',
-                          effectiveContextMode === opt.id
-                            ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
-                            : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
-                        )}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                    {roleState.contextLockedByRole && activeRole && (
-                      <span className="text-2xs text-muted-foreground">{tf('From @{}', activeRole.name)}</span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs">
-                      <button
-                        type="button"
-                        disabled={roleState.notifyLockedByRole}
-                        onClick={() => setNotifyParent(true)}
-                        data-testid="delegate-notify-true"
-                        className={cn(
-                          'rounded-md px-2.5 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-65',
-                          effectiveNotifyParent
-                            ? 'bg-background font-medium text-foreground shadow-xs'
-                            : 'text-muted-foreground',
-                        )}
-                      >
-                        {t('Return result to main')}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={roleState.notifyLockedByRole}
-                        onClick={() => setNotifyParent(false)}
-                        data-testid="delegate-notify-false"
-                        className={cn(
-                          'rounded-md px-2.5 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-65',
-                          !effectiveNotifyParent
-                            ? 'bg-background font-medium text-foreground shadow-xs'
-                            : 'text-muted-foreground',
-                        )}
-                      >
-                        {t('Pause for my review')}
-                      </button>
-                    </div>
-                    {roleState.notifyLockedByRole && activeRole && (
-                      <span className="text-2xs text-muted-foreground">{tf('From @{}', activeRole.name)}</span>
-                    )}
-                  </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-0.5 text-xs font-medium text-muted-foreground">{t('Context')}</span>
+                  {contextOptions.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={roleState.contextLockedByRole}
+                      onClick={() => setContextMode(opt.id)}
+                      data-testid={`delegate-context-${opt.id}`}
+                      className={cn(
+                        'h-7 rounded-md border px-2.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-65',
+                        effectiveContextMode === opt.id
+                          ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
+                          : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                  {roleState.contextLockedByRole && activeRole && (
+                    <span className="text-2xs text-muted-foreground">{tf('From @{}', activeRole.name)}</span>
+                  )}
                 </div>
 
                 {autoRoute ? (

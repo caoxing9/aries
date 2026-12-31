@@ -15,8 +15,6 @@ import { choiceFor, defaultThinking, forbiddenModel, thinkingOptions } from '../
 
 type Json = Record<string, unknown>
 
-export type RoleNotifyDraft = '' | 'true' | 'false'
-
 export interface RoleDraft {
   name: string
   icon: string
@@ -28,7 +26,6 @@ export interface RoleDraft {
   instructions: string
   workspace: '' | AgentRoleWorkspace
   context: '' | AgentRoleContext
-  notifyParent: RoleNotifyDraft
   shortcut: '' | AgentRoleShortcut
 }
 
@@ -49,7 +46,6 @@ export interface RoleSummary {
   modeExplicit: boolean
   workspaceLabel?: string
   contextLabel?: string
-  notifyParentLabel?: string
   shortcutLabel?: string
   behaviorTags: string[]
 }
@@ -137,7 +133,6 @@ export function draftForNewRole(providers: readonly Provider[]): RoleDraft {
     instructions: '',
     workspace: '',
     context: '',
-    notifyParent: '',
     shortcut: '',
   }
 }
@@ -154,7 +149,6 @@ export function draftForExistingRole(role: AgentRole): RoleDraft {
     instructions: role.instructions ?? '',
     workspace: role.workspace ?? '',
     context: role.context ?? '',
-    notifyParent: role.notifyParent === undefined ? '' : role.notifyParent ? 'true' : 'false',
     shortcut: role.shortcut ?? '',
   }
 }
@@ -314,8 +308,6 @@ export function roleFromDraft(draft: RoleDraft, existingId?: string): AgentRole 
   if (thinkingOptionId) role.thinkingOptionId = thinkingOptionId
   if (draft.workspace) role.workspace = draft.workspace
   if (draft.context) role.context = draft.context
-  if (draft.notifyParent === 'true') role.notifyParent = true
-  else if (draft.notifyParent === 'false') role.notifyParent = false
   if (draft.shortcut) role.shortcut = draft.shortcut
   return role
 }
@@ -392,18 +384,6 @@ export function roleContextHint(context: '' | AgentRoleContext): string | undefi
   return undefined
 }
 
-export function roleNotifyParentLabel(notifyParent: boolean | undefined): string | undefined {
-  if (notifyParent === true) return 'Auto-notify parent'
-  if (notifyParent === false) return 'Don’t notify'
-  return undefined
-}
-
-export function roleNotifyParentHint(notifyParent: RoleNotifyDraft): string | undefined {
-  if (notifyParent === 'true') return 'Automatically sends results back to the parent conversation.'
-  if (notifyParent === 'false') return 'Finishes quietly without waking the parent conversation.'
-  return undefined
-}
-
 export function roleShortcutHint(shortcut: '' | AgentRoleShortcut): string | undefined {
   if (shortcut === 'review') {
     return 'Used by Review changes. Typing /review prefers the provider’s native command.'
@@ -467,10 +447,8 @@ export function roleSummaryParts(
   const workspaceLabel = workspaceKey ? translate(workspaceKey) : undefined
   const contextKey = roleContextLabel(role.context)
   const contextLabel = contextKey ? translate(contextKey) : undefined
-  const notifyKey = roleNotifyParentLabel(role.notifyParent)
-  const notifyParentLabel = notifyKey ? translate(notifyKey) : undefined
   const shortcutLabel = role.shortcut ? `/${role.shortcut}` : undefined
-  const behaviorTags = [workspaceLabel, contextLabel, notifyParentLabel].filter((v): v is string => !!v)
+  const behaviorTags = [workspaceLabel, contextLabel].filter((v): v is string => !!v)
 
   return {
     provider,
@@ -489,7 +467,6 @@ export function roleSummaryParts(
     modeExplicit,
     workspaceLabel,
     contextLabel,
-    notifyParentLabel,
     shortcutLabel,
     behaviorTags,
   }

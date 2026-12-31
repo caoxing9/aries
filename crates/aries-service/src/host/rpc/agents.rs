@@ -310,14 +310,17 @@ fn permission_response(shared: &Shared, host: &mut Host, request: &Value) -> Res
 
 fn send_agent_message(shared: &Shared, host: &mut Host, request: &Value) -> Result<Value, String> {
     check_input(request)?;
-    turn(
+    let agent_id = text(request, "agentId")?;
+    let mut receipt = turn(
         shared,
         host,
-        text(request, "agentId")?,
+        agent_id,
         text(request, "text")?,
         &request["messageId"],
         request,
-    )
+    )?;
+    receipt["agent"] = enrich_agent(&host.home, &host.state, &host.state.agents[agent_id]);
+    Ok(receipt)
 }
 
 fn cancel_agent(

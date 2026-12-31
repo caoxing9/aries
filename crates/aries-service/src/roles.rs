@@ -19,8 +19,6 @@ pub(crate) struct AgentRole {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub notify_parent: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<String>,
     pub thinking_option_id: Option<String>,
     #[serde(default)]
@@ -67,6 +65,15 @@ impl AgentRole {
             && provider::mode(family, Some(mode)) != mode
         {
             return Err("Choose an available permission mode for this role".into());
+        }
+        Ok(family)
+    }
+
+    fn available_provider(&self, config: &Value) -> Result<&'static str, String> {
+        let family = self.check_provider(config)?;
+        let settings = &config["providers"][&self.provider];
+        if settings["enabled"] == false || provider::executable(family, settings).is_none() {
+            return Err("The role’s provider is unavailable".into());
         }
         Ok(family)
     }
@@ -142,6 +149,19 @@ pub(crate) fn validate(config: &Value, previous: &Value) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn remove_legacy_delivery(config: &mut Value) {
+    if let Some(roles) = config
+        .pointer_mut("/orchestration/roles")
+        .and_then(Value::as_array_mut)
+    {
+        for role in roles.iter_mut().filter_map(Value::as_object_mut) {
+            if matches!(role.get("notifyParent"), Some(Value::Bool(_) | Value::Null)) {
+                role.remove("notifyParent");
+            }
+        }
+    }
+}
+
 pub(crate) fn configured(config: &Value) -> Vec<AgentRole> {
     config["orchestration"]["roles"]
         .as_array()
@@ -172,11 +192,8 @@ pub(crate) fn resolve(
     if name.is_none() && target.is_some_and(|id| id != role.provider) {
         return Err("The role’s provider changed. Select the role again".into());
     }
-    let family = role.check_provider(config)?;
+    let family = role.available_provider(config)?;
     let settings = &config["providers"][&role.provider];
-    if settings["enabled"] == false || provider::executable(family, settings).is_none() {
-        return Err("The role’s provider is unavailable".into());
-    }
     if role.model.is_none() || role.thinking_option_id.is_none() {
         let catalog = provider::model_catalog(Some(family), settings);
         role.model = role
@@ -189,12 +206,119 @@ pub(crate) fn resolve(
     Ok(Some(role))
 }
 
+pub(crate) fn mention_hint(
+    config: &Value,
+    mentions: &[Value],
+    can_delegate: bool,
+) -> Result<String, String> {
+    let roles = configured(config);
+    let mut delegated = Vec::new();
+    let mut manual = Vec::new();
+    let mut unavailable = Vec::new();
+    for mention in mentions {
+        let role = roles
+            .iter()
+            .find(|role| mention["id"] == role.id && mention["name"] == role.name)
+            .ok_or("The role changed. Select the role again")?;
+        let targets = if role.available_provider(config).is_err() {
+            &mut unavailable
+        } else if can_delegate && config["providers"][&role.provider]["allowAutoRoute"] != false {
+            &mut delegated
+        } else {
+            &mut manual
+        };
+        let target = format!("@{}", role.name);
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    let mut lines = Vec::new();
+    if !delegated.is_empty() {
+        lines.push(format!(
+            "Saved Aries role references: {}. When asked to involve these roles, use orch_delegate or aries delegate with their exact @names, even on the same provider. Results return here by default for you to verify and summarize. Set notifyParent=false only for an explicitly independent task.",
+            delegated.join(", ")
+        ));
+    }
+    if !manual.is_empty() {
+        lines.push(format!(
+            "Automatic delegation is unavailable here for {}. If asked to involve them, explain the restriction and prepare a task the user can send manually via /delegate in a desktop conversation. Do not attempt automatic dispatch for these roles.",
+            manual.join(", ")
+        ));
+    }
+    if !unavailable.is_empty() {
+        lines.push(format!(
+            "The saved provider for {} is unavailable. Do not dispatch these roles. If asked to involve them, explain that their account or role configuration needs attention.",
+            unavailable.join(", ")
+        ));
+    }
+    lines.push("Follow the user's intent. Discussing a role does not request delegation. Write self-contained tasks with relevant context, scope and expected results. Never substitute another account.".to_owned());
+    Ok(lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn role() -> Value {
         json!({"id":"r1","name":"Test-审查员", "provider":"codex", "modeId":"auto-review"})
+    }
+
+    #[test]
+    fn role_references_use_saved_names_and_keep_role_instructions_private() {
+        let mut first = role();
+        first["instructions"] = json!("Only the worker sees this");
+        let second = json!({"id":"r2","name":"helper","provider":"codex"});
+        let config = json!({"orchestration":{"roles":[first,second]},
+            "providers":{"codex":{"command":[std::env::current_exe().unwrap()]}}});
+        let mentions = [role(), second, role()];
+        let hint = mention_hint(&config, &mentions, true).unwrap();
+        assert!(hint.contains("@Test-审查员, @helper"));
+        assert_eq!(hint.matches("@Test-审查员").count(), 1);
+        assert!(!hint.contains("Only the worker sees this"));
+        assert!(hint.contains("orch_delegate"));
+        assert!(mention_hint(&config, &[json!({"id":"r1","name":"helper"})], true).is_err());
+        assert!(mention_hint(&config, &[json!({"id":"gone","name":"helper"})], true).is_err());
+    }
+
+    #[test]
+    fn role_references_respect_manual_accounts_and_conversations_without_delegation() {
+        let other = json!({"id":"r2","name":"helper","provider":"claude"});
+        let config = json!({
+            "orchestration":{"roles":[role(),other]},
+            "providers":{
+                "codex":{"allowAutoRoute":false,"command":[std::env::current_exe().unwrap()]},
+                "claude":{"command":[std::env::current_exe().unwrap()]}
+            }
+        });
+        let mentions = [role(), other];
+        let hint = mention_hint(&config, &mentions, true).unwrap();
+        assert!(hint.starts_with("Saved Aries role references: @helper."));
+        assert!(hint.contains("unavailable here for @Test-审查员."));
+        let disabled = mention_hint(&config, &mentions, false).unwrap();
+        assert!(disabled.contains("/delegate"));
+        assert!(!disabled.contains("orch_delegate"));
+    }
+
+    #[test]
+    fn unavailable_roles_can_be_discussed_without_instructing_the_lead_to_dispatch_them() {
+        let mut missing = role();
+        missing["provider"] = json!("removed-account");
+        for (profile, settings) in [
+            (
+                role(),
+                json!({"enabled":false,"command":[std::env::current_exe().unwrap()]}),
+            ),
+            (role(), json!({"command":["missing-relative-binary"]})),
+            (missing, json!({})),
+        ] {
+            let config =
+                json!({"orchestration":{"roles":[profile]},"providers":{"codex":settings}});
+            let hint = mention_hint(&config, &[profile], true).unwrap();
+            assert!(hint.contains("provider for @Test-审查员 is unavailable"));
+            assert!(!hint.contains("orch_delegate"));
+            assert!(!hint.contains("/delegate"));
+            assert!(resolve(&config, Some("r1"), None).is_err());
+        }
     }
 
     #[test]

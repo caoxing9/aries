@@ -53,6 +53,52 @@ pub(crate) fn enqueue_delivery(
     EnqueueOutcome::Enqueued
 }
 
+pub(super) fn report_undispatched(state: &mut State, worker_id: &str, operation_id: &str) {
+    let Some(op) = state.operations.get(operation_id) else {
+        return;
+    };
+    let Some(worker) = state.agents.get(worker_id) else {
+        return;
+    };
+    let lineage = &worker["lineage"];
+    let Some(parent_id) = lineage["parentAgentId"].as_str() else {
+        return;
+    };
+    if op["notifyParent"] != true
+        || op["targetAgentId"] != worker_id
+        || !matches!(op["phase"].as_str(), Some("canceled" | "failed"))
+        || !worker["archivedAt"].is_null()
+        || lineage["visibility"] == "promoted"
+        || !state
+            .agents
+            .get(parent_id)
+            .is_some_and(|p| p["archivedAt"].is_null())
+        || tree::is_collaboration_stopped(state, parent_id)
+    {
+        return;
+    }
+    let delivery = json!({
+        "id": id(),
+        "kind": "worker",
+        "workerId": worker_id,
+        "operationId": operation_id,
+        "delivery": "queued",
+        "provider": worker["provider"],
+        "model": worker["model"],
+        "role": lineage["role"],
+        "label": lineage["label"].as_str().or_else(||worker["title"].as_str()),
+        "isolation": lineage["isolation"],
+        "wakeGroupId": op["wakeGroupId"].as_str().or_else(||lineage["wakeGroupId"].as_str()),
+        "status": op["phase"],
+        "failure": op["failure"],
+        "error": op["failure"]["detail"],
+        "reply": "",
+        "at": op["completedAt"],
+    });
+    let queue = state.inbox.entry(parent_id.to_owned()).or_default();
+    enqueue_delivery(queue, delivery, MAX_INBOX_PER_PARENT);
+}
+
 pub(crate) fn consume_read_deliveries(
     queue: &mut Vec<Value>,
     worker_id: &str,
@@ -152,7 +198,7 @@ pub(crate) fn active_blocking_groups(
                 .and_then(Value::as_str)
                 != Some(parent_id)
             || child.pointer("/lineage/visibility").and_then(Value::as_str) == Some("promoted")
-            || !super::tree::is_notifying_worker(child)
+            || !super::tree::has_notifying_task(state, child_id, child)
         {
             continue;
         }

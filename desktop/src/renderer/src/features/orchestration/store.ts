@@ -490,13 +490,14 @@ export async function spawnSideChat(
   prompt: string,
   provider?: string,
   model?: string,
+  notifyParent = false,
 ): Promise<Agent | null> {
   const trimmed = prompt.trim()
   if (!trimmed) {
     openSideChatDialog(parent, '')
     return null
   }
-  return actions.spawnSideChat(parent, trimmed, provider, model)
+  return actions.spawnSideChat(parent, trimmed, provider, model, notifyParent)
 }
 
 export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, words: string, closeAfter = false): void {

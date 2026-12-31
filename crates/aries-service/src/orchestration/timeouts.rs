@@ -103,7 +103,7 @@ pub(super) fn cancel_timed_out_subtree(host: &mut Host, worker_id: &str) -> Vec<
 
     host.state.inbox.remove(worker_id);
     host.orch.inbox_retry.remove(worker_id);
-    operation::cancel_queued_operations_for_target(&mut host.state, worker_id);
+    operation::abort_queued_followups(&mut host.state, worker_id);
     if let Some(worker) = host.state.agents.get_mut(worker_id) {
         worker["subtreeStopped"] = json!(true);
     }
@@ -215,7 +215,7 @@ pub(crate) fn enforce_worker_timeouts(shared: &Shared) {
             if !still_due {
                 continue;
             }
-            operation::cancel_queued_operations_for_target(&mut host.state, &worker_id);
+            operation::abort_queued_followups(&mut host.state, &worker_id);
             let descendants: Vec<String> = host
                 .state
                 .agents

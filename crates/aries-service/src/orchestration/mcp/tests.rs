@@ -5,6 +5,20 @@ use super::{
 use serde_json::{Value, json};
 
 #[test]
+fn send_preserves_explicit_and_unspecified_worker_delivery() {
+    for notify in [Value::Null, json!(false), json!(true)] {
+        let (_, req) = mcp_tool_request(
+            "orch_send",
+            "tok",
+            &json!({"workerId":"w1","prompt":"Check again","notifyParent":notify}),
+            false,
+        )
+        .unwrap();
+        assert_eq!(req["notifyParent"], notify);
+    }
+}
+
+#[test]
 fn every_dedicated_tool_schema_is_compact_typed_and_plugin_name_safe() {
     let tools = mcp_tools(false);
     assert_eq!(tools.len(), OrchMcpTool::ALL.len());

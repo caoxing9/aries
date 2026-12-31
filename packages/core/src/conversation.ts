@@ -1,6 +1,8 @@
 import type { ServiceClient } from './client'
 import { plural, t, tf } from './i18n'
+import type { RoleMentionRef } from './mentions'
 import { type Provider, providerFamily, str } from './model'
+import { messageWords, type Note, type QuotedContext, sentContent } from './text'
 import { type Item, itemOf } from './timeline'
 
 type Json = Record<string, unknown>
@@ -118,6 +120,13 @@ export interface ImageInput {
 
 export const bracketName = (name: string): string => name.replace(/[[\]\n]/g, ' ').trim()
 
+export function attachmentNames(images: readonly { name?: unknown }[] = [], files: readonly Json[] = []): string[] {
+  return [...images.map((image) => image.name), ...files.map((file) => file.fileName)]
+    .filter((name): name is string => typeof name === 'string')
+    .map(bracketName)
+    .filter(Boolean)
+}
+
 export const imagesJson = (images: ImageInput[]): Json[] =>
   images.map((i) => ({ data: i.data, mimeType: i.mime, name: bracketName(i.name) }))
 
@@ -127,6 +136,52 @@ export interface Queued {
   images: ImageInput[]
   attachments: Json[]
   conversations?: { id: string; name: string }[]
+  draft?: { body: string; notes: Note[]; quotes: QuotedContext[] }
+  roleMentions?: RoleMentionRef[]
+  failed?: boolean
+}
+
+export function queuedContent(item: Pick<Queued, 'text' | 'conversations' | 'draft'>) {
+  const conversations = item.conversations ?? []
+  const draft = item.draft ?? {
+    body: conversations.length ? messageWords(item.text) : item.text,
+    notes: [],
+    quotes: [],
+  }
+  return { ...draft, conversations }
+}
+
+export function editableParts<T extends { name: string }>(
+  text: string,
+  attachments: readonly T[],
+  conversations: readonly { id: string; name: string }[],
+) {
+  const free = [...attachments]
+  const references = [...conversations]
+  const names = new Set(conversations.map((c) => c.name))
+  const labels = new Set(attachments.map((a) => bracketName(a.name)))
+  const parts = sentContent(text, names, labels).map<{ text: string } | { conversationId: string } | { attachment: T }>(
+    (part) => {
+      if ('text' in part) return part
+      if ('conversation' in part) {
+        const index = references.findIndex((c) => c.name === part.conversation)
+        const ref =
+          index >= 0 ? references.splice(index, 1)[0] : conversations.find((c) => c.name === part.conversation)
+        return ref ? { conversationId: ref.id } : { text: `《${part.conversation}》` }
+      }
+      const index = free.findIndex((a) => bracketName(a.name) === part.chip)
+      return index < 0 ? { text: `[${part.chip}]` } : { attachment: free.splice(index, 1)[0] }
+    },
+  )
+  return { parts, free }
+}
+
+export function queueStatus(queue: readonly Queued[], held: boolean, withEsc = false): string {
+  if (queue[0]?.failed) return t('Queued · paused — edit, retry, or remove to continue')
+  if (held) return t(withEsc ? 'Queued · paused — Esc to edit, send to continue' : 'Queued · paused — send to continue')
+  return queue.length > 1
+    ? tf('Queued · {}, sent one by one as each turn ends', queue.length)
+    : t('Queued · sent when this turn ends')
 }
 
 export function uniqueBy<T>(list: T[], key: (item: T) => string): T[] {
@@ -143,8 +198,8 @@ export function uniqueBy<T>(list: T[], key: (item: T) => string): T[] {
   return out
 }
 
-export function enqueue(list: Queued[] | undefined, item: Queued): Queued[] {
-  return uniqueBy([...(list ?? []), item], (q) => q.id)
+export function enqueue(list: Queued[] = [], item: Queued, at = list.length): Queued[] {
+  return uniqueBy([...list.slice(0, at), item, ...list.slice(at)], (q) => q.id)
 }
 
 export function removeQueued(list: Queued[] | undefined, id: string): Queued[] {
@@ -206,29 +261,27 @@ export function withoutMark(tool: Tool): Tool {
 export function textToSend(text: string, images: ImageInput[]): string {
   const t = text.trim()
   if (t || images.length === 0) return t
-  return images.map((i) => `[${i.name}]`).join(' ')
+  return images.map((i) => `[${bracketName(i.name)}]`).join(' ')
 }
 
-export function onlyPictureNames(text: string, names: string[]): boolean {
-  return names.length > 0 && text.trim() === names.map((n) => `[${n}]`).join(' ')
-}
-
-export function sentSegments(text: string): ({ text: string } | { chip: string })[] {
-  const out: ({ text: string } | { chip: string })[] = []
-  const re = /\[([^[\]\n]{1,160})\]/g
-  let at = 0
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const name = m[1]
-    if (!/\.[A-Za-z0-9]{1,8}$/.test(name) || name.trim() !== name) continue
-    if (m.index > at) out.push({ text: text.slice(at, m.index) })
-    out.push({ chip: name })
-    at = m.index + m[0].length
-  }
-  if (at < text.length) out.push({ text: text.slice(at) })
-  return out
-}
+export { onlyPictureNames, sentSegments } from './text'
 
 export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff|avif)$/i.test(name)
+
+export function sentParts(
+  text: string,
+  referred: ReadonlySet<string>,
+  images: readonly string[] = [],
+  files: readonly string[] = [],
+) {
+  const pictures = new Set(images.map(bracketName))
+  const labels = new Set([...pictures, ...files.map(bracketName)])
+  return sentContent(text, referred, labels).map((part) => {
+    if (!('chip' in part)) return part
+    const image = labels.has(part.chip) ? pictures.has(part.chip) : isImageName(part.chip)
+    return { chip: part.chip, image }
+  })
+}
 
 export const FILE_BEGIN = 0x10
 export const FILE_CHUNK = 0x11

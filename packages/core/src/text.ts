@@ -419,7 +419,7 @@ export function referredNames(text: string): Set<string> {
   const names = new Set<string>()
   const at = text.indexOf(CONTEXT_MARK)
   if (at < 0) return names
-  for (const m of text.slice(at).matchAll(/--- The conversation "(.*?)" \(/g)) names.add(m[1])
+  for (const m of text.slice(at).matchAll(/^--- The conversation "(.*)" \(/gm)) names.add(m[1])
   return names
 }
 
@@ -427,23 +427,65 @@ export function splitConversationMentions(
   text: string,
   names: ReadonlySet<string>,
 ): ({ text: string } | { conversation: string })[] {
-  if (!names.size) return [{ text }]
+  if (!names.size || !text.includes('《')) return [{ text }]
   const out: ({ text: string } | { conversation: string })[] = []
+  const titles = [...names].sort((a, b) => b.length - a.length)
   let at = 0
-  for (const m of text.matchAll(/《([^《》\n]{1,200})》/g)) {
-    if (!names.has(m[1])) continue
+  for (let start = text.indexOf('《'); start >= 0; start = text.indexOf('《', Math.max(start + 1, at))) {
+    const title = titles.find((name) => text.startsWith(name, start + 1) && text[start + name.length + 1] === '》')
+    if (!title) continue
+    if (start > at) out.push({ text: text.slice(at, start) })
+    out.push({ conversation: title })
+    at = start + title.length + 2
+  }
+  if (at < text.length) out.push({ text: text.slice(at) })
+  return out
+}
+
+export function messageBody(text: string): { words: string; referred: Set<string> } {
+  const body = bodyOf(text)
+  if (body.startsWith(CONTEXT_MARK.trimStart())) return { words: '', referred: new Set() }
+  const at = body.indexOf(CONTEXT_MARK)
+  return {
+    words: at >= 0 ? body.slice(0, at).trimEnd() : body,
+    referred: at >= 0 ? referredNames(body) : new Set(),
+  }
+}
+
+export function messageWords(text: string): string {
+  return messageBody(text).words
+}
+
+export function onlyPictureNames(text: string, names: readonly string[]): boolean {
+  return names.length > 0 && text.trim() === names.map((n) => `[${n}]`).join(' ')
+}
+
+export function sentSegments(
+  text: string,
+  attachmentNames?: ReadonlySet<string>,
+): ({ text: string } | { chip: string })[] {
+  const out: ({ text: string } | { chip: string })[] = []
+  const re = /\[([^[\]\n]+)\]/g
+  let at = 0
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const name = m[1]
+    if (!attachmentNames?.has(name) && (name.length > 160 || !/\.[A-Za-z0-9]{1,8}$/.test(name) || name.trim() !== name))
+      continue
     if (m.index > at) out.push({ text: text.slice(at, m.index) })
-    out.push({ conversation: m[1] })
+    out.push({ chip: name })
     at = m.index + m[0].length
   }
   if (at < text.length) out.push({ text: text.slice(at) })
   return out
 }
 
-export function messageWords(text: string): string {
-  const body = bodyOf(text)
-  const at = body.indexOf(CONTEXT_MARK)
-  return at >= 0 ? body.slice(0, at).trimEnd() : body
+export function sentContent(text: string, referred: ReadonlySet<string>, labels: ReadonlySet<string>) {
+  const out: ({ text: string } | { conversation: string } | { chip: string })[] = []
+  for (const part of splitConversationMentions(text, referred)) {
+    if ('text' in part) out.push(...sentSegments(part.text, labels))
+    else out.push(part)
+  }
+  return out
 }
 
 export function sentAt(iso: string | undefined, now = new Date()): string {

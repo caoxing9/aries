@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { t, tf, useZh } from '@/i18n'
 import {
+  conversationMentions,
   type DirectModelTarget,
   mentionChoice,
   mentionIssue,
@@ -74,7 +75,7 @@ import { conversationContext, escapeComposer, invertedBehavior, runNative, steer
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import { resolveDefaultMode } from '../composer/controls'
 import type { Outgoing } from '../composer/doc'
-import { viewOf } from '../composer/editor'
+import { conversationLabel, viewOf } from '../composer/editor'
 import { McpDialog } from '../composer/Mcp'
 import { native } from '@aries/core/slash'
 import { Timeline } from '../timeline/Timeline'
@@ -184,10 +185,15 @@ export function AgentView({ agent }: { agent: Agent }) {
       void runNative(command, agent, cwd)
       return true
     }
-    const direct = parseLeadingModelMentions(out.message, allProviders)
     const attached = attachmentsOf(agent.id)
     const behavior = useConversation.getState().sendNextAs ?? useSettings.getState().sendBehavior
-    const issue = mentionIssue(direct, out.text, allProviders, attached, { queued: active && behavior === 'queue' })
+    const { direct, issue } = conversationMentions(
+      out.message,
+      out.text,
+      allProviders,
+      attached,
+      active && behavior === 'queue',
+    )
     if (issue) {
       setSendNextAs(null)
       notify(issue, 'error')
@@ -241,11 +247,15 @@ export function AgentView({ agent }: { agent: Agent }) {
       }
     }
     let message = out.message
+    const conversations: { id: string; name: string }[] = []
     for (const id of out.conversations) {
       const context = conversationContext(id)
-      if (context) message += `\n\n${context}`
+      if (context) {
+        message = message ? `${message}\n\n${context}` : context
+        conversations.push({ id, name: conversationLabel(id) })
+      }
     }
-    const went = sendFromComposer(agent, message)
+    const went = sendFromComposer(agent, message, conversations.length ? conversations : undefined)
     if (!went) setSendNextAs(null)
     return went
   }

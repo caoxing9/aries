@@ -501,7 +501,7 @@ describe('orchestration pure helpers', () => {
     })
   })
 
-  it('prioritizes explicit role workspace/context/notifyParent in delegation without bypassing explicit read-only', () => {
+  it('prioritizes explicit role workspace/context in delegation without bypassing explicit read-only or overriding task notifyParent', () => {
     const parent = makeAgent({ id: 'root-1', provider: 'claude' })
     const sharedWritableRole: ConfiguredAgentRole = {
       id: 'r-fix',
@@ -510,8 +510,11 @@ describe('orchestration pure helpers', () => {
       modeId: 'auto',
       workspace: 'shared',
       context: 'diff',
-      notifyParent: false,
     }
+    const legacyRoleWithNotify = {
+      ...sharedWritableRole,
+      notifyParent: false,
+    } as unknown as ConfiguredAgentRole
     const sharedReadOnlyRole: ConfiguredAgentRole = {
       id: 'r-rev',
       name: 'auditor',
@@ -519,10 +522,9 @@ describe('orchestration pure helpers', () => {
       modeId: 'read-only',
       workspace: 'shared',
       context: 'diff',
-      notifyParent: false,
     }
     const codexWithRoles = makeProvider('codex', 'codex', 'auto', ['auto', 'read-only'], {
-      roles: [sharedWritableRole, sharedReadOnlyRole],
+      roles: [legacyRoleWithNotify, sharedReadOnlyRole],
     })
     const attachments: ContextAttachment[] = [{ kind: 'file', path: 'src/auth.ts' }]
 
@@ -540,43 +542,46 @@ describe('orchestration pure helpers', () => {
       agentRoleId: 'r-fix',
       to: 'codex',
       isolation: 'shared',
-      notifyParent: false,
+      notifyParent: true,
       label: 'Inspect auth',
       prompt: 'Inspect auth',
       context: { mode: 'diff', attachments },
     })
     expect(roleShared).not.toHaveProperty('role')
 
-    const [explicitReadonly] = planDelegateSpawns({
+    const [explicitFalse] = planDelegateSpawns({
       parent,
       prompt: 'Inspect safely',
       isolation: 'readonly',
-      notifyParent: true,
+      notifyParent: false,
       context: { mode: 'clean' },
-      targets: [{ provider: 'codex', agentRoleId: 'r-fix', role: sharedWritableRole }],
+      targets: [
+        {
+          provider: 'codex',
+          agentRoleId: 'r-fix',
+          role: { ...sharedWritableRole, notifyParent: true } as unknown as ConfiguredAgentRole,
+        },
+      ],
       providers: [codexWithRoles],
     })
-    expect(explicitReadonly.isolation).toBe('shared-readonly')
-    expect(explicitReadonly.context).toEqual({ mode: 'diff' })
-    expect(explicitReadonly.notifyParent).toBe(false)
+    expect(explicitFalse.isolation).toBe('shared-readonly')
+    expect(explicitFalse.context).toEqual({ mode: 'diff' })
+    expect(explicitFalse.notifyParent).toBe(false)
 
     expect(
       resolveDelegateRoleState({
-        role: sharedWritableRole,
+        role: legacyRoleWithNotify,
         provider: codexWithRoles,
         userIsolation: 'isolated',
         userContextMode: 'clean',
-        userNotifyParent: true,
         hasGitChanges: false,
       }),
     ).toMatchObject({
       workspaceKind: 'shared-writable',
       isolation: 'isolated',
       contextMode: 'diff',
-      notifyParent: false,
       roleForcesReadonly: false,
       contextLockedByRole: true,
-      notifyLockedByRole: true,
     })
 
     expect(
@@ -585,7 +590,6 @@ describe('orchestration pure helpers', () => {
         provider: codexWithRoles,
         userIsolation: 'readonly',
         userContextMode: 'clean',
-        userNotifyParent: true,
         hasGitChanges: false,
       }),
     ).toMatchObject({
@@ -609,13 +613,13 @@ describe('orchestration pure helpers', () => {
       providers: [codexWithRoles],
     })
     expect(delegateUnsetReadOnly.isolation).toBe('isolated')
+    expect(delegateUnsetReadOnly.notifyParent).toBe(true)
     expect(
       resolveDelegateRoleState({
         role: unsetReadOnlyRole,
         provider: codexWithRoles,
         userIsolation: 'isolated',
         userContextMode: 'clean',
-        userNotifyParent: true,
         hasGitChanges: false,
       }),
     ).toMatchObject({
@@ -630,7 +634,6 @@ describe('orchestration pure helpers', () => {
         provider: codexWithRoles,
         userIsolation: 'isolated',
         userContextMode: 'clean',
-        userNotifyParent: true,
         hasGitChanges: false,
       }),
     ).toMatchObject({
@@ -1095,7 +1098,6 @@ describe('createOrchestrationActions', () => {
       shortcut: 'btw',
       workspace: 'shared',
       context: 'fork',
-      notifyParent: false,
       modeId: 'plan',
     }
     const boundReviewRole: ConfiguredAgentRole = {
@@ -1105,7 +1107,6 @@ describe('createOrchestrationActions', () => {
       shortcut: 'review',
       workspace: 'shared',
       context: 'diff',
-      notifyParent: false,
       modeId: 'auto',
     }
     const h = createHarness({
@@ -1205,14 +1206,21 @@ describe('createOrchestrationActions', () => {
       to: 'codex',
       agentRoleId: 'role-review',
       roleShortcut: 'review',
+      notifyParent: false,
       label: 'Review · Check locks',
       prompt: 'Review the current changes.\n\nFocus files:\n- a.ts\n\nExtra focus: Check locks',
     })
     expect(shortcutReviewBody).not.toHaveProperty('role')
     expect(shortcutReviewBody).not.toHaveProperty('isolation')
     expect(shortcutReviewBody).not.toHaveProperty('context')
-    expect(shortcutReviewBody).not.toHaveProperty('notifyParent')
     expect(h.notices.at(-1)).toEqual({ message: 'Started @code-fixer (auto) in Codex', tone: undefined })
+
+    await h.actions.spawnShortcutReview(parent, 'Notify me', undefined, true)
+    expect(h.request.mock.calls.at(-1)?.[1]).toMatchObject({
+      agentRoleId: 'role-review',
+      roleShortcut: 'review',
+      notifyParent: true,
+    })
 
     const reviewer = await h.actions.spawnReviewWorker(parent, 'codex', 'codex-default', 'Check locks', ['a.ts'], true)
     expect(reviewer?.id).toBe('w-codex-review')
@@ -1238,13 +1246,20 @@ describe('createOrchestrationActions', () => {
       to: 'claude',
       agentRoleId: 'role-side',
       roleShortcut: 'btw',
+      notifyParent: false,
       label: 'Explain mutex',
       prompt: 'Explain mutex',
     })
     expect(boundSideBody).not.toHaveProperty('role')
     expect(boundSideBody).not.toHaveProperty('isolation')
     expect(boundSideBody).not.toHaveProperty('context')
-    expect(boundSideBody).not.toHaveProperty('notifyParent')
+
+    await h.actions.spawnSideChat(parent, 'Report back', undefined, undefined, true)
+    expect(h.request.mock.calls.at(-1)?.[1]).toMatchObject({
+      agentRoleId: 'role-side',
+      roleShortcut: 'btw',
+      notifyParent: true,
+    })
 
     const sideOther = await h.actions.spawnSideChat(parent, 'Second opinion', 'codex')
     expect(sideOther?.id).toBe('w-codex-side')
@@ -1261,6 +1276,13 @@ describe('createOrchestrationActions', () => {
     })
     expect(directSideBody).not.toHaveProperty('role')
     expect(directSideBody).not.toHaveProperty('agentRoleId')
+
+    await h.actions.spawnSideChat(parent, 'Direct report back', 'codex', undefined, true)
+    expect(h.request.mock.calls.at(-1)?.[1]).toMatchObject({
+      to: 'codex',
+      origin: 'side',
+      notifyParent: true,
+    })
 
     expect(await h.actions.prepareHandoffBrief('p1')).toBe('Prepared summary')
 
