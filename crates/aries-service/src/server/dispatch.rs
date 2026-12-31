@@ -147,6 +147,7 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                 | "pictures.clear.request"
                 | "agent.pictures.find_legacy.request"
                 | "agent.history.stamps.request"
+                | "usage.disk.request"
                 | "usage.space_limits.request"
                 | "usage.space_cap.set.request"
                 | "provider.cli.inspect.request"
@@ -418,6 +419,14 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                     &id,
                     payload,
                 ))
+            })
+        }
+        "usage.disk.request" => {
+            let (home, id) = (ctx.home(), req_id.clone());
+            ctx.spawn_reply(req_id, async move {
+                crate::platform::disk::usage(home)
+                    .await
+                    .map(|p| response_envelope("usage.disk.response", &id, p))
             })
         }
         "usage.local.request" => {

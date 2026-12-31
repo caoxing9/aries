@@ -38,3 +38,9 @@ tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 # Values read from 1Password, kept in the login Keychain between restarts
 # (`vars`), written through its API so no secret is ever on a command line.
 security-framework = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

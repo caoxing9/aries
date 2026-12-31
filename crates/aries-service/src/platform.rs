@@ -2,6 +2,7 @@
 //! where a POSIX shell, `HOME` and bare program names are a given, and
 //! Windows, where none of them is.
 
+pub(crate) mod disk;
 pub(crate) mod gatekeeper;
 pub(crate) mod signature;
 

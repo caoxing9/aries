@@ -261,6 +261,12 @@ const SEARCH_ITEMS: SearchItem[] = [
   { id: 'language', tab: 'appearance', label: 'Language', keywords: 'english chinese 中文 语言' },
   { id: 'interface-font', tab: 'appearance', label: 'Interface font', keywords: 'typography size mono 字体 字号' },
   {
+    id: 'disk-usage',
+    tab: 'appearance',
+    label: 'Disk usage',
+    keywords: 'disk storage free space composer 磁盘 硬盘 剩余 空间 输入框',
+  },
+  {
     id: 'usage-summary',
     tab: 'appearance',
     label: 'Top bar usage',
@@ -1862,6 +1868,17 @@ function Appearance() {
               checked={s.compact}
               onCheckedChange={(compact) => updateSettings({ compact })}
               aria-label={t('Compact')}
+            />
+          </SRow>
+          <SRow
+            id="disk-usage"
+            title={t('Disk usage')}
+            hint={t('Show used and free space below the composer for the local drive containing Aries data')}
+          >
+            <Switch
+              checked={s.showDiskUsage}
+              onCheckedChange={(showDiskUsage) => updateSettings({ showDiskUsage })}
+              aria-label={t('Disk usage')}
             />
           </SRow>
           <SRow

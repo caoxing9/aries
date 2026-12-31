@@ -288,6 +288,7 @@ const SIMPLE = {
   bubbleSide: { of: ['right', 'left'] },
   bubbleRadius: { min: 4, max: 24 },
   tableZebra: 'bool',
+  showDiskUsage: 'bool',
   usageSummary: 'bool',
   usageDisplayMode: { of: ['conversation', 'all'] },
   timestamps: 'bool',

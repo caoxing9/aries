@@ -353,7 +353,10 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   )
 
   const where = (
-    <div className="flex min-w-0 flex-1 items-center gap-0.5" data-testid="new-workspace-where">
+    <div
+      className="flex min-w-0 flex-1 items-center gap-0.5 @max-[620px]/controls:has-[+.disk-usage]:order-first @max-[620px]/controls:has-[+.disk-usage]:basis-full"
+      data-testid="new-workspace-where"
+    >
       <HostChip />
       {projectChip}
       <AgentsOfChip

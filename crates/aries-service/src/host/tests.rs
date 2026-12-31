@@ -2849,6 +2849,7 @@ async fn pictures_rpcs_fallback_storage_clear_and_lens_boundaries() {
         json!({"type": "agent.pictures.find_legacy.request", "requestId": "l3", "messageId": "m"}),
         json!({"type": "agent.history.stamps.request", "requestId": "l4", "items": []}),
         json!({"type": "usage.local.request", "requestId": "u1"}),
+        json!({"type": "usage.disk.request", "requestId": "disk"}),
         json!({"type": "usage.space_limits.request", "requestId": "u2"}),
         json!({"type": "usage.space_cap.set.request", "requestId": "u3", "home": "/tmp/x", "cap": 10}),
         json!({"type": "github.run.request", "requestId": "g1", "op": "view", "repo": "a/b", "number": 1}),

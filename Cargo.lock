@@ -183,6 +183,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "portable-pty",
+ "rustix",
  "security-framework",
  "serde",
  "serde_json",
@@ -195,6 +196,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
