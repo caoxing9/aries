@@ -5,8 +5,8 @@ use super::{
 use crate::{
     account, borrow, computer, git, habits,
     host::{self, Shared, envelope},
-    lens, mcp_servers, memory, orchestration, plugin, projects, schedule, skills, speech, terminal,
-    todo, transfer, vars,
+    lens, mcp_servers, memory, orchestration, peers, plugin, projects, schedule, skills, speech,
+    terminal, todo, transfer, vars,
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
@@ -41,6 +41,7 @@ pub(super) struct SessionContext {
     pub(super) shared: Shared,
     pub(super) session_auth: SessionAuth,
     pub(super) who: borrow::Connection,
+    pub(super) desk: peers::Connection,
     pub(super) bridged: bool,
     pub(super) watched_agents: WatchedAgentsGuard,
     pub(super) watched_diff: WatchedDiffGuard,
@@ -147,6 +148,7 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                 | "pictures.clear.request"
                 | "agent.pictures.find_legacy.request"
                 | "agent.history.stamps.request"
+                | "usage.disk.request"
                 | "usage.space_limits.request"
                 | "usage.space_cap.set.request"
                 | "provider.cli.inspect.request"
@@ -218,6 +220,20 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                 borrow::handle(&ctx.home(), request, &ctx.who, move |e| {
                     done.send(Done::Reply(e)).is_ok()
                 }),
+            )
+        }
+        kind if kind.starts_with("peers/") => {
+            if ctx.bridged {
+                return RequestOutcome::Reply(rpc_error(
+                    req_id,
+                    "This RPC is not available over bridged connections",
+                ));
+            }
+            let (shared, req) = (ctx.shared.clone(), request.clone());
+            let (key, done) = (ctx.desk.key(), ctx.done.clone());
+            ctx.spawn_opt(
+                req_id,
+                peers::handle(shared, req, key, move |e| done.send(Done::Reply(e)).is_ok()),
             )
         }
         kind if kind.starts_with("computer/") => {
@@ -418,6 +434,14 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
                     &id,
                     payload,
                 ))
+            })
+        }
+        "usage.disk.request" => {
+            let (home, id) = (ctx.home(), req_id.clone());
+            ctx.spawn_reply(req_id, async move {
+                crate::platform::disk::usage(home)
+                    .await
+                    .map(|p| response_envelope("usage.disk.response", &id, p))
             })
         }
         "usage.local.request" => {

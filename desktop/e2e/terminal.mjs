@@ -71,6 +71,7 @@ try {
   await box.press('Enter')
   const readRow = page.getByRole('link', { name: 'README.md' }).first()
   await page.getByText('What is here').waitFor({ timeout: 60_000 })
+  await page.getByTestId('timeline').locator('[data-turn-toggle][aria-expanded="false"]').click()
   await page
     .getByRole('button', { name: /read 1 file/i })
     .first()

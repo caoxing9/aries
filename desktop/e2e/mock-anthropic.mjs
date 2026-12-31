@@ -157,6 +157,10 @@ function handle(req, res) {
       const said = `Local tools: ${local.join(',') || 'none'}. Told of that computer: ${told ? 'yes' : 'nothing'}.\n\n${name || !step ? 'All done there.' : `No ${step[0]} tool.`}\n\n\`\`\`\n${results.join('\n')}\n\`\`\``
       return sse(res, [['message_start', message(id)], ...textBlock(0, said), ...end('end_turn')])
     }
+    if (hasResult && tourOf.includes('Check the reading position')) {
+      const sections = Array.from({ length: 40 }, (_, i) => 'Section ' + (i + 1)).join('\n\n')
+      return sse(res, [['message_start', message(id)], ...textBlock(0, sections), ...end('end_turn')])
+    }
     if (!tools.includes('Bash') || hasResult) {
       const text = tools.includes('Bash') ? REPLY : 'Listing files'
       return sse(res, [['message_start', message(id)], ...textBlock(0, text), ...end('end_turn')])

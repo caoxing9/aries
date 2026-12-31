@@ -99,6 +99,19 @@ target/debug/aries-service daemon start
 
 代码在 [`borrow.rs`](../crates/aries-service/src/borrow.rs)（出借方）和 [`desktop/src/main/borrow/`](../desktop/src/main/borrow)（借用方），端到端测试是 `desktop/e2e/borrow.mjs`。
 
+### 把任务委派给另一台电脑的智能体
+
+`aries delegate --agent-host <名字|ID>`、`orch_delegate` / `orch_route` 的 `agentHost` 把子任务交给一台已配对（「只用智能体」）的电脑。子对话、工作目录、worktree、diff、apply 和清理都在这台电脑；推理和额度在对方。目前只支持 Claude Code。
+
+- **谁拿着配对**：配对和借出文件夹都在桌面端，所以桌面端要开着。它为每个本机服务开一条连接（`peers/serve`），服务要连对方或借出文件夹时向它发 `peers.call`。代码在 [`peers/`](../crates/aries-service/src/peers) 和 [`desk.ts`](../desktop/src/main/borrow/desk.ts)。
+- **不会改在本机执行**：名字不对、对方离线、没有可用的 Claude Code 或模型，都直接报错，不留下子对话或 worktree。
+- **断线**：任务送达后断线会重连最多 10 次，按时间线游标补上缺的内容，不重发消息。还没送达就连不上、对方会话消失或对方中途重启，这一轮都算失败。
+- **权限**：未完全信任的电脑不会以跳过确认的模式开始；完全信任的沿用父对话的模式。即使完全信任，子任务的命令也只在文件夹沙箱里运行，要出去（`outside: true`）仍须用户同意。文件夹的询问（联网、密钥文件）只由用户回答，不会自动放行。
+- **只读**：由这台电脑执行，写入工具一律拒绝，命令在不能写该文件夹的沙箱里运行。
+- **限制**：Git 仓库以外，隔离的子任务只看得到自己的空目录；不支持原地移交和回退。
+
+端到端测试是 `desktop/e2e/delegate-remote.mjs`。
+
 ## 当前覆盖
 
 | 功能 | 原生服务 |
@@ -233,6 +246,8 @@ aries react DONE
 - `triggers` 是集成盯着的事，每项有 `id`、给人看的 `label` 和背后的 `probe`（就是上面「事件触发」里的探测脚本，可带 `everyMs`）。客户端新建自动化时按名字列出来供选择，用户不用看脚本。触发器还可以带 `reply`：自动化自己没有回话方式时，由它回给引发事件的人。
 - `use` 是集成提供给别人的命令。插件的脚本、自动化里的 Agent 用 `aries use <id> <参数…>` 调用，由服务以这个集成的身份运行，凭据不外传。
 - `setup` 是装好后要运行一次的命令，比如登录；在客户端的「集成」页里点按钮时由服务运行，没有终端，所以它要自己打开浏览器并等到完成。`setupLabel` 是按钮上的字。`status` 是一条命令，用一行字说明现在是谁的账号，还没设置好时失败。
+- 脚本用退出码说明「肯定没做成，而且重试有用」：`75` 是现在不方便、过会儿再试（电脑还在睡眠中）；`77` 是登录过、但登录已经失效。`status` 和 `use` 都可以用 `77`：卡片上显示「登录已失效，需要重新授权」，`use` 第一次遇到时还会通知桌面端和配对的手机一次，直到重新登录。
+- 回话脚本（`reply`）以 `75` 或 `77` 退出时，服务把这条回复存在运行记录里，之后自动补发：1 分钟后开始重试，间隔逐渐拉长到 5 分钟，重新授权后立刻补发，同一条自动化的按先后顺序发，超过 7 天放弃。这时 `aries reply` 会说明已经存下、不用再发。其他失败（包括超时）不重试，因为消息可能已经送到了。
 - `usage` 是一条读 Agent 套餐余量的命令，集成和插件都可以有：打印一行 JSON，`{"providers":[…]}`，每一项和服务自己读的 Claude、Codex、Antigravity、Grok 一样（`providerId`、`displayName`、`planLabel`、`windows`，窗口里是 `id`、`label`、`usedPct` 或 `remainingPct`、`resetsAt`，读不到时带 `error`）。客户端查用量（`provider.usage.list.request`）时，服务运行每个在用的包的这条命令，把结果并进去；失败或打印了别的，就当没有。
 - `"optional": true`：随 Aries 自带、但一开始收起的包，用户在「集成」页里加上才有（加上以后和别的自带包一样，可以关掉、可以再收起）。
 

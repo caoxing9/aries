@@ -68,6 +68,7 @@ export interface Settings {
   bubbleSide: 'right' | 'left'
   bubbleRadius: number
   tableZebra: boolean
+  showDiskUsage: boolean
   usageSummary: boolean
   usageDisplayMode: UsageDisplayMode
   usageRefreshEvery: UsageRefreshEvery
@@ -149,6 +150,7 @@ export const defaultSettings: Settings = {
   bubbleSide: 'right',
   bubbleRadius: 18,
   tableZebra: false,
+  showDiskUsage: false,
   usageSummary: true,
   usageDisplayMode: 'conversation',
   usageRefreshEvery: 'manual',

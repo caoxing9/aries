@@ -83,6 +83,14 @@ for (const lang of ['en', 'zh']) {
 
     await step('a finished turn, folded', async () => {
       await open('Tour the timeline')
+      const toggle = page.getByTestId('timeline').locator('[data-turn-toggle]')
+      await toggle.waitFor()
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+      assert.equal(await commands.count(), 0)
+      await page.getByText(zh ? '改动了 1 个文件' : 'Changed 1 file').waitFor()
+      await page.getByTestId('timeline').locator('iframe[title="report.html"]').waitFor()
+      await shot('folded-results')
+      await toggle.click()
       await commands.waitFor({ timeout: 20_000 })
       const metrics = await commands.evaluate((el) => {
         const style = getComputedStyle(el)

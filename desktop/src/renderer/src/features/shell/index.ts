@@ -19,6 +19,7 @@ import { toggleFocus } from '@/store/focus'
 import { systemSoundHeard, useSettings } from '@/store/settings'
 import { goBack, goForward, startShell } from '@/store/shell'
 import { seenNow, watchPresence } from './presence'
+import { notifySignedOut } from './signedOut'
 
 const bridge = typeof window !== 'undefined' ? window.aries : undefined
 type AriesBridge = NonNullable<typeof bridge>
@@ -128,6 +129,7 @@ if (bridge?.onMenu) {
 }
 
 function startAppWide(bridge: AriesBridge): void {
+  notifySignedOut(bridge)
   bridge.setAppIcon?.(useSettings.getState().appIcon)
   useSettings.subscribe((settings, before) => {
     if (settings.appIcon !== before.appIcon) bridge.setAppIcon?.(settings.appIcon)

@@ -622,6 +622,18 @@ fn the_limit_s_push_says_when_it_runs_out() {
 }
 
 #[test]
+fn a_lost_sign_in_s_push_names_the_integration_and_offers_no_reply() {
+    let p = signed_out_push("m", "飞书", &wants("zh"));
+    assert_eq!(p["title"], "飞书登录已失效");
+    assert_eq!(p["category"], "USAGE");
+    assert_eq!(p["data"], json!({ "host": "m" }));
+    assert_eq!(
+        signed_out_push("m", "Feishu", &wants("en"))["title"],
+        "Feishu is signed out"
+    );
+}
+
+#[test]
 fn a_limit_is_news_once_as_it_passes_each_mark() {
     assert_eq!(
         (

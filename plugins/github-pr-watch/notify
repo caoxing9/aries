@@ -159,12 +159,16 @@ reply)
     esac
     said=$(aries use feishu send "$kind" "$to" --text "${head}${ARIES_TEXT}
 ${ARIES_VAR_URL}" 2>&1) || {
+        code=$?
         # 飞书不认这个人：提交代码用的邮箱多半不是飞书账号的邮箱（企业邮箱也不行）。
         case "$said" in
         *230001* | *"invalid receive_id"*) unknown ;;
         *) printf '%s\n' "$said" >&2 ;;
         esac
-        exit 1
+        case "$code" in
+        75 | 77) exit "$code" ;;
+        *) exit 1 ;;
+        esac
     }
     printf '%s\n' "$said"
     ;;
@@ -331,7 +335,11 @@ if idem and len(idem) <= 50 and re.match(r"^[A-Za-z0-9_-]+$", idem):
     cmd.extend(["--uuid", idem])
 cmd.extend(["--text", text])
 
+NEVER_SENT = (75, 77)
+
 def is_definite_rejection(returncode, msg):
+    if returncode in NEVER_SENT:
+        return True
     # Only explicit pre-delivery or Feishu API rejection errors are classified
     # as definite failures. Timeouts, exit 124, closed connections, 5xx, and
     # any unverified post-dispatch failures remain conservative (`uncertain: True`).

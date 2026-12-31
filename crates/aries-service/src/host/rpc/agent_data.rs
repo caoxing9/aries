@@ -79,19 +79,38 @@ fn fetch_artifacts(host: &mut Host, request: &Value) -> Result<Value, String> {
 fn fetch_timeline(host: &mut Host, request: &Value) -> Result<Value, String> {
     let agent = text(request, "agentId")?;
     let epoch = host.epoch(agent);
-    let (mut page, leading_turn_key) = {
+    let (mut page, leading_turn, refreshed_prefix) = {
         let timeline = host.timeline(agent)?;
         let page = timeline.page(&epoch, request);
         let first_start = page["entries"]
             .as_array()
             .and_then(|entries| entries.first())
             .and_then(|entry| entry["seqStart"].as_u64());
-        let leading_turn_key =
-            first_start.and_then(|start| timeline.leading_turn_key(&epoch, start));
-        (page, leading_turn_key)
+        let leading_turn = first_start.and_then(|start| timeline.leading_turn(&epoch, start));
+        let cursor = &request["leadingTurnCursor"];
+        let refreshed_prefix = if request["direction"] == "after"
+            && page["reset"] == false
+            && cursor["epoch"] == epoch
+        {
+            cursor["seq"]
+                .as_u64()
+                .and_then(|seq| timeline.leading_turn(&epoch, seq))
+                .and_then(|turn| turn.prefix())
+        } else {
+            None
+        };
+        (page, leading_turn, refreshed_prefix)
     };
-    if let Some(key) = leading_turn_key {
-        page["leadingTurnKey"] = json!(key);
+    if let Some(prefix) = refreshed_prefix {
+        page["refreshedTurnPrefix"] = prefix;
+    }
+    if let Some(turn) = leading_turn {
+        if (page["reset"] == true || request["direction"] == "before")
+            && let Some(prefix) = turn.prefix()
+        {
+            page["leadingTurnPrefix"] = prefix;
+        }
+        page["leadingTurnKey"] = json!(turn.key);
     }
     if host.has_turn_subagents_signal(agent) {
         let snapshot = host.turn_subagents_snapshot(agent)?;

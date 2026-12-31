@@ -261,6 +261,12 @@ const SEARCH_ITEMS: SearchItem[] = [
   { id: 'language', tab: 'appearance', label: 'Language', keywords: 'english chinese 中文 语言' },
   { id: 'interface-font', tab: 'appearance', label: 'Interface font', keywords: 'typography size mono 字体 字号' },
   {
+    id: 'disk-usage',
+    tab: 'appearance',
+    label: 'Disk usage',
+    keywords: 'disk storage free space composer 磁盘 硬盘 剩余 空间 输入框',
+  },
+  {
     id: 'usage-summary',
     tab: 'appearance',
     label: 'Top bar usage',
@@ -786,7 +792,7 @@ function Chat() {
           <SRow
             id="turn-duration"
             title={t('Turn duration')}
-            hint={t("Where a turn's duration and trace appear")}
+            hint={t('Position for replies without a fold button. Fold buttons always stay above the work.')}
             reset={
               s.turnDuration !== defaultSettings.turnDuration ? (
                 <SResetButton
@@ -1278,7 +1284,14 @@ function SidebarTreeMaxVisibleRow() {
 const SUBTASK_NAME_PREVIEW_SAMPLES: readonly { provider: string; ctx: ChildNameFormatContext }[] = [
   {
     provider: 'codex',
-    ctx: { seq: 1, roleKey: 'Task', rawTitle: 'foldAs 缓存优化', providerLabel: 'Codex', modelLabel: 'gpt-5.4' },
+    ctx: {
+      seq: 1,
+      roleKey: 'Task',
+      agentRoleName: '前端开发',
+      rawTitle: 'foldAs 缓存优化',
+      providerLabel: 'Codex',
+      modelLabel: 'gpt-5.4',
+    },
   },
   {
     provider: 'claude',
@@ -1858,6 +1871,17 @@ function Appearance() {
             />
           </SRow>
           <SRow
+            id="disk-usage"
+            title={t('Disk usage')}
+            hint={t('Show used and free space below the composer for the local drive containing Aries data')}
+          >
+            <Switch
+              checked={s.showDiskUsage}
+              onCheckedChange={(showDiskUsage) => updateSettings({ showDiskUsage })}
+              aria-label={t('Disk usage')}
+            />
+          </SRow>
+          <SRow
             id="usage-summary"
             title={t('Top bar usage')}
             hint={t('Show remaining quota in the conversation header')}
@@ -2323,6 +2347,7 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                         ['top-right', 'Top right'],
                         ['off', 'Hidden'],
                       ]),
+                      t('Position for replies without a fold button. Fold buttons always stay above the work.'),
                     )}
                   </>,
                 )}
@@ -2427,23 +2452,17 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                       s.turnDuration === 'top-right' ? 'justify-end' : 'justify-start',
                     )}
                   >
-                    <span>
-                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
-                    </span>
+                    <span>{tookLabel(14, isZh())}</span>
                   </div>
                 )}
                 <Markdown text={t(PREVIEW_REPLY)} />
                 <div className="mt-0.5 flex min-h-[22px] items-center gap-2">
                   {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-left' && (
-                    <span className="text-2xs text-(--fg-faint) tabular-nums">
-                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
-                    </span>
+                    <span className="text-2xs text-(--fg-faint) tabular-nums">{tookLabel(14, isZh())}</span>
                   )}
                   <span className="msg-time pt-0.5 text-2xs text-(--fg-faint) tabular-nums">11:03</span>
                   {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-right' && (
-                    <span className="ml-auto text-2xs text-(--fg-faint) tabular-nums">
-                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
-                    </span>
+                    <span className="ml-auto text-2xs text-(--fg-faint) tabular-nums">{tookLabel(14, isZh())}</span>
                   )}
                 </div>
               </div>

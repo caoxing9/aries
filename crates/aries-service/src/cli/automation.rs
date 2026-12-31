@@ -60,6 +60,8 @@ pub(super) async fn automation(home: &Path, action: &str, args: &[String]) -> Re
     .await?;
     if answer["delivered"] == true {
         println!("Sent");
+    } else if let Some(why) = answer["waiting"].as_str() {
+        println!("Kept, and sent by itself later: do not send it again ({why})");
     } else {
         println!("Noted on the run: this automation has no reply script to send it with");
     }

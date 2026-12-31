@@ -70,8 +70,16 @@ fn providers(frame: &mut Value) {
     if let Some(entries) = frame["message"]["payload"]["entries"].as_array_mut() {
         entries.retain(|entry| entry["family"] == borrow::FAMILY && entry["enabled"] != false);
         for entry in entries {
+            let quota = entry["provider"]
+                .as_str()
+                .and_then(crate::account::cached_quota)
+                .map(|quota| quota["windows"].clone())
+                .filter(Value::is_array);
             if let Some(entry) = entry.as_object_mut() {
                 entry.remove("orchestrationNote");
+                if let Some(windows) = quota {
+                    entry.insert("quota".into(), json!({"windows": windows}));
+                }
             }
         }
     }

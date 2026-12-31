@@ -30,6 +30,7 @@ mod orchestration;
 mod pack;
 #[cfg(test)]
 mod pbt_tests;
+mod peers;
 #[cfg(test)]
 mod perf_bench;
 mod pictures;

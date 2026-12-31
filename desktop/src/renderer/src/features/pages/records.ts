@@ -136,6 +136,13 @@ export function scheduleOf(v: unknown): Schedule | null {
   }
 }
 
+export interface RunReply {
+  action: string
+  text: string
+  waiting: boolean
+  failed?: string
+}
+
 export interface ScheduleRun {
   id: string
   started: string
@@ -146,7 +153,7 @@ export interface ScheduleRun {
   output?: string
   error?: string
   event?: string
-  replies: [string, string][]
+  replies: RunReply[]
 }
 
 export function runOf(v: unknown): ScheduleRun | null {
@@ -163,10 +170,11 @@ export function runOf(v: unknown): ScheduleRun | null {
     error: filled(s(v, 'error')),
     event: filled(s(o(o(v).event).vars, 'url')) ?? filled(s(o(v).event, 'id')),
     replies: list(v, 'replies')
-      .map((r): [string, string] | null => {
+      .map((r): RunReply | null => {
         const action = s(r, 'action')
         const text = s(r, 'text')
-        return action !== undefined && text !== undefined ? [action, text] : null
+        if (action === undefined || text === undefined) return null
+        return { action, text, waiting: s(r, 'waiting') !== undefined, failed: s(r, 'failed') }
       })
       .filter(present),
   }
@@ -231,6 +239,7 @@ export interface Plugin {
   setup: boolean
   setupLabel: string
   account?: string
+  signedOut: boolean
   uses: number
   active: number
   params: PluginParam[]
@@ -330,6 +339,7 @@ export function pluginOf(v: unknown): Plugin | null {
     setup: typeof o(v).setup === 'string',
     setupLabel: s(v, 'setupLabel') ?? '',
     account: filled(s(v, 'account')),
+    signedOut: o(v).signedOut === true,
     uses: n(v, 'uses') ?? 0,
     active: n(v, 'active') ?? 0,
     params: list(v, 'params').map((p) => paramOf(p)),
@@ -426,6 +436,7 @@ export function pluginStanding(p: Plugin): { label: string; tone: 'muted' | 'dan
   if (!p.enabled) return { label: 'Turned off', tone: 'muted' }
   if (p.error) return { label: 'Cannot be read', tone: 'danger' }
   if (pluginNeeds(p).length) return { label: 'Needs settings', tone: 'warning' }
+  if (p.setup && p.signedOut) return { label: 'Sign-in lost', tone: 'danger' }
   if (p.setup && !p.account) return { label: 'Needs setting up', tone: 'warning' }
   if (p.kind === 'plugin') {
     return p.requires.every((r) => r.ready)

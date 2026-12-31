@@ -775,18 +775,22 @@ fn normalizes_legacy_jsonl_orch_brief_and_deliveries_on_load_and_brief() {
 
 #[test]
 fn turn_key_helpers_and_subagent_row_detection_handle_orphans_injected_and_mid_turn_pages() {
+    fn leading_key(log: &Timeline, seq: u64) -> Option<String> {
+        log.leading_turn("ep1", seq).map(|turn| turn.key)
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let mut log = timeline(&dir);
     assert!(log.rows().is_empty());
     assert!(!log.has_subagent_rows());
     assert_eq!(log.current_turn_key("ep1"), None);
-    assert_eq!(log.leading_turn_key("ep1", 1), None);
+    assert_eq!(leading_key(&log, 1), None);
 
     let s1 = log.push(&json!({"type": "assistant_message", "text": "orphan intro"}));
     assert_eq!(log.rows().len(), 1);
     assert!(!log.has_subagent_rows());
     assert_eq!(log.current_turn_key("ep1").as_deref(), Some("head"));
-    assert_eq!(log.leading_turn_key("ep1", s1).as_deref(), Some("head"));
+    assert_eq!(leading_key(&log, s1).as_deref(), Some("head"));
 
     let s2 = log.push(&json!({"type": "user_message", "messageId": "m1", "text": "first"}));
     let s3 = log.push(&json!({
@@ -817,12 +821,12 @@ fn turn_key_helpers_and_subagent_row_detection_handle_orphans_injected_and_mid_t
     let s7 = log.push(&json!({"type": "assistant_message", "text": "turn 1 done"}));
     assert!(log.has_subagent_rows());
     assert_eq!(log.current_turn_key("ep1").as_deref(), Some("u:m1"));
-    assert_eq!(log.leading_turn_key("ep1", s2), None);
-    assert_eq!(log.leading_turn_key("ep1", s3).as_deref(), Some("u:m1"));
-    assert_eq!(log.leading_turn_key("ep1", s4).as_deref(), Some("u:m1"));
-    assert_eq!(log.leading_turn_key("ep1", s5).as_deref(), Some("u:m1"));
-    assert_eq!(log.leading_turn_key("ep1", s6).as_deref(), Some("u:m1"));
-    assert_eq!(log.leading_turn_key("ep1", s7).as_deref(), Some("u:m1"));
+    assert_eq!(leading_key(&log, s2), None);
+    assert_eq!(leading_key(&log, s3).as_deref(), Some("u:m1"));
+    assert_eq!(leading_key(&log, s4).as_deref(), Some("u:m1"));
+    assert_eq!(leading_key(&log, s5).as_deref(), Some("u:m1"));
+    assert_eq!(leading_key(&log, s6).as_deref(), Some("u:m1"));
+    assert_eq!(leading_key(&log, s7).as_deref(), Some("u:m1"));
 
     let s8 = log.push(&json!({"type": "user_message", "text": "no message id"}));
     let s9 = log.push(&json!({"type": "assistant_message", "text": "turn 2 done"}));
@@ -831,12 +835,92 @@ fn turn_key_helpers_and_subagent_row_detection_handle_orphans_injected_and_mid_t
         log.current_turn_key("ep1").as_deref(),
         Some(expected_t2.as_str())
     );
-    assert_eq!(log.leading_turn_key("ep1", s8), None);
-    assert_eq!(
-        log.leading_turn_key("ep1", s9).as_deref(),
-        Some(expected_t2.as_str())
+    assert_eq!(leading_key(&log, s8), None);
+    assert_eq!(leading_key(&log, s9).as_deref(), Some(expected_t2.as_str()));
+    assert_eq!(leading_key(&log, 999), None);
+}
+
+#[test]
+fn leading_turn_counts_only_the_missing_part_back_to_the_human_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = timeline(&dir);
+    let orphan = log.push(&json!({"type":"assistant_message","text":"orphan"}));
+    assert!(log.leading_turn("ep", orphan).unwrap().prefix().is_none());
+    log.push(&json!({"type":"error","message":"previous turn"}));
+    let prompt =
+        log.push(&json!({"type":"user_message","at":"2026-12-01T10:00:00Z","text":"review"}));
+    let tool = log.push(&json!({"type":"tool_call","callId":"a","status":"completed","detail":{"type":"sub_agent"}}));
+    for source in ["orchestration", "peer", "limit"] {
+        log.push(&json!({"type":"user_message","source":source,"text":"update","at":"2026-12-01T10:00:15Z"}));
+    }
+    log.push(
+        &json!({"type":"tool_call","callId":"b","status":"completed","detail":{"type":"shell","command":"ls"},"at":"2026-12-01T10:00:10Z"}),
     );
-    assert_eq!(log.leading_turn_key("ep1", 999), None);
+    let reply =
+        log.push(&json!({"type":"assistant_message","text":"done","at":"2026-12-01T10:00:37Z"}));
+    log.save().unwrap();
+    let log = timeline(&dir);
+    let turn = log.leading_turn("ep", reply).unwrap();
+    assert_eq!(turn.key, format!("s:ep:{prompt}"));
+    assert_eq!(
+        turn.prefix().unwrap(),
+        json!({
+            "startedAt":"2026-12-01T10:00:00Z",
+            "latestMs":chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:15Z").unwrap().timestamp_millis(),
+            "steps":2,"dockedSteps":1,"blocked":false,"runningCallIds":[],"lastToolFailed":false
+        })
+    );
+    assert_eq!(
+        log.leading_turn("ep", tool).unwrap().prefix().unwrap()["steps"],
+        0
+    );
+}
+
+#[test]
+fn leading_turn_distinguishes_interruptions_from_recoverable_failures() {
+    let dir = tempfile::tempdir().unwrap();
+    for (event, blocked) in [
+        (json!({"type":"error","message":"stopped"}), true),
+        (json!({"type":"tool_call","status":"canceled"}), true),
+        (
+            json!({"type":"tool_call","callId":"parallel","status":"running"}),
+            true,
+        ),
+        (json!({"type":"tool_call","status":"failed"}), false),
+        (
+            json!({"type":"tool_call","status":"completed","error":"bad"}),
+            false,
+        ),
+        (
+            json!({"type":"tool_call","status":"completed","detail":{"outputIsError":true}}),
+            false,
+        ),
+        (
+            json!({"type":"tool_call","status":"completed","detail":{"orch":{"isError":true}}}),
+            false,
+        ),
+    ] {
+        let mut log = timeline(&dir);
+        log.push(&json!({"type":"user_message","messageId":"p","text":"go"}));
+        log.push(&event);
+        let retry = log.push(&json!({"type":"tool_call","callId":"retry","status":"completed"}));
+        let reply = log.push(&json!({"type":"assistant_message","text":"done"}));
+        let before = log.leading_turn("ep", retry).unwrap().prefix().unwrap();
+        assert_eq!(before["blocked"], blocked, "{event}");
+        assert_eq!(
+            before["runningCallIds"],
+            if event["status"] == "running" {
+                json!(["parallel"])
+            } else {
+                json!([])
+            },
+            "{event}"
+        );
+        assert_eq!(before["lastToolFailed"], !blocked, "{event}");
+        let after = log.leading_turn("ep", reply).unwrap().prefix().unwrap();
+        assert_eq!(after["blocked"], blocked, "{event}");
+        assert_eq!(after["lastToolFailed"], false, "{event}");
+    }
 }
 
 #[test]

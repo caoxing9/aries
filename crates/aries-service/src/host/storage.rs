@@ -361,7 +361,9 @@ impl Host {
     pub(super) fn forget(&mut self, agents: &[String]) -> io::Result<()> {
         for agent in agents {
             let started = format!("{agent}/");
-            self.state.agents.remove(agent);
+            if let Some(record) = self.state.agents.remove(agent) {
+                crate::peers::orphaned(&record["agentHost"]);
+            }
             self.state.subagents.remove(agent);
             self.state.dismissed_subagents.remove(agent);
             self.state.inbox.remove(agent);

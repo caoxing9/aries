@@ -13,6 +13,7 @@ import { bindView, configure, configureRoleMentions, conversationLabel, session,
 import { toLog } from '../composer/recall'
 import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
 import { dictate } from '../composer/dictation'
+import { DiskUsage } from '../composer/DiskUsage'
 import { DictationStatus } from '../composer/DictationStatus'
 import { cancelDictation } from '../composer/speech'
 import { hasQuotesFor, useTimelineUi } from '../timeline/store'
@@ -340,10 +341,11 @@ export function Composer({
       </div>
       {(left || controls) && (
         <div
-          className="@container/controls flex items-center justify-end gap-0.5 px-2 pt-1"
+          className="@container/controls flex items-center justify-end gap-0.5 px-2 pt-1 has-[.disk-usage]:flex-wrap"
           data-testid="composer-controls"
         >
           {left}
+          <DiskUsage />
           {controls}
         </div>
       )}

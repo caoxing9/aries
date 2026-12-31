@@ -1505,6 +1505,7 @@ pub async fn workspace_snapshot(cwd: &str, max_bytes: usize) -> Option<String> {
 /// `max_bytes`, plus `full_patch` whenever the patch exceeded `max_bytes` so
 /// tool-restricted reviewers (e.g. Claude without Bash) can read the full patch
 /// from a host-managed artifact file instead of missing truncated hunks.
+#[derive(Clone)]
 pub struct ReviewDiff {
     pub inline: String,
     pub full_patch: Option<String>,

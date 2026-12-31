@@ -46,7 +46,8 @@ FAKE = textwrap.dedent(
     elif args[:2] == ["auth", "status"]:
         if not state.get("configured"):
             fail({"type": "config", "message": "not configured"}, 2)
-        identity = {"status": "ready", "available": True, "openId": user["open_id"], "userName": user["name"],
+        login = state.get("login", "ready")
+        identity = {"status": login, "available": login != "missing", "openId": user["open_id"], "userName": user["name"],
                     "scope": user["scope"]} if user else {"status": "missing", "available": False}
         print(json.dumps({"appId": "cli_auto", "brand": "feishu", "identities": {"bot": {"available": True}, "user": identity}}))
     elif args[:2] == ["profile", "add"]:
@@ -70,10 +71,15 @@ FAKE = textwrap.dedent(
             print(json.dumps({"event": "authorization_failed", "error": "用户拒绝了授权"}))
             sys.exit(3)
         state["user"] = {"open_id": "ou_me", "name": "阿达", "scope": flag("--scope")}
+        state.pop("login", None)
         save()
     elif args[:3] == ["api", "POST", "/open-apis/im/v1/messages"]:
         if not user:
             fail({"type": "authentication", "subtype": "token_missing", "message": "need login"})
+        if os.environ.get("FAKE_REFRESH_LOST"):
+            state["login"] = "missing"
+            save()
+            fail({"type": "network", "message": "token refresh request failed: EOF"}, 4)
         body = json.loads(data)
         if body["receive_id"] == "nobody@x.com":
             fail({"type": "api", "code": 230001, "message": "invalid receive_id"})
@@ -111,6 +117,7 @@ class Plugin(unittest.TestCase):
         self.env = dict(os.environ, ARIES_FEISHU_PATH=self.bin, ARIES_PLUGIN_DATA=os.path.join(self.work, "data"), FAKE_LOG=self.log, FAKE_STATE=self.state,
                         FEISHU_OPEN=os.path.join(self.work, "open"), PATH="/usr/bin:/bin")
         self.env.pop("FEISHU_LARK_CLI", None)
+        self.mac_capable_of("CPU Graphics Audio Network")
 
     def with_cli(self):
         executable(os.path.join(self.bin, "lark-cli"), FAKE)
@@ -140,9 +147,17 @@ class Plugin(unittest.TestCase):
         self.env["FEISHU_CLI_LATEST"] = "file://%s/nowhere.json file://%s" % (self.work, latest)
         self.env["FEISHU_CLI_RELEASES"] = "file://%s/mirror file://%s/github" % (self.work, self.work)
 
-    def sign_in(self, scope=SCOPES):
+    def sign_in(self, scope=SCOPES, login="ready"):
         with open(self.state, "w") as file:
-            json.dump({"configured": True, "user": {"open_id": "ou_me", "name": "阿达", "scope": scope}}, file)
+            json.dump({"configured": True, "login": login, "user": {"open_id": "ou_me", "name": "阿达", "scope": scope}}, file)
+
+    def mac_capable_of(self, capabilities):
+        executable(os.path.join(self.work, "pmset"),
+                   "#!/bin/sh\necho 'Current System Capabilities are: %s '\necho 'Current Power State: 4'\n" % capabilities)
+        self.env["FEISHU_PMSET"] = os.path.join(self.work, "pmset")
+
+    def messages_sent(self):
+        return [call for call in self.calls() if call["args"][:2] == ["api", "POST"]]
 
     def run_plugin(self, *args, **env):
         result = subprocess.run([sys.executable, os.path.join(HERE, "feishu.py"), *args], env=dict(self.env, **env),
@@ -320,6 +335,50 @@ class Plugin(unittest.TestCase):
         body = json.loads(self.calls()[-1]["stdin"])
         self.assertEqual(body.get("uuid"), "atd_1234567890abcdef")
         self.assertEqual(self.run_plugin("send", "--open-id", "ou_2", "--text", "hi", "--uuid", "x" * 51)[0], 1)
+
+    def test_a_half_awake_mac_never_refreshes_the_login(self):
+        self.with_cli()
+        self.sign_in(login="needs_refresh")
+        self.mac_capable_of("CPU Network")
+        for command in (["send", "--me", "--text", "hi"], ["find", "uno"]):
+            code, out, err = self.run_plugin(*command)
+            self.assertEqual((code, out), (75, ""), err)
+            self.assertIn("等电脑醒来再试", err)
+        self.assertTrue(all(call["args"][:2] == ["auth", "status"] for call in self.calls()))
+        self.mac_capable_of("CPU Graphics Audio Network")
+        self.assertEqual(self.run_plugin("send", "--me", "--text", "hi")[0], 0)
+
+    def test_a_half_awake_mac_sends_with_a_login_still_fresh(self):
+        self.with_cli()
+        self.sign_in()
+        self.mac_capable_of("CPU Network")
+        self.assertEqual(self.run_plugin("send", "--me", "--text", "hi")[0], 0)
+
+    def test_an_unreadable_power_state_does_not_hold_messages_back(self):
+        self.with_cli()
+        self.sign_in(login="needs_refresh")
+        executable(os.path.join(self.work, "pmset"), "#!/bin/sh\nexit 1\n")
+        self.assertEqual(self.run_plugin("send", "--me", "--text", "hi")[0], 0)
+        self.assertEqual(self.run_plugin("send", "--me", "--text", "hi", FEISHU_PMSET="/nowhere/pmset")[0], 0)
+
+    def test_a_lost_login_is_told_apart_from_none_yet(self):
+        self.with_cli()
+        self.assertEqual(self.run_plugin("send", "--me", "--text", "hi")[0], 1)
+        self.assertEqual(self.run_plugin("status")[0], 1)
+        self.sign_in(login="missing")
+        code, _, err = self.run_plugin("status")
+        self.assertEqual((code, err), (77, "登录已失效，需要重新授权\n"))
+        code, _, err = self.run_plugin("send", "--me", "--text", "hi")
+        self.assertEqual(code, 77)
+        self.assertIn("重新授权", err)
+        self.assertEqual(self.messages_sent(), [])
+        self.assertEqual(self.run_plugin("login")[0], 0)
+        self.assertEqual(self.run_plugin("status")[:2], (0, "已授权：阿达\n"))
+
+    def test_a_login_lost_while_sending_is_said_at_once(self):
+        self.with_cli()
+        self.sign_in(login="needs_refresh")
+        self.assertEqual(self.run_plugin("send", "--me", "--text", "hi", FAKE_REFRESH_LOST="1")[0], 77)
 
     def test_send_says_why_it_failed(self):
         self.with_cli()

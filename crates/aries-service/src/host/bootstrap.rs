@@ -158,6 +158,7 @@ impl Host {
             terminals: Default::default(),
             probing: HashSet::new(),
             push: crate::push::Pusher::new(home_for_push),
+            outbox: Default::default(),
             worktree_sweep_running: false,
             orch: OrchestrationRuntime::new(),
             storage: StorageEngine::new(),

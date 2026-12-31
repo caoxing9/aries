@@ -247,7 +247,7 @@ function SendingSection() {
           id: p.template,
           label: t(p.labelKey),
           subtitle: formatChildName(
-            { seq: 1, roleKey: 'Review', rawTitle: 'Auth flow', providerLabel: 'Codex' },
+            { seq: 1, roleKey: 'Review', agentRoleName: 'reviewer', rawTitle: 'Auth flow', providerLabel: 'Codex' },
             p.template,
             t,
           ),

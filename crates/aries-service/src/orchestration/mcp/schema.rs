@@ -5,7 +5,7 @@ pub(crate) fn mcp_instructions(messages_only: bool) -> &'static str {
     if messages_only {
         "Send messages to other Aries conversations the user mentioned using orch_send."
     } else {
-        "Cross-provider async collaboration via dedicated orch_* tools (orch_targets, orch_route, orch_delegate, orch_wait, orch_send, orch_status, orch_read, orch_diff, orch_artifacts, orch_apply, orch_cleanup, orch_cancel, orch_board, orch_subagents). Use the requested saved @role even on the same provider. Use native tools for other same-provider work. Choose notifyParent per task (default true). Follow each response's next field. Never write discovery scripts or polling loops."
+        "Cross-provider async collaboration via dedicated orch_* tools (orch_targets, orch_route, orch_delegate, orch_wait, orch_send, orch_status, orch_read, orch_diff, orch_artifacts, orch_apply, orch_cleanup, orch_cancel, orch_board, orch_subagents). Use the requested saved @role even on the same provider. Use agentHost only when the user requests a paired computer. Use native tools for other same-provider work on this computer. Choose notifyParent per task (default true). Follow each response's next field. Never write discovery scripts or polling loops."
     }
 }
 
@@ -35,7 +35,7 @@ pub(crate) fn tool_schema(tool: OrchMcpTool) -> Value {
     match tool {
         OrchMcpTool::Targets => json!({
             "name": tool.tool_name(),
-            "description": "List ready providers, saved @roles, models, efforts, quota, and allowAutoRoute flags.",
+            "description": "List ready providers, saved @roles, models, efforts, quota, and allowAutoRoute flags, and in agentHosts the paired computers whose agents can be used, with their status and models.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -49,20 +49,22 @@ pub(crate) fn tool_schema(tool: OrchMcpTool) -> Value {
                 "type": "object",
                 "properties": {
                     "to": {"type": "string"},
-                    "route": {"type": "object"}
+                    "route": {"type": "object"},
+                    "agentHost": {"type": "string", "description": "Name or id of a paired computer from orch_targets agentHosts: its agent works on this computer's folder. Fails when it cannot be reached; never runs here instead."}
                 }
             },
             "annotations": {"readOnlyHint": true}
         }),
         OrchMcpTool::Delegate => json!({
             "name": tool.tool_name(),
-            "description": "Delegate to a saved @role or provider. Use readonly for review. Prefer native tools for unbound same-provider work.",
+            "description": "Delegate to a saved @role or provider. Use readonly for reviews. Use native tools for other same-provider work on this computer.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string"},
                     "to": {"type": "string"},
                     "route": {"type": "object"},
+                    "agentHost": {"type": "string", "description": "Paired computer from orch_targets; its agent works on the folder here."},
                     "role": {"type": "string", "description": "Execution defaults only. Use to=@name for a saved role."},
                     "isolation": {"type": "string", "enum": ["readonly", "isolated", "worktree", "shared"]},
                     "context": {"type": "string", "enum": ["clean", "brief", "diff", "attach", "fork"]},

@@ -319,26 +319,6 @@ impl Timeline {
         )
     }
 
-    pub fn leading_turn_key(&self, epoch: &str, first_row_start: u64) -> Option<String> {
-        let idx = self
-            .rows
-            .binary_search_by_key(&first_row_start, |row| row.start)
-            .ok()?;
-        if is_human_user_message(&self.rows[idx].item) {
-            return None;
-        }
-        Some(
-            self.rows[..idx]
-                .iter()
-                .rev()
-                .find(|row| is_human_user_message(&row.item))
-                .map_or_else(
-                    || "head".to_owned(),
-                    |row| turn_key_for_human_row(row, epoch),
-                ),
-        )
-    }
-
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -1074,6 +1054,8 @@ pub fn item_has_subagent_signal(item: &Value) -> bool {
 pub fn row_has_subagent_signal(row: &Row) -> bool {
     item_has_subagent_signal(&row.item)
 }
+
+mod leading_turn;
 
 #[cfg(test)]
 mod tests;

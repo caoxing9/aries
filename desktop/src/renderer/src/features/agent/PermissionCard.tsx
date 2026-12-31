@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { t, tf } from '@/i18n'
+import { t, tf, tn } from '@/i18n'
 import { diffEntriesOf } from '@aries/core/diff'
 import { AUTO_RESOLVE_SHOWN_MS, autoResolveSecondsLeft, type Permission, questionsOf } from '@aries/core/model'
 import { cn } from '@/lib/utils'
@@ -524,7 +524,7 @@ export function PermissionCard({
   return (
     <Card
       icon={isQuestion ? <CircleDot className="text-primary" /> : <TriangleAlert className="text-(--warn)" />}
-      title={t(permission.title)}
+      title={tn(permission.title)}
       warning={!isQuestion}
       source={source}
     >
@@ -543,7 +543,7 @@ export function PermissionCard({
       {permission.warning && (
         <div className="flex items-start gap-2 rounded-lg border border-(--dot-warn)/40 bg-(--warn)/8 px-3 py-2 text-sm text-(--warn)">
           <TriangleAlert className="mt-0.5 size-(--icon-sm) shrink-0" />
-          <span className="selectable flex-1 whitespace-pre-wrap">{permission.warning}</span>
+          <span className="selectable flex-1 whitespace-pre-wrap">{tn(permission.warning)}</span>
         </div>
       )}
       <Actions agentId={agentId} permission={permission} />

@@ -1,10 +1,6 @@
 use super::super::{
     delivery_finish::maybe_release_deferred_parent_notification,
     inbox, now, operation,
-    router::{
-        RouteResolution, agent_route_or_default, list_targets, resolve_route,
-        resolve_target_or_route_with_quota,
-    },
     settlement::on_finished,
     text,
     tree::{agent_by_token, ancestors_to_root, is_ancestor, root_of},
@@ -23,97 +19,6 @@ pub(crate) fn handle_sync(shared: &Shared, request: &Value) -> Option<Result<Val
         envelope(&kind.replace("request", "response"), payload)
     };
     Some(match kind {
-        "agent.orchestration.targets.request" => (|| {
-            let host = shared.borrow();
-            if let Some(tok) = request["token"].as_str().filter(|s| !s.is_empty()) {
-                let _ = agent_by_token(&host.state, tok)?;
-            }
-            let config = crate::config::read(&host.home).map_err(|e| e.to_string())?;
-            Ok(reply(list_targets(&config)))
-        })(),
-
-        "agent.orchestration.route.request" => (|| {
-            let host = shared.borrow();
-            let agent_initiated = request["token"]
-                .as_str()
-                .is_some_and(|s| !s.trim().is_empty());
-            let caller_provider: Option<String> = if let Some(tok) = request["token"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                let caller_id = agent_by_token(&host.state, tok)?;
-                if let Some(explicit) = request["agentId"]
-                    .as_str()
-                    .or_else(|| request["parentAgentId"].as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    && explicit != caller_id
-                {
-                    return Err("agentId does not match authenticated agent token".into());
-                }
-                host.state
-                    .agents
-                    .get(&caller_id)
-                    .and_then(|a| a["provider"].as_str())
-                    .map(str::to_owned)
-            } else if let Some(explicit) = request["callerProvider"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                Some(explicit.to_owned())
-            } else if let Some(aid) = request["agentId"]
-                .as_str()
-                .or_else(|| request["parentAgentId"].as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                host.state
-                    .agents
-                    .get(aid)
-                    .and_then(|a| a["provider"].as_str())
-                    .map(str::to_owned)
-            } else {
-                None
-            };
-            let config = crate::config::read(&host.home).map_err(|e| e.to_string())?;
-            let raw_to = request["to"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let role = crate::roles::resolve(&config, request["agentRoleId"].as_str(), raw_to)?;
-            let raw_to = role.as_ref().map(|r| r.provider.as_str()).or(raw_to);
-            let raw_route = request
-                .get("route")
-                .filter(|v| !v.is_null() && role.is_none());
-            let res = if raw_to.is_none() {
-                let route_val = agent_route_or_default(raw_route, raw_to, agent_initiated)
-                    .unwrap_or_else(|| json!({}));
-                resolve_route(&config, caller_provider.as_deref(), &route_val)?
-            } else {
-                let (provider, family, label, model, route_reason, used_fallback, candidates) =
-                    resolve_target_or_route_with_quota(
-                        &config,
-                        caller_provider.as_deref(),
-                        raw_to,
-                        raw_route,
-                        agent_initiated,
-                        crate::account::cached_quota,
-                    )?;
-                RouteResolution {
-                    provider,
-                    family,
-                    label,
-                    model: role.and_then(|r| r.model).or(model),
-                    reason: route_reason.unwrap_or_else(|| "explicit target".to_owned()),
-                    used_fallback,
-                    candidates,
-                }
-            };
-            Ok(reply(res.to_json()))
-        })(),
-
         "agent.worker.list.request" => (|| {
             let mut host = shared.borrow_mut();
             let token_caller = if let Some(tok) = request["token"]

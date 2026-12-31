@@ -12,11 +12,11 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { t, tf } from '@/i18n'
-import { askWarning, type GuestLink, visible } from '@/lib/appClient'
+import { askWarning, type GuestLink } from '@/lib/appClient'
 import { client, failed, type NewAgent, notify, openMade, useApp } from '@/store/app'
 import type { Project, Provider } from '@aries/core/model'
 import { agentInput, emptySession, type Session } from '@aries/core/session'
-import type { BorrowAnswer, BorrowAsk, LentFolder } from '../../../../shared/borrow'
+import { type BorrowAnswer, type BorrowAsk, type LentFolder, visible } from '../../../../shared/borrow'
 import type { HostView } from '../../../../shared/hosts'
 import { trustedAgents } from '../agent/pickers'
 import { ProvidersOf } from '../composer/providers'
@@ -52,7 +52,13 @@ function place(): void {
   if (projects.of !== mine) projects = { of: mine, list: Object.values(mine) }
   const links: Record<string, GuestLink> = {}
   for (const [key, session] of Object.entries(useOthers.getState().sessions)) links[key] = session.client
-  client.setGuests({ here, places: here ? folders : NONE, links, projects: projects.list, asks })
+  client.setGuests({
+    here,
+    places: here ? folders.filter((f) => !f.worker) : NONE,
+    links,
+    projects: projects.list,
+    asks,
+  })
 }
 
 export function startBorrowClient(): void {

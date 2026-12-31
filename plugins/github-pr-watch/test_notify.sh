@@ -213,6 +213,27 @@ check "notify remind 内层 RPC 超时退出非零" 1 "$to_code"
 case "$to_out" in *'"ok": false'*'"uncertain": true'*) ok=yes ;; *) ok=$to_out ;; esac
 check "notify remind 内层 RPC 超时归类为 uncertain 避免重复发送" yes "$ok"
 
+never_sent_bin="$work/never-sent-bin"
+mkdir -p "$never_sent_bin"
+cp "$work/bin/gh" "$never_sent_bin/gh"
+cat >"$never_sent_bin/aries" <<'SH'
+#!/bin/sh
+echo "还没有发出去" >&2
+exit "$FAKE_CODE"
+SH
+chmod +x "$never_sent_bin/aries"
+for expected in 75:75 77:77 1:1 124:1; do
+  code=0
+  FAKE_CODE=${expected%%:*} PATH="$never_sent_bin:/usr/bin:/bin" ARIES_PARAM_PEOPLE="uno-fn=ou_uno:吴诺" "$here/notify" reply >/dev/null 2>&1 || code=$?
+  check "飞书以 ${expected%%:*} 失败时 notify reply 的退出码" "${expected##*:}" "$code"
+done
+unsent_out=$(FAKE_CODE=75 PATH="$never_sent_bin:/usr/bin:/bin" "$here/notify" remind <<'JSON' || true
+{"idempotencyKey":"atd_unsent","confirmedPreview":{"targetKind":"--open-id","targetValue":"ou_uno","destination":"吴诺 (ou_uno)","text":"请看下兼容代码"}}
+JSON
+)
+case "$unsent_out" in *'"uncertain": true'*) ok=no ;; *'"ok": false'*) ok=yes ;; *) ok=$unsent_out ;; esac
+check "notify remind 没发出去的不算 uncertain" yes "$ok"
+
 # todo-check：测试 waiting / still_open / resolved / 不可达分支 / 截断内容 / 非法 base64 不误判。
 cat >"$work/bin/gh" <<'SH'
 #!/bin/sh

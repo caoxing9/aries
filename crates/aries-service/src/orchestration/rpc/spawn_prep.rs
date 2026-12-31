@@ -47,6 +47,7 @@ pub(super) struct SpawnPlan {
     pub(super) parent_rank: u8,
     pub(super) parent_provider: String,
     pub(super) parent_session_id: Option<String>,
+    pub(super) agent_host: Option<Value>,
     pub(super) target_provider: String,
     pub(super) target_family: &'static str,
     pub(super) target_model: Option<String>,
@@ -270,6 +271,7 @@ fn build_fallback_context(
     prepared: &PreparedWorkspace,
     child_cwd: &str,
 ) -> (Option<String>, Option<String>) {
+    let inline_only = plan.agent_host.is_some();
     let mut review_diff_dir: Option<String> = None;
     let fallback = if let Some(ref ctx) = plan.context_spec {
         let mut sections: Vec<String> = Vec::new();
@@ -302,11 +304,15 @@ fn build_fallback_context(
         if (ctx.mode == "diff" || ctx.include_diff)
             && let Some(diff) = prepared.review_diff.as_ref()
         {
+            let kept_here = git::ReviewDiff {
+                full_patch: diff.full_patch.clone().filter(|_| !inline_only),
+                ..diff.clone()
+            };
             sections.push(format_review_diff_context(
                 &host.home,
                 worker_id,
                 child_cwd,
-                diff,
+                &kept_here,
                 &mut review_diff_dir,
             ));
         }
@@ -318,6 +324,21 @@ fn build_fallback_context(
     (fallback, review_diff_dir)
 }
 
+fn hosted_instructions(isolation: &str) -> Option<&'static str> {
+    match isolation {
+        "shared-readonly" => Some(
+            "The folder is READ-ONLY for you: use folder_list, folder_read, folder_search and commands that only read. Writes are refused. Do not exit plan mode. Reply directly with your findings.",
+        ),
+        "isolated-dir" => Some(
+            "The folder is an ISOLATED output directory made for this task, empty at first. Write all reports, notes, scripts and data in it. The project the task came from is not in it and cannot be reached: work from what the task says, and say so if something is missing.",
+        ),
+        "shared-rw" => Some(
+            "The folder is the shared project itself. The parent conversation and other workers may be changing files in it at the same time: touch only the files your task needs, and do not revert, reformat or delete changes you did not make.",
+        ),
+        _ => None,
+    }
+}
+
 fn build_worker_instructions(
     plan: &SpawnPlan,
     isolation: &str,
@@ -325,6 +346,9 @@ fn build_worker_instructions(
     isolated_run_dir: Option<&str>,
     board_shared: Option<&str>,
 ) -> Option<String> {
+    if plan.agent_host.is_some() {
+        return hosted_instructions(isolation).map(str::to_owned);
+    }
     if isolation == "shared-readonly" {
         Some(format!(
             "You are in a READ-ONLY workspace at `{child_cwd}`. Inspect files with read and search tools. Do not modify files or exit plan mode. Reply directly with your findings."
@@ -364,6 +388,8 @@ fn build_provider_prompt(
         let iso_note = if isolation == "shared-readonly" {
             " You are running in READ-ONLY mode in the shared workspace: inspect files/diffs only and DO NOT modify files."
                 .to_owned()
+        } else if plan.agent_host.is_some() {
+            String::new()
         } else if let Some(run_dir) = isolated_run_dir {
             format!(
                 " You are running in an isolated output directory (`{run_dir}`); keep `{}` read-only and request access if needed. Write your outputs inside `{run_dir}`.",
@@ -407,21 +433,26 @@ pub(super) fn prepare_child_agent(
         .state
         .agents
         .get(&plan.parent_id)
-        .filter(|_| plan.target_provider == plan.parent_provider)
+        .filter(|_| plan.agent_host.is_none() && plan.target_provider == plan.parent_provider)
         .and_then(|p| p.get("featureValues"))
         .filter(|v| v.is_object())
         .cloned()
         .unwrap_or_else(|| json!({}));
-    let features = host::provider_features(
-        &host.home,
-        &plan.target_provider,
-        Some(&child_cwd),
-        &inherited_feature_values,
-    );
+    let features = if plan.agent_host.is_some() {
+        Vec::new()
+    } else {
+        host::provider_features(
+            &host.home,
+            &plan.target_provider,
+            Some(&child_cwd),
+            &inherited_feature_values,
+        )
+    };
     let fork_from = (plan
         .context_spec
         .as_ref()
         .is_some_and(|c| c.mode == "fork" && !c.include_diff && c.attachments.is_empty())
+        && plan.agent_host.is_none()
         && plan.target_provider == plan.parent_provider
         && child_cwd == plan.parent_cwd)
         .then(|| plan.parent_session_id.clone())
@@ -446,7 +477,7 @@ pub(super) fn prepare_child_agent(
     .into_iter()
     .flatten()
     .map(str::trim)
-    .filter(|d| !d.is_empty() && *d != child_cwd.trim())
+    .filter(|d| plan.agent_host.is_none() && !d.is_empty() && *d != child_cwd.trim())
     {
         if !extra_dirs.iter().any(|existing| existing == dir) {
             extra_dirs.push(dir.to_owned());
@@ -507,6 +538,10 @@ pub(super) fn prepare_child_agent(
     }
     if let Some(role) = &plan.agent_role {
         role.attach(&mut child);
+    }
+    if let Some(agent_host) = &plan.agent_host {
+        child["agentHost"] = agent_host.clone();
+        child["agentHost"]["readOnly"] = json!(prepared.isolation == "shared-readonly");
     }
     if prepared.isolation == "shared-readonly" && prepared.wants_review_diff {
         child["reviewScope"] = json!(

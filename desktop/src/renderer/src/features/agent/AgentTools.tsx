@@ -1,12 +1,12 @@
 import { ChevronsDownUp, ChevronsUpDown, Search } from 'lucide-react'
 import { t, useZh } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { setAllTurnsOpen, useTimelineUi } from '../timeline/store'
+import { setAllTurnsOpen, turnFoldsOf, useTimelineUi } from '../timeline/store'
 import { FIND_EVENT } from '@aries/core/conversation'
 
 export function AgentTools({ agentId }: { agentId: string }) {
   useZh()
-  const collapsed = useTimelineUi((s) => s.turnFolds[agentId]?.defaultOpen === false)
+  const collapsed = useTimelineUi((s) => !turnFoldsOf(s, agentId).defaultOpen)
   const label = collapsed ? t('Show full conversation') : t('Show final replies only')
   const Icon = collapsed ? ChevronsUpDown : ChevronsDownUp
   return (
@@ -19,7 +19,7 @@ export function AgentTools({ agentId }: { agentId: string }) {
         onClick={() => setAllTurnsOpen(agentId, collapsed)}
         className={cn(
           'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40',
-          collapsed && 'bg-(--hl) text-foreground',
+          !collapsed && 'bg-(--hl) text-foreground',
         )}
       >
         <Icon className="size-4" />

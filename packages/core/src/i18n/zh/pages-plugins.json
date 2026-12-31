@@ -10,5 +10,9 @@
   "Could not copy the integration's settings": "无法复制集成的配置",
   "Could not install what the file holds": "无法安装文件里的内容",
   "Could not bring the integration back": "无法恢复集成",
-  "Could not restore the conversation": "无法恢复对话"
+  "Could not restore the conversation": "无法恢复对话",
+  "Sign-in lost": "登录已失效",
+  "Sign-in lost: sign in again": "登录已失效，需要重新授权",
+  "{} is signed out": "{}登录已失效",
+  "Sign in again under Integrations: messages held back are then sent": "在「集成」页里重新授权，没发出去的消息会自动补发"
 }
