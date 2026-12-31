@@ -229,6 +229,7 @@ impl Codex {
             ) {
                 (Some(thread), _) => {
                     params["threadId"] = json!(thread);
+                    params["excludeTurns"] = json!(true);
                     let resumed = match self.call("thread/resume", params.clone()).await {
                         Ok(opened) => opened,
                         Err(_) => {

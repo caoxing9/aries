@@ -468,12 +468,12 @@ fn collect_history_digest(
 
     for (agent_id, title, project, _) in agents.iter().take(MAX_SESSIONS_SAMPLED) {
         let path = home.join("timelines").join(format!("{agent_id}.jsonl"));
-        let Ok(items) = Timeline::read_items(&path) else {
+        let Ok(timeline) = Timeline::read_only(&path) else {
             continue;
         };
         let mut session_lines: Vec<String> = Vec::new();
         let mut last_tools: Vec<String> = Vec::new();
-        for item in &items {
+        for item in timeline.summaries() {
             match item["type"].as_str() {
                 Some("tool_call") => {
                     if let Some(name) = item["name"].as_str().filter(|s| !s.is_empty())
@@ -523,13 +523,15 @@ fn collect_history_digest(
     (sections.join("\n\n"), total_messages)
 }
 
-fn collect_live_context(items: &[Value]) -> String {
+fn collect_live_context(timeline: &Timeline) -> String {
+    let items = timeline.rows();
     // Take the tail of the timeline covering roughly the last 4 turns.
     let mut parts: Vec<String> = Vec::new();
     let mut tool_summary: Vec<String> = Vec::new();
     let mut start_idx = items.len();
     let mut user_seen = 0usize;
-    for (idx, item) in items.iter().enumerate().rev() {
+    for (idx, row) in items.iter().enumerate().rev() {
+        let item = &row.item;
         start_idx = idx;
         if item["type"] == "user_message" {
             user_seen += 1;
@@ -538,7 +540,7 @@ fn collect_live_context(items: &[Value]) -> String {
             }
         }
     }
-    for item in &items[start_idx..] {
+    for item in timeline.summaries().skip(start_idx) {
         match item["type"].as_str() {
             Some("user_message") => {
                 if !tool_summary.is_empty() {
@@ -862,8 +864,8 @@ pub fn spawn_analyze(shared: &Shared, force: bool) {
 /// Schedules live contextual next-step suggestion generation after an
 /// interactive turn finishes and awaits user input.
 pub fn on_turn_idle(shared: &Shared, agent_id: &str) {
-    let (home, cwd, items, prompt_suggestion, interactive, idle_and_unblocked) = {
-        let mut host = shared.borrow_mut();
+    let (home, cwd, prompt_suggestion, interactive, idle_and_unblocked) = {
+        let host = shared.borrow();
         let home = host.home.clone();
         let Some(agent) = host.state.agents.get(agent_id) else {
             return;
@@ -884,15 +886,9 @@ pub fn on_turn_idle(shared: &Shared, agent_id: &str) {
                 .is_some_and(|p| !p.is_empty());
         let cwd = agent["cwd"].as_str().unwrap_or_default().to_owned();
         let prompt_suggestion = agent["promptSuggestion"].as_str().map(str::to_owned);
-        let items = host
-            .timeline(agent_id)
-            .ok()
-            .map(|t| t.items().cloned().collect::<Vec<_>>())
-            .unwrap_or_default();
         (
             home,
             cwd,
-            items,
             prompt_suggestion,
             interactive,
             idle_and_unblocked,
@@ -941,7 +937,12 @@ pub fn on_turn_idle(shared: &Shared, agent_id: &str) {
         return;
     };
 
-    let context_text = collect_live_context(&items);
+    let context_text = shared
+        .borrow_mut()
+        .timeline(agent_id)
+        .ok()
+        .map(|t| collect_live_context(t))
+        .unwrap_or_default();
     if context_text.is_empty() {
         return;
     }
@@ -1308,7 +1309,12 @@ mod tests {
             json!({"type":"error","message":"Auth failed with AKIAIOSFODNN7EXAMPLE"}),
             json!({"type":"assistant_message","text":"All 12 tests passed."}),
         ];
-        let ctx = collect_live_context(&items);
+        let dir = tempfile::tempdir().unwrap();
+        let mut timeline = Timeline::load(dir.path().join("test.jsonl")).unwrap();
+        for item in items {
+            timeline.push(&item);
+        }
+        let ctx = collect_live_context(&timeline);
         assert!(ctx.contains("check deploy"));
         assert!(ctx.contains("All 12 tests passed."));
         assert!(!ctx.contains("sk-1234567890abcdef1234"));

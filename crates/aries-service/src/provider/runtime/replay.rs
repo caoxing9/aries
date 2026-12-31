@@ -4,7 +4,7 @@ use std::path::Path;
 pub fn earlier(record: &Path, limit: usize) -> Option<String> {
     let timeline = crate::timeline::Timeline::load(record.to_path_buf()).ok()?;
     let said: Vec<(&str, String)> = timeline
-        .items()
+        .resident_items()
         .filter_map(|item| match item["type"].as_str() {
             Some("user_message") => format_earlier_user_message(item).map(|text| ("User", text)),
             Some("assistant_message") => item["text"]

@@ -119,7 +119,9 @@ async fn fetch_recent_provider_sessions(
 }
 
 async fn refresh_agent(shared: &Shared, request: &Value) -> Result<Value, String> {
-    if let Err(error) = follow(shared, text(request, "agentId")?).await {
+    let agent = text(request, "agentId")?;
+    super::timeline_load::warm(shared, agent, true).await?;
+    if let Err(error) = follow(shared, agent).await {
         eprintln!("Reading what was said outside Aries: {error}");
     }
     super::rpc::answer(shared, request, None)
@@ -149,9 +151,16 @@ async fn import_agent(shared: &Shared, request: &Value) -> Result<Value, String>
         provider::ops::sessions::load_session(family, &settings, &cwd, &handle).await?
     } else {
         let (settings, handle) = (settings.clone(), handle.clone());
-        tokio::task::spawn_blocking(move || crate::history::read(family, &settings, &handle))
-            .await
-            .map_err(|error| error.to_string())?
+        tokio::task::spawn_blocking(move || {
+            if family == "codex" {
+                return crate::history::record(family, &settings, &handle)
+                    .and_then(|path| crate::history::codex_preview(&path).ok())
+                    .unwrap_or_default();
+            }
+            crate::history::read(family, &settings, &handle)
+        })
+        .await
+        .map_err(|error| error.to_string())?
     };
     if said.is_empty() {
         return Err("That session has no record on this host".into());
@@ -253,6 +262,13 @@ pub(super) async fn handle_async(
         "fetch_recent_provider_sessions_request" => {
             Some(fetch_recent_provider_sessions(shared, request, reply).await)
         }
+        "fetch_agent_timeline_request" => Some(
+            async {
+                super::timeline_load::warm(shared, text(request, "agentId")?, false).await?;
+                super::rpc::answer(shared, request, None)
+            }
+            .await,
+        ),
         "refresh_agent_request" => Some(refresh_agent(shared, request).await),
         "import_agent_request" => Some(import_agent(shared, request).await),
         _ => None,

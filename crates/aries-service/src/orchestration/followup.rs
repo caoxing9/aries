@@ -91,7 +91,7 @@ pub(super) fn referred_by_user(host: &mut Host, caller: &str, target: &str) -> b
     let Ok(timeline) = host.timeline(caller) else {
         return false;
     };
-    timeline.items().any(|item| {
+    timeline.resident_items().any(|item| {
         item["type"] == "user_message"
             && item["source"].is_null()
             && item["text"].as_str().is_some_and(|text| {
@@ -228,7 +228,7 @@ fn peer_send_response(
 fn last_said(host: &mut Host, agent: &str) -> Option<(String, bool)> {
     let timeline = host.timeline(agent).ok()?;
     timeline
-        .items()
+        .resident_items()
         .filter(|item| item["type"] == "user_message")
         .last()
         .map(|item| {
@@ -500,7 +500,7 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
             let timeline = host.timeline(worker)?;
             let mut previous_id = None;
             let mut has_reply = false;
-            for item in timeline.items() {
+            for item in timeline.resident_items() {
                 match item["type"].as_str() {
                     Some("user_message") => {
                         previous_id = item["messageId"].as_str();

@@ -106,6 +106,7 @@ while IFS= read -r line; do
         *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
         *'"method":"thread/resume"'*)
             case "$line" in *'"threadId":"session-123"'*) ;; *) exit 3 ;; esac
+            case "$line" in *'"excludeTurns":true'*) ;; *) exit 4 ;; esac
             say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"session-123\"}}}" ;;
         *'"method":"turn/start"'*)
             say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"turn-1\"}}}"

@@ -75,29 +75,58 @@ struct ArtifactJob {
     session: Option<String>,
 }
 
+fn timeline_candidates(timeline: &Timeline) -> std::io::Result<Vec<(String, &'static str)>> {
+    let mut found = Vec::new();
+    timeline.visit(|item| {
+        found.extend(scan::candidates(std::iter::once(item)));
+        Ok(())
+    })?;
+    Ok(found)
+}
+
 impl ArtifactJob {
-    fn resolve(self) -> (String, CachedAgentArtifacts, bool) {
-        let candidates = self.candidates.unwrap_or_else(|| {
-            let mut items = Timeline::read_items(&self.timeline_path).unwrap_or_default();
-            if items.is_empty()
-                && let (Some(family), Some(session)) = (self.family, self.session.as_deref())
-            {
-                items = match self.transcript_path.as_deref() {
-                    Some(p) => history::since(family, p, 0)
-                        .map(|(said, _)| said)
-                        .unwrap_or_default(),
-                    None => history::read(family, &self.settings, session),
-                };
+    fn read_candidates(&self) -> std::io::Result<Vec<(String, &'static str)>> {
+        let timeline = Timeline::read_only(&self.timeline_path)?;
+        if !timeline.is_empty() {
+            return timeline_candidates(&timeline);
+        }
+        let (Some(family), Some(session)) = (self.family, self.session.as_deref()) else {
+            return Ok(Vec::new());
+        };
+        if family == "codex" {
+            let mut found = Vec::new();
+            let path = self
+                .transcript_path
+                .clone()
+                .or_else(|| history::record(family, &self.settings, session));
+            if let Some(path) = path {
+                history::stream_codex(&path, 0, |item| {
+                    found.extend(scan::candidates(std::iter::once(&item)));
+                    Ok(())
+                })?;
             }
-            scan::candidates(items.iter())
-        });
+            return Ok(found);
+        }
+        let items = match self.transcript_path.as_deref() {
+            Some(path) => history::since(family, path, 0)?.0,
+            None => history::read(family, &self.settings, session),
+        };
+        Ok(scan::candidates(items.iter()))
+    }
+
+    fn resolve(mut self) -> (String, CachedAgentArtifacts, bool) {
+        let candidates = match self.candidates.take() {
+            Some(candidates) => Ok(candidates),
+            None => self.read_candidates(),
+        };
+        let cacheable = !self.from_cache && candidates.is_ok();
         let entry = CachedAgentArtifacts {
             rev: self.rev,
             cwd: self.cwd,
             since: self.since,
-            candidates,
+            candidates: candidates.unwrap_or_default(),
         };
-        (self.id, entry, !self.from_cache)
+        (self.id, entry, cacheable)
     }
 }
 
@@ -293,7 +322,8 @@ impl Host {
             self.storage
                 .timelines
                 .get(&id)
-                .map(|tl| scan::candidates(tl.items()))
+                .filter(|tl| tl.has_unsaved() || !tl.has_deferred_tools())
+                .and_then(|tl| timeline_candidates(tl).ok())
         });
         let (family, settings, session) = if candidates.is_none()
             && let Some(sess) = record

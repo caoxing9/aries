@@ -1377,3 +1377,41 @@ fn codex_pictures_does_not_match_image_tag_only_query_to_other_image_only_messag
         vec![json!({"mimeType": "image/png", "data": "T05MWQ=="})]
     );
 }
+
+#[test]
+fn compressed_codex_records_use_uncompressed_offsets_and_preserve_paragraphs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("sessions");
+    fs::create_dir_all(&root).unwrap();
+    let cfg = json!({"env":{"CODEX_HOME":dir.path()}});
+    let path = root.join("rollout-test-cold.jsonl.zst");
+    let line = |text: &str| {
+        format!(
+            "{}\n",
+            json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","content":[{"text":text}]}}})
+        )
+    };
+    let a = format!(
+        "{}\n{}\n{}",
+        json!({"type":"session_meta","payload":{"id":"cold","cwd":"/repo"}}),
+        json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"msg","content":[{"text":"open compressed"}]}}}),
+        line("first")
+    );
+    let all = format!("{a}{}", line("second"));
+    fs::write(&path, zstd::encode_all(all.as_bytes(), 1).unwrap()).unwrap();
+    assert_eq!(
+        record("codex", &cfg, "cold").as_deref(),
+        Some(path.as_path())
+    );
+    let (items, end) = since("codex", &path, a.len()).unwrap();
+    assert_eq!(items[0]["text"], "\n\nsecond");
+    assert_eq!(end, all.len());
+    let recent_sessions = recent("codex", "codex", &cfg, 10, "compressed");
+    assert_eq!(recent_sessions.len(), 1);
+    assert_eq!(recent_sessions[0]["providerHandleId"], "cold");
+    assert_eq!(codex_preview(&path).unwrap()[0]["text"], "open compressed");
+    let plain = path.with_extension("");
+    fs::write(&plain, &all).unwrap();
+    assert_eq!(record("codex", &cfg, "cold"), Some(plain));
+    assert_eq!(recent("codex", "codex", &cfg, 10, "").len(), 1);
+}

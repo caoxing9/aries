@@ -364,7 +364,7 @@ pub(super) fn build_context_brief_inner(
     let mut latest_todos: Vec<(String, String)> = Vec::new();
     let mut turn_count: usize = 0;
 
-    for item in timeline.items() {
+    for item in timeline.resident_items() {
         match item["type"].as_str() {
             Some("user_message") => {
                 if matches!(

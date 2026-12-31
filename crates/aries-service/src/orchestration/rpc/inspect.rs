@@ -52,7 +52,7 @@ pub(super) async fn handle_read(shared: &Shared, request: &Value) -> Result<Valu
             .map(str::to_owned);
         let timeline = host.timeline(&worker_id)?;
         let mut lines: Vec<Value> = Vec::new();
-        for item in timeline.items() {
+        for item in timeline.resident_items() {
             match item["type"].as_str() {
                 Some("user_message") => lines.push(json!({
                     "role": "user",

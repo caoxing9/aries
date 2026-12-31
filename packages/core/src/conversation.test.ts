@@ -437,6 +437,20 @@ describe('wholeTool', () => {
       detail,
     }) as const
 
+  it('loads deferred commands and structured inputs even when output is short', async () => {
+    const full = { type: 'shell', command: 'complete', output: 'ok' }
+    const client = {
+      request: async () => ({
+        item: { type: 'tool_call', callId: 'c', status: 'completed', detail: full },
+      }),
+    } as unknown as Parameters<typeof wholeTool>[0]
+    for (const marker of ['commandCut', 'inputCut']) {
+      const cut = tool({ type: 'shell', command: 'c…e', [marker]: 8192 })
+      expect(withoutMark(cut).detail).toEqual({ type: 'shell', command: 'c…e' })
+      expect((await wholeTool(client, 'a', cut)).detail).toEqual(full)
+    }
+  })
+
   it('asks once for a call that came cut, again after a failure, and not for one that is whole', async () => {
     let asked = 0
     const client = {

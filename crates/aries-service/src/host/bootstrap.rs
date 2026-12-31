@@ -212,7 +212,7 @@ impl Host {
             }
             let populated = {
                 let timeline = host.timeline(&agent).map_err(io::Error::other)?;
-                if timeline.page(&agent, &json!({"limit":1}))["entries"] == json!([]) {
+                if timeline.is_empty() {
                     for row in &rows {
                         timeline.push(row);
                     }

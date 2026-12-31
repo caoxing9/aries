@@ -82,5 +82,7 @@ pub(crate) fn tool(
     }
     crate::orchestration::brief::enrich_tool_detail(name, status, &mut detail);
     let detail = super::super::diff::normalize_tool_detail(detail);
-    json!({"type":"tool_call","callId":call,"name":name,"status":status,"detail":detail,"error":error})
+    let mut item = json!({"type":"tool_call","callId":call,"name":name,"status":status,"detail":null,"error":error});
+    item["detail"] = detail;
+    item
 }

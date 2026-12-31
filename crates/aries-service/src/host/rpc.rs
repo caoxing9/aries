@@ -71,6 +71,7 @@ pub(crate) fn handles_async(kind: &str) -> bool {
             | "import.projects.request"
             | "import_agent_request"
             | "refresh_agent_request"
+            | "fetch_agent_timeline_request"
             | "provider.login.start.request"
             | "provider.login.wait.request"
             | "provider.login.cancel.request"

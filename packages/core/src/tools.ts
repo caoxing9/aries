@@ -62,6 +62,8 @@ const INTERNAL_DETAIL_KEYS = new Set([
   'peer',
   'subagentIds',
   'outputCut',
+  'commandCut',
+  'inputCut',
 ])
 
 function extractMcpTextBlocks(value: unknown): string | undefined {

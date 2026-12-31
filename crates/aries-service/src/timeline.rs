@@ -14,11 +14,17 @@
 //! be the whole reply again each time), only once something follows it
 //! or its turn ends.
 
+mod disk;
+mod import;
+pub(crate) use import::Import;
+mod index;
+mod storage;
+
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
     fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -47,10 +53,13 @@ pub struct TurnInterruption {
 pub struct UnsavedLog {
     pub path: PathBuf,
     pub bytes: Vec<u8>,
-    pub rows: Vec<(u64, u64)>,
+    pub rows: Vec<(u64, u64, u64)>,
 }
 
 pub struct Timeline {
+    backing: disk::Backing,
+    needs_compaction: bool,
+    estimated: std::cell::Cell<Option<usize>>,
     rows: Vec<Row>,
     /// Index of the most recent `tool_call` row per non-empty `callId` for O(1) updates.
     call_index: HashMap<String, usize>,
@@ -116,31 +125,42 @@ fn normalize_item_on_read(item: &mut Value) {
 /// `item` as a brief page has it: the long output of a call by its two ends,
 /// `detail.outputCut` the bytes there were. The whole call is asked for when
 /// it is opened ([`Timeline::call`]), so one with no id is left as it is.
-fn brief(item: &Value) -> Value {
-    let mut item = crate::orchestration::brief::enrich_item(item);
-    normalize_legacy_diff_detail(&mut item);
+fn brief_owned(mut item: Value) -> Value {
+    normalize_item_on_read(&mut item);
     if item["type"] != "tool_call" || item["callId"].as_str().is_none_or(str::is_empty) {
         return item;
     }
-    let said;
-    let output = match &item["detail"]["output"] {
-        Value::Null => return item,
-        Value::String(text) => text.as_str(),
-        other => {
-            said = other.to_string();
-            said.as_str()
+    for (field, marker) in [
+        ("command", "commandCut"),
+        ("input", "inputCut"),
+        ("output", "outputCut"),
+    ] {
+        let said;
+        let text = match &item["detail"][field] {
+            Value::Null => continue,
+            Value::String(text) => text.as_str(),
+            other => {
+                said = other.to_string();
+                said.as_str()
+            }
+        };
+        if text.len() <= OUTPUT {
+            continue;
         }
-    };
-    if output.len() <= OUTPUT {
-        return item;
+        let head = text
+            .char_indices()
+            .nth(OUTPUT_ENDS)
+            .map_or(text.len(), |(i, _)| i);
+        let tail = text
+            .char_indices()
+            .nth_back(OUTPUT_ENDS - 1)
+            .map_or(0, |(i, _)| i)
+            .max(head);
+        let cut = format!("{}\n…\n{}", &text[..head], &text[tail..]);
+        let bytes = text.len();
+        item["detail"][field] = json!(cut);
+        item["detail"][marker] = json!(bytes);
     }
-    let place = |at: Option<(usize, char)>, none| at.map_or(none, |(at, _)| at);
-    let head = place(output.char_indices().nth(OUTPUT_ENDS), output.len());
-    let tail = place(output.char_indices().nth_back(OUTPUT_ENDS - 1), 0).max(head);
-    let cut = format!("{}\n…\n{}", &output[..head], &output[tail..]);
-    let bytes = output.len();
-    item["detail"]["output"] = json!(cut);
-    item["detail"]["outputCut"] = json!(bytes);
     item
 }
 
@@ -162,129 +182,21 @@ pub fn remove(home: &Path, agent: &str) -> io::Result<()> {
         done => done,
     };
     there(fs::remove_file(dir.join(format!("{agent}.jsonl"))))?;
+    there(fs::remove_file(index::path(
+        &dir.join(format!("{agent}.jsonl")),
+    )))?;
     there(fs::remove_dir_all(dir.join(format!("{agent}.subs"))))
 }
 
 impl Timeline {
+    #[cfg(test)]
     pub fn read_items(path: &Path) -> io::Result<Vec<Value>> {
-        let mut rows: Vec<(u64, Value)> = Vec::new();
-        let mut by_start: HashMap<u64, usize> = HashMap::new();
-        let mut sorted = true;
-        let mut last_start = 0u64;
-        match fs::File::open(path) {
-            Ok(file) => {
-                let mut reader = BufReader::new(file);
-                let mut line = String::new();
-                loop {
-                    line.clear();
-                    if reader.read_line(&mut line)? == 0 {
-                        break;
-                    }
-                    let Ok(mut row) = serde_json::from_str::<Value>(&line) else {
-                        continue;
-                    };
-                    let (Some(start), Some(_end)) = (row["s"].as_u64(), row["e"].as_u64()) else {
-                        continue;
-                    };
-                    let item = row["i"].take();
-                    if let Some(&idx) = by_start.get(&start) {
-                        rows[idx].1 = item;
-                    } else {
-                        if !rows.is_empty() && start < last_start {
-                            sorted = false;
-                        }
-                        last_start = start;
-                        by_start.insert(start, rows.len());
-                        rows.push((start, item));
-                    }
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        drop(by_start);
-        if !sorted {
-            rows.sort_by_key(|(start, _)| *start);
-        }
-        Ok(rows
-            .into_iter()
-            .map(|(_, mut item)| {
-                normalize_item_on_read(&mut item);
-                item
-            })
-            .collect())
-    }
-
-    pub fn load(path: PathBuf) -> io::Result<Self> {
-        let mut rows: Vec<Row> = Vec::new();
-        let mut by_start: HashMap<u64, usize> = HashMap::new();
-        let mut sorted = true;
-        let mut last_start = 0u64;
-        let mut lines = 0usize;
-        let mut seq_floor = 0u64;
-        match fs::File::open(&path) {
-            Ok(file) => {
-                let mut reader = BufReader::new(file);
-                let mut line = String::new();
-                loop {
-                    line.clear();
-                    if reader.read_line(&mut line)? == 0 {
-                        break;
-                    }
-                    let Ok(mut row) = serde_json::from_str::<Value>(&line) else {
-                        continue;
-                    };
-                    if let Some(floor) = row["seqFloor"].as_u64() {
-                        seq_floor = seq_floor.max(floor);
-                        continue;
-                    }
-                    let (Some(start), Some(end)) = (row["s"].as_u64(), row["e"].as_u64()) else {
-                        continue;
-                    };
-                    lines += 1;
-                    let item = row["i"].take();
-                    if let Some(&idx) = by_start.get(&start) {
-                        rows[idx] = Row { start, end, item };
-                    } else {
-                        if !rows.is_empty() && start < last_start {
-                            sorted = false;
-                        }
-                        last_start = start;
-                        by_start.insert(start, rows.len());
-                        rows.push(Row { start, end, item });
-                    }
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-        drop(by_start);
-        if !sorted {
-            rows.sort_by_key(|row| row.start);
-        }
-        let mut call_index = HashMap::new();
-        for (idx, row) in rows.iter().enumerate() {
-            if row.item["type"] == "tool_call"
-                && let Some(call) = row.item["callId"].as_str().filter(|c| !c.is_empty())
-            {
-                call_index.insert(call.to_owned(), idx);
-            }
-        }
-        let max_end = rows.iter().map(|row| row.end).max().unwrap_or(0);
-        let mut timeline = Self {
-            seq: max_end.max(seq_floor),
-            unsaved: BTreeSet::new(),
-            call_index,
-            rows,
-            path,
-        };
-        if lines > 64 && lines > timeline.rows.len() * 2 {
-            timeline.rewrite_slice(&timeline.rows)?;
-        }
-        for row in &mut timeline.rows {
-            normalize_item_on_read(&mut row.item);
-        }
-        Ok(timeline)
+        let mut items = Vec::new();
+        Self::read_only(path)?.visit(|item| {
+            items.push(item.clone());
+            Ok(())
+        })?;
+        Ok(items)
     }
 
     pub fn seq(&self) -> u64 {
@@ -347,29 +259,6 @@ impl Timeline {
         !self.unsaved.is_empty()
     }
 
-    fn line(row: &Row) -> String {
-        format!("{}\n", json!({"s":row.start,"e":row.end,"i":row.item}))
-    }
-
-    fn rewrite_slice(&self, rows: &[Row]) -> io::Result<()> {
-        let dir = self
-            .path
-            .parent()
-            .ok_or_else(|| io::Error::other("No timeline directory"))?;
-        fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        let max_end = rows.iter().map(|row| row.end).max().unwrap_or(0);
-        for row in rows {
-            file.write_all(Self::line(row).as_bytes())?;
-        }
-        if self.seq > max_end {
-            file.write_all(format!("{}\n", json!({"seqFloor": self.seq})).as_bytes())?;
-        }
-        file.as_file().sync_all()?;
-        file.persist(&self.path)?;
-        Ok(())
-    }
-
     pub fn snapshot_unsaved_log(&self) -> Option<UnsavedLog> {
         if self.unsaved.is_empty() {
             return None;
@@ -379,8 +268,9 @@ impl Timeline {
         for &start in &self.unsaved {
             if let Ok(idx) = self.rows.binary_search_by_key(&start, |row| row.start) {
                 let row = &self.rows[idx];
-                bytes.extend_from_slice(Self::line(row).as_bytes());
-                rows.push((row.start, row.end));
+                let before = bytes.len();
+                storage::encode(row, &row.item, &mut bytes);
+                rows.push((row.start, row.end, (bytes.len() - before) as u64));
             }
         }
         (!bytes.is_empty()).then_some(UnsavedLog {
@@ -390,21 +280,23 @@ impl Timeline {
         })
     }
 
-    pub fn ack_saved(&mut self, rows: &[(u64, u64)]) {
-        for &(start, end) in rows {
-            let clear = match self.rows.binary_search_by_key(&start, |row| row.start) {
-                Ok(idx) => self.rows[idx].end <= end,
-                Err(_) => true,
-            };
-            if clear {
-                self.unsaved.remove(&start);
+    pub fn ack_saved(&mut self, rows: &[(u64, u64, u64)], mut offset: u64) {
+        self.estimated.set(None);
+        for &(start, end, bytes) in rows {
+            if let Ok(idx) = self.rows.binary_search_by_key(&start, |row| row.start)
+                && self.rows[idx].end == end
+                && self.unsaved.remove(&start)
+            {
+                self.backing
+                    .record(&mut self.rows[idx], disk::Position { offset, bytes });
             }
+            offset += bytes;
         }
     }
 
-    pub fn append_log(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
+    pub fn append_log(path: &Path, bytes: &[u8], sync: bool) -> io::Result<u64> {
         if bytes.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir)?;
@@ -413,11 +305,12 @@ impl Timeline {
             .create(true)
             .append(true)
             .open(path)?;
+        let offset = file.metadata()?.len();
         file.write_all(bytes)?;
         if sync {
             file.sync_data()?;
         }
-        Ok(())
+        Ok(offset)
     }
 
     #[cfg(test)]
@@ -425,8 +318,8 @@ impl Timeline {
         let Some(batch) = self.snapshot_unsaved_log() else {
             return Ok(());
         };
-        Self::append_log(&batch.path, &batch.bytes, false)?;
-        self.ack_saved(&batch.rows);
+        let offset = Self::append_log(&batch.path, &batch.bytes, false)?;
+        self.ack_saved(&batch.rows, offset);
         Ok(())
     }
 
@@ -435,10 +328,15 @@ impl Timeline {
     /// by `callId`), a todo list replaces this turn's earlier one, and
     /// anything else is a row of its own.
     pub fn push(&mut self, item: &Value) -> u64 {
+        self.push_owned(item.clone())
+    }
+
+    pub(crate) fn push_owned(&mut self, item: Value) -> u64 {
+        self.estimated.set(None);
         self.seq += 1;
         let seq = self.seq;
         let kind = item["type"].as_str();
-        if text_row(item)
+        if text_row(&item)
             && let Some(last) = self.rows.last_mut()
             && last.item["type"].as_str() == kind
         {
@@ -459,10 +357,10 @@ impl Timeline {
             && let Some(call) = item["callId"].as_str().filter(|call| !call.is_empty())
             && let Some(&idx) = self.call_index.get(call)
             && let Some(row) = self.rows.get_mut(idx)
-            && row.item["type"] == "tool_call"
-            && row.item["callId"] == call
+            && self.backing.call_id(row) == Some(call)
         {
-            let mut normalized = item.clone();
+            self.backing.tools.remove(&row.start);
+            let mut normalized = item;
             normalize_item_on_read(&mut normalized);
             row.item = normalized;
             row.end = seq;
@@ -477,7 +375,7 @@ impl Timeline {
                 .take_while(|row| row.item["type"] != "user_message")
                 .find(|row| row.item["type"] == "todo")
         {
-            row.item = item.clone();
+            row.item = item;
             row.end = seq;
             self.unsaved.insert(row.start);
             return seq;
@@ -490,7 +388,7 @@ impl Timeline {
                 .rev()
                 .find(|row| row.item["type"] == "compaction" && row.item["compactionId"] == id)
         {
-            row.item = item.clone();
+            row.item = item;
             row.end = seq;
             self.unsaved.insert(row.start);
             return seq;
@@ -499,7 +397,7 @@ impl Timeline {
             && let Some(last) = self.rows.last_mut()
             && last.item["type"] == "retry"
         {
-            last.item = item.clone();
+            last.item = item;
             last.end = seq;
             self.unsaved.insert(last.start);
             return seq;
@@ -510,7 +408,7 @@ impl Timeline {
         {
             self.call_index.insert(call.to_owned(), idx);
         }
-        let mut stored = item.clone();
+        let mut stored = item;
         normalize_item_on_read(&mut stored);
         self.rows.push(Row {
             start: seq,
@@ -521,9 +419,11 @@ impl Timeline {
         seq
     }
 
-    /// Its rows' items, in order.
-    pub fn items(&self) -> impl Iterator<Item = &Value> {
-        self.rows.iter().map(|row| &row.item)
+    pub fn resident_items(&self) -> impl Iterator<Item = &Value> {
+        self.rows
+            .iter()
+            .map(|row| &row.item)
+            .filter(|item| !item.is_null())
     }
 
     /// How many of the person's messages there are from the one sent
@@ -549,7 +449,7 @@ impl Timeline {
         }) else {
             return Ok(false);
         };
-        self.rewrite_slice(&self.rows[..at])?;
+        self.rewrite(at)?;
         self.rows.truncate(at);
         self.call_index.retain(|_, idx| *idx < at);
         self.unsaved.clear();
@@ -602,8 +502,8 @@ impl Timeline {
         &self.rows[start..]
     }
 
-    pub fn latest_turn_items(&self) -> impl Iterator<Item = &Value> {
-        self.turn_slice(None).iter().map(|row| &row.item)
+    pub fn latest_turn_items(&self) -> impl Iterator<Item = std::borrow::Cow<'_, Value>> {
+        self.turn_slice(None).iter().map(|row| self.summary(row))
     }
 
     pub fn turn_reply_for(&self, message_id: &str) -> Option<String> {
@@ -637,19 +537,19 @@ impl Timeline {
         let mut last_error: Option<String> = None;
 
         for row in slice {
-            match row.item["type"].as_str() {
+            let item = self.summary(row);
+            match item["type"].as_str() {
                 Some("tool_call") => {
                     total_calls += 1;
-                    let status = row.item["status"].as_str().unwrap_or("completed");
-                    let err_field = row.item["error"]
+                    let status = item["status"].as_str().unwrap_or("completed");
+                    let err_field = item["error"]
                         .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty());
                     if status == "failed" || err_field.is_some() {
                         failed_calls += 1;
                         if let Some(msg) = err_field.or_else(|| {
-                            row.item
-                                .pointer("/detail/output")
+                            item.pointer("/detail/output")
                                 .and_then(Value::as_str)
                                 .map(str::trim)
                                 .filter(|s| !s.is_empty())
@@ -657,7 +557,7 @@ impl Timeline {
                             last_error = Some(clip_chars(msg.lines().next().unwrap_or(msg), 180));
                         }
                     }
-                    let detail = &row.item["detail"];
+                    let detail = &item["detail"];
                     match detail["type"].as_str() {
                         Some("edit" | "write") => {
                             if let Some(fp) = detail["filePath"]
@@ -694,7 +594,7 @@ impl Timeline {
                 }
                 Some("policy_denied") => {
                     failed_calls += 1;
-                    if let Some(msg) = row.item["message"]
+                    if let Some(msg) = item["message"]
                         .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
@@ -703,7 +603,7 @@ impl Timeline {
                     }
                 }
                 Some("error") => {
-                    if let Some(msg) = row.item["message"]
+                    if let Some(msg) = item["message"]
                         .as_str()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
@@ -739,19 +639,18 @@ impl Timeline {
         let mut last_tool: Option<Value> = None;
 
         for row in slice {
-            match row.item["type"].as_str() {
+            let item = self.summary(row);
+            match item["type"].as_str() {
                 Some("assistant_message")
-                    if row.item["text"]
-                        .as_str()
-                        .is_some_and(|t| !t.trim().is_empty()) =>
+                    if item["text"].as_str().is_some_and(|t| !t.trim().is_empty()) =>
                 {
                     has_assistant_text = true;
                 }
                 Some("tool_call") => {
                     tool_call_count += 1;
-                    let name = row.item["name"].as_str().unwrap_or("tool");
-                    let status = row.item["status"].as_str().unwrap_or("completed");
-                    let target = tool_target_preview(&row.item["detail"]);
+                    let name = item["name"].as_str().unwrap_or("tool");
+                    let status = item["status"].as_str().unwrap_or("completed");
+                    let target = tool_target_preview(&item["detail"]);
                     let mut entry = json!({
                         "name": name,
                         "status": status,
@@ -898,11 +797,17 @@ impl Timeline {
     }
 
     /// The call `id` as it stands, whole.
-    pub fn call(&self, id: &str) -> Option<&Value> {
+    pub fn try_call(&self, id: &str) -> io::Result<Option<std::borrow::Cow<'_, Value>>> {
         self.call_index
             .get(id)
-            .and_then(|&idx| self.rows.get(idx))
-            .map(|row| &row.item)
+            .and_then(|idx| self.rows.get(*idx))
+            .map(|row| self.resolve(row, &mut disk::Reader::new(&self.path)))
+            .transpose()
+    }
+
+    #[cfg(test)]
+    pub fn call(&self, id: &str) -> Option<std::borrow::Cow<'_, Value>> {
+        self.try_call(id).unwrap()
     }
 
     /// The last message and the last task list, each only when it is before
@@ -928,11 +833,16 @@ impl Timeline {
     /// one. `brief`: long outputs are cut, and the latest page says what is
     /// [`Timeline::earlier`]. `epoch` names this conversation's stream; a cursor from
     /// another gets the latest page, marked `reset`.
+    #[cfg(test)]
     pub fn page(&self, epoch: &str, request: &Value) -> Value {
+        self.try_page(epoch, request).unwrap()
+    }
+
+    pub fn try_page(&self, epoch: &str, request: &Value) -> io::Result<Value> {
         let limit = request["limit"].as_u64().unwrap_or(40).clamp(1, 200) as usize;
         let cursor = &request["cursor"];
         let at = cursor["seq"].as_u64().filter(|_| cursor["epoch"] == epoch);
-        let (rows, older, newer, reset): (Vec<&Row>, bool, bool, bool) =
+        let (mut rows, mut older, mut newer, reset): (Vec<&Row>, bool, bool, bool) =
             match (request["direction"].as_str(), at) {
                 // Everything that changed since: order by `row.end` ascending
                 // before slicing to `limit` so an earlier row updated in place
@@ -945,7 +855,6 @@ impl Timeline {
                     since.sort_unstable_by_key(|row| (row.end, row.start));
                     let newer = since.len() > limit;
                     since.truncate(limit);
-                    since.sort_unstable_by_key(|row| row.start);
                     let older = since
                         .first()
                         .is_some_and(|first| first.start > self.rows[0].start);
@@ -966,40 +875,61 @@ impl Timeline {
                     (self.rows[from..].iter().collect(), from > 0, false, true)
                 }
             };
-        // A page that reaches the end is the conversation as of now,
-        // whichever row was written to last.
+        let forward = !reset && request["direction"] == "after";
+        if !forward {
+            rows.reverse();
+        }
+        let short = request["brief"] == true;
+        let mut page_rows = Vec::new();
+        let mut reader = disk::Reader::new(&self.path);
+        let mut remaining = 1024 * 1024usize;
+        for row in rows {
+            let source = self.resolve(row, &mut reader)?;
+            let item = if short {
+                brief_owned(source.into_owned())
+            } else {
+                source.into_owned()
+            };
+            let mut entry = json!({"seqStart":row.start,"seqEnd":row.end});
+            entry["item"] = item;
+            let bytes = serde_json::to_vec(&entry)?.len() + 1;
+            if !page_rows.is_empty() && bytes > remaining {
+                if forward {
+                    newer = true;
+                } else {
+                    older = true;
+                }
+                break;
+            }
+            remaining = remaining.saturating_sub(bytes);
+            page_rows.push((row, entry));
+        }
+        page_rows.sort_unstable_by_key(|(row, _)| row.start);
+        let (rows, entries): (Vec<_>, Vec<_>) = page_rows.into_iter().unzip();
+        if forward {
+            older = rows
+                .first()
+                .is_some_and(|row| row.start > self.rows[0].start);
+        }
         let end = if newer {
             rows.iter().map(|row| row.end).max().unwrap_or(0)
         } else {
             self.seq
         };
-        let short = request["brief"] == true;
-        let entries: Vec<_> = rows
-            .iter()
-            .map(|row| {
-                let item = if short {
-                    brief(&row.item)
-                } else {
-                    let mut item = crate::orchestration::brief::enrich_item(&row.item);
-                    normalize_legacy_diff_detail(&mut item);
-                    item
-                };
-                json!({"item":item,"seqStart":row.start,"seqEnd":row.end})
-            })
-            .collect();
-        let mut page = json!({"entries":entries,"epoch":epoch,"reset":reset,"hasOlder":older,"hasNewer":newer,
+        let mut page = json!({"epoch":epoch,"reset":reset,"hasOlder":older,"hasNewer":newer,
             "startCursor":{"epoch":epoch,"seq":rows.first().map_or(end, |row| row.start)},
             "endCursor":{"epoch":epoch,"seq":end}});
+        page["entries"] = Value::Array(entries);
         if short && reset {
             page["earlier"] = self.earlier(&rows);
         }
-        page
+        Ok(page)
     }
 }
 
 fn clip_chars(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
+    if out.len() < s.len() {
         out.push('…');
     }
     out

@@ -17,27 +17,66 @@ struct Outside {
     known: HashSet<String>,
 }
 
+struct Batch {
+    said: Vec<Value>,
+    end: usize,
+    more: Option<history::CodexStream>,
+}
+
 impl Outside {
     fn record(&self) -> Option<PathBuf> {
         history::record(self.family, &self.settings, &self.session)
     }
 
-    fn read(&self, path: &Path) -> std::io::Result<(Vec<Value>, usize)> {
-        let (mut said, end) = history::since(self.family, path, self.read_to.unwrap_or(0))?;
-        if self.read_to.is_none() {
-            let begins = said.iter().position(|m| {
-                m["type"] == "user_message"
-                    && m["messageId"]
-                        .as_str()
-                        .is_none_or(|id| !self.known.contains(id))
-                    && m["at"]
-                        .as_str()
-                        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                        .is_some_and(|at| at > self.ended)
+    fn read(&self, path: &Path, stream: Option<history::CodexStream>) -> std::io::Result<Batch> {
+        let starts_new_turn = |m: &Value| {
+            m["type"] == "user_message"
+                && m["messageId"]
+                    .as_str()
+                    .is_none_or(|id| !self.known.contains(id))
+                && m["at"]
+                    .as_str()
+                    .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                    .is_some_and(|at| at > self.ended)
+        };
+        let from = self.read_to.unwrap_or(0);
+        if self.family == "codex" {
+            let mut stream = match stream {
+                Some(stream) => stream,
+                None => history::CodexStream::open(path, from)?,
+            };
+            let mut said = Vec::new();
+            let mut start = stream.offset();
+            while let Some(item) = stream.next_item()? {
+                if self.read_to.is_none() && said.is_empty() && !starts_new_turn(&item) {
+                    start = stream.offset();
+                    continue;
+                }
+                said.push(item);
+                if said.len() >= 512 || stream.offset() - start >= 4 * 1024 * 1024 {
+                    return Ok(Batch {
+                        said,
+                        end: stream.offset(),
+                        more: Some(stream),
+                    });
+                }
+            }
+            return Ok(Batch {
+                said,
+                end: stream.offset(),
+                more: None,
             });
+        }
+        let (mut said, end) = history::since(self.family, path, from)?;
+        if self.read_to.is_none() {
+            let begins = said.iter().position(starts_new_turn);
             said = begins.map(|at| said.split_off(at)).unwrap_or_default();
         }
-        Ok((said, end))
+        Ok(Batch {
+            said,
+            end,
+            more: None,
+        })
     }
 }
 
@@ -48,22 +87,36 @@ pub(super) enum Told {
 }
 
 pub(super) async fn follow(shared: &Shared, agent: &str) -> Result<(), String> {
-    let Some(outside) = shared.borrow_mut().outside(agent) else {
+    let Some(mut outside) = shared.borrow_mut().outside(agent) else {
         return Ok(());
     };
-    let (outside, read) = tokio::task::spawn_blocking(move || {
-        let read = outside.record().map(|path| outside.read(&path));
-        (outside, read)
-    })
-    .await
-    .map_err(|error| error.to_string())?;
-    let Some(read) = read else { return Ok(()) };
-    let (said, end) = read.map_err(|error| error.to_string())?;
-    let mut host = shared.borrow_mut();
-    if host.outside(agent).as_ref() != Some(&outside) {
-        return Ok(());
+    let mut source = None;
+    let mut stream = None;
+    loop {
+        let (expected, path, batch) = tokio::task::spawn_blocking(move || {
+            let path = source.or_else(|| outside.record());
+            let batch = path.as_deref().map(|path| outside.read(path, stream));
+            (outside, path, batch)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        let Some(batch) = batch else { return Ok(()) };
+        let batch = batch.map_err(|error| error.to_string())?;
+        let mut host = shared.borrow_mut();
+        if host.outside(agent).as_ref() != Some(&expected) {
+            return Ok(());
+        }
+        host.went_on(agent, batch.said, batch.end)?;
+        if batch.more.is_none() {
+            return Ok(());
+        }
+        let Some(next) = host.outside(agent) else {
+            return Ok(());
+        };
+        outside = next;
+        source = path;
+        stream = batch.more;
     }
-    host.went_on(agent, said, end)
 }
 
 pub(super) fn tell_codex(host: &Host, agents: &[String], told: &Told) {
@@ -118,13 +171,16 @@ impl Host {
         if !self.storage.timelines.contains_key(agent) && !path.exists() {
             return None;
         }
-        let known = self
-            .timeline(agent)
-            .ok()?
-            .items()
-            .filter(|item| item["type"] == "user_message")
-            .filter_map(|item| item["messageId"].as_str().map(str::to_owned))
-            .collect();
+        let known = if read_to.is_some() {
+            HashSet::new()
+        } else {
+            self.timeline(agent)
+                .ok()?
+                .resident_items()
+                .filter(|item| item["type"] == "user_message")
+                .filter_map(|item| item["messageId"].as_str().map(str::to_owned))
+                .collect()
+        };
         Some(Outside {
             family,
             settings,
@@ -140,8 +196,8 @@ impl Host {
             return Ok(());
         }
         let timeline = self.timeline(agent)?;
-        for item in &said {
-            timeline.push(item);
+        for item in said {
+            timeline.push_owned(item);
         }
         let st = &mut self.storage;
         let tl = st.timelines.get_mut(agent).unwrap();
@@ -165,7 +221,7 @@ impl Host {
         };
         let meta = std::fs::metadata(&path).map_err(|error| error.to_string())?;
         let written = match o.read_to {
-            Some(end) => meta.len() > end as u64,
+            Some(end) => path.extension().is_some_and(|e| e == "zst") || meta.len() > end as u64,
             None => meta
                 .modified()
                 .is_ok_and(|at| DateTime::<Utc>::from(at) > o.ended + SETTLES),
@@ -173,7 +229,18 @@ impl Host {
         if !written {
             return Ok(());
         }
-        let (said, end) = o.read(&path).map_err(|error| error.to_string())?;
-        self.went_on(agent, said, end)
+        let mut outside = o;
+        let mut stream = None;
+        loop {
+            let batch = outside
+                .read(&path, stream)
+                .map_err(|error| error.to_string())?;
+            self.went_on(agent, batch.said, batch.end)?;
+            if batch.more.is_none() {
+                return Ok(());
+            }
+            outside.read_to = Some(batch.end);
+            stream = batch.more;
+        }
     }
 }

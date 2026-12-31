@@ -2249,7 +2249,7 @@ fn inbox_wake_retry_cap_hands_off_deliverables_and_clears_retry() {
     assert_eq!(host.state.agents["w1"]["lineage"]["managedBy"], "user");
     assert_eq!(host.state.agents["w1"]["execution"]["owner"], "user");
     let tl = host.timeline("parent").unwrap();
-    assert!(tl.items().any(|item| {
+    assert!(tl.resident_items().any(|item| {
         item["type"] == "notification"
             && item["message"]
                 .as_str()

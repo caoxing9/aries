@@ -1,5 +1,9 @@
 use super::*;
 
+fn brief(item: &Value) -> Value {
+    brief_owned(item.clone())
+}
+
 fn timeline(dir: &tempfile::TempDir) -> Timeline {
     Timeline::load(dir.path().join("a.jsonl")).unwrap()
 }
@@ -984,4 +988,219 @@ fn normalizes_legacy_jsonl_edit_and_write_diffs_on_read_without_rewriting_disk()
             .unwrap()
             .contains("-a\n+b\n+c\n")
     );
+}
+
+#[test]
+#[ignore]
+fn replay_codex_history_on_disk() {
+    let input = std::env::var_os("ARIES_BENCH_ROLLOUT").expect("Set ARIES_BENCH_ROLLOUT");
+    let source = Path::new(&input);
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("replay.jsonl");
+    let started = std::time::Instant::now();
+    let (loaded, end) = Import::prepare(&log, source).unwrap().publish().unwrap();
+    let page = loaded.try_page("bench", &json!({"brief":true})).unwrap();
+    eprintln!(
+        "import={:?} end={} rows={} deferred={} estimated={} log={} page={}",
+        started.elapsed(),
+        end,
+        loaded.rows_len(),
+        loaded.backing.tools.len(),
+        loaded.estimated_bytes(),
+        fs::metadata(&log).unwrap().len(),
+        page.to_string().len()
+    );
+    assert!(index::path(&log).exists());
+    assert!(!loaded.is_empty());
+    let seq = loaded.seq();
+    drop(loaded);
+    if let Some(expected) = std::env::var_os("ARIES_BENCH_EXPECTED") {
+        use std::io::{BufRead, BufReader};
+        let mut reference = BufReader::new(fs::File::open(expected).unwrap());
+        let mut replay = BufReader::new(fs::File::open(&log).unwrap());
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        let mut count = 0;
+        loop {
+            left.clear();
+            right.clear();
+            reference.read_until(b'\n', &mut left).unwrap();
+            replay.read_until(b'\n', &mut right).unwrap();
+            assert!(left == right, "timeline mismatch on line {}", count + 1);
+            if left.is_empty() {
+                break;
+            }
+            count += 1;
+        }
+        eprintln!("identical lines={count}");
+    }
+    if std::env::var_os("ARIES_BENCH_IMPORT_ONLY").is_some() {
+        return;
+    }
+
+    let started = std::time::Instant::now();
+    let reloaded = Timeline::load(log.clone()).unwrap();
+    let again = reloaded.try_page("bench", &json!({"brief":true})).unwrap();
+    eprintln!(
+        "indexed open + page={:?} index={}",
+        started.elapsed(),
+        fs::metadata(index::path(&log)).unwrap().len()
+    );
+    assert!(again == page && reloaded.seq() == seq);
+    drop(reloaded);
+    fs::remove_file(index::path(&log)).unwrap();
+    let started = std::time::Instant::now();
+    let rebuilt = Timeline::load(log).unwrap();
+    eprintln!("rebuild={:?}", started.elapsed());
+    assert!(
+        rebuilt.try_page("bench", &json!({"brief":true})).unwrap() == page && rebuilt.seq() == seq
+    );
+}
+
+fn large_shell(id: &str, command: &str, output: &str) -> Value {
+    json!({"type":"tool_call","callId":id,"status":"completed","name":"shell","detail":{"type":"shell","command":command,"output":output,"exitCode":0}})
+}
+
+#[test]
+fn deferred_tools_survive_updates_rewind_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = timeline(&dir);
+    let command = "运行".repeat(2000);
+    let original = large_shell("a", &command, "ok");
+    log.push(&original);
+    let before = log.turn_tool_summary(None);
+    let activity = log.current_turn_activity();
+    log.save().unwrap();
+    assert!(log.has_deferred_tools());
+    assert_eq!(log.turn_tool_summary(None), before);
+    assert_eq!(log.current_turn_activity(), activity);
+    let page = log.page("epoch", &json!({"brief":true}));
+    assert_eq!(
+        page["entries"][0]["item"]["detail"]["commandCut"],
+        command.len()
+    );
+    assert_eq!(log.call("a").unwrap().as_ref(), &original);
+    let updated = large_shell("a", "second", &"result".repeat(2000));
+    log.push(&updated);
+    assert_eq!(log.rows_len(), 1);
+    assert_eq!(log.call("a").unwrap().as_ref(), &updated);
+    log.save().unwrap();
+    log.push(&json!({"type":"user_message","messageId":"cut","text":"next"}));
+    log.push(&large_shell("b", "after", "done"));
+    log.save().unwrap();
+    let mut log = timeline(&dir);
+    assert!(log.cut("cut").unwrap());
+    assert_eq!(log.call("a").unwrap().as_ref(), &updated);
+    assert!(log.call("b").is_none());
+    let restored = timeline(&dir);
+    assert_eq!(restored.seq(), 4);
+    assert_eq!(restored.call("a").unwrap().as_ref(), &updated);
+    assert_eq!(
+        restored.page("epoch", &json!({}))["entries"][0]["item"],
+        updated
+    );
+}
+
+#[test]
+fn stale_flush_does_not_hide_a_newer_call_or_move_its_offset() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = timeline(&dir);
+    log.push(&large_shell("c", "old", "first"));
+    let batch = log.snapshot_unsaved_log().unwrap();
+    let fresh = large_shell("c", "new", "second");
+    log.push(&fresh);
+    let offset = Timeline::append_log(&batch.path, &batch.bytes, false).unwrap();
+    log.ack_saved(&batch.rows, offset);
+    assert!(log.has_unsaved());
+    assert_eq!(log.call("c").unwrap().as_ref(), &fresh);
+    log.save().unwrap();
+    assert_eq!(timeline(&dir).call("c").unwrap().as_ref(), &fresh);
+}
+
+#[test]
+fn byte_limited_pages_walk_both_directions_across_updated_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = timeline(&dir);
+    let body = "x".repeat(600_000);
+    for id in ["a", "b", "c"] {
+        log.push(&large_shell(id, "cmd", &body));
+    }
+    log.push(&large_shell("a", "updated", &body));
+    log.save().unwrap();
+    let mut request = json!({});
+    for start in [3, 2, 1] {
+        let page = log.page("e", &request);
+        assert_eq!(page["hasOlder"], start > 1);
+        assert_eq!(page["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(page["startCursor"]["seq"], start);
+        request = json!({"direction":"before","cursor":page["startCursor"]});
+    }
+    let mut request = json!({"direction":"after","cursor":{"seq":0,"epoch":"e"}});
+    for (start, end) in [(2, 2), (3, 3), (1, 4)] {
+        let page = log.page("e", &request);
+        assert_eq!(starts(&page), [(start, end)]);
+        assert_eq!(page["hasNewer"], end != 4);
+        assert_eq!(page["endCursor"]["seq"], end);
+        request["cursor"] = page["endCursor"].clone();
+    }
+    let page = log.page("e", &json!({"brief":true}));
+    assert_eq!(starts(&page), [(1, 4), (2, 2), (3, 3)]);
+}
+
+#[test]
+fn damaged_or_stale_index_rebuilds_from_the_authoritative_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = timeline(&dir);
+    let chunk = "x".repeat(128 * 1024);
+    for n in 0..66 {
+        log.push(&large_shell(&n.to_string(), &chunk, "done"));
+        log.save().unwrap();
+    }
+    let path = log.path().to_owned();
+    let db = index::path(&path);
+    let mut log = timeline(&dir);
+    assert!(db.is_file());
+    assert!(log.estimated_bytes() < 512 * 1024);
+    assert_eq!(index::read(&path).unwrap().rows_len(), 66);
+    let saved = fs::read(&db).unwrap();
+    log.push(&large_shell("0", "changed", "ok"));
+    log.save().unwrap();
+    fs::write(&db, saved).unwrap();
+    assert!(index::read(&path).is_none());
+    assert_eq!(
+        timeline(&dir).call("0").unwrap()["detail"]["command"],
+        "changed"
+    );
+    fs::write(&db, "not an index").unwrap();
+    assert_eq!(
+        timeline(&dir).call("65").unwrap()["detail"]["command"],
+        chunk
+    );
+    assert!(index::read(&path).is_some());
+    fs::write(&path, "{}\n").unwrap();
+    assert!(log.try_page("e", &json!({})).is_err());
+    assert!(log.try_call("65").is_err());
+}
+
+#[test]
+fn staged_import_is_atomic_and_skips_a_partial_last_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.jsonl");
+    let source = dir.path().join("source.jsonl");
+    let line = format!(
+        "{}\n",
+        json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"run","command":["echo","hi"],"aggregated_output":"hi"}}})
+    );
+    fs::write(&source, format!("{line}{{\"partial\":")).unwrap();
+    let pending = Import::prepare(&path, &source).unwrap();
+    assert!(!path.exists());
+    drop(pending);
+    assert!(!path.exists());
+    let (log, end) = Import::prepare(&path, &source).unwrap().publish().unwrap();
+    assert_eq!(end, line.len());
+    assert_eq!(log.call("run").unwrap()["detail"]["command"], "echo hi");
+    assert_eq!(timeline(&dir).seq(), 1);
+    let original = fs::read(&path).unwrap();
+    fs::write(&source, [line.as_bytes(), &[0xff, 0x0a]].concat()).unwrap();
+    assert!(Import::prepare(&path, &source).is_err());
+    assert_eq!(fs::read(path).unwrap(), original);
 }
