@@ -373,9 +373,10 @@ fn validate_and_reserve_step1(
         .and_then(|r| r.workspace.as_deref())
         .or(raw_isolation)
         .or_else(|| legacy.as_ref().and_then(|r| r.workspace.as_deref()));
+    let use_current_dir = matches!(workspace, Some("shared" | "shared-rw"))
+        || (workspace.is_none() && profile.is_some());
     let read_only = normalize_isolation(raw_isolation, false) == "shared-readonly"
-        || (matches!(workspace, Some("shared" | "shared-rw"))
-            && provider::mode_rank(family, &child_mode) == 0);
+        || (use_current_dir && provider::mode_rank(family, &child_mode) == 0);
     if parent["lineage"]["isolation"] == "shared-readonly" && !read_only {
         return Err("The current conversation is read-only".into());
     }

@@ -402,7 +402,7 @@ export function describeRolePermissions(role: ConfiguredAgentRole, provider?: Pr
   const readOnlyMode = provider?.capabilities?.readOnlyMode
   const isReadOnly =
     (!!modeId && !!readOnlyMode && modeId === readOnlyMode) || (!!modeId && modeRank(fam, modeId, provider) === 0)
-  const workspace: RoleWorkspace = role.workspace === 'shared' ? 'shared' : 'isolated'
+  const workspace: RoleWorkspace = role.workspace ?? (isReadOnly ? 'shared' : 'isolated')
   return { modeId, modeLabel, isReadOnly, workspace }
 }
 

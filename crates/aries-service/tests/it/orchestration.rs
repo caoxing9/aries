@@ -1473,6 +1473,84 @@ async fn defer_not_skip_waits_for_permission_and_stop_barrier_resumes_cleanly() 
 }
 
 #[tokio::test]
+async fn read_only_roles_fork_in_place_unless_an_isolated_workspace_was_selected() {
+    let svc = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path().canonicalize().unwrap();
+    init_git_repo(&root);
+    let log = svc.0.path().join("codex.log");
+    install_mock_codex(svc.0.path(), &log);
+    let mut role = json!({
+        "id":"notes", "name":"notes", "provider":"codex", "modeId":"read-only",
+        "shortcut":"btw", "context":"fork", "notifyParent":false
+    });
+    fs::write(
+        svc.0.path().join("config.json"),
+        json!({
+            "orchestration":{"roles":[role]}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    svc.start();
+    let mut sock = svc.connect().await;
+    let created = ask(
+        &mut sock,
+        json!({
+            "type":"workspace.create.request","source":{"kind":"directory","path":root},
+            "agent":{"config":{"provider":"codex","modeId":"auto"},"initialPrompt":"Start"}
+        }),
+    )
+    .await;
+    let parent = created["payload"]["agent"]["id"].as_str().unwrap();
+    wait_turn_done(&mut sock, parent).await;
+    let request = json!({"type":"agent.worker.spawn.request","parentAgentId":parent,
+        "to":"@notes", "prompt":"Summarize progress"});
+    let mut shortcut = request.clone();
+    shortcut["to"] = json!("codex");
+    shortcut["roleShortcut"] = json!("btw");
+    shortcut["agentRoleId"] = json!("notes");
+    for call in [shortcut, request.clone()] {
+        let response = ask(&mut sock, call).await;
+        let child = &response["payload"]["agent"];
+        assert_eq!(
+            child["lineage"]["isolation"], "shared-readonly",
+            "{response}"
+        );
+        assert_eq!(child["cwd"], created["payload"]["agent"]["cwd"]);
+        wait_turn_done(&mut sock, child["id"].as_str().unwrap()).await;
+    }
+    let calls = fs::read_to_string(log.with_extension("log.rpc")).unwrap();
+    let forks: Vec<Value> = calls
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|call| call["method"] == "thread/fork")
+        .collect();
+    assert_eq!(forks.len(), 2, "{calls}");
+    for fork in forks {
+        assert_eq!(fork["params"]["sandbox"], "read-only");
+        assert_eq!(fork["params"]["approvalPolicy"], "never");
+    }
+
+    let mut explicit = request.clone();
+    explicit["isolation"] = json!("isolated");
+    let isolated = ask(&mut sock, explicit).await;
+    assert_eq!(isolated["payload"]["isolation"], "worktree", "{isolated}");
+    wait_turn_done(&mut sock, isolated["payload"]["workerId"].as_str().unwrap()).await;
+
+    role["workspace"] = json!("isolated");
+    let saved = ask(
+        &mut sock,
+        json!({"type":"set_daemon_config_request","config":{"orchestration":{"roles":[role]}}}),
+    )
+    .await;
+    assert_ne!(saved["type"], "rpc_error", "{saved}");
+    let isolated = ask(&mut sock, request).await;
+    assert_eq!(isolated["payload"]["isolation"], "worktree", "{isolated}");
+    wait_turn_done(&mut sock, isolated["payload"]["workerId"].as_str().unwrap()).await;
+}
+
+#[tokio::test]
 async fn side_chat_uses_native_fork_and_readonly_isolation_with_portable_fallback() {
     let svc = Service(tempfile::tempdir().unwrap());
     let repo = tempfile::tempdir().unwrap();

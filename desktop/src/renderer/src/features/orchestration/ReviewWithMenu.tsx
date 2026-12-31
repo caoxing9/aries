@@ -104,7 +104,9 @@ export function ReviewChangesButton({
             ready.provider.label,
             modeText,
           )
-      : tf('Review changes · @{} ({} · {})', ready.role.name, ready.provider.label, modeText)
+      : perm?.workspace === 'isolated'
+        ? tf('Review changes · @{} ({} · {} · isolated workspace)', ready.role.name, ready.provider.label, modeText)
+        : tf('Review changes · @{} ({} · {})', ready.role.name, ready.provider.label, modeText)
     : shortcutRoleUnavailableMessage('review', binding as Exclude<typeof binding, { status: 'ready' }>)
   const ariaLabel = ready && writable ? tf('Review changes · @{} ({})', ready.role.name, modeText) : t('Review changes')
 
@@ -251,27 +253,31 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
     effectiveTarget?.kind === 'account' ? providers.find((p) => p.id === effectiveTarget.providerId) : undefined
   const shortcutPerm = ready ? describeRolePermissions(ready.role, ready.provider) : null
   const shortcutModeText = shortcutPerm ? t(shortcutPerm.modeLabel) : ''
+  const shortcutSharedReadOnly = !!shortcutPerm && shortcutPerm.isReadOnly && shortcutPerm.workspace === 'shared'
+  const shortcutIsolatedReadOnly = !!shortcutPerm && shortcutPerm.isReadOnly && shortcutPerm.workspace === 'isolated'
   const shortcutWritable = !!shortcutPerm && !shortcutPerm.isReadOnly
   const usingShortcut = effectiveTarget?.kind === 'shortcut' && !!ready && !!shortcutPerm
 
   const title = usingShortcut
-    ? shortcutWritable
-      ? tf('Side chat · @{}', ready.role.name)
-      : t('Read-only side chat (/btw)')
+    ? shortcutSharedReadOnly
+      ? t('Read-only side chat (/btw)')
+      : tf('Side chat · @{}', ready.role.name)
     : chosenAccount
       ? t('Read-only side chat (/btw)')
       : t('Side chat · /btw')
 
   const description = usingShortcut
-    ? shortcutWritable
-      ? shortcutPerm.workspace === 'shared'
-        ? tf(
-            'Uses @{} ({}) directly in this workspace — this role can modify files.',
-            ready.role.name,
-            shortcutModeText,
-          )
-        : tf('Uses @{} ({}) in an isolated workspace — this role can edit files.', ready.role.name, shortcutModeText)
-      : t('Ask a quick question in this workspace without modifying files or polluting the main thread.')
+    ? shortcutSharedReadOnly
+      ? t('Ask a quick question in this workspace without modifying files or polluting the main thread.')
+      : shortcutIsolatedReadOnly
+        ? tf('Uses @{} ({}) in an isolated copy without touching this workspace.', ready.role.name, shortcutModeText)
+        : shortcutPerm.workspace === 'shared'
+          ? tf(
+              'Uses @{} ({}) directly in this workspace — this role can modify files.',
+              ready.role.name,
+              shortcutModeText,
+            )
+          : tf('Uses @{} ({}) in an isolated workspace — this role can edit files.', ready.role.name, shortcutModeText)
     : chosenAccount
       ? t('One-off read-only side chat with the selected account without modifying files or polluting the main thread.')
       : t('Ask a quick side question without polluting the main thread.')
@@ -403,19 +409,23 @@ function SideChatDialogBody({ state }: { state: SideChatDialogState }) {
           >
             {shortcutWritable ? (
               <AlertTriangle className="size-(--icon-sm) shrink-0 text-warning" />
-            ) : (
+            ) : shortcutSharedReadOnly ? (
               <ShieldCheck className="size-(--icon-sm) shrink-0 text-primary/80" />
+            ) : (
+              <MessageSquareDashed className="size-(--icon-sm) shrink-0 text-muted-foreground" />
             )}
             <span className="font-medium text-foreground">@{ready.role.name}</span>
             <span>· {ready.provider.label}</span>
             <span>
               · {t('Mode')}: {shortcutModeText}
             </span>
-            {shortcutWritable && (
+            {shortcutWritable ? (
               <span className="font-medium text-warning">
                 · {shortcutPerm.workspace === 'shared' ? t('Shared workspace') : t('Isolated')}
               </span>
-            )}
+            ) : shortcutIsolatedReadOnly ? (
+              <span>· {t('Isolated')}</span>
+            ) : null}
           </div>
         )}
 

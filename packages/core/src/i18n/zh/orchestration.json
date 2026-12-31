@@ -483,6 +483,7 @@
   "Open Roles": "前往角色设置",
   "Pause automatic delegation after this many consecutive worker failures. Applies only to automatic delegation.": "子智能体连续失败达到此次数后，暂停自动委派。",
   "Review changes · @{} ({} · {} · isolated workspace, can edit files)": "审查改动 · @{}（{} · {} · 独立工作区，可修改文件）",
+  "Review changes · @{} ({} · {} · isolated workspace)": "审查改动 · @{}（{} · {} · 独立副本）",
   "Review changes · @{} ({} · {} · shared workspace, can edit files)": "审查改动 · @{}（{} · {} · 共享工作区，可修改文件）",
   "Review changes · @{} ({} · {})": "审查改动 · @{}（{} · {}）",
   "Review changes · @{} ({})": "审查改动 · @{}（{}）",
@@ -504,6 +505,7 @@
   "This role runs directly in your workspace with {} permissions. Choose Read-only in Adjust to restrict this run.": "该角色将以「{}」权限直接在当前工作区运行。如需限制为只读，请在「调整」中选择只读。",
   "This shortcut has changed. Select the role again": "该快捷操作绑定已变更，请重新选择角色",
   "Uses @{} ({}) directly in this workspace — this role can modify files.": "将使用 @{}（{}）直接在当前工作区运行 — 此角色可以修改文件。",
+  "Uses @{} ({}) in an isolated copy without touching this workspace.": "将使用 @{}（{}）在独立副本中运行，不影响当前目录。",
   "Uses @{} ({}) in an isolated workspace — this role can edit files.": "将使用 @{}（{}）在独立工作区运行 — 此角色可以修改文件。",
   "The role changed. Select the role again": "角色配置已更改，请重新选择角色",
   "Delegation settings changed. Please retry": "委派设置已更改，请重试"

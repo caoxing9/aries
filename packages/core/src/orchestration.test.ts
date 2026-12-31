@@ -480,6 +480,25 @@ describe('orchestration pure helpers', () => {
         workspace: 'shared',
       })
     }
+
+    expect(describeRolePermissions(namedOnly, list[0])).toEqual({
+      modeId: 'read-only',
+      modeLabel: 'read-only',
+      isReadOnly: true,
+      workspace: 'shared',
+    })
+    expect(describeRolePermissions({ ...namedOnly, workspace: 'isolated' }, list[0])).toEqual({
+      modeId: 'read-only',
+      modeLabel: 'read-only',
+      isReadOnly: true,
+      workspace: 'isolated',
+    })
+    expect(describeRolePermissions({ ...boundWritable, workspace: undefined }, list[1])).toEqual({
+      modeId: 'auto',
+      modeLabel: 'auto',
+      isReadOnly: false,
+      workspace: 'isolated',
+    })
   })
 
   it('prioritizes explicit role workspace/context/notifyParent in delegation without bypassing explicit read-only', () => {
@@ -572,6 +591,37 @@ describe('orchestration pure helpers', () => {
     ).toMatchObject({
       workspaceKind: 'readonly',
       isolation: 'readonly',
+    })
+
+    const unsetReadOnlyRole: ConfiguredAgentRole = {
+      id: 'r-plan',
+      name: 'planner',
+      provider: 'codex',
+      modeId: 'read-only',
+    }
+    const [delegateUnsetReadOnly] = planDelegateSpawns({
+      parent,
+      prompt: 'Plan isolated work',
+      isolation: 'isolated',
+      notifyParent: true,
+      context: { mode: 'clean' },
+      targets: [{ provider: 'codex', agentRoleId: 'r-plan', role: unsetReadOnlyRole }],
+      providers: [codexWithRoles],
+    })
+    expect(delegateUnsetReadOnly.isolation).toBe('isolated')
+    expect(
+      resolveDelegateRoleState({
+        role: unsetReadOnlyRole,
+        provider: codexWithRoles,
+        userIsolation: 'isolated',
+        userContextMode: 'clean',
+        userNotifyParent: true,
+        hasGitChanges: false,
+      }),
+    ).toMatchObject({
+      workspaceKind: 'isolated',
+      isolation: 'isolated',
+      roleForcesReadonly: false,
     })
 
     expect(
