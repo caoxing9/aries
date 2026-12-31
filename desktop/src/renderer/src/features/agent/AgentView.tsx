@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { t, tf, useZh } from '@/i18n'
 import {
+  conversationMentions,
   type DirectModelTarget,
   mentionChoice,
   mentionIssue,
@@ -184,10 +185,15 @@ export function AgentView({ agent }: { agent: Agent }) {
       void runNative(command, agent, cwd)
       return true
     }
-    const direct = parseLeadingModelMentions(out.message, allProviders)
     const attached = attachmentsOf(agent.id)
     const behavior = useConversation.getState().sendNextAs ?? useSettings.getState().sendBehavior
-    const issue = mentionIssue(direct, out.text, allProviders, attached, { queued: active && behavior === 'queue' })
+    const { direct, issue } = conversationMentions(
+      out.message,
+      out.text,
+      allProviders,
+      attached,
+      active && behavior === 'queue',
+    )
     if (issue) {
       setSendNextAs(null)
       notify(issue, 'error')

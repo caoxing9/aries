@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { type Agent, type Model, type Provider, providerDefaultModel } from './model'
 import {
+  conversationMentions,
   filterMentionableProviders,
   formatModelDisplay,
   mentionableRoles,
@@ -175,6 +176,24 @@ describe('agent role mentions', () => {
       thinkingId: 'high',
     })
     expect(parseLeadingModelMentions('@reviewer2 task', entries)).toBeNull()
+  })
+
+  it('keeps the entire request with the parent when any leading target is a saved role', () => {
+    for (const message of [
+      '@Reviewer check',
+      '@前端，检查',
+      '@reviewer @前端 check',
+      '@codex @reviewer check',
+      '@reviewer @codex check',
+    ]) {
+      expect(conversationMentions(message, message, entries, [], true)).toEqual({ direct: null, issue: undefined })
+    }
+    expect(conversationMentions('@reviewer', '@reviewer', entries, [], false).issue).toBeTruthy()
+    expect(
+      conversationMentions('@reviewer check', '', entries, [{ kind: 'file', status: 'uploading' }], false).issue,
+    ).toBeTruthy()
+    expect(conversationMentions('@codex check', '', entries, [], false).direct?.prompt).toBe('check')
+    expect(conversationMentions('@codex check', '', entries, [], true).issue).toBeTruthy()
   })
 
   it('requires a task whenever any leading mention target is a role', () => {

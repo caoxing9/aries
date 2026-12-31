@@ -485,6 +485,21 @@ export function mentionChoice(
   }
 }
 
+export function conversationMentions(
+  message: string,
+  draft: string,
+  providers: readonly Provider[],
+  attachments: readonly { kind: string; status?: string; file?: unknown }[],
+  queued: boolean,
+) {
+  const mentions = parseLeadingModelMentions(message, providers)
+  const viaParent = mentions?.targets.some((target) => target.role)
+  return {
+    direct: viaParent ? null : mentions,
+    issue: mentionIssue(mentions, draft, providers, attachments, { queued: queued && !viaParent }),
+  }
+}
+
 export function mentionIssue(
   direct: DirectModelDispatch | null,
   raw: string,

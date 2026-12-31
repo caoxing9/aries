@@ -9,7 +9,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { type Queued, sentSegments } from '@aries/core/conversation'
 import { visibleHabitSuggestions } from '@aries/core/experiments'
-import { mentionIssue, parseLeadingModelMentions, plainMentionToken } from '@aries/core/mentions'
+import { conversationMentions, parseLeadingModelMentions, plainMentionToken } from '@aries/core/mentions'
 import {
   type Agent,
   isBusyOrWaiting,
@@ -493,10 +493,13 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
         void runNativeOnPhone(cmd, target, currentCwd, currentProviders)
         return
       }
-      const direct = parseLeadingModelMentions(rawMsg, currentProviders)
-      const issue = mentionIssue(direct, currentText.replaceAll(OBJECT, ''), currentProviders, attached, {
-        queued: isLive && nextSendBehavior() === 'queue',
-      })
+      const { direct, issue } = conversationMentions(
+        rawMsg,
+        currentText.replaceAll(OBJECT, ''),
+        currentProviders,
+        attached,
+        isLive && nextSendBehavior() === 'queue',
+      )
       if (issue) {
         setSendNextAs(null)
         notify(issue, 'error')
