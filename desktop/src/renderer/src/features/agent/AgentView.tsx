@@ -75,7 +75,7 @@ import { conversationContext, escapeComposer, invertedBehavior, runNative, steer
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
 import { resolveDefaultMode } from '../composer/controls'
 import type { Outgoing } from '../composer/doc'
-import { viewOf } from '../composer/editor'
+import { conversationLabel, viewOf } from '../composer/editor'
 import { McpDialog } from '../composer/Mcp'
 import { native } from '@aries/core/slash'
 import { Timeline } from '../timeline/Timeline'
@@ -247,11 +247,15 @@ export function AgentView({ agent }: { agent: Agent }) {
       }
     }
     let message = out.message
+    const conversations: { id: string; name: string }[] = []
     for (const id of out.conversations) {
       const context = conversationContext(id)
-      if (context) message += `\n\n${context}`
+      if (context) {
+        message = message ? `${message}\n\n${context}` : context
+        conversations.push({ id, name: conversationLabel(id) })
+      }
     }
-    const went = sendFromComposer(agent, message)
+    const went = sendFromComposer(agent, message, conversations.length ? conversations : undefined)
     if (!went) setSendNextAs(null)
     return went
   }

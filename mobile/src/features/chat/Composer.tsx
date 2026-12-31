@@ -7,7 +7,7 @@ import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { type Queued, queueStatus, sentSegments } from '@aries/core/conversation'
+import { type Queued, queueStatus, sentParts, queuedContent } from '@aries/core/conversation'
 import { visibleHabitSuggestions } from '@aries/core/experiments'
 import { conversationMentions, parseLeadingModelMentions, plainMentionToken } from '@aries/core/mentions'
 import {
@@ -20,7 +20,6 @@ import {
 } from '@aries/core/model'
 import { modelLabel, modesOf, thinkingOptions } from '@aries/core/models'
 import { native, type Native } from '@aries/core/slash'
-import { splitConversationMentions } from '@aries/core/text'
 import { ChipInput } from '@/components/ChipInput'
 import { PictureViewer } from '@/components/PictureViewer'
 import { Glass } from '@/components/Glass'
@@ -42,7 +41,6 @@ import {
   nextSendBehavior,
   OBJECT,
   payloadOf,
-  queuedWords,
   removeAttachment,
   removeFromQueue,
   sendFromComposer,
@@ -233,20 +231,24 @@ function QueuedLine({ item, onOpen }: { item: Queued; onOpen: (uri: string) => v
     [item.images],
   )
   const free = [...pictures]
-  const names = new Set(item.conversations?.map((c) => c.name))
-  const parts = sentSegments(queuedWords(item).replace(/\n/g, ' '))
+  const unpacked = queuedContent(item)
+  const names = new Set(unpacked.conversations.map((c) => c.name))
+  const parts = sentParts(
+    unpacked.body.replace(/\n/g, ' '),
+    names,
+    pictures.map((p) => p.name),
+    item.attachments.map((f) => String(f.fileName ?? '')),
+  )
   const chip = (name: string, key: string | number) => {
     const at = free.findIndex((p) => p.name === name)
     const thumb = at >= 0 ? free.splice(at, 1)[0].uri : undefined
     return <SentChip key={key} name={name} thumb={thumb} scale={1} onOpen={() => thumb && onOpen(thumb)} />
   }
-  const line = parts.map((p, i) =>
-    'text' in p
-      ? splitConversationMentions(p.text, names).map((c, j) =>
-          'text' in c ? c.text : <SentConversationChip key={`${i}-${j}`} name={c.conversation} scale={1} />,
-        )
-      : chip(p.chip, i),
-  )
+  const line = parts.map((p, i) => {
+    if ('text' in p) return p.text
+    if ('conversation' in p) return <SentConversationChip key={i} name={p.conversation} scale={1} />
+    return chip(p.chip, i)
+  })
   const rest = [...free].map((p) => chip(p.name, `rest-${p.name}`))
   return (
     <Text

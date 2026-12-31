@@ -289,6 +289,46 @@ describe('agent role mentions', () => {
     ])
   })
 
+  it('excludes full referenced titles before splitting attachment labels', () => {
+    for (const title of [
+      '和 @reviewer 讨论 [图.png]',
+      '和 [图.png] @reviewer 讨论',
+      '和 @reviewer 讨论《合同》',
+      '标题" (和 @reviewer 讨论)',
+      '长'.repeat(201) + ' @reviewer 讨论',
+    ]) {
+      const context = conversationContext({ id: 'ref', title, provider: 'codex', cwd: '/demo' } as Agent, [])
+      expect(roleMentionsOf('请看《' + title + '》，请 @前端 核对\n\n' + context, entries)).toEqual([
+        { id: 'r-2', name: '前端' },
+      ])
+    }
+  })
+
+  it('uses uploaded names even when a chip has no short extension and a caption follows it', () => {
+    for (const name of ['@reviewer shot', '@reviewer spec.webmanifest', '@reviewer ' + '长'.repeat(180)]) {
+      expect(roleMentionsOf('请看 [' + name + '] 并让 @前端 处理', entries, [name])).toEqual([
+        { id: 'r-2', name: '前端' },
+      ])
+    }
+    expect(roleMentionsOf('请看 [@reviewer notes]', entries, ['notes'])).toEqual([{ id: 'r-1', name: 'reviewer' }])
+  })
+
+  it('accepts questions about an unavailable role in existing chats while blocking direct dispatch', () => {
+    for (const entry of [
+      { ...entries[0], enabled: false },
+      { ...entries[0], status: 'unavailable' as const },
+    ]) {
+      const unavailable = [entry]
+      for (const text of ['@reviewer 为什么不可用？', '为什么 @reviewer 不可用？']) {
+        expect(conversationMentions(text, text, unavailable, [], false)).toEqual({ direct: null, issue: undefined })
+        expect(roleMentionsOf(text, unavailable)).toEqual([{ id: 'r-1', name: 'reviewer' }])
+      }
+      const direct = '@reviewer review'
+      expect(mentionIssue(parseLeadingModelMentions(direct, unavailable), direct, unavailable, [])).toBeTruthy()
+      expect(conversationMentions('@codex review', '@codex review', unavailable, [], false).issue).toBeTruthy()
+    }
+  })
+
   it('requires a task whenever any leading mention target is a role', () => {
     const withRoleSecond = parseLeadingModelMentions('@codex @reviewer', entries)
     expect(mentionIssue(withRoleSecond, '@codex @reviewer', entries, [])).toBeTruthy()

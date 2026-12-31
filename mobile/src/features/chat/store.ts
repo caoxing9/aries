@@ -9,6 +9,8 @@ import {
   type SubTimeline,
   subTimelineKey,
   textToSend,
+  queuedContent,
+  editableParts,
 } from '@aries/core/conversation'
 import {
   type ChatAttachment,
@@ -20,7 +22,7 @@ import {
 import { spaced } from '@aries/core/dictation'
 import { type Agent, isRunning } from '@aries/core/model'
 import { type Session, uuid } from '@aries/core/session'
-import { CONTEXT_MARK, conversationContext } from '@aries/core/text'
+import { conversationContext } from '@aries/core/text'
 import { notify } from '@/lib/notice'
 import { keepPictures } from '@/lib/pictures'
 
@@ -119,8 +121,10 @@ export const {
   payloadOf,
   deliver,
   sendQueued,
+  takeQueuedForEdit,
   setSendNextAs,
   removeFromQueue,
+  holdQueue,
   suggestFiles,
   rewind,
   fork,
@@ -292,22 +296,15 @@ export function chipsFromNames(
   list: { id: string; name: string }[],
   conversations: { id: string; name: string }[] = [],
 ): { text: string; keys: string[] } {
-  const free = [...list]
+  const { parts, free } = editableParts(text.replaceAll(OBJECT, ''), list, conversations)
   const keys: string[] = []
-  const names = /\[([^[\]\n]{1,160})\]|《([^《》\n]{1,200})》/g
-  const out = text.replaceAll(OBJECT, '').replace(names, (whole, name?: string, title?: string) => {
-    if (title !== undefined) {
-      const named = conversations.find((c) => c.name === title)
-      if (!named) return whole
-      keys.push(conversationChip(named.id))
+  const out = parts
+    .map((part) => {
+      if ('text' in part) return part.text
+      keys.push('conversationId' in part ? conversationChip(part.conversationId) : attachmentChip(part.attachment.id))
       return OBJECT
-    }
-    const at = free.findIndex((a) => bracketName(a.name) === name)
-    if (at < 0) return whole
-    keys.push(attachmentChip(free[at].id))
-    free.splice(at, 1)
-    return OBJECT
-  })
+    })
+    .join('')
   if (!free.length) return { text: out, keys }
   const gap = out && !/\s$/.test(out) ? ' ' : ''
   return { text: out + gap + OBJECT.repeat(free.length), keys: [...keys, ...free.map((a) => attachmentChip(a.id))] }
@@ -424,14 +421,13 @@ export function firstMessage(
 }
 
 export function queuedWords(item: Queued): string {
-  const at = item.conversations?.length ? item.text.indexOf(CONTEXT_MARK) : -1
-  return at < 0 ? item.text : item.text.slice(0, at)
+  return queuedContent(item).body
 }
 
 export function editQueued(agentId: string, id: string): string | undefined {
-  const item = get().queues[agentId]?.find((q) => q.id === id)
+  const item = takeQueuedForEdit(agentId, id)
   if (!item) return undefined
-  removeFromQueue(agentId, id)
+  const { body, conversations } = queuedContent(item)
   const back: Attachment[] = [
     ...item.images.map((i) => ({
       id: uuid(),
@@ -452,9 +448,10 @@ export function editQueued(agentId: string, id: string): string | undefined {
     })),
   ]
   conv.putAttachments(agentId, back)
-  const draft = chipsFromNames(queuedWords(item), back, item.conversations)
+  const draft = chipsFromNames(body, back, conversations)
   const typed = get().drafts[agentId] ?? ''
-  const text = typed ? `${draft.text}\n\n${typed}` : draft.text
+  const text = typed ? (draft.text ? `${draft.text}\n\n${typed}` : typed) : draft.text
+  noteCaret(agentId, draft.text.length)
   set((s) => ({
     drafts: { ...s.drafts, [agentId]: text },
     chips: { ...s.chips, [agentId]: [...draft.keys, ...(s.chips[agentId] ?? [])] },

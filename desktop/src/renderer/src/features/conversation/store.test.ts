@@ -1,10 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Provider } from '@aries/core/model'
-import { conversationContext } from '@aries/core/text'
-import { client, useApp } from '@/store/app'
+import { conversationContext, withNotes, withQuotes } from '@aries/core/text'
+import { client, setDraft, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
-import { steerQueued, unqueue } from '../composer/actions'
-import { addQuote, findPictures, picturesKey, startFollowing, stopFollowing, useTimelineUi } from '../timeline/store'
+import { editQueued, escapeComposer, steerQueued, unqueue } from '../composer/actions'
+import { outgoing } from '../composer/doc'
+import { clearSessions, conversationLabel, stateOf } from '../composer/editor'
+import {
+  addQuote,
+  findPictures,
+  notesOf,
+  picturesKey,
+  quotesOf,
+  startFollowing,
+  stopFollowing,
+  useTimelineUi,
+} from '../timeline/store'
 import { scrollFindRangeIntoView } from './Find'
 import { selectedTextIn, subscribeSelectionChange } from './MessageActions'
 import {
@@ -20,6 +31,7 @@ import {
   deliver,
   editFrom,
   fork,
+  holdQueue,
   keepSent,
   loadAgentWork,
   loadCommands,
@@ -28,6 +40,7 @@ import {
   mergeSubTimelineItems,
   openSubagent,
   pruneSentCache,
+  putAttachments,
   sendFromComposer,
   subTimelineKey,
   type Sent,
@@ -1096,6 +1109,329 @@ describe('waiting on workers queueing', () => {
       useSettings.setState({ sendBehavior: prevBehavior })
       useApp.setState({ providers: prevProviders, agents: {} })
       useConversation.setState({ queues: {}, held: {} })
+      useTimelineUi.setState({ notes: {}, quotes: {} })
+    }
+  })
+
+  it('preserves failed desktop idle and running steer/interrupt sends with attachments, quotes, notes, and conversations without exposing context in composer', async () => {
+    const prevProviders = useApp.getState().providers
+    const prevBehavior = useSettings.getState().sendBehavior
+    const provider = (roles: NonNullable<Provider['roles']>): Provider[] => [
+      { id: 'codex', label: 'Codex', status: 'ready', enabled: true, signedIn: true, models: [], modes: [], roles },
+    ]
+    const parent = makeAgent({ id: 'desk-fail', status: 'idle' })
+    const other = makeAgent({ id: 'other-conv', title: '和 @reviewer 讨论' })
+    const resolvers: { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }[] = []
+    const request = vi.spyOn(client, 'request').mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          resolvers.push({ resolve, reject })
+        }),
+    )
+
+    useApp.setState({
+      providers: provider([{ id: 'r-rev', name: 'reviewer', provider: 'codex' }]),
+      agents: { [parent.id]: parent, [other.id]: other },
+      drafts: {},
+    })
+    clearSessions()
+
+    try {
+      putAttachments(parent.id, [
+        {
+          id: 'img-1',
+          kind: 'image',
+          name: '@reviewer 1.png',
+          mime: 'image/png',
+          data: 'QUJD',
+          url: 'data:image/png;base64,QUJD',
+        },
+        {
+          id: 'file-1',
+          kind: 'file',
+          name: 'Makefile',
+          mime: 'text/plain',
+          size: 42,
+          status: 'ready',
+          file: { fileName: 'Makefile', mimeType: 'text/plain', size: 42, path: '/tmp/Makefile' },
+        },
+      ])
+      addQuote(parent.id, { source: 'Review', provider: 'codex', model: 'gpt-5', text: '@reviewer found a bug' })
+      useTimelineUi.setState((s) => ({
+        notes: {
+          ...s.notes,
+          [parent.id]: [
+            { quote: 'Ask @reviewer', comment: 'check this', draft: false },
+            { quote: 'still drafting', comment: 'wip', draft: true },
+          ],
+        },
+      }))
+      const attached = conversationContext(other, [{ kind: 'user', text: '@reviewer old turn' } as never])
+      expect(
+        sendFromComposer(
+          parent,
+          `[@reviewer 1.png] [Makefile] 参考 《和 @reviewer 讨论》 请让 @reviewer 看下\n\n${attached}`,
+          [{ id: other.id, name: other.title }],
+        ),
+      ).toBe(true)
+
+      setDraft(parent.id, '用户随后输入的新草稿')
+      useApp.setState({
+        providers: provider([
+          { id: 'r-rev-v2', name: 'reviewer', provider: 'codex' },
+          { id: 'r-late', name: 'lateRole', provider: 'codex' },
+        ]),
+      })
+
+      resolvers.shift()!.reject(new Error('Role ID changed'))
+      await vi.waitFor(() => expect(useConversation.getState().queues[parent.id]).toHaveLength(1))
+
+      const failed = useConversation.getState().queues[parent.id][0]
+      expect(failed.failed).toBe(true)
+      expect(failed.roleMentions).toEqual([{ id: 'r-rev', name: 'reviewer' }])
+      expect(failed.images).toEqual([{ name: '@reviewer 1.png', mime: 'image/png', data: 'QUJD' }])
+      expect(failed.attachments).toEqual([
+        { fileName: 'Makefile', mimeType: 'text/plain', size: 42, path: '/tmp/Makefile' },
+      ])
+      expect(failed.conversations).toEqual([{ id: other.id, name: other.title }])
+      expect(useApp.getState().drafts[parent.id]).toBe('用户随后输入的新草稿')
+      expect(request).toHaveBeenCalledTimes(1)
+
+      editQueued(parent.id, failed.id)
+      expect(useConversation.getState().queues[parent.id]).toEqual([])
+      expect(quotesOf(parent.id)).toEqual([
+        expect.objectContaining({ source: 'Review', provider: 'codex', model: 'gpt-5', text: '@reviewer found a bug' }),
+      ])
+      expect(notesOf(parent.id)).toEqual([
+        { quote: 'Ask @reviewer', comment: 'check this', draft: false },
+        { quote: 'still drafting', comment: 'wip', draft: true },
+      ])
+      expect(attachmentsOf(parent.id).map((a) => ({ kind: a.kind, name: a.name }))).toEqual([
+        { kind: 'image', name: '@reviewer 1.png' },
+        { kind: 'file', name: 'Makefile' },
+      ])
+      const restored = outgoing(stateOf(parent.id)!, conversationLabel)
+      expect(restored.text).toContain('@conversation:other-conv')
+      expect(restored.text).toContain('用户随后输入的新草稿')
+      expect(restored.text).not.toContain('Referenced context:')
+      expect(restored.text).not.toContain('Notes on your reply:')
+      expect(restored.text).not.toContain('--- The conversation')
+      expect(restored.conversations).toEqual([other.id])
+      expect(restored.message).toContain('[@reviewer 1.png] [Makefile] 参考 《和 @reviewer 讨论》 请让 @reviewer 看下')
+      expect(restored.message).toContain('用户随后输入的新草稿')
+
+      clearAttachments(parent.id)
+      useTimelineUi.setState({ notes: {}, quotes: {} })
+      setDraft(parent.id, '')
+      clearSessions()
+
+      useApp.setState({
+        providers: provider([{ id: 'r-rev', name: 'reviewer', provider: 'codex' }]),
+        agents: { [parent.id]: makeAgent({ id: parent.id, status: 'running' }), [other.id]: other },
+      })
+      useSettings.setState({ sendBehavior: 'interrupt' })
+      expect(sendFromComposer(makeAgent({ id: parent.id, status: 'running' }), '普通词 @lateRole 中断')).toBe(true)
+      useApp.setState({
+        providers: provider([
+          { id: 'r-rev', name: 'reviewer', provider: 'codex' },
+          { id: 'r-late', name: 'lateRole', provider: 'codex' },
+        ]),
+      })
+      resolvers.shift()!.reject(new Error('Rejected'))
+      await vi.waitFor(() => expect(useConversation.getState().queues[parent.id]).toHaveLength(1))
+      const failedInterrupt = useConversation.getState().queues[parent.id][0]
+      expect(failedInterrupt).toMatchObject({ text: '普通词 @lateRole 中断', roleMentions: [], failed: true })
+
+      steerQueued(parent.id, failedInterrupt.id)
+      expect(request.mock.calls.at(-1)?.[1]).not.toHaveProperty('roleMentions')
+      resolvers.shift()!.resolve({})
+      await vi.waitFor(() => expect(useConversation.getState().queues[parent.id]).toEqual([]))
+
+      useApp.setState({ agents: { [parent.id]: makeAgent({ id: parent.id, status: 'idle' }), [other.id]: other } })
+      addQuote(parent.id, { source: 'QuoteOnly', text: 'secret context' })
+      expect(sendFromComposer(makeAgent({ id: parent.id, status: 'idle' }), '')).toBe(true)
+      resolvers.shift()!.reject(new Error('Offline'))
+      await vi.waitFor(() => expect(useConversation.getState().queues[parent.id]).toHaveLength(1))
+      expect(escapeComposer(makeAgent({ id: parent.id, status: 'idle' }))).toBe(true)
+      expect(useConversation.getState().queues[parent.id]).toBeUndefined()
+      expect(quotesOf(parent.id)).toEqual([expect.objectContaining({ source: 'QuoteOnly', text: 'secret context' })])
+      expect(useApp.getState().drafts[parent.id] ?? '').not.toContain('Referenced context:')
+    } finally {
+      clearAttachments(parent.id)
+      clearSessions()
+      useSettings.setState({ sendBehavior: prevBehavior })
+      useApp.setState({ providers: prevProviders, agents: {}, drafts: {} })
+      useConversation.setState({ queues: {}, held: {}, sendNextAs: null })
+      useTimelineUi.setState({ notes: {}, quotes: {} })
+    }
+  })
+
+  it('pauses desktop queue when editing q1(failed) ahead of q2, keeps q2 behind in-flight edit, preserves images and references on second failure, and respects manual hold vs Take back', async () => {
+    const prevBehavior = useSettings.getState().sendBehavior
+    const parent = makeAgent({ id: 'desk-edit-hold', status: 'idle' })
+    const other = makeAgent({ id: 'desk-ref-conv', title: '和 @reviewer 讨论' })
+    const img = { name: '@reviewer 1.png', mime: 'image/png', data: 'QUJD' }
+    const file = { fileName: 'spec.md', mimeType: 'text/markdown', size: 24, path: '/tmp/spec.md' }
+    const attached = conversationContext(other, [{ kind: 'user', text: 'old turn' } as never])
+    const wrappedQ1 = withNotes(
+      [{ quote: 'Ask @reviewer', comment: 'check note', draft: false }],
+      withQuotes(
+        [{ source: 'Review', provider: 'codex', model: 'gpt-5', text: '@reviewer found a bug' }],
+        `[@reviewer 1.png] [spec.md] 参考 《和 @reviewer 讨论》 broken q1\n\n${attached}`,
+      ),
+    )
+    const resolvers: { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }[] = []
+    const request = vi.spyOn(client, 'request').mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          resolvers.push({ resolve, reject })
+        }),
+    )
+    useApp.setState({ agents: { [parent.id]: parent, [other.id]: other }, drafts: {} })
+    clearSessions()
+
+    try {
+      useConversation.setState({
+        queues: {
+          [parent.id]: [
+            {
+              id: 'q1',
+              text: wrappedQ1,
+              draft: {
+                body: '[@reviewer 1.png] [spec.md] 参考 《和 @reviewer 讨论》 broken q1',
+                notes: [{ quote: 'Ask @reviewer', comment: 'check note', draft: false }],
+                quotes: [{ source: 'Review', provider: 'codex', model: 'gpt-5', text: '@reviewer found a bug' }],
+              },
+              images: [img],
+              attachments: [file],
+              conversations: [{ id: other.id, name: other.title }],
+              failed: true,
+            },
+            { id: 'q2', text: 'queued q2', images: [], attachments: [] },
+          ],
+        },
+        held: { [parent.id]: false },
+      })
+
+      editQueued(parent.id, 'q1')
+      expect(useConversation.getState().held[parent.id]).toBe(true)
+      expect(useConversation.getState().queues[parent.id].map((q) => q.id)).toEqual(['q2'])
+      expect(request).not.toHaveBeenCalled()
+      expect(attachmentsOf(parent.id).map((a) => ({ kind: a.kind, name: a.name }))).toEqual([
+        { kind: 'image', name: '@reviewer 1.png' },
+        { kind: 'file', name: 'spec.md' },
+      ])
+      expect(quotesOf(parent.id)).toEqual([
+        expect.objectContaining({ source: 'Review', text: '@reviewer found a bug' }),
+      ])
+      expect(notesOf(parent.id)).toEqual([{ quote: 'Ask @reviewer', comment: 'check note', draft: false }])
+      const restoredFirst = outgoing(stateOf(parent.id)!, conversationLabel)
+      expect(restoredFirst.conversations).toEqual([other.id])
+      expect(restoredFirst.text).not.toContain('Referenced context:')
+      expect(restoredFirst.text).not.toContain('Notes on your reply:')
+      expect(restoredFirst.text).not.toContain('--- The conversation')
+
+      const resubmitBody = `${restoredFirst.message.replace('broken q1', 'edited q1 fail')}\n\n${attached}`
+      expect(sendFromComposer(parent, resubmitBody, [{ id: other.id, name: other.title }])).toBe(true)
+      setDraft(parent.id, 'typing during request')
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(request.mock.calls[0]?.[1]).toMatchObject({
+        text: expect.stringContaining('edited q1 fail'),
+        images: [{ name: '@reviewer 1.png', mimeType: 'image/png', data: 'QUJD' }],
+        attachments: [file],
+      })
+      expect(useConversation.getState().held[parent.id]).toBe(true)
+
+      useApp.setState({
+        agents: {
+          [parent.id]: makeAgent({ id: parent.id, status: 'idle', updatedAt: '2026-01-02T00:00:00Z' }),
+          [other.id]: other,
+        },
+      })
+      await Promise.resolve()
+      expect(request).toHaveBeenCalledTimes(1)
+
+      resolvers.shift()!.reject(new Error('Still broken'))
+      await vi.waitFor(() => expect(useConversation.getState().queues[parent.id]).toHaveLength(2))
+      expect(useConversation.getState().queues[parent.id][0]).toMatchObject({
+        text: expect.stringContaining('edited q1 fail'),
+        images: [img],
+        attachments: [file],
+        conversations: [{ id: other.id, name: other.title }],
+        failed: true,
+      })
+      expect(useConversation.getState().queues[parent.id][1].id).toBe('q2')
+      expect(useConversation.getState().held[parent.id]).toBe(false)
+      expect(useApp.getState().drafts[parent.id]).toBe('typing during request')
+      useApp.setState({
+        agents: {
+          [parent.id]: makeAgent({ id: parent.id, status: 'idle', updatedAt: '2026-01-03T00:00:00Z' }),
+          [other.id]: other,
+        },
+      })
+      await Promise.resolve()
+      expect(request).toHaveBeenCalledTimes(1)
+
+      editQueued(parent.id, useConversation.getState().queues[parent.id][0].id)
+      expect(useConversation.getState().held[parent.id]).toBe(true)
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(attachmentsOf(parent.id).map((a) => ({ kind: a.kind, name: a.name }))).toEqual([
+        { kind: 'image', name: '@reviewer 1.png' },
+        { kind: 'file', name: 'spec.md' },
+      ])
+      expect(quotesOf(parent.id)).toEqual([
+        expect.objectContaining({ source: 'Review', text: '@reviewer found a bug' }),
+      ])
+      expect(notesOf(parent.id)).toEqual([{ quote: 'Ask @reviewer', comment: 'check note', draft: false }])
+      const restoredSecond = outgoing(stateOf(parent.id)!, conversationLabel)
+      expect(restoredSecond.conversations).toEqual([other.id])
+      expect(restoredSecond.text).toContain('typing during request')
+      expect(restoredSecond.text).not.toContain('Referenced context:')
+      expect(restoredSecond.text).not.toContain('Notes on your reply:')
+      expect(restoredSecond.text).not.toContain('--- The conversation')
+
+      expect(sendFromComposer(parent, 'edited q1 ok')).toBe(true)
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(request.mock.calls[1]?.[1]).toMatchObject({
+        text: expect.stringContaining('edited q1 ok'),
+        images: [{ name: '@reviewer 1.png', mimeType: 'image/png', data: 'QUJD' }],
+      })
+      expect(useConversation.getState().held[parent.id]).toBe(true)
+
+      resolvers.shift()!.resolve({})
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3))
+      expect(request.mock.calls[2]?.[1]).toMatchObject({ text: 'queued q2' })
+      expect(useConversation.getState().held[parent.id]).toBe(false)
+      resolvers.shift()!.resolve({})
+      await vi.waitFor(() => expect(useConversation.getState().queues[parent.id]).toEqual([]))
+
+      useConversation.setState({
+        queues: {
+          [parent.id]: [
+            { id: 'mf1', text: 'manual q1', images: [], attachments: [], failed: true },
+            { id: 'mq2', text: 'manual q2', images: [], attachments: [] },
+          ],
+        },
+        held: { [parent.id]: false },
+      })
+      holdQueue(parent.id, true)
+      editQueued(parent.id, 'mf1')
+      expect(sendFromComposer(parent, 'manual q1 fail')).toBe(true)
+      resolvers.shift()!.reject(new Error('Still failing'))
+      await vi.waitFor(() => expect(useConversation.getState().queues[parent.id][0]?.text).toBe('manual q1 fail'))
+      expect(useConversation.getState().held[parent.id]).toBe(true)
+      const beforeTakeBack = request.mock.calls.length
+      unqueue(parent.id, useConversation.getState().queues[parent.id][0].id)
+      await Promise.resolve()
+      expect(useConversation.getState().held[parent.id]).toBe(true)
+      expect(useConversation.getState().queues[parent.id].map((q) => q.id)).toEqual(['mq2'])
+      expect(request).toHaveBeenCalledTimes(beforeTakeBack)
+    } finally {
+      clearAttachments(parent.id)
+      clearSessions()
+      useSettings.setState({ sendBehavior: prevBehavior })
+      useApp.setState({ agents: {}, drafts: {} })
+      useConversation.setState({ queues: {}, held: {}, sendNextAs: null })
       useTimelineUi.setState({ notes: {}, quotes: {} })
     }
   })

@@ -93,10 +93,26 @@ describe('the composer document', () => {
         { text: 'see ' },
         { chip: { kind: 'attachment', id: 'a', type: 'image', name: 'shot.png', mime: 'image/png' } },
         { text: ' here' },
-      ]),
+      ])!,
     )
     expect(outgoing(s).message).toBe('see [shot.png] here\nlater')
     expect(outgoing(s).attachments).toEqual(['a'])
+
+    let withConv = state('draft')
+    withConv = apply(
+      withConv,
+      prependPartsSpec(withConv, [
+        { text: 'see ' },
+        { chip: { kind: 'mention', path: 'conversation:c1', dir: false } },
+      ])!,
+    )
+    expect(outgoing(withConv, () => 'Fix login')).toEqual({
+      text: 'see @conversation:c1\ndraft',
+      attachments: [],
+      message: 'see 《Fix login》\ndraft',
+      conversations: ['c1'],
+    })
+    expect(prependPartsSpec(withConv, [])).toBeNull()
   })
 
   it('reads what the caret asks for', () => {

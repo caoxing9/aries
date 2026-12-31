@@ -25,11 +25,11 @@ import { type SendBehavior, useSettings } from '@/store/settings'
 import { limitWindow } from '../pages/records'
 import { usePlanReading } from '../planLimits'
 import { removeAttachment, useConversation } from '../conversation/store'
-import { type Queued, queueStatus } from '@aries/core/conversation'
+import { type Queued, queueStatus, queuedContent, bracketName, sentParts } from '@aries/core/conversation'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { useComposerUi } from './attach'
 import { editQueued, steerQueued, unqueue } from './actions'
-import { chipName, segments } from './doc'
+import { chipName } from './doc'
 
 const NO_QUEUE: Queued[] = []
 
@@ -121,22 +121,49 @@ export function QueueTrack({ agent }: { agent: Agent }) {
         </div>
       )}
       {shown.map((m) => {
+        const unpacked = queuedContent(m)
         const thumbs: [string, string | undefined][] = [
           ...m.images.map((i): [string, string | undefined] => [i.name, `data:${i.mime};base64,${i.data}`]),
           ...m.attachments.map((a): [string, string | undefined] => [String(a.fileName ?? ''), undefined]),
         ]
-        const line = segments(m.text).map((s, i) => {
+        const titles = new Set(unpacked.conversations.map((ref) => ref.name))
+        const line = sentParts(
+          unpacked.body,
+          titles,
+          m.images.map((i) => i.name),
+          m.attachments.map((a) => String(a.fileName ?? '')),
+        ).map((s, i) => {
+          if ('conversation' in s) return <span key={i}>《{s.conversation}》</span>
           if ('text' in s) return <span key={i}>{s.text.replace(/\n/g, ' ')}</span>
-          const at = thumbs.findIndex(([n]) => n.replace(/[[\]\n]/g, ' ').trim() === s.chip)
+          const at = thumbs.findIndex(([n]) => bracketName(n) === s.chip)
           const thumb = at >= 0 ? thumbs.splice(at, 1)[0][1] : undefined
           return <SentChip key={i} name={s.chip} thumb={thumb} onOpen={() => thumb && setPicture(thumb)} />
         })
+        const summary = [
+          unpacked.notes.length === 1
+            ? t('1 note')
+            : unpacked.notes.length > 1
+              ? tf('{} notes', unpacked.notes.length)
+              : '',
+          unpacked.quotes.length === 1
+            ? `${t('Quoted')} · ${unpacked.quotes[0].source}`
+            : unpacked.quotes.length > 1
+              ? tf('{} quotes', unpacked.quotes.length)
+              : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
         return (
           <div key={m.id} className="flex min-h-8 items-center gap-0.5">
             <div className="min-w-0 flex-1 truncate text-sm leading-8 text-foreground">
+              {summary && (
+                <span className="mr-1.5 inline-flex h-[18px] max-w-[200px] items-center rounded-md border border-border/70 bg-muted/50 px-1.5 align-middle text-xs leading-4 text-muted-foreground">
+                  <span className="truncate">{summary}</span>
+                </span>
+              )}
               {line}
-              {thumbs.map(([name, thumb]) => (
-                <SentChip key={name} name={name} thumb={thumb} onOpen={() => thumb && setPicture(thumb)} />
+              {thumbs.map(([name, thumb], idx) => (
+                <SentChip key={`${name}-${idx}`} name={name} thumb={thumb} onOpen={() => thumb && setPicture(thumb)} />
               ))}
             </div>
             <RowButton label={t('Edit')} onClick={() => editQueued(agent.id, m.id)}>

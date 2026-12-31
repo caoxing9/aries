@@ -39,6 +39,15 @@ describe('itemOf', () => {
       images: ['a.png', 'b.jpg'],
     })
     expect(itemOf({ type: 'user_message', text: 'hi' })).not.toHaveProperty('images')
+    expect(itemOf({ type: 'user_message', text: 'hi' })).not.toHaveProperty('files')
+    const file = itemOf({
+      type: 'user_message',
+      text: '[@reviewer notes]',
+      messageId: 'm2',
+      files: ['@reviewer notes', {}],
+    })
+    expect(file).toMatchObject({ files: ['@reviewer notes'] })
+    expect(applyLive([{ kind: 'user', text: '[@reviewer notes]', messageId: 'm2' }], file!)).toEqual([file])
   })
 
   it('reads a tool call with its summary and error', () => {

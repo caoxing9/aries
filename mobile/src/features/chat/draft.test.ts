@@ -24,6 +24,7 @@ const {
   conversationsComing,
   editQueued,
   firstMessage,
+  holdQueue,
   queuedWords,
   messageOf,
   chipsFromNames,
@@ -32,7 +33,9 @@ const {
   noteCaret,
   attachmentsOf,
   mentionPath,
+  removeFromQueue,
   sendFromComposer,
+  setDefaultBehavior,
   steerNow,
   bindSession,
   pruneAgentChatState,
@@ -599,6 +602,251 @@ describe('another conversation mentioned', () => {
         expect.objectContaining({ activeTurnBehavior: 'steer', roleMentions: [] }),
       )
       expect(useChat.getState().queues[K]).toEqual([])
+    } finally {
+      useChat.setState({ queues: {}, held: {}, sendNextAs: null })
+      bindSession(null)
+    }
+  })
+
+  it('preserves failed mobile idle and running steer/interrupt sends with image, uploaded file, conversation, and role snapshot without overwriting new drafts', async () => {
+    const provider = (roles: NonNullable<Provider['roles']>): Provider[] => [
+      { id: 'codex', label: 'Codex', status: 'ready', enabled: true, signedIn: true, models: [], modes: [], roles },
+    ]
+    const initial = provider([{ id: 'r-rev', name: 'reviewer', provider: 'codex' }])
+    const resolves: ((ok: boolean) => void)[] = []
+    const state = {
+      agents: { [K]: agent(K, 'Here', 'idle'), other: agent('other', '和 @reviewer 讨论') } as Record<string, Agent>,
+      providers: initial,
+      timelines: { other: { items: [{ kind: 'user', text: '@reviewer old turn' }] } } as Record<string, unknown>,
+    }
+    const sendMessage = vi.fn(() => new Promise<boolean>((resolve) => resolves.push(resolve)))
+    bindSession({
+      client: { request: vi.fn(async () => ({})) },
+      onServiceEvent: () => () => {},
+      store: { subscribe: () => () => {}, getState: () => state },
+      loadTimeline: vi.fn(async () => {}),
+      sendMessage,
+    } as unknown as Session)
+
+    try {
+      addImage(K, image('@reviewer 1.png'))
+      const fileAtt = {
+        id: 'file-ready',
+        kind: 'file' as const,
+        name: 'spec.md',
+        mime: 'text/markdown',
+        size: 16,
+        status: 'ready' as const,
+        file: { fileName: 'spec.md', mimeType: 'text/markdown', size: 16, path: '/tmp/spec.md' },
+      }
+      useChat.setState((s) => ({ attachments: { ...s.attachments, [K]: [...(s.attachments[K] ?? []), fileAtt] } }))
+      insertChips(K, [`a:${fileAtt.id}`])
+      insertText(K, ' 请让 @reviewer 看 ')
+      const end = (useChat.getState().drafts[K] ?? '').length
+      pickConversation(K, end, end, 'other')
+
+      expect(sendFromComposer(state.agents[K])).toBe(true)
+      setDraft(K, '随后输入的新草稿')
+      state.providers = provider([
+        { id: 'r-rev-v2', name: 'reviewer', provider: 'codex' },
+        { id: 'r-late', name: 'lateRole', provider: 'codex' },
+      ])
+
+      resolves.shift()!(false)
+      await vi.waitFor(() => expect(useChat.getState().queues[K]).toHaveLength(1))
+
+      const failed = useChat.getState().queues[K][0]
+      expect(failed.failed).toBe(true)
+      expect(failed.roleMentions).toEqual([{ id: 'r-rev', name: 'reviewer' }])
+      expect(failed.images).toEqual([{ name: '@reviewer 1.png', mime: 'image/png', data: 'AAAA' }])
+      expect(failed.attachments).toEqual([fileAtt.file])
+      expect(failed.conversations).toEqual([{ id: 'other', name: '和 @reviewer 讨论' }])
+      expect(useChat.getState().drafts[K]).toBe('随后输入的新草稿')
+
+      editQueued(K, failed.id)
+      expect(useChat.getState().queues[K]).toEqual([])
+      expect(useChat.getState().drafts[K]).toContain('随后输入的新草稿')
+      expect(useChat.getState().drafts[K]).not.toContain('--- The conversation')
+      expect(useChat.getState().chips[K]).toEqual([
+        expect.stringMatching(/^a:/),
+        expect.stringMatching(/^a:/),
+        'c:other',
+      ])
+      expect(attachmentsOf(K).map((a) => a.name)).toEqual(['@reviewer 1.png', 'spec.md'])
+
+      setDraft(K, '')
+      state.providers = initial
+      state.agents[K] = agent(K, 'Here', 'running')
+      setDefaultBehavior(() => 'interrupt')
+      setDraft(K, '普通词 @lateRole 中断')
+      expect(sendFromComposer(state.agents[K])).toBe(true)
+      state.providers = provider([
+        { id: 'r-rev', name: 'reviewer', provider: 'codex' },
+        { id: 'r-late', name: 'lateRole', provider: 'codex' },
+      ])
+      resolves.shift()!(false)
+      await vi.waitFor(() => expect(useChat.getState().queues[K]).toHaveLength(1))
+      const failedInterrupt = useChat.getState().queues[K][0]
+      expect(failedInterrupt).toMatchObject({ text: '普通词 @lateRole 中断', roleMentions: [], failed: true })
+
+      steerNow(state.agents[K], failedInterrupt.id)
+      expect(sendMessage).toHaveBeenLastCalledWith(
+        K,
+        '普通词 @lateRole 中断',
+        expect.objectContaining({ activeTurnBehavior: 'steer', roleMentions: [] }),
+      )
+      resolves.shift()!(true)
+      await vi.waitFor(() => expect(useChat.getState().queues[K]).toEqual([]))
+    } finally {
+      setDefaultBehavior(() => 'steer')
+      useChat.setState({ queues: {}, held: {}, sendNextAs: null })
+      bindSession(null)
+    }
+  })
+
+  it('pauses mobile queue while editing q1(failed) ahead of q2, blocks q2 until q1 delivers, preserves images and conversations on second failure, and respects Take back and manual hold', async () => {
+    const resolves: ((ok: boolean) => void)[] = []
+    const img = { name: '@reviewer 1.png', mime: 'image/png', data: 'AAAA' }
+    const file = { fileName: 'spec.md', mimeType: 'text/markdown', size: 16, path: '/tmp/spec.md' }
+    const other = agent('other', '和 @reviewer 讨论')
+    const state = {
+      agents: { [K]: agent(K, 'Here', 'idle'), other } as Record<string, Agent>,
+      providers: [] as Provider[],
+      timelines: { other: { items: [{ kind: 'user', text: 'old turn' }] } } as Record<string, unknown>,
+    }
+    const sendMessage = vi.fn(() => new Promise<boolean>((resolve) => resolves.push(resolve)))
+    bindSession({
+      client: { request: vi.fn(async () => ({})) },
+      onServiceEvent: () => () => {},
+      store: { subscribe: () => () => {}, getState: () => state },
+      loadTimeline: vi.fn(async () => {}),
+      sendMessage,
+    } as unknown as Session)
+
+    try {
+      useChat.setState({
+        queues: {
+          [K]: [
+            {
+              id: 'q1',
+              text: '[@reviewer 1.png] [spec.md] first broken 《和 @reviewer 讨论》\n\n--- The conversation "和 @reviewer 讨论" (claude in /w), which this message refers to:\n[user] old turn\nAries conversation id: other\n---',
+              images: [img],
+              attachments: [file],
+              conversations: [{ id: 'other', name: '和 @reviewer 讨论' }],
+              failed: true,
+            },
+            { id: 'q2', text: 'second queued', images: [], attachments: [] },
+          ],
+        },
+        held: { [K]: false },
+      })
+
+      editQueued(K, 'q1')
+      expect(useChat.getState().held[K]).toBe(true)
+      expect(useChat.getState().queues[K].map((q) => q.id)).toEqual(['q2'])
+      expect(sendMessage).not.toHaveBeenCalled()
+      expect(attachmentsOf(K).map((a) => a.name)).toEqual(['@reviewer 1.png', 'spec.md'])
+      expect(useChat.getState().chips[K]).toEqual([
+        expect.stringMatching(/^a:/),
+        expect.stringMatching(/^a:/),
+        'c:other',
+      ])
+      expect(useChat.getState().drafts[K]).not.toContain('--- The conversation')
+
+      insertText(K, ' retry')
+      expect(sendFromComposer(state.agents[K])).toBe(true)
+      setDraft(K, 'user typing while sending')
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+      expect(sendMessage).toHaveBeenLastCalledWith(
+        K,
+        expect.stringContaining('first broken 《和 @reviewer 讨论》 retry'),
+        expect.objectContaining({
+          images: [{ name: '@reviewer 1.png', mimeType: 'image/png', data: 'AAAA' }],
+          attachments: [file],
+        }),
+      )
+      expect(useChat.getState().held[K]).toBe(true)
+
+      resolves.shift()!(false)
+      await vi.waitFor(() => expect(useChat.getState().queues[K]).toHaveLength(2))
+      expect(useChat.getState().queues[K][0]).toMatchObject({
+        text: expect.stringContaining('first broken 《和 @reviewer 讨论》 retry'),
+        images: [img],
+        attachments: [file],
+        conversations: [{ id: 'other', name: '和 @reviewer 讨论' }],
+        failed: true,
+      })
+      expect(useChat.getState().queues[K][1].id).toBe('q2')
+      expect(useChat.getState().held[K]).toBe(false)
+      expect(useChat.getState().drafts[K]).toBe('user typing while sending')
+      expect(sendMessage).toHaveBeenCalledTimes(1)
+
+      editQueued(K, useChat.getState().queues[K][0].id)
+      expect(useChat.getState().held[K]).toBe(true)
+      expect(attachmentsOf(K).map((a) => a.name)).toEqual(['@reviewer 1.png', 'spec.md'])
+      expect(useChat.getState().chips[K]).toEqual([
+        expect.stringMatching(/^a:/),
+        expect.stringMatching(/^a:/),
+        'c:other',
+      ])
+      expect(useChat.getState().drafts[K]).toContain('user typing while sending')
+      expect(useChat.getState().drafts[K]).not.toContain('--- The conversation')
+      expect(sendFromComposer(state.agents[K])).toBe(true)
+      expect(sendMessage).toHaveBeenCalledTimes(2)
+      expect(sendMessage).toHaveBeenLastCalledWith(
+        K,
+        expect.stringContaining('first broken 《和 @reviewer 讨论》 retry'),
+        expect.objectContaining({
+          images: [{ name: '@reviewer 1.png', mimeType: 'image/png', data: 'AAAA' }],
+          attachments: [file],
+        }),
+      )
+      expect(useChat.getState().held[K]).toBe(true)
+
+      resolves.shift()!(true)
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(3))
+      expect(sendMessage).toHaveBeenLastCalledWith(K, 'second queued', expect.any(Object))
+      expect(useChat.getState().held[K]).toBe(false)
+      resolves.shift()!(true)
+      await vi.waitFor(() => expect(useChat.getState().queues[K]).toEqual([]))
+
+      useChat.setState({
+        queues: {
+          [K]: [
+            { id: 'tb1', text: 'failed take back', images: [], attachments: [], failed: true },
+            { id: 'tb2', text: 'continue after take back', images: [], attachments: [] },
+          ],
+        },
+        held: { [K]: false },
+      })
+      removeFromQueue(K, 'tb1')
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(4))
+      expect(sendMessage).toHaveBeenLastCalledWith(K, 'continue after take back', expect.any(Object))
+      resolves.shift()!(true)
+      await vi.waitFor(() => expect(useChat.getState().queues[K]).toEqual([]))
+
+      useChat.setState({
+        queues: {
+          [K]: [
+            { id: 'mh1', text: 'manual fail', images: [], attachments: [], failed: true },
+            { id: 'mh2', text: 'manual stay paused', images: [], attachments: [] },
+          ],
+        },
+        held: { [K]: false },
+      })
+      holdQueue(K, true)
+      editQueued(K, 'mh1')
+      setDraft(K, 'manual edited fail')
+      expect(sendFromComposer(state.agents[K])).toBe(true)
+      resolves.shift()!(false)
+      await vi.waitFor(() => expect(useChat.getState().queues[K][0]?.text).toBe('manual edited fail'))
+      expect(useChat.getState().held[K]).toBe(true)
+      const callsBeforeRemove = sendMessage.mock.calls.length
+      removeFromQueue(K, useChat.getState().queues[K][0].id)
+      await Promise.resolve()
+      expect(useChat.getState().held[K]).toBe(true)
+      expect(useChat.getState().queues[K].map((q) => q.id)).toEqual(['mh2'])
+      expect(sendMessage).toHaveBeenCalledTimes(callsBeforeRemove)
     } finally {
       useChat.setState({ queues: {}, held: {}, sendNextAs: null })
       bindSession(null)

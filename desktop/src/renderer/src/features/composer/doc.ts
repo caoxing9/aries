@@ -247,7 +247,7 @@ export function replaceMentionSpec(from: number, to: number, path: string, dir =
   }
 }
 
-export type Part = { text: string } | { chip: Extract<ChipData, { kind: 'attachment' }> }
+export type Part = { text: string } | { chip: ChipData }
 
 export function prependPartsSpec(state: EditorState, parts: Part[]) {
   let insert = ''
@@ -255,10 +255,12 @@ export function prependPartsSpec(state: EditorState, parts: Part[]) {
   for (const p of parts) {
     if ('text' in p) insert += p.text
     else {
-      chips.push({ from: insert.length, to: insert.length + 1, data: p.chip })
-      insert += OBJECT
+      const text = chipText(p.chip)
+      chips.push({ from: insert.length, to: insert.length + text.length, data: p.chip })
+      insert += text
     }
   }
+  if (!insert) return null
   const empty = isEmpty(outgoing(state))
   if (!empty) insert += '\n'
   const to = empty ? state.doc.length : 0

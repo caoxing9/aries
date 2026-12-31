@@ -23,7 +23,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated'
-import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentSegments } from '@aries/core/conversation'
+import { isImageName, onlyPictureNames, type RewindMode, rewindModes, sentParts } from '@aries/core/conversation'
 import { isOrchToolFailed, sameTurnSubagentEntries } from '@aries/core/turnSubagents'
 import {
   describe,
@@ -67,7 +67,6 @@ import {
   type QuotedContext,
   referredNames,
   retryWords,
-  splitConversationMentions,
   splitNotes,
   splitQuotes,
   workingLabel,
@@ -374,8 +373,8 @@ function UserBubble({
   const plainText = contextAt >= 0 ? afterQuotes.slice(0, contextAt).trimEnd() : afterQuotes
   const referred = referredNames(afterQuotes)
   const words = pictures.length && onlyPictureNames(plainText, item.images ?? []) ? '' : plainText
-  const parts = sentSegments(words)
-  const named = parts.filter((p) => 'chip' in p && isImageName(p.chip)).length
+  const parts = sentParts(words, referred, item.images, item.files)
+  const named = parts.filter((p) => 'chip' in p && p.image).length
   const above = pictures.slice(named)
   let picture = 0
   const scale = useTextScale()
@@ -454,16 +453,7 @@ function UserBubble({
                 if ('text' in p) {
                   return splitPullRequestLinks(p.text).map((part, j) =>
                     'text' in part ? (
-                      splitConversationMentions(part.text, referred).map((c, k, pieces) => {
-                        if ('text' in c) return c.text
-                        const prev = k > 0 ? pieces[k - 1] : j > 0 ? undefined : parts[i - 1]
-                        const opens =
-                          (k === 0 && j === 0 && !prev) || (!!prev && 'text' in prev && prev.text.endsWith('\n'))
-                        return [
-                          opens ? '\u200B' : null,
-                          <SentConversationChip key={`${i}-${j}-${k}`} name={c.conversation} scale={scale} />,
-                        ]
-                      })
+                      part.text
                     ) : (
                       <Text
                         key={`${i}-${j}`}
@@ -486,14 +476,18 @@ function UserBubble({
                     ),
                   )
                 }
-                const thumb = isImageName(p.chip) ? pictures[picture++] : undefined
                 const prev = parts[i - 1]
                 const opens = !prev || ('text' in prev && prev.text.endsWith('\n'))
+                if ('conversation' in p) {
+                  return [opens ? '\u200B' : null, <SentConversationChip key={i} name={p.conversation} scale={scale} />]
+                }
+                const thumb = p.image ? pictures[picture++] : undefined
                 return [
                   opens ? '\u200B' : null,
                   <SentChip
                     key={i}
                     name={p.chip}
+                    image={p.image}
                     thumb={thumb}
                     scale={scale}
                     onOpen={() => thumb && setShown(thumb)}
@@ -543,15 +537,18 @@ export function SentConversationChip({ name, scale }: { name: string; scale: num
 
 export function SentChip({
   name,
+  image,
   thumb,
   scale,
   onOpen,
 }: {
   name: string
+  image?: boolean
   thumb?: string
   scale: number
   onOpen: () => void
 }) {
+  const isImage = image ?? isImageName(name)
   const chip = (
     <View
       className="flex-row items-center rounded-md border border-primary/35 bg-background"
@@ -572,8 +569,8 @@ export function SentChip({
         />
       ) : (
         <Icon
-          sf={isImageName(name) ? 'photo' : 'doc'}
-          md={isImageName(name) ? 'image' : 'description'}
+          sf={isImage ? 'photo' : 'doc'}
+          md={isImage ? 'image' : 'description'}
           size={12 * scale}
           color="muted-foreground"
         />

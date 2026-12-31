@@ -108,6 +108,7 @@ export type Item =
       messageId?: string
       at?: string
       images?: string[]
+      files?: string[]
       source?: string
       orchestration?: OrchestrationDeliveryMeta
       from?: { agentId: string; title: string; provider?: string }
@@ -237,8 +238,10 @@ export function itemOf(v: unknown): Item | null {
   const text = str(v, 'text') ?? ''
   switch (str(v, 'type')) {
     case 'user_message': {
-      const raw = (v as { images?: unknown }).images
-      const images = Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : []
+      const names = (raw: unknown): string[] =>
+        Array.isArray(raw) ? raw.filter((n): n is string => typeof n === 'string') : []
+      const images = names((v as Json).images)
+      const files = names((v as Json).files)
       const source = str(v, 'source')
       const orchestration = orchestrationMetaOf((v as Json).orchestration)
       const f = (v as Json).from
@@ -258,6 +261,7 @@ export function itemOf(v: unknown): Item | null {
           messageId,
           at: str(v, 'at'),
           ...(images.length ? { images } : {}),
+          ...(files.length ? { files } : {}),
           ...(source ? { source } : {}),
           ...(orchestration ? { orchestration } : {}),
           ...(from ? { from } : {}),
@@ -367,7 +371,10 @@ export function cutBefore(items: Item[], messageId: string): Item[] {
 const saysMore = (row: Item, incoming: Extract<Item, { kind: 'user' }>): boolean =>
   row.kind === 'user' &&
   incoming.messageId !== undefined &&
-  ((!!incoming.images && !row.images) || (!!incoming.source && !row.source) || (!!incoming.from && !row.from))
+  ((!!incoming.images && !row.images) ||
+    (!!incoming.files && !row.files) ||
+    (!!incoming.source && !row.source) ||
+    (!!incoming.from && !row.from))
 
 interface ItemIndex {
   map: Map<string, number>

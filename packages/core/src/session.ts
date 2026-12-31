@@ -28,7 +28,7 @@ import {
   type TimelineTailEvent,
   withOlder,
 } from './timeline'
-import { messagePictures, wholeTool } from './conversation'
+import { attachmentNames, messagePictures, wholeTool } from './conversation'
 import { type RoleMentionRef, roleMentionsOf } from './mentions'
 import { type UserGroup, userGroupsOf } from './sidebar'
 import { mergeTurnSubagentsSnapshot, type TurnSubagentsSnapshot, turnSubagentsSnapshotOf } from './turnSubagents'
@@ -1136,11 +1136,8 @@ export function createSession(
     }))
     try {
       const body: Json = { agentId, text, messageId }
-      const imageNames = (extra.images ?? [])
-        .map((image) => (typeof image.name === 'string' ? image.name : ''))
-        .filter(Boolean)
       const roles =
-        extra.roleMentions !== undefined ? extra.roleMentions : roleMentionsOf(text, get().providers, imageNames)
+        extra.roleMentions ?? roleMentionsOf(text, get().providers, attachmentNames(extra.images, extra.attachments))
       if (roles.length) body.roleMentions = roles
       if (extra.activeTurnBehavior) body.activeTurnBehavior = extra.activeTurnBehavior
       if (extra.images?.length) body.images = extra.images

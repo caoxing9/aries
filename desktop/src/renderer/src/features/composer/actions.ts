@@ -14,12 +14,23 @@ import {
   removeFromQueue,
   rewind,
   sendQueued,
+  takeQueuedForEdit,
   useConversation,
 } from '../conversation/store'
-import type { Queued } from '@aries/core/conversation'
-import { onThisMac, useComposerUi } from './attach'
-import { isImageName, type Part, prependPartsSpec, segments } from './doc'
-import { edit, viewOf } from './editor'
+import { editableParts, type Queued, queuedContent } from '@aries/core/conversation'
+import { addQuote, useTimelineUi } from '../timeline/store'
+import { onThisMac, useComposerUi, withAttachmentInsertSuppressed } from './attach'
+import {
+  type ChipData,
+  CONVERSATION,
+  draftChangeSpec,
+  isImageName,
+  outgoing,
+  type Part,
+  prependPartsSpec,
+  segments,
+} from './doc'
+import { edit, stateOf, viewOf } from './editor'
 import { OPEN_MODE_MENU, OPEN_MODEL_PICKER } from './ModelPicker'
 import { type Native, terminalLine } from '@aries/core/slash'
 import {
@@ -250,23 +261,28 @@ export function escapeComposer(agent: Agent): boolean {
     const { [agent.id]: _q, ...queues } = s.queues
     return { queues, held: { ...s.held, [agent.id]: false } }
   })
-  let text = queued.map((m) => m.text).join('\n')
-  const draft = useApp.getState().drafts[agent.id] ?? ''
-  if (draft.trim()) text += `\n${draft}`
-  setDraft(agent.id, text)
+  for (let i = queued.length - 1; i >= 0; i--) putMessageBack(agent.id, queued[i])
   return true
 }
 
 export function editQueued(agentId: string, id: string): void {
-  const list = useConversation.getState().queues[agentId] ?? []
-  const m = list.find((q) => q.id === id)
+  const m = takeQueuedForEdit(agentId, id)
   if (!m) return
-  removeFromQueue(agentId, id)
   putMessageBack(agentId, m)
 }
 
-export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images' | 'attachments'>): void {
-  const chips: Extract<Part, { chip: unknown }>['chip'][] = []
+export function putMessageBack(
+  agentId: string,
+  m: Pick<Queued, 'text' | 'images' | 'attachments' | 'conversations' | 'draft'>,
+): void {
+  const { body, notes, quotes, conversations } = queuedContent(m)
+  if (notes.length) {
+    useTimelineUi.setState((s) => ({
+      notes: { ...s.notes, [agentId]: [...notes, ...(s.notes[agentId] ?? [])] },
+    }))
+  }
+  for (const q of quotes) addQuote(agentId, q)
+  const chips: Extract<ChipData, { kind: 'attachment' }>[] = []
   const made = [
     ...m.images.map((i) => {
       const a = {
@@ -294,21 +310,31 @@ export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images
       return a
     }),
   ]
-  const parts: Part[] = []
-  for (const s of segments(m.text)) {
-    if ('text' in s) parts.push({ text: s.text })
-    else {
-      const i = chips.findIndex((c) => c.name.replace(/[[\]\n]/g, ' ').trim() === s.chip)
-      if (i >= 0) parts.push({ chip: chips.splice(i, 1)[0] })
-      else parts.push({ text: `[${s.chip}]` })
+  const restored = editableParts(body, chips, conversations)
+  const parts: Part[] = restored.parts.map((part) => {
+    if ('text' in part) return part
+    if ('conversationId' in part)
+      return { chip: { kind: 'mention', path: `${CONVERSATION}${part.conversationId}`, dir: false } }
+    return { chip: part.attachment }
+  })
+  for (const chip of restored.free) parts.push({ chip })
+  if (made.length) {
+    withAttachmentInsertSuppressed(agentId, () => {
+      useConversation.setState((s) => ({
+        attachments: { ...s.attachments, [agentId]: [...made, ...(s.attachments[agentId] ?? [])] },
+      }))
+    })
+  }
+  if (parts.length) {
+    const curDraft = useApp.getState().drafts[agentId] ?? ''
+    if (!viewOf(agentId)) edit(agentId, (st) => draftChangeSpec(st, curDraft), curDraft)
+    edit(agentId, (st) => prependPartsSpec(st, parts), curDraft)
+    const st = stateOf(agentId)
+    if (st && !viewOf(agentId)) {
+      const nextText = outgoing(st).text
+      if ((useApp.getState().drafts[agentId] ?? '') !== nextText) setDraft(agentId, nextText)
     }
   }
-  chips.forEach((chip) => parts.push({ chip }))
-  edit(agentId, (st) => prependPartsSpec(st, parts), useApp.getState().drafts[agentId] ?? '')
-  if (made.length)
-    useConversation.setState((s) => ({
-      attachments: { ...s.attachments, [agentId]: [...(s.attachments[agentId] ?? []), ...made] },
-    }))
   viewOf(agentId)?.focus()
 }
 

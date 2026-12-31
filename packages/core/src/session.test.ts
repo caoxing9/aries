@@ -1148,6 +1148,17 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     await session.sendMessage('a1', '普通消息 @unknownRole @codex', { messageId: 'm-unknown' })
     expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
 
+    const notes = [{ id: 'f2', fileName: '@reviewer notes' }]
+    const screenshot = [{ name: '@reviewer shot', mimeType: 'image/png', data: 'AAAA' }]
+    await session.sendMessage('a1', '[@reviewer notes]', { messageId: 'm-attachment', attachments: notes })
+    expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
+    await session.sendMessage('a1', '请看 [@reviewer notes] [@reviewer shot] 请 @前端开发 核对', {
+      messageId: 'm-attachment-caption',
+      attachments: notes,
+      images: screenshot,
+    })
+    expect(fake.requests.at(-1)?.roleMentions).toEqual([{ id: 'r-fe', name: '前端开发' }])
+
     await session.sendMessage('a1', '', { messageId: 'm-empty' })
     expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
 
@@ -1169,9 +1180,9 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     ).toBe('queued')
     expect(
       conv.sendOrQueue(busy, {
-        text: '普通词 @lateRole 不应事后识别',
+        text: '普通词 @lateRole 不应事后识别 [@reviewer notes]',
         images: [],
-        attachments: [],
+        attachments: notes,
       }),
     ).toBe('queued')
     expect(conv.store.getState().queues.a1.map((item) => item.roleMentions)).toEqual([
@@ -1211,7 +1222,8 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     expect(fake.requests[1]).toMatchObject({
       type: 'send_agent_message_request',
       agentId: 'a1',
-      text: '普通词 @lateRole 不应事后识别',
+      text: '普通词 @lateRole 不应事后识别 [@reviewer notes]',
+      attachments: notes,
     })
     expect(fake.requests[1]).not.toHaveProperty('roleMentions')
 

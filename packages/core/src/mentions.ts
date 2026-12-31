@@ -1,7 +1,7 @@
 import type { ServiceClient } from './client'
 import type { NewAgentChoice } from './session'
 import { t } from './i18n'
-import { messageBody, onlyPictureNames, sentSegments, splitConversationMentions } from './text'
+import { messageBody, sentContent } from './text'
 import {
   type Agent,
   type AgentRole,
@@ -393,24 +393,21 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
 export function roleMentionsOf(
   text: string,
   providers: readonly Provider[],
-  imageNames?: readonly string[],
+  attachmentNames: readonly string[] = [],
 ): RoleMentionRef[] {
   const { words, referred } = messageBody(text)
   if (!words || !providers.length || !words.includes('@')) return []
-  if (imageNames?.length && onlyPictureNames(words, imageNames)) return []
+  const labels = new Set(attachmentNames)
   const seen = new Set<string>()
   const roles: RoleMentionRef[] = []
-  for (const seg of sentSegments(words)) {
+  for (const seg of sentContent(words, referred, labels)) {
     if (!('text' in seg)) continue
-    for (const piece of splitConversationMentions(seg.text, referred)) {
-      if (!('text' in piece)) continue
-      for (const part of splitModelMentions(piece.text, providers)) {
-        if (!('mention' in part) || !part.mention.role) continue
-        const { id, name } = part.mention.role
-        if (seen.has(id)) continue
-        seen.add(id)
-        roles.push({ id, name })
-      }
+    for (const part of splitModelMentions(seg.text, providers)) {
+      if (!('mention' in part) || !part.mention.role) continue
+      const { id, name } = part.mention.role
+      if (seen.has(id)) continue
+      seen.add(id)
+      roles.push({ id, name })
     }
   }
   return roles
@@ -531,7 +528,7 @@ export function conversationMentions(
   const viaParent = Boolean(effective?.targets.some((target) => target.role))
   return {
     direct: viaParent ? null : mentions,
-    issue: mentionIssue(effective, draft, providers, attachments, { queued: queued && !viaParent }),
+    issue: mentionIssue(effective, draft, providers, attachments, { queued: queued && !viaParent, viaParent }),
   }
 }
 
@@ -540,7 +537,7 @@ export function mentionIssue(
   raw: string,
   providers: readonly Provider[],
   attachments: readonly { kind: string; status?: string; file?: unknown }[],
-  options: { queued?: boolean; singleTargetOnly?: boolean } = {},
+  options: { queued?: boolean; singleTargetOnly?: boolean; viaParent?: boolean } = {},
 ): string | undefined {
   if ((!direct && /^\s*@model:/i.test(raw)) || direct?.prompt.startsWith('@model:'))
     return t('The mentioned provider is not available')
@@ -550,7 +547,9 @@ export function mentionIssue(
   }
   if (
     direct.targets.some(
-      (target) => !providers.some((entry) => entry.id === target.provider && providerAvailable(entry)),
+      (target) =>
+        !(options.viaParent && target.role) &&
+        !providers.some((entry) => entry.id === target.provider && providerAvailable(entry)),
     )
   )
     return t('The mentioned provider is not available')

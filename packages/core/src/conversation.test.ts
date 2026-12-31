@@ -4,6 +4,7 @@ import { providerOf } from './model'
 import {
   isImageName,
   sentSegments,
+  sentParts,
   applyPick,
   backgroundOf,
   backgroundWork,
@@ -420,6 +421,30 @@ describe('sent messages', () => {
     expect(sentSegments('[x.png]')).toEqual([{ chip: 'x.png' }])
     expect(sentSegments('[ x.png]')).toEqual([{ text: '[ x.png]' }])
   })
+  it('keeps referred titles intact and uses real attachment names for image and file chips', () => {
+    const title = '和 [图.png] @reviewer 讨论'
+    expect(
+      sentParts(
+        `请看《${title}》[@reviewer shot][@reviewer notes][plan.png] 请 @reviewer 核对`,
+        new Set([title]),
+        ['@reviewer shot'],
+        ['@reviewer notes', 'plan.png'],
+      ),
+    ).toEqual([
+      { text: '请看' },
+      { conversation: title },
+      { chip: '@reviewer shot', image: true },
+      { chip: '@reviewer notes', image: false },
+      { chip: 'plan.png', image: false },
+      { text: ' 请 @reviewer 核对' },
+    ])
+    expect(sentParts('See [legacy.jpg] [link]', new Set())).toEqual([
+      { text: 'See ' },
+      { chip: 'legacy.jpg', image: true },
+      { text: ' [link]' },
+    ])
+  })
+
   it('tells a picture by its name', () => {
     expect(isImageName('a.HEIC')).toBe(true)
     expect(isImageName('a.md')).toBe(false)

@@ -3,7 +3,7 @@ import { uuid } from './client'
 import {
   type BackgroundItem,
   backgroundOf,
-  bracketName,
+  attachmentNames,
   capRecord,
   commandsOf,
   enqueue,
@@ -139,6 +139,7 @@ export interface SendOrQueueOptions {
   attachments: Json[]
   conversations?: { id: string; name: string }[]
   behavior?: SendBehavior
+  draft?: Queued['draft']
 }
 
 export interface ConversationStoreOptions<ImgExtra extends object = Record<never, never>> {
@@ -235,6 +236,8 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
   const sessionBindListeners = new Set<() => void>()
   const uploads = new Map<string, PendingUpload>()
   const sendingQueued = new Set<string>()
+  const immediate = new Set<{ agentId: string; resume: boolean }>()
+  const edits = new Map<string, { at: number; autoHeld: boolean }>()
   let skipFlushAgent: string | null = null
   const askingCommands = new Set<string>()
   const subagentLoadGen = new Map<string, number>()
@@ -380,8 +383,8 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     attachments: Json[],
     behavior?: 'steer' | 'interrupt',
     roleMentions?: RoleMentionRef[],
+    messageId = uuid(),
   ): Promise<boolean> {
-    const messageId = uuid()
     const said = textToSend(text, images)
     const fileNames = attachments.map((a) => String(a.fileName ?? 'file'))
     options.onDeliver?.({ agentId, messageId, text: said, images, attachments, fileNames })
@@ -398,91 +401,155 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     return ok
   }
 
+  function stopAutoResume(agentId: string): void {
+    for (const request of immediate) {
+      if (request.agentId === agentId) request.resume = false
+    }
+  }
+
+  function removeFromQueue(agentId: string, id: string): void {
+    const { queues, held } = get()
+    if (!queues[agentId]?.some((q) => q.id === id)) return
+    const next = removeQueued(queues[agentId], id)
+    const edit = edits.get(agentId)
+    if (!next.length) edits.delete(agentId)
+    set({
+      queues: { ...queues, [agentId]: next },
+      ...(!next.length && edit?.autoHeld ? { held: { ...held, [agentId]: false } } : {}),
+    })
+  }
+
+  function takeQueuedForEdit(agentId: string, id: string): Queued | undefined {
+    const { queues, held } = get()
+    const list = queues[agentId]
+    const at = list?.findIndex((q) => q.id === id) ?? -1
+    if (at < 0 || sendingQueued.has(id)) return undefined
+    const item = list[at]
+    if (list.length === 1) {
+      removeFromQueue(agentId, id)
+      return item
+    }
+    stopAutoResume(agentId)
+    const edit = edits.get(agentId)
+    edits.set(agentId, { at: Math.min(at, edit?.at ?? at), autoHeld: edit?.autoHeld ?? !held[agentId] })
+    set({
+      queues: { ...queues, [agentId]: removeQueued(list, id) },
+      held: { ...held, [agentId]: true },
+    })
+    return item
+  }
+
   async function sendQueued(agentId: string, id: string, behavior?: 'steer' | 'interrupt'): Promise<boolean> {
     const item = get().queues[agentId]?.find((q) => q.id === id)
     if (!item || !session || sendingQueued.has(id)) return false
     const gen = sessionGen
-    const startSession = session
     sendingQueued.add(id)
     let ok = false
     try {
-      ok = await deliver(agentId, item.text, item.images, item.attachments, behavior, item.roleMentions)
+      ok = await deliver(agentId, item.text, item.images, item.attachments, behavior, item.roleMentions, item.id)
     } finally {
       if (sessionGen === gen) sendingQueued.delete(id)
     }
-    if (sessionGen !== gen || session !== startSession) return ok
+    if (sessionGen !== gen) return ok
     if (ok) {
       skipFlushAgent = agentId
       try {
-        set((s) => {
-          const cur = s.queues[agentId]
-          if (!cur?.some((q) => q.id === id)) return s
-          return { queues: { ...s.queues, [agentId]: removeQueued(cur, id) } }
-        })
+        removeFromQueue(agentId, id)
       } finally {
         skipFlushAgent = null
       }
-      return true
+    } else {
+      set((s) => {
+        const cur = s.queues[agentId]
+        if (!cur?.includes(item)) return s
+        return { queues: { ...s.queues, [agentId]: cur.map((q) => (q === item ? { ...q, failed: true } : q)) } }
+      })
     }
-    set((s) => {
-      const cur = s.queues[agentId]
-      if (!cur?.some((q) => q.id === id)) return s
-      return {
-        queues: {
-          ...s.queues,
-          [agentId]: cur.map((q) => (q.id === id ? { ...q, failed: true } : q)),
-        },
-      }
-    })
-    return false
+    return ok
+  }
+
+  async function sendImmediate(
+    agentId: string,
+    item: Queued,
+    behavior: 'steer' | 'interrupt' | undefined,
+    autoHeld: boolean,
+  ): Promise<void> {
+    const request = { agentId, resume: !!get().held[agentId] }
+    immediate.add(request)
+    const ok = await deliver(
+      agentId,
+      item.text,
+      item.images,
+      item.attachments,
+      behavior,
+      item.roleMentions,
+      item.id,
+    ).catch(() => false)
+    if (!immediate.delete(request)) return
+    const { queues, held } = get()
+    const release = request.resume && held[agentId] && (ok || autoHeld)
+    if (!ok) {
+      set({
+        queues: { ...queues, [agentId]: [{ ...item, failed: true }, ...(queues[agentId] ?? [])] },
+        ...(release ? { held: { ...held, [agentId]: false } } : {}),
+      })
+    } else if (release) {
+      set({ held: { ...held, [agentId]: false } })
+    } else {
+      flushQueues()
+    }
   }
 
   function sendOrQueue(agent: Agent, opts: SendOrQueueOptions): 'queued' | 'delivered' {
     const key = agent.id
-    const behavior = opts.behavior ?? get().sendNextAs ?? options.defaultBehavior()
-    set((s) => ({ sendNextAs: null, held: { ...s.held, [key]: false } }))
-    const running = isRunning(agent)
-    const busy = isBusyOrWaiting(agent)
-    if (busy && behavior === 'queue' && agent.pending.length === 0) {
-      const text = opts.text.trim()
-      const said = textToSend(text, opts.images)
-      const imageNames = opts.images.map((image) => bracketName(image.name)).filter(Boolean)
-      const providers = session?.store?.getState?.()?.providers ?? []
-      const item: Queued = {
-        id: uuid(),
-        text,
-        images: opts.images,
-        attachments: opts.attachments,
-        ...(opts.conversations !== undefined ? { conversations: opts.conversations } : {}),
-        roleMentions: roleMentionsOf(said, providers, imageNames),
-      }
-      set((s) => ({ queues: { ...s.queues, [key]: enqueue(s.queues[key], item) } }))
+    const { held, queues, sendNextAs } = get()
+    const behavior = opts.behavior ?? sendNextAs ?? options.defaultBehavior()
+    const text = opts.text.trim()
+    const said = textToSend(text, opts.images)
+    const labels = attachmentNames(opts.images, opts.attachments)
+    const providers = session?.store?.getState?.()?.providers ?? []
+    const item: Queued = {
+      id: uuid(),
+      text,
+      images: opts.images,
+      attachments: opts.attachments,
+      ...(opts.conversations ? { conversations: opts.conversations } : {}),
+      ...(opts.draft ? { draft: opts.draft } : {}),
+      roleMentions: roleMentionsOf(said, providers, labels),
+    }
+    const edit = edits.get(key)
+    edits.delete(key)
+    if (isBusyOrWaiting(agent) && behavior === 'queue' && agent.pending.length === 0) {
+      const next = enqueue(queues[key], item, edit?.at)
+      set({ sendNextAs: null, held: { ...held, [key]: false }, queues: { ...queues, [key]: next } })
       return 'queued'
     }
-    void deliver(
-      agent.id,
-      opts.text,
-      opts.images,
-      opts.attachments,
-      running ? (behavior === 'steer' ? 'steer' : 'interrupt') : undefined,
-    )
+    set({ sendNextAs: null })
+    const mode = isRunning(agent) ? (behavior === 'steer' ? 'steer' : 'interrupt') : undefined
+    void sendImmediate(key, item, mode, !!edit?.autoHeld)
     return 'delivered'
   }
 
   const setSendNextAs = (behavior: SendBehavior | null): void => set({ sendNextAs: behavior })
-  const removeFromQueue = (agentId: string, id: string): void =>
-    set((s) => ({ queues: { ...s.queues, [agentId]: removeQueued(s.queues[agentId], id) } }))
-  const holdQueue = (agentId: string, held: boolean): void => set((s) => ({ held: { ...s.held, [agentId]: held } }))
+
+  function holdQueue(agentId: string, held: boolean): void {
+    stopAutoResume(agentId)
+    const edit = edits.get(agentId)
+    if (edit) edit.autoHeld = false
+    set((s) => ({ held: { ...s.held, [agentId]: held } }))
+  }
 
   function flushQueues(): void {
     if (!canFlushQueues()) return
     const { queues, held } = get()
     const agents = session?.store?.getState?.()?.agents ?? {}
+    const pending = new Set(Array.from(immediate, (request) => request.agentId))
     for (const [agentId, list] of Object.entries(queues)) {
       if (agentId === skipFlushAgent) continue
       const agent = agents[agentId]
       const next = list[0]
       if (!next || next.failed || !agent || held[agentId]) continue
+      if (pending.has(agentId)) continue
       if (list.some((q) => sendingQueued.has(q.id))) continue
       if (isBusyOrWaiting(agent) || agent.pending.length > 0) continue
       void sendQueued(agentId, next.id)
@@ -830,6 +897,8 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
       subagentPendingUpserts.delete(id)
       subagentPendingRemovals.delete(id)
       backgroundLoadGen.delete(id)
+      edits.delete(id)
+      for (const request of immediate) if (request.agentId === id) immediate.delete(request)
       for (const q of before.queues[id] ?? []) sendingQueued.delete(q.id)
       for (const sub of before.subagents[id] ?? []) {
         removedSubs.add(sub.id)
@@ -903,6 +972,7 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     suggestSeq += 1
     for (const id of Array.from(uploads.keys())) resolvePendingUpload(id, { error: t('Not connected') })
     sendingQueued.clear()
+    immediate.clear()
     askingCommands.clear()
     subagentLoadGen.clear()
     subagentPendingUpserts.clear()
@@ -980,6 +1050,9 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
   }
 
   store.subscribe((s, prev) => {
+    if (s.queues !== prev.queues) {
+      for (const id of edits.keys()) if (!s.queues[id]?.length) edits.delete(id)
+    }
     if (s.queues !== prev.queues || s.held !== prev.held) flushQueues()
   })
 
@@ -1001,6 +1074,7 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     deliver,
     sendQueued,
     sendOrQueue,
+    takeQueuedForEdit,
     setSendNextAs,
     removeFromQueue,
     holdQueue,
