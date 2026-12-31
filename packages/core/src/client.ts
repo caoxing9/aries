@@ -266,9 +266,14 @@ export class ServiceClient {
     })
     link.send(JSON.stringify(opened.hello))
     const { pingMs, deadMs = 25_000 } = this.options
+    let tickedAt = Date.now()
     const ping = pingMs
       ? setInterval(() => {
-          if (Date.now() - this.heardAt > deadMs) link.close()
+          const now = Date.now()
+          const suspended = now - tickedAt > pingMs * 2
+          tickedAt = now
+          if (suspended && this.isOpen()) this.probe(link)
+          else if (now - this.heardAt > deadMs) link.close()
           else this.ping(link)
         }, pingMs)
       : null
@@ -297,12 +302,17 @@ export class ServiceClient {
     }
   }
 
-  check(withinMs = 2500): void {
-    const link = this.link
-    if (!link || this.state.status !== 'open') {
-      this.reconnect()
-      return
-    }
+  check(): void {
+    if (this.link && this.isOpen()) this.probe(this.link)
+    else if (this.retryTimer) this.reconnect()
+  }
+
+  pathChanged(): void {
+    if (this.link && this.isOpen()) this.probe(this.link)
+    else this.reconnect()
+  }
+
+  private probe(link: Link, withinMs = 2500): void {
     const sent = Date.now()
     this.ping(link)
     setTimeout(() => {

@@ -37,6 +37,7 @@ import * as mark from '@aries/core/mark'
 import * as ascii from '@aries/core/markAscii'
 import { useAppActive } from '@/lib/app'
 import { useAppIcon } from '@/lib/appIcon'
+import { useConnected } from '@/lib/connected'
 import { useScreenFocused } from '@/lib/focus'
 import { useTheme } from '@/lib/theme'
 
@@ -60,7 +61,13 @@ export function MarkVisibility({ visible, children }: { visible: boolean; childr
   return <VisibilityContext.Provider value={visible}>{children}</VisibilityContext.Provider>
 }
 
-export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: number }) {
+interface WorkingMarkProps {
+  size?: number
+  hostId?: string
+  still?: boolean
+}
+
+export const WorkingMark = memo(function WorkingMark({ size = 16, hostId, still: asked }: WorkingMarkProps) {
   const icon = useAppIcon((s) => s.id)
   const look = mark.markLook(icon)
   const { colors, dark } = useTheme()
@@ -73,7 +80,8 @@ export const WorkingMark = memo(function WorkingMark({ size = 16 }: { size?: num
   const active = useAppActive()
   const focused = useScreenFocused()
   const visible = useContext(VisibilityContext)
-  const still = reducedMotion || !active || !focused || !visible
+  const connected = useConnected(hostId)
+  const still = reducedMotion || !active || !focused || !visible || (asked ?? !connected)
   const box = { width: size, height: size }
   return (
     <View style={box} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">

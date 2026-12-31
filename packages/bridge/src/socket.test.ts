@@ -112,3 +112,19 @@ describe('Socket drain before EOF', () => {
     expect(received).toEqual([])
   })
 })
+
+describe('Socket closed by this end', () => {
+  it('ends at once, though a dead network never answers the close', async () => {
+    const { ws } = fakeWs()
+    ws.close = () => {
+      ws.readyState = 2
+    }
+    const sock = new Socket(ws)
+    let ended = false
+    void sock.closed.then(() => (ended = true))
+    sock.close()
+    await Promise.resolve()
+    expect(ended).toBe(true)
+    expect(sock.isClosed).toBe(true)
+  })
+})

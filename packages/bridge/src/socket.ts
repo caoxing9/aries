@@ -114,7 +114,6 @@ export class Socket {
     if (this.queue.length - this.queueHead >= MAX_QUEUED_FRAMES) {
       this.queue = []
       this.queueHead = 0
-      this.finish()
       this.close(1008, 'Receive queue overflow')
       return
     }
@@ -172,6 +171,7 @@ export class Socket {
   }
 
   close(code?: number, reason?: string): void {
+    this.finish()
     if (this.ws.readyState === OPEN || this.ws.readyState === CONNECTING) {
       try {
         this.ws.close(code, reason)

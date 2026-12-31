@@ -1,5 +1,6 @@
 import { b64, type Channel, type ChannelOptions, type Frame, Handshake } from './channel'
 import { type LinkUse, offerUrl, parsePairingLink, parseRelayOffer, type RelayOffer } from './links'
+import { firstUpstream } from './race'
 import { Socket, type WebSocketFactory } from './socket'
 
 export type Via = 'lan' | 'p2p' | 'relay' | 'direct'
@@ -24,6 +25,7 @@ export interface HostEnv {
 }
 
 export const P2P_MS = 8000
+export const PATH_HEAD_START_MS = 2500
 
 export function wsUrl(url: string): string {
   const u = url.trim()
@@ -242,10 +244,8 @@ export async function connectHost(env: HostEnv, url: string, options: ConnectOpt
     }
     const resting = p2p !== null && env.p2pResting?.(p2p.id) === true
     const order = options.prefer === 'relay' || resting ? [viaRelay, viaP2p] : [viaP2p, viaRelay]
-    for (const attempt of order) {
-      const upstream = await attempt()
-      if (upstream) return upstream
-    }
+    const upstream = await firstUpstream(order, PATH_HEAD_START_MS)
+    if (upstream) return upstream
     throw new Error(
       link.relay || p2p
         ? (errors.at(-1) ?? 'The computer did not answer')

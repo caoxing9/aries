@@ -210,7 +210,11 @@ export function startApp(): Promise<void> {
   const checkAll = () => {
     for (const kept of pool.values()) kept.session.client.check()
   }
-  let wentBackground = false
+  const pathChanged = () => {
+    p2pAgain()
+    for (const kept of pool.values()) kept.session.client.pathChanged()
+  }
+  let wentBackground = AppState.currentState === 'background'
   AppState.addEventListener('change', (state) => {
     const was = foreground
     foreground = state === 'active'
@@ -219,9 +223,9 @@ export function startApp(): Promise<void> {
     if (!foreground && was) {
       for (const kept of pool.values()) kept.flushCache(true)
     } else if (foreground && !was) {
-      if (wentBackground) p2pAgain()
+      if (wentBackground) pathChanged()
+      else checkAll()
       wentBackground = false
-      checkAll()
     }
   })
   let lastType: string | undefined
@@ -229,11 +233,9 @@ export function startApp(): Promise<void> {
   NetInfo.addEventListener((net) => {
     const online = net.isConnected !== false
     setOnline(online)
+    if (net.type === 'unknown') return
     const changed = lastType !== undefined && (net.type !== lastType || (online && lastOnline === false))
-    if (changed) {
-      p2pAgain()
-      checkAll()
-    }
+    if (changed) pathChanged()
     lastType = net.type
     lastOnline = online
   })
@@ -250,6 +252,13 @@ const emptyStore = {
 
 export function useApp<T>(selector: (s: SessionState) => T): T {
   const session = useActive((a) => a.session)
+  return useStore((session?.store ?? emptyStore) as Session['store'], selector)
+}
+
+export function useAppOf<T>(hostId: string | undefined, selector: (s: SessionState) => T): T {
+  const current = useActive((a) => a.session)
+  const named = useSessions((s) => (hostId === undefined ? undefined : s.sessions[hostId]))
+  const session = hostId === undefined ? current : named
   return useStore((session?.store ?? emptyStore) as Session['store'], selector)
 }
 
