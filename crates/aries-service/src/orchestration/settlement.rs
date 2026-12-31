@@ -412,38 +412,18 @@ pub(super) fn on_finished_with_interruption(
         )
     };
 
-    let hold_queue = if (worktree_info.is_some() || run_dir_info.is_some())
-        && (notify_parent || active_op_id.is_some())
-    {
+    if worktree_info.is_some() || run_dir_info.is_some() {
         let mut host = shared.borrow_mut();
-        let has_followups = host
-            .state
-            .worker_queues
-            .get(agent_id)
-            .is_some_and(|queue| !queue.is_empty());
-        if notify_parent || has_followups {
-            if let Some(worker) = host.state.agents.get_mut(agent_id) {
-                execution::mark_settling(worker);
-            }
-            host.orch.settling_workers.insert(agent_id.to_owned());
+        if let Some(worker) = host.state.agents.get_mut(agent_id) {
+            execution::mark_settling(worker);
         }
+        host.orch.settling_workers.insert(agent_id.to_owned());
         if let Some(ref oid) = active_op_id {
             operation::mark_settling(&mut host.state, oid);
         }
         let _ = host.persist();
-        has_followups && !notify_parent
-    } else {
-        false
-    };
+    }
     let finish = move |shared: &Shared, agent_id: &str, delivery: Value| {
-        if hold_queue {
-            let mut host = shared.borrow_mut();
-            host.orch.settling_workers.remove(agent_id);
-            if let Some(worker) = host.state.agents.get_mut(agent_id) {
-                execution::clear_settling(worker);
-            }
-            host.update_agent(agent_id);
-        }
         finish_worker_delivery(
             shared,
             agent_id,

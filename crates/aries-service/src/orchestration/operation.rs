@@ -466,6 +466,14 @@ pub(crate) fn latest_operation_for_target<'a>(
 }
 
 pub(crate) fn cancel_queued_operations_for_target(state: &mut State, target_agent_id: &str) {
+    cancel_queue(state, target_agent_id, false);
+}
+
+pub(super) fn abort_queued_followups(state: &mut State, target_agent_id: &str) {
+    cancel_queue(state, target_agent_id, true);
+}
+
+fn cancel_queue(state: &mut State, target_agent_id: &str, report: bool) {
     let queued = state.worker_queues.remove(target_agent_id);
     if let Some(items) = queued {
         let ts = now();
@@ -485,6 +493,9 @@ pub(crate) fn cancel_queued_operations_for_target(state: &mut State, target_agen
                     reset_at: None,
                 }
                 .to_value(ts.clone());
+                if report {
+                    inbox::report_undispatched(state, target_agent_id, op_id);
+                }
             }
         }
     }
@@ -516,7 +527,13 @@ pub(crate) fn fail_active_operations_on_restart(state: &mut State) {
             op["error"] = json!(restart_fail.detail);
         }
     }
-    state.worker_queues.clear();
+    for (worker_id, queue) in std::mem::take(&mut state.worker_queues) {
+        for item in queue {
+            if let Some(op_id) = item["operationId"].as_str() {
+                inbox::report_undispatched(state, &worker_id, op_id);
+            }
+        }
+    }
 }
 
 pub(crate) fn prune_operations(state: &mut State) {

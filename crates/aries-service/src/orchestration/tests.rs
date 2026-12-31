@@ -9,6 +9,8 @@ use super::tree::tree_stats;
 use super::*;
 use crate::state::State;
 
+mod queued_delivery;
+
 #[test]
 fn mcp_tool_schemas_stay_well_under_1kb_antigravity_limit() {
     let tools = mcp_tools(false);

@@ -9141,6 +9141,15 @@ done
 
 #[tokio::test]
 async fn worker_delivery_changes_only_when_each_followup_starts() {
+    queued_turn_return(false).await;
+}
+
+#[tokio::test]
+async fn a_failed_independent_turn_wakes_the_parent_for_its_canceled_followup() {
+    queued_turn_return(true).await;
+}
+
+async fn queued_turn_return(fail_first: bool) {
     let dir = tempfile::tempdir().unwrap();
     let repo_dir = dir.path().join("repo");
     fs::create_dir_all(&repo_dir).unwrap();
@@ -9186,6 +9195,10 @@ while IFS= read -r line; do
                 i=0
                 while [ ! -f "$RELEASE" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done
                 say '{{"method":"item/completed","params":{{"item":{{"type":"agentMessage","id":"m1","text":"TURN1_REPLY"}}}}}}'
+                if grep -q fail "$RELEASE"; then
+                    say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"failed","error":{{"message":"private failure","codexErrorInfo":"badRequest"}}}}}}}}'
+                    continue
+                fi
                 say '{{"method":"turn/completed","params":{{"turn":{{"id":"t1","status":"completed"}}}}}}'
             elif printf '%s' "$line" | grep -q "TURN2_FOLLOWUP"; then
                 say "{{\"id\":$id,\"result\":{{\"turn\":{{\"id\":\"t2\"}}}}}}"
@@ -9296,17 +9309,29 @@ done
     assert_eq!(active["workerId"], worker_id, "{waiting}");
     assert_eq!(&active["next"], next);
 
-    fs::write(&turn1_release, "go").unwrap();
+    fs::write(&turn1_release, if fail_first { "fail" } else { "go" }).unwrap();
 
     let wake_deadline = tokio::time::Instant::now() + Duration::from_secs(15);
     loop {
         let log = fs::read_to_string(&claude_log).unwrap_or_default();
+        if fail_first && log.contains(&op2) {
+            assert_eq!(log.matches(&op2).count(), 1);
+            assert!(log.contains("Canceled while queued"), "{log}");
+            assert!(!log.contains("TURN1_REPLY") && !log.contains("private failure"));
+            assert!(
+                !fs::read_to_string(&codex_log)
+                    .unwrap()
+                    .contains("TURN2_FOLLOWUP")
+            );
+            return;
+        }
         if log.contains("TURN2_REPLY") {
+            assert!(!fail_first);
             break;
         }
         assert!(
             tokio::time::Instant::now() < wake_deadline,
-            "parent should receive drained TURN2_REPLY automatically: {log}"
+            "parent should receive the requested follow-up result automatically: {log}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }

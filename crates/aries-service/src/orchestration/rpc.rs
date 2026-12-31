@@ -7,7 +7,7 @@ mod spawn_prep;
 mod sync;
 mod wait;
 
-use super::followup;
+use super::{followup, tree::is_notifying_worker};
 use crate::host::{Shared, envelope};
 use serde_json::Value;
 
@@ -32,11 +32,43 @@ pub(crate) fn handles_async(kind: &str) -> bool {
     )
 }
 
+async fn wait_for_independent_scan(shared: &Shared, worker_id: &str) {
+    let changes = shared.borrow().orch.worker_notify.clone();
+    loop {
+        let changed = changes.notified();
+        {
+            let host = shared.borrow();
+            if !host.orch.settling_workers.contains(worker_id)
+                || host
+                    .state
+                    .worker_queues
+                    .get(worker_id)
+                    .is_some_and(|q| !q.is_empty())
+                || host
+                    .state
+                    .agents
+                    .get(worker_id)
+                    .is_none_or(is_notifying_worker)
+            {
+                return;
+            }
+        }
+        changed.await;
+    }
+}
+
 pub(crate) async fn handle_async(
     shared: &Shared,
     request: &Value,
 ) -> Option<Result<Value, String>> {
     let kind = request["type"].as_str()?;
+    if matches!(
+        kind,
+        "agent.worker.send.request" | "agent.worker.apply.request" | "agent.worker.cleanup.request"
+    ) && let Some(worker_id) = request["workerId"].as_str()
+    {
+        wait_for_independent_scan(shared, worker_id).await;
+    }
     let reply = |mut payload: Value| {
         payload["requestId"] = request["requestId"].clone();
         envelope(&kind.replace("request", "response"), payload)
