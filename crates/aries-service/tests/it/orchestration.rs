@@ -545,8 +545,12 @@ async fn role_references_reach_the_lead_and_each_delegation_owns_its_reply() {
     })).await;
     let parent = created["payload"]["agent"]["id"].as_str().unwrap();
     wait_turn_done(&mut sock, parent).await;
+    fs::create_dir_all(home.join("uploads")).unwrap();
+    let upload = home.join("uploads/review-input");
+    fs::write(&upload, "notes").unwrap();
     let request = json!({
         "type":"send_agent_message_request", "agentId":parent, "messageId":"review-request",
+        "attachments":[{"path":upload, "fileName":"@auditor notes"}],
         "text":"@auditor check it", "roleMentions":[{"id":"r1","name":"auditor"}]
     });
     let mut stale = request.clone();
@@ -588,6 +592,8 @@ async fn role_references_reach_the_lead_and_each_delegation_owns_its_reply() {
         .find(|entry| entry["item"]["messageId"] == "review-request")
         .unwrap();
     assert_eq!(seen["item"]["text"], "@auditor check it");
+    assert_eq!(seen["item"]["files"], json!(["@auditor notes"]));
+    assert!(!seen["item"].to_string().contains("review-input"));
 
     let independent = ask(
         &mut sock,
