@@ -46,7 +46,7 @@ import { recallField, recalling, recallSpec, sentFrom } from './recall'
 
 export interface Handlers {
   submit(): void
-  submitOther?(): void
+  submitAs?(how: 'inverted' | 'interrupt'): void
   sendQueued?(): boolean
   escape?(): boolean
   menu?(key: 'down' | 'up' | 'left' | 'right' | 'pick' | 'close'): boolean
@@ -385,14 +385,19 @@ const keys = Prec.highest(
         return true
       },
     },
-    {
-      key: 'Mod-Shift-Enter',
-      run: (v) => {
+    ...(
+      [
+        ['Mod-Shift-Enter', 'inverted'],
+        ['Mod-Alt-Enter', 'interrupt'],
+      ] as const
+    ).map(([key, how]) => ({
+      key,
+      run: (v: EditorView) => {
         const h = of(v.state)
-        if (h) runLater(() => (h.submitOther ?? h.submit)())
+        if (h) runLater(() => (h.submitAs ? h.submitAs(how) : h.submit()))
         return true
       },
-    },
+    })),
     { key: 'Ctrl-Enter', run: (v) => of(v.state)?.sendQueued?.() ?? false },
     ...['Shift-Enter', 'Mod-Enter', 'Alt-Enter', 'Ctrl-Enter', 'Ctrl-j'].map((key) => ({ key, run: insertNewline })),
     { key: 'Ctrl-k', run: deleteToLineEnd },

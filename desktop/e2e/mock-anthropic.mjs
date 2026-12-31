@@ -179,6 +179,8 @@ function handle(req, res) {
       input = JSON.stringify({ command: 'sleep 120', description: 'Watch the build', run_in_background: true })
     } else if (/List the files slowly/i.test(latest)) {
       input = JSON.stringify({ command: 'sleep 6 && ls -la', description: 'List the files slowly' })
+    } else if (/Keep at it/i.test(latest)) {
+      input = JSON.stringify({ command: 'sleep 30 && ls -la', description: 'Keep at it' })
     } else if (/long story/.test(latest)) {
       return sse(res, [['message_start', message(id)], ...textBlock(0, STORY), ...end('end_turn')])
     } else if (/Take your time/.test(latest)) {

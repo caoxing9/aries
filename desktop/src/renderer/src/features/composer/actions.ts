@@ -321,8 +321,8 @@ export function unqueue(agentId: string, id: string): void {
   }))
 }
 
-export function invertedBehavior(): SendBehavior {
-  return useSettings.getState().sendBehavior === 'queue' ? 'steer' : 'queue'
+export function invertedBehavior(now: SendBehavior = useSettings.getState().sendBehavior): SendBehavior {
+  return now === 'queue' ? 'steer' : 'queue'
 }
 
 export function focusShown(): void {
