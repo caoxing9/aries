@@ -1045,6 +1045,37 @@ fn route_shorthand_parses_directives_and_rejects_unknown_tokens() {
 
 #[cfg(unix)]
 #[test]
+fn only_allowed_directories_get_review_guidance() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("workspace");
+    let inside = ws.join(".dev/review");
+    let outside = tmp.path().join("outside");
+    fs::create_dir_all(&inside).unwrap();
+    fs::create_dir_all(outside.join("child")).unwrap();
+    let link = ws.join("link");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    let error = |path: &str| {
+        read_attached_context_file(tmp.path(), "root", ws.to_str().unwrap(), path).unwrap_err()
+    };
+    for path in [".", "./", ".dev/review/", inside.to_str().unwrap()] {
+        let message = error(path);
+        assert!(
+            message.contains("omit `path`") && message.contains("prompt"),
+            "{message}"
+        );
+    }
+    for path in [outside.to_str().unwrap(), "link/child"] {
+        let message = error(path);
+        assert!(message.contains("escapes workspace"), "{message}");
+    }
+    for path in ["link", "link/", &format!("{}/", link.display())] {
+        let message = error(path);
+        assert!(message.contains("non-symlink"), "{message}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn context_file_attachment_validates_allowed_roots_and_blocks_traversal() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
@@ -1702,6 +1733,19 @@ fn mcp_call_request_forwards_context_notify_and_route_preview() {
     assert_eq!(
         file["context"],
         json!({"mode": "attach", "attachments": [{"kind": "file", "path": "notes.md"}]})
+    );
+    let clean = mcp_tool_request(
+        "orch_delegate",
+        "tok",
+        &json!({"to": "codex", "context": "clean", "prompt": "Review", "path": "notes.md"}),
+        false,
+    )
+    .unwrap()
+    .1;
+    assert_eq!(clean["context"]["mode"], "clean");
+    assert_eq!(
+        clean["context"]["attachments"],
+        file["context"]["attachments"]
     );
     let board = mcp_tool_request(
         "orch_delegate",

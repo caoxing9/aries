@@ -66,7 +66,7 @@ pub(crate) fn tool_schema(tool: OrchMcpTool) -> Value {
                     "role": {"type": "string", "description": "Execution defaults only. Use to=@name for a saved role."},
                     "isolation": {"type": "string", "enum": ["readonly", "isolated", "worktree", "shared"]},
                     "context": {"type": "string", "enum": ["clean", "brief", "diff", "attach", "fork"]},
-                    "path": {"type": "string"},
+                    "path": {"type": "string", "description": "Attach a file or board:itemId even with clean. Put directories in the prompt. Never sets cwd."},
                     "notifyParent": {"type": "boolean"},
                     "group": {"type": "string"},
                     "label": {"type": "string"},

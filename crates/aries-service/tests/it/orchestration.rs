@@ -2835,6 +2835,16 @@ done
             .any(|p| p["provider"] == "codex" && p["capabilities"]["hasReadOnlySandbox"] == true)
     );
 
+    let saved = ask(
+        &mut sock,
+        json!({"type": "set_daemon_config_request", "config": {"orchestration": {"roles": [{
+            "id": "clean-reviewer", "name": "reviewer", "provider": "codex",
+            "context": "clean", "modeId": "auto", "notifyParent": false
+        }]}}}),
+    )
+    .await;
+    assert_ne!(saved["type"], "rpc_error", "{saved}");
+
     // `aries mcp-orch` stdio calls `targets`, `spawn` alias, and `status` cleanly over UDS!
     let state_json: Value =
         serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
@@ -2842,6 +2852,7 @@ done
         .as_str()
         .unwrap()
         .to_owned();
+    let original_count = state_json["agents"].as_object().unwrap().len();
     let mut mcp = Command::new(env!("CARGO_BIN_EXE_aries-service"))
         .args(["mcp-orch", "--home"])
         .arg(svc.0.path())
@@ -2876,6 +2887,21 @@ done
             json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"orch_delegate","arguments":{"role":"reviewer","label":"via-mcp","effort":"high","prompt":"Check via MCP"}}})
         )
         .unwrap();
+        let directory = repo_dir.join(".dev/review");
+        fs::create_dir_all(&directory).unwrap();
+        let review = json!({
+            "to": "@reviewer", "context": "clean", "isolation": "readonly", "prompt": "Review .dev/review"
+        });
+        let mut with_directory = review.clone();
+        with_directory["path"] = json!(directory);
+        for (id, args) in [(5, with_directory), (6, review)] {
+            writeln!(
+                stdin,
+                "{}",
+                json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"orch_delegate","arguments":args}})
+            )
+            .unwrap();
+        }
     }
     let mcp_out = mcp.wait_with_output().unwrap();
     assert!(mcp_out.status.success());
@@ -2884,7 +2910,18 @@ done
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    assert_eq!(mcp_lines.len(), 4);
+    assert_eq!(mcp_lines.len(), 6);
+    let rejected = &mcp_lines[4]["result"];
+    assert_eq!(rejected["isError"], true, "{rejected}");
+    let message = rejected["content"][0]["text"].as_str().unwrap();
+    for hint in ["directory", "path", "prompt"] {
+        assert!(message.contains(hint), "{message}");
+    }
+    let retry = &mcp_lines[5]["result"];
+    assert!(retry["isError"].is_null(), "{retry}");
+    let worker: Value =
+        serde_json::from_str(retry["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(worker["isolation"], "shared-readonly", "{worker}");
     assert_eq!(mcp_lines[1]["result"], json!({}));
     assert!(mcp_lines[2]["result"]["isError"].is_null());
     let targets_text = mcp_lines[2]["result"]["content"][0]["text"]
@@ -2907,6 +2944,12 @@ done
         serde_json::from_slice(&fs::read(svc.0.path().join("state.json")).unwrap()).unwrap();
     assert_ne!(state_json["agents"][worker_id]["provider"], "claude");
     assert_eq!(state_json["agents"][worker_id]["thinkingOptionId"], "high");
+    let agents = &state_json["agents"];
+    assert_eq!(agents.as_object().unwrap().len(), original_count + 2);
+    let retried = &agents[worker["workerId"].as_str().unwrap()];
+    assert_eq!(retried["agentRoleId"], "clean-reviewer");
+    assert_eq!(retried["currentModeId"], "read-only");
+    assert_eq!(retried["lineage"]["isolation"], "shared-readonly");
 
     // Restore `aries.pid` and verify `daemon stop` cleans up `aries.sock`.
     fs::write(svc.0.path().join("aries.pid"), saved_pid).unwrap();
@@ -5207,6 +5250,27 @@ async fn composable_context_modes_and_path_traversal_rejection() {
     let turn = prompts.lines().last().unwrap();
     assert!(turn.contains("Still clean"));
     assert!(!turn.contains("UNCOMMITTED_DIFF_MARKER_99") && !turn.contains("Aries review context"));
+
+    let off = rpc_len();
+    let attached = ask(
+        &mut sock,
+        json!({
+            "type": "agent.worker.spawn.request", "parentAgentId": parent_id,
+            "to": "codex", "isolation": "readonly", "notifyParent": false,
+            "context": {"mode": "clean", "attachments": [{"kind": "file", "path": "notes.txt"}]},
+            "prompt": "Read the attached note"
+        }),
+    )
+    .await;
+    assert_eq!(
+        attached["type"], "agent.worker.spawn.response",
+        "{attached}"
+    );
+    wait_turn_done(&mut sock, attached["payload"]["workerId"].as_str().unwrap()).await;
+    let attached_rpc = rpc_since(off);
+    assert!(attached_rpc.contains("ATTACHED_FILE_MARKER_42"));
+    assert!(!attached_rpc.contains("PARENT_CONVERSATION_GOAL_TOKEN_777"));
+    assert!(!attached_rpc.contains("UNCOMMITTED_DIFF_MARKER_99"));
 
     // 2. `context.mode == "brief"` (includeDiff omitted/false): injects parent brief, NO git diff!
     let off = rpc_len();
