@@ -110,6 +110,7 @@ mod tests {
             .unwrap()
             .clone();
         assert_eq!(list.len(), 4);
+        assert!(list.iter().all(|role| role.get("notifyParent").is_none()));
         let side = list.iter().find(|r| r["shortcut"] == "btw").unwrap();
         assert_eq!(side["provider"], "work");
         assert_eq!(side["model"], "chosen");
@@ -156,6 +157,30 @@ mod tests {
         assert_eq!(list.len(), 4);
         let side = list.iter().find(|r| r["shortcut"] == "btw").unwrap();
         assert!(side.get("model").is_none());
+    }
+
+    #[test]
+    fn legacy_delivery_settings_drop_out_without_changing_the_roles_or_task_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let path = home.join("config.json");
+        let roles = json!([
+            {"id":"one","name":"one","provider":"codex","context":"clean","instructions":"Inspect changes"},
+            {"id":"two","name":"two","provider":"claude","workspace":"shared"}
+        ]);
+        let mut legacy = roles.clone();
+        legacy[0]["notifyParent"] = json!(false);
+        legacy[1]["notifyParent"] = json!(true);
+        let previous = json!({"orchestration":{"roles":legacy,"peerMessageLimit":9}});
+        let expected = json!({"orchestration":{"roles":roles,"peerMessageLimit":9}});
+        std::fs::write(&path, previous.to_string()).unwrap();
+        assert_eq!(initialize(home).unwrap(), expected);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            previous.to_string()
+        );
+        assert_eq!(update(home, &previous).unwrap(), expected);
+        assert_eq!(read(home).unwrap(), expected);
     }
 
     #[test]

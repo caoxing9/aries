@@ -292,17 +292,7 @@ fn validate_and_reserve_step1(
         context["includeDiff"] = json!(false);
     }
     let context_spec = parse_spawn_context(&context)?;
-    let notify_parent = agent_role
-        .as_ref()
-        .and_then(|r| r.notify_parent)
-        .or(requested_notify)
-        .unwrap_or_else(|| {
-            agent_initiated
-                || legacy
-                    .as_ref()
-                    .and_then(|r| r.notify_parent)
-                    .unwrap_or(true)
-        });
+    let notify_parent = requested_notify.unwrap_or(true);
     let raw_to = agent_role.as_ref().map(|r| r.provider.as_str()).or(raw_to);
     let raw_route = request
         .get("route")

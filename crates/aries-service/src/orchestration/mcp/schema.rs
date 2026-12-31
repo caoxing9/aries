@@ -5,7 +5,7 @@ pub(crate) fn mcp_instructions(messages_only: bool) -> &'static str {
     if messages_only {
         "Send messages to other Aries conversations the user mentioned using orch_send."
     } else {
-        "Cross-provider async collaboration via dedicated orch_* tools (orch_targets, orch_route, orch_delegate, orch_wait, orch_send, orch_status, orch_read, orch_diff, orch_artifacts, orch_apply, orch_cleanup, orch_cancel, orch_board, orch_subagents). Use provider-native tools for same-provider work; never write discovery scripts or polling loops; follow each response's next field."
+        "Cross-provider async collaboration via dedicated orch_* tools (orch_targets, orch_route, orch_delegate, orch_wait, orch_send, orch_status, orch_read, orch_diff, orch_artifacts, orch_apply, orch_cleanup, orch_cancel, orch_board, orch_subagents). Use the requested saved @role even on the same provider. Use native tools for other same-provider work. Choose notifyParent per task (default true). Follow each response's next field. Never write discovery scripts or polling loops."
     }
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn tool_schema(tool: OrchMcpTool) -> Value {
         }),
         OrchMcpTool::Delegate => json!({
             "name": tool.tool_name(),
-            "description": "Delegate to a provider or saved @role. Use readonly isolation for read-only tasks. Use native tools for same-provider work.",
+            "description": "Delegate to a saved @role or provider. Use readonly for review. Prefer native tools for unbound same-provider work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -17,13 +17,13 @@ description: Cross-provider collaboration via Aries (`aries_orch` MCP `orch_*` t
 
 When to delegate:
 - The user asks for another collaborator (`@codex`, "ask Gemini to review", "use gpt-x at high"): do it with the provider, model, effort, and role/isolation they asked for. If the user says not to delegate, don't.
-- Ordinary chat, merely mentioning or discussing a model, and small or simple changes: handle them yourself.
+- Handle ordinary chat and questions about models or roles yourself. A role reference alone does not request a new task.
 - Delegate on your own only when the gain is clear: an independent review or cross-check, or well-separated work that can run in parallel. One focused delegation beats many.
-- Same-provider parallel work: use your provider's native tools, not Aries.
+- When the user asks a saved @role to do work, use Aries with that exact target, even on the same provider. For other same-provider parallel work use native tools.
 
 How to delegate well:
 - The service already owns provider and model discovery. Never write Python, shell, or config-parsing code to discover them. Call `orch_targets` when you need the current list, or omit `to` on `orch_delegate` and let the service choose a ready provider from another family.
-- Write a self-contained prompt. Use `orch_targets` to see saved @roles, then pass the exact `@name` as `to`. Roles choose their account, model, permissions, workspace, context and result delivery. Roles can be edited, renamed or deleted. Never infer permissions from a name.
+- Use the conversation to write a self-contained task with the goal, relevant references, scope and expected result. Pass the exact saved `@name` as `to`. Use `orch_targets` when you need to discover roles. Each role defines its account, model, permissions, workspace and context. Roles can be edited, renamed or deleted. Never infer permissions from a name.
 - For a read-only request use `isolation: "readonly"`. To include uncommitted changes add `context: "diff"`. For an independent opinion choose a provider directly with `context: "clean"`. Other choices include `brief` (parent summary), `fork` (continue a conversation or use its summary), and `attach` (with `path`). Never widen permissions beyond what the user allowed.
 - Accounts marked `allowAutoRoute: false` in `targets` are reserved for the user: you cannot pick them (by id, label, `provider:model`, model name, or fallback). If the user asks for one, do not hand the task to another provider or account instead; tell them to start their message with `@<account>` to address it directly.
 - You own the outcome: check worker results, summarize them, and close worktree deliverables cleanly.
@@ -37,7 +37,7 @@ How to delegate well:
   CLI: `aries delegate --list [--json]`
 - Preview a target without starting anything: `orch_route` `{"to": "...", "route": {...}}` (same fields as `orch_delegate`; same answer `orch_delegate` would get).
 - Delegate (async): `orch_delegate` `{"to": "<@roleName|provider|provider:model|route:different_family+prefer_quota>", "route": {"strategy": "any|different_provider|different_family", "preferQuota": true, "requireCapabilities": [], "excludeProviders": [], "fallback": []}, "prompt": "...", "isolation": "readonly|isolated|worktree|shared", "context": "clean|brief|diff|fork|attach", "path": "<file or board:itemId to attach>", "notifyParent": true, "group": "<id>", "label": "<name>", "effort": "<level>"}`
-  A saved role can set `notifyParent`. For direct delegation it defaults to `true` (results come back to you automatically after your turn ends). With `false` nothing is delivered back: use it only for work whose result you will not report, and don't promise the user its result. Fallbacks are opt-in and never reach manual-only accounts.
+  Choose result delivery for each task. Leave `notifyParent` on by default so results arrive automatically after your turn ends. Verify the results and summarize them for the user. Use `notifyParent: false` or `--no-notify` only for work the user wants handled independently. Those results stay with the worker. Fallbacks are opt-in and never reach manual-only accounts.
   CLI: `aries delegate [--to <target> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff|fork] [--attach FILE|board:ID]... [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] <<'EOF'`
   `<focused instructions>`
   `EOF`
@@ -246,7 +246,7 @@ pub(crate) fn system_prompt_hint(
         format!(" Ready providers: {}.", providers.join(", "))
     };
     Some(format!(
-        "Aries cross-provider collaboration (`{}`): when the user asks for another provider, model, or account (e.g. `@codex`), or an independent cross-provider review or clearly separable parallel track is worth it, read that file and use the `aries_orch` MCP tools (`orch_targets`, `orch_delegate`, `orch_wait`, `orch_send`, `orch_read`, `orch_apply`, etc.) or `aries delegate` / `aries worker`. `orch_delegate` and `orch_send` are async: finish your turn so results arrive automatically or use blocking `orch_wait` when you need results in-turn; follow each tool response's `next` field, apply verified agent-managed worktree changes before reporting done, and never poll or sleep. The service already knows the providers and models, so never write a discovery script. Use `orch_targets` for a list, or call `orch_delegate` without `to` for an automatic different-family route. Handle ordinary chat, mere mentions of a model, and simple changes yourself; respect a request not to delegate; use native subagent/swarm/workflow tools for same-provider work.{}",
+        "Aries cross-provider collaboration (`{}`): when the user asks for another provider, model, or account (e.g. `@codex`), or an independent cross-provider review or clearly separable parallel track is worth it, read that file and use the `aries_orch` MCP tools (`orch_targets`, `orch_delegate`, `orch_wait`, `orch_send`, `orch_read`, `orch_apply`, etc.) or `aries delegate` / `aries worker`. `orch_delegate` and `orch_send` are async: finish your turn for automatic delivery on notifying tasks or use blocking `orch_wait` when you need results in-turn; follow each tool response's `next` field, apply verified agent-managed worktree changes before reporting done, and never poll or sleep. The service already knows the providers and models, so never write a discovery script. Use `orch_targets` for a list, or call `orch_delegate` without `to` for an automatic different-family route. Handle ordinary chat and questions about a model or role yourself; respect a request not to delegate; use the exact saved @role via Aries when requested and native subagent/swarm/workflow tools for other same-provider work.{}",
         skill_path.display(),
         targets
     ))

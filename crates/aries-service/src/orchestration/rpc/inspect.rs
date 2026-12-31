@@ -134,7 +134,7 @@ pub(super) async fn handle_read(shared: &Shared, request: &Value) -> Result<Valu
                 offset
             )
         } else if matches!(record["status"].as_str(), Some("running" | "initializing")) {
-            "Worker is still running. End your turn so final results arrive automatically instead of polling.".to_owned()
+            operation::running_worker_hint(&record)
         } else {
             "Full latest turn reply returned.".to_owned()
         };

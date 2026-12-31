@@ -361,6 +361,14 @@ pub(crate) fn send_turn(
     if let Err(error) = host.catch_up(agent_id) {
         eprintln!("Reading what was said outside Aries: {error}");
     }
+    let role_hint = if input["type"] == "send_agent_message_request"
+        && let Some(mentions) = input["roleMentions"].as_array().filter(|m| !m.is_empty())
+    {
+        let config = crate::config::read(&host.home).map_err(|error| error.to_string())?;
+        Some(crate::roles::mention_hint(&config, mentions)?)
+    } else {
+        None
+    };
     let pending_handoff = if source.is_none() {
         crate::orchestration::on_human_message(host, agent_id)
     } else {
@@ -371,6 +379,9 @@ pub(crate) fn send_turn(
         (None, Some(handoff)) => format!("{handoff}\n\n{prompt}"),
         (None, None) => prompt.to_owned(),
     };
+    if let Some(hint) = role_hint {
+        provider_prompt = format!("{hint}\n\n{provider_prompt}");
+    }
     let is_compact_cmd =
         prompt.trim_start().starts_with("/compact") || prompt.trim_start().starts_with("/compress");
     if !is_compact_cmd

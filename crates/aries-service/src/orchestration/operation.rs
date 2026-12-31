@@ -530,7 +530,7 @@ pub(crate) fn prune_operations(state: &mut State) {
 
 pub(crate) fn delegate_next_hint(notify_parent: bool, wake_group: Option<&str>) -> String {
     if !notify_parent {
-        return "Worker started with notifyParent=false (will not auto-report). Inspect later with status/read if needed.".to_owned();
+        return "Worker started independently (notifyParent=false). No automatic delivery. Use orch_read with the workerId if the user later asks for the result.".to_owned();
     }
     match wake_group.filter(|g| !g.is_empty()) {
         Some(group) => format!(
@@ -546,7 +546,7 @@ pub(crate) fn send_next_hint(
     queued_position: Option<usize>,
 ) -> String {
     if !notify_parent {
-        return "Message sent (notifyParent=false). Use status/read later if you need its reply."
+        return "Message sent independently (notifyParent=false). No automatic delivery. Use orch_read with the workerId if the user later asks for the result."
             .to_owned();
     }
     match delivery {
@@ -568,8 +568,17 @@ pub(crate) fn send_next_hint(
     }
 }
 
-pub(crate) fn worker_status_next_hint(
-    worker_id: &str,
+pub(super) fn running_worker_hint(worker: &Value) -> String {
+    if tree::is_notifying_worker(worker) {
+        "Still working asynchronously. End your turn for automatic delivery. Do not poll."
+            .to_owned()
+    } else {
+        "Running independently. No automatic delivery. Use read with the worker ID if the result is needed later.".to_owned()
+    }
+}
+
+fn worker_status_next_hint(
+    worker: &Value,
     status: &str,
     phase: &str,
     waiting_tools: &[String],
@@ -577,6 +586,7 @@ pub(crate) fn worker_status_next_hint(
     unread_completed: bool,
     last_failure: Option<&Value>,
 ) -> String {
+    let worker_id = worker["id"].as_str().unwrap_or_default();
     if !waiting_tools.is_empty() {
         return format!(
             "Blocked waiting on user approval for {}. Tell the user what needs approval or wait until they respond.",
@@ -584,7 +594,7 @@ pub(crate) fn worker_status_next_hint(
         );
     }
     if matches!(status, "running" | "initializing") || phase == "settling" {
-        return "Still working asynchronously. End your turn so results arrive automatically instead of polling.".to_owned();
+        return running_worker_hint(worker);
     }
     if unread_completed {
         return format!(
@@ -704,7 +714,7 @@ pub(crate) fn worker_status_projection(
             == Some(true);
     let has_unapplied_changes = !applied && (has_diff || artifact_count > 0);
     let next = worker_status_next_hint(
-        worker_id,
+        worker,
         status,
         phase,
         &waiting_tools,

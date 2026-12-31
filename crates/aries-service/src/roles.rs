@@ -19,8 +19,6 @@ pub(crate) struct AgentRole {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub notify_parent: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub shortcut: Option<String>,
     pub thinking_option_id: Option<String>,
     #[serde(default)]
@@ -142,6 +140,19 @@ pub(crate) fn validate(config: &Value, previous: &Value) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn remove_legacy_delivery(config: &mut Value) {
+    if let Some(roles) = config
+        .pointer_mut("/orchestration/roles")
+        .and_then(Value::as_array_mut)
+    {
+        for role in roles.iter_mut().filter_map(Value::as_object_mut) {
+            if matches!(role.get("notifyParent"), Some(Value::Bool(_) | Value::Null)) {
+                role.remove("notifyParent");
+            }
+        }
+    }
+}
+
 pub(crate) fn configured(config: &Value) -> Vec<AgentRole> {
     config["orchestration"]["roles"]
         .as_array()
@@ -189,12 +200,47 @@ pub(crate) fn resolve(
     Ok(Some(role))
 }
 
+pub(crate) fn mention_hint(config: &Value, mentions: &[Value]) -> Result<String, String> {
+    let roles = configured(config);
+    let mut targets = Vec::new();
+    for mention in mentions {
+        let role = roles
+            .iter()
+            .find(|role| mention["id"] == role.id && mention["name"] == role.name)
+            .ok_or("The role changed. Select the role again")?;
+        let target = format!("@{}", role.name);
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    Ok(format!(
+        "Saved Aries role references: {}. Follow the user's intent. Discussing a role does not request delegation. When asked to involve a role, use orch_delegate or aries delegate with its exact @name, even on the same provider. Write a self-contained task from this conversation with the relevant context, scope and expected result. Never substitute another account. Results return here by default for you to verify and summarize. Set notifyParent=false only for an explicitly independent task.",
+        targets.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn role() -> Value {
         json!({"id":"r1","name":"Test-审查员", "provider":"codex", "modeId":"auto-review"})
+    }
+
+    #[test]
+    fn role_references_use_saved_names_and_keep_role_instructions_private() {
+        let mut first = role();
+        first["instructions"] = json!("Only the worker sees this");
+        let second = json!({"id":"r2","name":"helper","provider":"codex"});
+        let config = json!({"orchestration":{"roles":[first,second]}});
+        let mentions = [role(), second, role()];
+        let hint = mention_hint(&config, &mentions).unwrap();
+        assert!(hint.contains("@Test-审查员, @helper"));
+        assert_eq!(hint.matches("@Test-审查员").count(), 1);
+        assert!(!hint.contains("Only the worker sees this"));
+        assert!(hint.contains("orch_delegate"));
+        assert!(mention_hint(&config, &[json!({"id":"r1","name":"helper"})]).is_err());
+        assert!(mention_hint(&config, &[json!({"id":"gone","name":"helper"})]).is_err());
     }
 
     #[test]
