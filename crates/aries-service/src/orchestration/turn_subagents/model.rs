@@ -69,6 +69,8 @@ pub(crate) struct TurnSubagent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_role_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub additions: Option<u64>,
@@ -147,6 +149,15 @@ pub(super) fn clean_model_id(raw: &str) -> Option<String> {
         _ => trimmed,
     };
     Some(cleaned.to_owned())
+}
+
+pub(super) fn is_worker_of(agent: &Value, parent_id: &str) -> bool {
+    agent.pointer("/lineage/role").and_then(Value::as_str) != Some("handoff")
+        && (agent["parentAgentId"].as_str() == Some(parent_id)
+            || agent
+                .pointer("/lineage/parentAgentId")
+                .and_then(Value::as_str)
+                == Some(parent_id))
 }
 
 pub(super) fn worker_role_key(role: Option<&str>) -> &'static str {

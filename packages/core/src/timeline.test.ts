@@ -905,6 +905,93 @@ describe('applyLiveBatch and indexed tool/compaction lookup', () => {
     expect(aBranchAppend[23]).toMatchObject({ callId: 'after-1', status: 'completed' })
   })
 
+  it('refreshes the first turn summary when an unseen tool is updated in place', async () => {
+    const page = {
+      epoch: 'ep',
+      hasOlder: true,
+      leadingTurnKey: 'u:one',
+      leadingTurnPrefix: { steps: 1, dockedSteps: 0, blocked: true, lastToolFailed: false },
+      entries: [{ seqStart: 3, seqEnd: 3, item: { type: 'assistant_message', text: 'Done' } }],
+    }
+    const tail = pageOf(page)
+    const asks: unknown[] = []
+    const fresh = await refreshTail({
+      ask: async ({ direction }) => {
+        asks.push(direction)
+        return direction === 'after'
+          ? {
+              epoch: 'ep',
+              reset: false,
+              entries: [{ seqStart: 2, seqEnd: 4, item: { type: 'tool_call', status: 'completed', callId: 'a' } }],
+            }
+          : {
+              ...page,
+              endCursor: { epoch: 'ep', seq: 4 },
+              leadingTurnPrefix: { ...page.leadingTurnPrefix, blocked: false },
+            }
+      },
+      current: () => tail,
+      events: () => [],
+      stale: () => false,
+      keepUnconfirmed: (_, record) => record,
+    })
+    expect(asks).toEqual(['after', 'tail'])
+    expect(fresh?.timeline.leadingTurnPrefix?.blocked).toBe(false)
+    expect(fresh?.timeline.endCursor?.seq).toBe(4)
+  })
+
+  it('keeps more than 200 rows and a concurrent older page when refreshing an unseen running call', async () => {
+    const prefix = { steps: 42, dockedSteps: 0, blocked: true, runningCallIds: ['early'], lastToolFailed: false }
+    const entries = Array.from({ length: 290 }, (_, i) => ({
+      seqStart: i + 4,
+      seqEnd: i + 4,
+      item: { type: 'tool_call', callId: 'c' + i, status: 'completed' },
+    }))
+    const page = { epoch: 'ep', hasOlder: true, leadingTurnKey: 'u:one', leadingTurnPrefix: prefix }
+    let current: TimelineTailState = pageOf({ ...page, entries: entries.slice(40) })
+    const first = current.items[0]
+    const asks: unknown[] = []
+    const fresh = await refreshTail({
+      ask: async ({ direction, leadingTurnCursor }) => {
+        asks.push([direction, leadingTurnCursor])
+        if (asks.length === 1) {
+          current = {
+            ...current,
+            ...withOlder(current, current, {
+              ...page,
+              leadingTurnPrefix: { ...prefix, steps: 2 },
+              entries: entries.slice(0, 40),
+            }),
+          }
+        }
+        return {
+          epoch: 'ep',
+          reset: false,
+          endCursor: { epoch: 'ep', seq: 294 },
+          entries: [{ seqStart: 2, seqEnd: 294, item: { type: 'tool_call', callId: 'early', status: 'completed' } }],
+          refreshedTurnPrefix: {
+            steps: asks.length === 1 ? 42 : 2,
+            dockedSteps: 0,
+            blocked: false,
+            lastToolFailed: false,
+          },
+        }
+      },
+      current: () => current,
+      events: () => [],
+      stale: () => false,
+      keepUnconfirmed: (_, record) => record,
+    })
+    expect(asks).toEqual([
+      ['after', { epoch: 'ep', seq: 44 }],
+      ['after', { epoch: 'ep', seq: 4 }],
+    ])
+    expect(fresh?.timeline.items).toHaveLength(290)
+    expect(fresh?.timeline.items[40]).toBe(first)
+    expect(fresh?.timeline.startCursor?.seq).toBe(4)
+    expect(fresh?.timeline.leadingTurnPrefix).toMatchObject({ steps: 2, blocked: false })
+  })
+
   it('parses turnSubagents and leadingTurnKey across pageOf, joinSince, and withOlder', async () => {
     const liveSnap = (revision: number, phase: string, turns: Record<string, unknown>, epoch = 'e1') => ({
       parentAgentId: 'p1',
@@ -951,10 +1038,12 @@ describe('applyLiveBatch and indexed tool/compaction lookup', () => {
       epoch: 'e1',
       hasOlder: true,
       leadingTurnKey: 'u:m2',
+      leadingTurnPrefix: { steps: 1, dockedSteps: 0, blocked: false, lastToolFailed: false },
       turnSubagents: liveSnap(5, 'active', { 'u:m2': group('u:m2', 10, 15, 'w:w2') }),
       entries: [{ seqStart: 12, seqEnd: 12, item: { type: 'assistant_message', text: 'mid turn tail' } }],
     })
     expect(tail.leadingTurnKey).toBe('u:m2')
+    expect(tail.leadingTurnPrefix?.steps).toBe(1)
     expect(tail.turnSubagents?.revision).toBe(5)
     expect(Object.keys(tail.turnSubagents?.turns ?? {})).toEqual(['u:m2'])
 
@@ -973,6 +1062,7 @@ describe('applyLiveBatch and indexed tool/compaction lookup', () => {
       keepUnconfirmed: (_, record) => record,
     })
     expect(afterRefreshed!.timeline.leadingTurnKey).toBe('u:m2')
+    expect(afterRefreshed!.timeline.leadingTurnPrefix).toBe(tail.leadingTurnPrefix)
     expect(afterRefreshed!.timeline.turnSubagents?.revision).toBe(6)
     expect(afterRefreshed!.timeline.turnSubagents?.live.phase).toBe('settled')
     expect(Object.keys(afterRefreshed!.timeline.turnSubagents?.turns ?? {}).sort()).toEqual(['u:m2', 'u:m3'])
@@ -987,6 +1077,7 @@ describe('applyLiveBatch and indexed tool/compaction lookup', () => {
       ],
     })!
     expect(older.leadingTurnKey).toBeUndefined()
+    expect(older.leadingTurnPrefix).toBeUndefined()
     expect(older.turnSubagents?.revision).toBe(6)
     expect(older.turnSubagents?.live.phase).toBe('settled')
     expect(Object.keys(older.turnSubagents?.turns ?? {}).sort()).toEqual(['u:m1', 'u:m2', 'u:m3'])
@@ -1007,5 +1098,6 @@ describe('applyLiveBatch and indexed tool/compaction lookup', () => {
     })
     expect(rewound!.timeline.turnSubagents).toBeUndefined()
     expect(rewound!.timeline.leadingTurnKey).toBeUndefined()
+    expect(rewound!.timeline.leadingTurnPrefix).toBeUndefined()
   })
 })

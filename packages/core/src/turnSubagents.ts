@@ -43,6 +43,7 @@ export interface TurnSubagent {
   provider: string
   model?: string
   role?: string
+  agentRoleName?: string
   detail?: string
   additions?: number
   deletions?: number
@@ -157,6 +158,7 @@ function turnSubagentOf(value: unknown): TurnSubagent | undefined {
   const seq = nonNegNum(raw.seq)
   const model = str(raw, 'model')
   const role = str(raw, 'role')
+  const agentRoleName = kind === 'worker' ? str(raw, 'agentRoleName')?.trim() : undefined
   const detail = str(raw, 'detail')
   const additions = nonNegNum(raw.additions)
   const deletions = nonNegNum(raw.deletions)
@@ -171,6 +173,7 @@ function turnSubagentOf(value: unknown): TurnSubagent | undefined {
     provider: typeof raw.provider === 'string' ? raw.provider : '',
     ...(model !== undefined ? { model } : {}),
     ...(role !== undefined ? { role } : {}),
+    ...(agentRoleName ? { agentRoleName } : {}),
     ...(detail !== undefined ? { detail } : {}),
     ...(additions !== undefined ? { additions } : {}),
     ...(deletions !== undefined ? { deletions } : {}),
@@ -275,6 +278,7 @@ export function sameTurnSubagentEntries(a: readonly TurnSubagent[], b: readonly 
         x.provider !== y.provider ||
         x.model !== y.model ||
         x.role !== y.role ||
+        x.agentRoleName !== y.agentRoleName ||
         x.detail !== y.detail ||
         x.additions !== y.additions ||
         x.deletions !== y.deletions ||
@@ -318,6 +322,7 @@ export function turnSubagentToNameCtx(
   return {
     ...(entry.seq !== undefined ? { seq: entry.seq } : {}),
     roleKey: turnSubagentRoleKey(entry),
+    agentRoleName: entry.agentRoleName,
     rawTitle: entry.title || providerLabel || fallbackLabel,
     ...(providerLabel ? { providerLabel } : {}),
     ...(modelLabel ? { modelLabel } : {}),

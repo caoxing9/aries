@@ -85,8 +85,11 @@
 //! (`pack.rs`): the package, what it counts on, the settings, and an
 //! automation set up with it.
 
+mod sign_in;
+
 use crate::host::{Shared, envelope};
 use serde_json::{Value, json};
+pub(crate) use sign_in::never_sent;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -1477,6 +1480,17 @@ async fn run(
     command: &str,
     patience: Duration,
 ) -> Result<String, String> {
+    run_for_code(home, plugin, command, patience)
+        .await
+        .map_err(|(_, said)| said)
+}
+
+async fn run_for_code(
+    home: &Path,
+    plugin: &Value,
+    command: &str,
+    patience: Duration,
+) -> Result<String, (Option<i32>, String)> {
     let output = tokio::time::timeout(
         patience,
         crate::platform::sh(command)
@@ -1487,8 +1501,8 @@ async fn run(
             .output(),
     )
     .await
-    .map_err(|_| format!("Took longer than {}s", patience.as_secs()))?
-    .map_err(|error| error.to_string())?;
+    .map_err(|_| (None, format!("Took longer than {}s", patience.as_secs())))?
+    .map_err(|error| (None, error.to_string()))?;
     let last = |bytes: &[u8]| {
         String::from_utf8_lossy(bytes)
             .lines()
@@ -1502,11 +1516,14 @@ async fn run(
         Ok(last(&output.stdout))
     } else {
         let said = last(&output.stderr);
-        Err(if said.is_empty() {
-            output.status.to_string()
-        } else {
-            said
-        })
+        Err((
+            output.status.code(),
+            if said.is_empty() {
+                output.status.to_string()
+            } else {
+                said
+            },
+        ))
     }
 }
 
@@ -1675,6 +1692,7 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
         )
         .await
         .map_err(RunGroupError::into_message)?;
+        sign_in::heard(shared, &plugin, output.status.code());
         return Ok(envelope(
             "plugin/use/response",
             json!({"requestId":request["requestId"],"code":output.status.code().unwrap_or(1),
@@ -2040,7 +2058,9 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
                 .as_str()
                 .ok_or("There is nothing to set up here")?;
             secluded(&data(&home, id))?;
-            json!({"said":run(&home, &plugin, setup, Duration::from_secs(900)).await?})
+            let said = run(&home, &plugin, setup, Duration::from_secs(900)).await?;
+            sign_in::signed_in(shared, &plugin);
+            json!({"said":said})
         }
         // A parameter's value for this computer; an empty one goes back
         // to what the manifest gives.
@@ -2119,6 +2139,7 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
             }
             for gone in std::iter::once(id).chain(with.iter().map(String::as_str)) {
                 mark(&home, "off", gone, false)?;
+                sign_in::forget(&home, gone)?;
                 clear_async(data(&home, gone)).await?;
             }
             json!({})
@@ -2138,15 +2159,21 @@ pub async fn handle(shared: &Shared, request: &Value) -> Result<Value, String> {
     // schedules run it.
     let mut plugins = Vec::new();
     for plugin in list(&home) {
-        let account = match plugin["status"].as_str() {
-            Some(status) => run(&home, &plugin, status, Duration::from_secs(8))
-                .await
-                .ok(),
+        let standing = match plugin["status"].as_str() {
+            Some(status) => {
+                Some(run_for_code(&home, &plugin, status, Duration::from_secs(8)).await)
+            }
             None => None,
         };
+        let signed_out = matches!(&standing, Some(Err((Some(sign_in::SIGNED_OUT_EXIT), _))));
+        let account = standing.and_then(Result::ok);
+        if account.is_some() {
+            sign_in::signed_in(shared, &plugin);
+        }
         let id = plugin["id"].clone();
         let mut plugin = shown(&home, plugin);
         plugin["account"] = json!(account);
+        plugin["signedOut"] = json!(signed_out);
         let (mut uses, mut active) = (0, 0);
         for schedule in shared.borrow().state.schedules.values() {
             if schedule["integration"] == id || schedule["plugin"] == id {

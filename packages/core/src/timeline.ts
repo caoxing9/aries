@@ -779,6 +779,54 @@ export interface Cursor {
   seq: number
 }
 
+export interface LeadingTurnPrefix {
+  startedAt?: string
+  latestMs?: number
+  steps: number
+  dockedSteps: number
+  blocked: boolean
+  runningCallIds?: string[]
+  lastToolFailed: boolean
+}
+
+function leadingTurnPrefixOf(value: unknown): LeadingTurnPrefix | undefined {
+  if (!value || typeof value !== 'object') return
+  const { steps, dockedSteps, startedAt, latestMs, blocked, runningCallIds, lastToolFailed } = value as Json
+  if (
+    typeof steps !== 'number' ||
+    !Number.isSafeInteger(steps) ||
+    steps < 0 ||
+    typeof dockedSteps !== 'number' ||
+    !Number.isSafeInteger(dockedSteps) ||
+    dockedSteps < 0 ||
+    dockedSteps > steps ||
+    typeof blocked !== 'boolean' ||
+    typeof lastToolFailed !== 'boolean'
+  )
+    return
+  return {
+    ...(typeof startedAt === 'string' ? { startedAt } : {}),
+    ...(typeof latestMs === 'number' && Number.isFinite(latestMs) ? { latestMs } : {}),
+    steps,
+    dockedSteps,
+    blocked,
+    ...(Array.isArray(runningCallIds) &&
+    runningCallIds.length &&
+    runningCallIds.every((id) => typeof id === 'string' && id.length > 0)
+      ? { runningCallIds }
+      : {}),
+    lastToolFailed,
+  }
+}
+
+function leadingTurnOf({
+  leadingTurnKey,
+  leadingTurnPrefix,
+}: Pick<TimelinePage, 'leadingTurnKey' | 'leadingTurnPrefix'>) {
+  if (!leadingTurnKey) return {}
+  return { leadingTurnKey, ...(leadingTurnPrefix ? { leadingTurnPrefix } : {}) }
+}
+
 export interface TimelinePage {
   items: Item[]
   startCursor?: Cursor
@@ -787,6 +835,7 @@ export interface TimelinePage {
   earlier?: Earlier
   turnSubagents?: TurnSubagentsSnapshot
   leadingTurnKey?: string
+  leadingTurnPrefix?: LeadingTurnPrefix
 }
 
 export interface TimelineTailEvent {
@@ -803,6 +852,7 @@ export interface TimelineTailState {
   earlier?: Earlier
   turnSubagents?: TurnSubagentsSnapshot
   leadingTurnKey?: string
+  leadingTurnPrefix?: LeadingTurnPrefix
   gap?: boolean
 }
 
@@ -866,7 +916,7 @@ export function mergeTimelineTail(
     page.turnSubagents,
     preservedPrefix ? 'page' : 'replace',
   )
-  const leadingTurnKey = preservedPrefix ? current.leadingTurnKey : page.leadingTurnKey
+  const leadingTurn = leadingTurnOf(preservedPrefix ? current : page)
 
   const epoch = page.endCursor?.epoch ?? current.endCursor?.epoch
   const replay = events
@@ -886,7 +936,7 @@ export function mergeTimelineTail(
       startCursor: current.startCursor,
       endCursor: current.endCursor ?? page.endCursor,
       ...(turnSubagents ? { turnSubagents } : {}),
-      ...(leadingTurnKey ? { leadingTurnKey } : {}),
+      ...leadingTurn,
     }
   if (replay.length === 0)
     return {
@@ -895,7 +945,7 @@ export function mergeTimelineTail(
       startCursor: stitchTail ? current.startCursor : page.startCursor,
       endCursor: page.endCursor,
       ...(turnSubagents ? { turnSubagents } : {}),
-      ...(leadingTurnKey ? { leadingTurnKey } : {}),
+      ...leadingTurn,
     }
   return {
     items: applyLiveBatch(
@@ -906,7 +956,7 @@ export function mergeTimelineTail(
     startCursor: stitchTail ? current.startCursor : page.startCursor,
     endCursor: { epoch: replay[replay.length - 1].epoch, seq: replay[replay.length - 1].seq },
     ...(turnSubagents ? { turnSubagents } : {}),
-    ...(leadingTurnKey ? { leadingTurnKey } : {}),
+    ...leadingTurn,
   }
 }
 
@@ -1041,6 +1091,7 @@ export function pageOf(payload: Json): TimelinePage {
   }
   const turnSubagents = turnSubagentsSnapshotOf(payload.turnSubagents)
   const leadingTurnKey = str(payload, 'leadingTurnKey')
+  const leadingTurnPrefix = leadingTurnPrefixOf(payload.leadingTurnPrefix)
   return {
     items: settled(parsed),
     startCursor: epoch && start !== undefined ? { epoch, seq: start } : undefined,
@@ -1048,7 +1099,7 @@ export function pageOf(payload: Json): TimelinePage {
     hasOlder: payload.hasOlder === true,
     ...(payload.earlier && typeof payload.earlier === 'object' ? { earlier: earlierOf(payload.earlier as Json) } : {}),
     ...(turnSubagents ? { turnSubagents } : {}),
-    ...(leadingTurnKey ? { leadingTurnKey } : {}),
+    ...leadingTurnOf({ leadingTurnKey, leadingTurnPrefix }),
   }
 }
 
@@ -1071,6 +1122,9 @@ function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | 
   const end = page.endCursor
   if (!from || !to || !end || payload.reset !== false || payload.hasNewer === true) return null
   if (end.epoch !== to.epoch || end.seq < to.seq) return null
+  const pending = base.leadingTurnPrefix?.runningCallIds
+  const refreshed = pending && leadingTurnPrefixOf(payload.refreshedTurnPrefix)
+  if (pending && !refreshed) return null
   const state: { items: Item[] | null; idx: ItemIndex | null } = { items: null, idx: null }
   const ensureDraft = (): { items: Item[]; idx: ItemIndex } => {
     if (!state.items) {
@@ -1090,6 +1144,7 @@ function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | 
       const draft = ensureDraft()
       applyLiveInPlace(draft.items, item, draft.idx, seqId)
     } else if (start < from.seq) {
+      if (item.kind === 'tool' && base.leadingTurnPrefix && !refreshed) return null
       if (item.kind === 'todo') earlier = { ...earlier, todo: item }
     } else if (item.kind === 'assistant' || item.kind === 'reasoning') {
       const cur = state.items ?? base.items
@@ -1112,14 +1167,20 @@ function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | 
   }
   if (state.idx) state.idx.owner = null
   const turnSubagents = mergeTurnSubagentsSnapshot(base.turnSubagents, page.turnSubagents, 'page')
+  let items = state.items ?? base.items
+  if (pending) {
+    const hidden = new Set(pending)
+    items = items.filter((item) => item.kind !== 'tool' || !hidden.has(item.callId))
+  }
   return {
-    items: state.items ?? base.items,
+    items,
     hasOlder: base.hasOlder,
     startCursor: from,
     endCursor: end,
     earlier,
     ...(turnSubagents ? { turnSubagents } : {}),
-    ...(base.leadingTurnKey ? { leadingTurnKey: base.leadingTurnKey } : {}),
+    ...leadingTurnOf(base),
+    ...(refreshed ? { leadingTurnPrefix: refreshed } : {}),
     gap: false,
   }
 }
@@ -1131,11 +1192,23 @@ export async function refreshTail(from: {
   stale: () => boolean
   keepUnconfirmed: (shown: Item[], record: Item[]) => Item[]
 }): Promise<{ timeline: TimelineTailState; payload: Json } | null> {
-  const kept = from.current()
-  if (kept?.endCursor && kept.startCursor && !kept.gap) {
-    const payload = await from.ask({ direction: 'after', cursor: kept.endCursor, limit: MOST_ROWS })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const kept = from.current()
+    if (!kept?.endCursor || !kept.startCursor || kept.gap) break
+    const payload = await from.ask({
+      direction: 'after',
+      cursor: kept.endCursor,
+      limit: MOST_ROWS,
+      ...(kept.leadingTurnPrefix?.runningCallIds ? { leadingTurnCursor: kept.startCursor } : {}),
+    })
     if (from.stale()) return null
     const now = from.current()
+    if (
+      kept.leadingTurnPrefix?.runningCallIds &&
+      now?.startCursor?.epoch === kept.startCursor.epoch &&
+      now.startCursor.seq < kept.startCursor.seq
+    )
+      continue
     const base = now && same(now.endCursor, kept.endCursor) ? now : kept
     const joined = now && same(now.startCursor, kept.startCursor) ? joinSince(base, payload) : null
     if (now && joined) {
@@ -1157,6 +1230,7 @@ export async function refreshTail(from: {
         payload,
       }
     }
+    break
   }
   const shown = from.current()?.items.length ?? 0
   const payload = await from.ask({ direction: 'tail', limit: Math.min(MOST_ROWS, Math.max(FIRST_ROWS, shown)) })
@@ -1174,7 +1248,7 @@ export async function refreshTail(from: {
       endCursor: merged.endCursor,
       earlier: page.earlier,
       ...(merged.turnSubagents ? { turnSubagents: merged.turnSubagents } : {}),
-      ...(merged.leadingTurnKey ? { leadingTurnKey: merged.leadingTurnKey } : {}),
+      ...leadingTurnOf(merged),
       gap: false,
     },
     payload,
@@ -1191,7 +1265,10 @@ export function withOlder(
   current: TimelineTailState,
   asked: TimelineTailState,
   payload: Json,
-): Pick<TimelineTailState, 'items' | 'hasOlder' | 'startCursor' | 'turnSubagents' | 'leadingTurnKey'> | null {
+): Pick<
+  TimelineTailState,
+  'items' | 'hasOlder' | 'startCursor' | 'turnSubagents' | 'leadingTurnKey' | 'leadingTurnPrefix'
+> | null {
   if (payload.reset === true || !same(current.startCursor, asked.startCursor)) return null
   const page = pageOf(payload)
   const calls = new Set(page.items.flatMap((i) => (i.kind === 'tool' && i.callId ? [i.callId] : [])))
@@ -1212,5 +1289,6 @@ export function withOlder(
     startCursor: page.startCursor ?? current.startCursor,
     ...(turnSubagents ? { turnSubagents } : {}),
     leadingTurnKey: page.leadingTurnKey,
+    leadingTurnPrefix: page.leadingTurnPrefix,
   }
 }

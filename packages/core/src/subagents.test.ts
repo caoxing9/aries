@@ -31,6 +31,7 @@ import {
   selectSidebarTreeChildren,
   summarizeUnifiedChildren,
   unifiedSiblingsForPanel,
+  workerAsChild,
   workerOrigin,
 } from './subagents'
 
@@ -348,6 +349,32 @@ describe('subagents unified child model', () => {
     expect(headerAsc.participantProviders).toEqual(['codex', 'gemini'])
     expect(headerDesc.featured && childKey(headerDesc.featured)).toBe('worker:w-new')
     expect(headerDesc.participantProviders).toEqual(['gemini', 'codex'])
+  })
+
+  it('uses the saved role name verbatim only in role templates and retains the underlying role', () => {
+    const worker = agentOf({
+      id: 'w1',
+      provider: 'codex',
+      agentRoleName: ' 前端开发 ',
+      lineage: { parentAgentId: 'p1', role: 'reviewer', visibility: 'supervised', label: 'Review: 缓存优化' },
+    })!
+    const child = workerAsChild('p1', worker, 2)
+    const ctx = childNameContext(child)
+    const tr = () => '审查'
+    expect(childRoleKey(child)).toBe('Review')
+    expect(formatChildName(ctx, DEFAULT_SUBTASK_NAME_FORMAT, tr)).toBe('#2 前端开发 · 缓存优化')
+    expect(formatChildDisplayName(childDisplayParts(child), tr)).toBe('#2 前端开发 · 缓存优化')
+    expect(formatChildName(ctx, '{nn} {role} · {title}', tr)).toBe('02 前端开发 · 缓存优化')
+    expect(formatChildName(ctx, '{title}', tr)).toBe('Review: 缓存优化')
+    expect(formatChildName({ ...ctx, agentRoleName: ' ' }, DEFAULT_SUBTASK_NAME_FORMAT, tr)).toBe('#2 审查 · 缓存优化')
+  })
+
+  it('shows a mentioned name once without rewriting the label in title-only formats', () => {
+    const ctx = { seq: 1, roleKey: 'Task' as const, agentRoleName: 'UI [v2]', rawTitle: 'UI [v2] · 调整布局' }
+    expect(formatChildName(ctx)).toBe('#1 UI [v2] · 调整布局')
+    expect(formatChildName(ctx, '#{n} {title}')).toBe('#1 UI [v2] · 调整布局')
+    expect(formatChildName({ ...ctx, rawTitle: 'UI [v2] 设计' })).toBe('#1 UI [v2] · UI [v2] 设计')
+    expect(formatChildName({ ...ctx, roleKey: 'Review', rawTitle: 'Review · UI [v2]' })).toBe('#1 UI [v2]')
   })
 
   it('assigns stable chronological sequence numbers and formats role-prefixed titles without double prefixes', () => {

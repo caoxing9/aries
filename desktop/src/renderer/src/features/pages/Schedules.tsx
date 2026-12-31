@@ -1458,8 +1458,14 @@ function RunEntry({ run }: { run: ScheduleRun }) {
         {run.agentId && <ChevronRight className="size-(--icon-sm) text-muted-foreground/70" />}
       </div>
       {run.error && <p className="line-clamp-3 text-sm text-destructive">{t(run.error)}</p>}
-      {run.replies.map(([action, words], i) => (
-        <p key={i} className="line-clamp-2 text-sm">{`${action === 'react' ? '☺' : '↩'} ${words}`}</p>
+      {run.replies.map((reply, i) => (
+        <div key={i} className="flex flex-col gap-0.5 text-sm">
+          <p className="line-clamp-2">{`${reply.action === 'react' ? '☺' : '↩'} ${reply.text}`}</p>
+          {reply.waiting && <p className="text-warning">{t('Not sent yet: it goes out by itself later')}</p>}
+          {reply.failed !== undefined && (
+            <p className="line-clamp-2 text-destructive">{tf('Could not be sent: {}', reply.failed)}</p>
+          )}
+        </div>
       ))}
       {run.output && <p className="line-clamp-4 text-sm whitespace-pre-wrap text-muted-foreground">{run.output}</p>}
     </div>

@@ -3,7 +3,7 @@ use super::live::{LiveContext, build_live_projection};
 use super::matcher::{
     NativeSub, WorkerObsSource, count_legacy_delivery_labels, resolve_legacy_worker_uniquely,
 };
-use super::model::{TurnSubagentsGroup, TurnSubagentsSnapshot};
+use super::model::{TurnSubagentsGroup, TurnSubagentsSnapshot, is_worker_of};
 use super::settled::{SettledTurnContext, project_settled_turn};
 use crate::{
     orchestration::AgentIndex,
@@ -14,13 +14,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 fn is_direct_child_of(agent: &Value, parent_id: &str) -> bool {
-    agent["archivedAt"].is_null()
-        && agent.pointer("/lineage/role").and_then(Value::as_str) != Some("handoff")
-        && (agent["parentAgentId"].as_str() == Some(parent_id)
-            || agent
-                .pointer("/lineage/parentAgentId")
-                .and_then(Value::as_str)
-                == Some(parent_id))
+    agent["archivedAt"].is_null() && is_worker_of(agent, parent_id)
 }
 
 pub(crate) fn has_turn_subagents_signal(state: &State, parent_id: &str, rows: &[Row]) -> bool {
@@ -168,6 +162,8 @@ pub(crate) fn project_turn_subagents(
     let live_result = build_live_projection(&live_ctx);
 
     let settled_ctx = SettledTurnContext {
+        state,
+        parent_id,
         parent_provider,
         workers: &workers,
         workers_by_id: &workers_by_id,

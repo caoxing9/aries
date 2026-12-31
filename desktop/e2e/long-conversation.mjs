@@ -31,19 +31,23 @@ for (let turn = 0; turn < 60; turn++) {
     at,
   })
   if (turn === 59) push({ type: 'todo', tasks: true, items: [{ text: 'Still to do', completed: false }] })
-  for (let step = 0; step < (turn === 59 ? 120 : 2); step++)
+  for (let step = 0; step < (turn === 59 ? 120 : 2); step++) {
+    const stepAt = step >= 100 ? new Date(start + 20_000).toISOString() : at
+    if (step === 110) push({ type: 'user_message', source: 'orchestration', text: 'Worker update', at: stepAt })
+    if (step === 116) push({ type: 'assistant_message', text: 'Finishing the checks.', at: stepAt })
     push({
       type: 'tool_call',
       callId: `c${turn}-${step}`,
       name: 'Bash',
       status: 'completed',
-      at,
+      at: stepAt,
       detail: {
         type: 'shell',
         command: `step ${turn}-${step}`,
         output: `${'x'.repeat(8000)}MIDDLE${'y'.repeat(8000)}`,
       },
     })
+  }
   push({ type: 'assistant_message', text: `Answer ${turn}`, at: new Date(start + 37_000).toISOString() })
 }
 
@@ -78,11 +82,40 @@ try {
   await open('The other one')
   await quiet()
   asks.length = bytes = 0
+  const opening = await page.evaluateHandle(() => {
+    const states = []
+    const observer = new MutationObserver(() => {
+      const el = document.querySelector('[data-testid="timeline"]')
+      if (!el?.textContent.includes('Answer 59')) return
+      const toggle = el.querySelector('[data-turn-toggle="tm:u:m59"]')
+      states.push({
+        hasPrompt: el.textContent.includes('Question 59'),
+        expanded: toggle?.getAttribute('aria-expanded'),
+        label: toggle?.textContent,
+        progress: el.textContent.includes('Finishing the checks.'),
+        commands: /ran \d+ commands?/i.test(el.textContent),
+      })
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => {
+      observer.disconnect()
+      return states
+    }
+  })
   await open('The long one')
   await timeline.getByText('Answer 59').waitFor()
   await quiet()
   console.log('opened with', asks.map((a) => `${a.direction} ${a.limit}`).join(', '), `· ${bytes} bytes`)
   assert.deepEqual([asks[0].direction, asks[0].limit], ['tail', 10])
+  const states = await opening.evaluate((finish) => finish())
+  assert.equal(states[0]?.hasPrompt, false)
+  assert.equal(states.at(-1)?.hasPrompt, true)
+  for (const state of states) {
+    assert.equal(state.expanded, 'false')
+    assert.equal(state.label, 'Worked for 37s')
+    assert.equal(state.progress, false)
+    assert.equal(state.commands, false)
+  }
   const fits = await timeline.evaluate((el) => el.scrollHeight > el.clientHeight)
   assert.ok(fits, 'there is something to scroll')
   assert.ok(asks.length < 9, `${asks.length} asks`)
@@ -226,6 +259,42 @@ try {
     Math.abs((await section.boundingBox()).y - reading.y) < 2,
     'automatic folding preserves the reading position',
   )
+  let resume
+  await page.routeWebSocket(/127[.]0[.]0[.]1|localhost/, (ws) => {
+    const server = ws.connectToServer()
+    ws.onMessage((data) => {
+      const m = typeof data === 'string' && data.includes('fetch_agent_timeline') && JSON.parse(data).message
+      if (!resume && m && m.agentId === long.agentId && m.direction === 'before') {
+        resume = () => server.send(data)
+      } else server.send(data)
+    })
+  })
+  await page.reload()
+  await page.locator('[data-conn="open"]').first().waitFor({ timeout: 30_000 })
+  await open('The long one')
+  await answer(59).waitFor()
+  assert.equal(await question(59).count(), 0)
+  await details.focus()
+  await details.press('Enter')
+  await page.getByText('Only loaded steps are listed below.').waitFor({ timeout: 5000 })
+  await page.getByText(/37s · 120 steps/).waitFor({ timeout: 5000 })
+  await page.getByText('+0:37', { exact: true }).waitFor({ timeout: 5000 })
+  await page.keyboard.press('Escape')
+  const last = timeline.locator('[data-turn-toggle="tm:u:m59"]')
+  assert.equal(await last.getAttribute('aria-expanded'), 'false')
+  await last.click()
+  const finishing = timeline.getByText('Finishing the checks.')
+  await finishing.waitFor({ timeout: 5000 })
+  assert.ok(resume)
+  resume()
+  await question(59).waitFor({ timeout: 8000 })
+  assert.equal(await last.getAttribute('aria-expanded'), 'true')
+  assert.equal(await last.innerText(), 'Worked for 37s')
+  assert.equal(await finishing.count(), 1)
+  assert.ok(await last.evaluate((el) => el === document.activeElement))
+  await page.keyboard.press('Space')
+  await finishing.waitFor({ state: 'detached', timeout: 2000 })
+  assert.equal(await last.getAttribute('aria-expanded'), 'false')
   assert.deepEqual(t.errors, [])
   console.log('ok')
 } finally {

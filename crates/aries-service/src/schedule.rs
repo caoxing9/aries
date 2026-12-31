@@ -29,6 +29,9 @@ use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
 use std::{process::Stdio, time::Duration};
 
+mod outbox;
+pub(crate) use outbox::{Outbox, send_waiting};
+
 /// Event ids an automation remembers, the oldest forgotten first.
 const SEEN: usize = 500;
 /// Runs kept of an automation.
@@ -651,6 +654,22 @@ fn set(schedule: &Value, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+struct Failure {
+    code: Option<i32>,
+    said: String,
+    last_words: String,
+}
+
+impl Failure {
+    fn before_it_ended(said: String) -> Self {
+        Self {
+            code: None,
+            last_words: said.clone(),
+            said,
+        }
+    }
+}
+
 /// Runs `command` with the shell where the automation works, and
 /// answers what it wrote: an error with the end of what it complained
 /// of when it failed, or took too long.
@@ -660,6 +679,17 @@ async fn script(
     env: Vec<(String, String)>,
     patience: Duration,
 ) -> Result<String, String> {
+    attempt(command, cwd, env, patience)
+        .await
+        .map_err(|failure| failure.said)
+}
+
+async fn attempt(
+    command: String,
+    cwd: String,
+    env: Vec<(String, String)>,
+    patience: Duration,
+) -> Result<String, Failure> {
     let mut shell = crate::platform::sh(&command);
     shell
         .envs(env)
@@ -672,15 +702,19 @@ async fn script(
     }
     let output = tokio::time::timeout(patience, shell.output())
         .await
-        .map_err(|_| format!("Took longer than {}s", patience.as_secs()))?
-        .map_err(|error| error.to_string())?;
+        .map_err(|_| Failure::before_it_ended(format!("Took longer than {}s", patience.as_secs())))?
+        .map_err(|error| Failure::before_it_ended(error.to_string()))?;
     if !output.status.success() {
         let said = String::from_utf8_lossy(&output.stderr);
         let said: Vec<_> = said.lines().rev().take(3).collect();
-        let said: Vec<_> = said.into_iter().rev().collect();
-        return Err(format!("{}: {}", output.status, said.join(" / "))
-            .trim_end_matches([':', ' '])
-            .to_owned());
+        let last_words = said.into_iter().rev().collect::<Vec<_>>().join(" / ");
+        return Err(Failure {
+            code: output.status.code(),
+            said: format!("{}: {last_words}", output.status)
+                .trim_end_matches([':', ' '])
+                .to_owned(),
+            last_words,
+        });
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -1686,7 +1720,7 @@ pub async fn asked(shared: &Shared, request: &Value) -> Result<Value, String> {
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
                 .ok_or("Nothing to say")?;
-            let call = {
+            let (letter, call) = {
                 let mut host = shared.borrow_mut();
                 let (schedule_id, run) = host
                     .state
@@ -1706,15 +1740,27 @@ pub async fn asked(shared: &Shared, request: &Value) -> Result<Value, String> {
                 }
                 let run = run.clone();
                 host.persist().map_err(|error| error.to_string())?;
-                host.state
-                    .schedules
-                    .get(&schedule_id)
-                    .and_then(|schedule| call(&plugged(&host.home, schedule), &run, action, text))
+                let call =
+                    host.state.schedules.get(&schedule_id).and_then(|schedule| {
+                        call(&plugged(&host.home, schedule), &run, action, text)
+                    });
+                let letter = outbox::Letter {
+                    schedule: schedule_id,
+                    run: run["id"].as_str().unwrap_or_default().to_owned(),
+                    index: run["replies"].as_array().map_or(0, Vec::len) - 1,
+                };
+                (letter, call)
             };
             match call {
                 Some((command, cwd, env)) => {
-                    script(command, cwd, env, PATIENCE).await?;
-                    json!({"delivered":true})
+                    let delivery =
+                        outbox::Delivery::of(&attempt(command, cwd, env, PATIENCE).await);
+                    outbox::note(&mut shared.borrow_mut(), &letter, &delivery)?;
+                    match delivery {
+                        outbox::Delivery::Sent => json!({"delivered":true}),
+                        outbox::Delivery::Waiting(why) => json!({"delivered":false,"waiting":why}),
+                        outbox::Delivery::Failed(why) => return Err(why),
+                    }
                 }
                 None => json!({"delivered":false}),
             }

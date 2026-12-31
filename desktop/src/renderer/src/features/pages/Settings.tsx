@@ -1278,7 +1278,14 @@ function SidebarTreeMaxVisibleRow() {
 const SUBTASK_NAME_PREVIEW_SAMPLES: readonly { provider: string; ctx: ChildNameFormatContext }[] = [
   {
     provider: 'codex',
-    ctx: { seq: 1, roleKey: 'Task', rawTitle: 'foldAs 缓存优化', providerLabel: 'Codex', modelLabel: 'gpt-5.4' },
+    ctx: {
+      seq: 1,
+      roleKey: 'Task',
+      agentRoleName: '前端开发',
+      rawTitle: 'foldAs 缓存优化',
+      providerLabel: 'Codex',
+      modelLabel: 'gpt-5.4',
+    },
   },
   {
     provider: 'claude',

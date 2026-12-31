@@ -40,6 +40,7 @@ const tool = (id: string, kind: string, status: string, path: string, detail: Re
   summary: path,
   detail: { type: kind, ...detail },
 })
+const emptyPrefix = { steps: 0, dockedSteps: 0, blocked: false, lastToolFailed: false }
 const said = (text: string): Item => ({ kind: 'assistant', text })
 const asked = (text: string): Item => ({ kind: 'user', text })
 const keys = (
@@ -163,6 +164,157 @@ describe('fold', () => {
         expect(rows[2]).toMatchObject({ kind: 'turn-meta', position: 'top', meta })
         expect(rows.at(-1)).toMatchObject({ turnEnd: true, turnMeta: meta })
       }
+    }
+  })
+
+  it('folds a paginated reply before the prompt arrives and preserves a manual toggle across pages', () => {
+    const prompt = { type: 'user_message', text: 'go', messageId: 'one', at: '2026-12-01T10:00:00Z' }
+    const tail = pageOf({
+      epoch: 'ep',
+      hasOlder: true,
+      leadingTurnKey: 'u:one',
+      leadingTurnPrefix: { ...emptyPrefix, startedAt: prompt.at },
+      entries: [
+        { seq: 3, item: { type: 'assistant_message', text: 'Checking' } },
+        { seq: 4, item: { type: 'assistant_message', text: 'Done', at: '2026-12-01T10:00:37Z' } },
+      ],
+    })
+    const full = withOlder(tail, tail, {
+      epoch: 'ep',
+      entries: [
+        { seq: 1, item: prompt },
+        { seq: 2, item: { type: 'assistant_message', text: 'Looking' } },
+      ],
+    })!
+    for (const display of ['quiet', 'stream'] as const) {
+      const turnFolds = { defaultOpen: false, overrides: {} }
+      const opened = { defaultOpen: false, overrides: { 'tm:u:one': true } }
+      for (const page of [tail, full]) {
+        const options = { leadingTurnKey: page.leadingTurnKey, leadingTurnPrefix: page.leadingTurnPrefix, turnFolds }
+        const rows = foldAs(page.items, false, {}, display, options)
+        expect(rows.slice(-2).map(rowKey)).toEqual(['top:tm:u:one', 's:ep:4'])
+        expect(rows.at(-2)).toMatchObject({ meta: { took: 37, fold: { open: false } } })
+        expect(rows.map(rowKey)).not.toContain('s:ep:3')
+        const visible = foldAs(page.items, false, {}, display, { ...options, turnFolds: opened })
+        expect(visible.filter((row) => row.kind === 'turn-meta')).toHaveLength(1)
+        expect(visible.map(rowKey)).toContain('s:ep:3')
+      }
+      const missing = foldAs(tail.items, false, {}, display, { turnFolds, leadingTurnKey: tail.leadingTurnKey })
+      expect(missing.map(rowKey)).toContain('s:ep:3')
+    }
+  })
+
+  it('requires a known human turn for folding a partial page and respects live and failed work', () => {
+    const items = [said('Checking'), said('Done')]
+    const turnFolds = { defaultOpen: false, overrides: {} }
+    const options = { leadingTurnKey: 's:ep:1', leadingTurnPrefix: emptyPrefix, turnFolds }
+    expect(foldAs(items, false, {}, 'quiet', options).map(rowKey)).toEqual(['top:tm:s:ep:1', '1'])
+    for (const leadingTurnKey of ['head', undefined]) {
+      expect(foldAs(items, false, {}, 'quiet', { ...options, leadingTurnKey }).map(rowKey)).toEqual(['0', '1'])
+    }
+    for (const flags of [{ settling: true }, { liveSubagents: true }, { keepLastTurnOpen: true }]) {
+      expect(foldAs(items, false, {}, 'quiet', { ...options, ...flags }).map(rowKey)).toEqual(['0', '1'])
+    }
+    expect(foldAs(items, true, {}, 'quiet', options).map(rowKey)).toEqual(['0', '1'])
+    const failed = [tool('a', 'read', 'failed', 'file'), ...items]
+    expect(foldAs(failed, false, {}, 'quiet', options)).toEqual(foldAs(failed, false, {}, 'quiet'))
+  })
+
+  it('does not reuse a later prompt’s fold override for an older page with the same message id', () => {
+    const page = pageOf({
+      epoch: 'ep',
+      leadingTurnKey: 'u:repeat',
+      leadingTurnPrefix: emptyPrefix,
+      entries: [
+        { seq: 2, item: { type: 'assistant_message', text: 'First progress' } },
+        { seq: 3, item: { type: 'assistant_message', text: 'First reply' } },
+        { seq: 4, item: { type: 'user_message', text: 'Middle', messageId: 'mid' } },
+        { seq: 5, item: { type: 'assistant_message', text: 'Middle reply' } },
+        { seq: 6, item: { type: 'user_message', text: 'Again', messageId: 'repeat' } },
+        { seq: 7, item: { type: 'assistant_message', text: 'Second progress' } },
+        { seq: 8, item: { type: 'assistant_message', text: 'Second reply' } },
+      ],
+    })
+    const turnFolds = { defaultOpen: true, overrides: { 'tm:u:repeat': false } }
+    const options = { leadingTurnKey: page.leadingTurnKey, leadingTurnPrefix: page.leadingTurnPrefix, turnFolds }
+    const first = page.items.slice(0, 4)
+    const keysOf = (items: Item[]) => foldAs(items, false, {}, 'quiet', options).map(rowKey)
+    const initial = ['top:tm:u:repeat', 's:ep:3', 'u:mid', 's:ep:5']
+    expect(keysOf(first)).toEqual(initial)
+    expect(keysOf(page.items)).toEqual(['s:ep:2', 's:ep:3', 'u:mid', 's:ep:5', 'u:repeat', 'top:tm:u:repeat', 's:ep:8'])
+    expect(keysOf(first)).toEqual(initial)
+  })
+
+  it('keeps timing and step totals across injected messages, missing message IDs and appended turns', () => {
+    const startedAt = '2026-12-01T10:00:00Z'
+    const leadingTurnKey = 's:ep:1'
+    const turnFolds = { defaultOpen: false, overrides: {} }
+    const tail = pageOf({
+      epoch: 'ep',
+      leadingTurnKey,
+      leadingTurnPrefix: { ...emptyPrefix, startedAt, steps: 2, dockedSteps: 1 },
+      entries: [
+        { seq: 4, item: { type: 'user_message', source: 'orchestration', text: 'Report', at: '2026-12-01T10:00:21Z' } },
+        { seq: 5, item: { type: 'tool_call', status: 'completed', callId: 'c' } },
+        { seq: 6, item: { type: 'assistant_message', text: 'Done', at: '2026-12-01T10:00:37Z' } },
+      ],
+    })
+    const full = withOlder(tail, tail, {
+      epoch: 'ep',
+      entries: [
+        { seq: 1, item: { type: 'user_message', text: 'Go', at: startedAt } },
+        { seq: 2, item: { type: 'tool_call', status: 'completed', callId: 'a', detail: { type: 'sub_agent' } } },
+        { seq: 3, item: { type: 'tool_call', status: 'completed', callId: 'b' } },
+      ],
+    })!
+    for (const dockedSubagents of [false, true]) {
+      for (const page of [tail, { ...tail, items: [...tail.items, asked('Next')] }, full]) {
+        const rows = foldAs(page.items, false, {}, 'quiet', { ...page, turnFolds, dockedSubagents })
+        const meta = rows.find((row) => row.kind === 'turn-meta')?.meta
+        expect(meta).toMatchObject({ id: 'tm:s:ep:1', took: 37, steps: dockedSubagents ? 2 : 3 })
+        if (page.leadingTurnPrefix) expect(meta?.startedAt).toBe(Date.parse(startedAt))
+      }
+    }
+  })
+
+  it('keeps interrupted and unresolved work visible until a successful retry, including on cached rows', () => {
+    const turnFolds = { defaultOpen: false, overrides: {} }
+    const options = { turnFolds, leadingTurnKey: 'u:one', leadingTurnPrefix: emptyPrefix }
+    const tail = [said('Checking'), said('Done')]
+    const retried = [tool('a', 'shell', 'completed', 'retry'), ...tail]
+    const interrupted = { ...options, leadingTurnPrefix: { ...emptyPrefix, blocked: true } }
+    const failed = { ...options, leadingTurnPrefix: { ...emptyPrefix, lastToolFailed: true } }
+    expect(foldAs(tail, false, {}, 'quiet', options).map(rowKey)).toContain('top:tm:u:one')
+    for (const changed of [interrupted, failed]) {
+      expect(foldAs(tail, false, {}, 'quiet', changed).map(rowKey)).toEqual(['0', '1'])
+    }
+    expect(foldAs(retried, false, {}, 'quiet', failed).map(rowKey)).toContain('top:tm:u:one')
+    expect(foldAs(retried, false, {}, 'quiet', interrupted).map(rowKey)).not.toContain('top:tm:u:one')
+  })
+
+  it('retains result cards and a single top toggle when a partial page contains tools', () => {
+    const items = [
+      edit('a', 'src/a.rs', '@@\n-old\n+new'),
+      wrote('b', 'chart.pdf'),
+      tool('c', 'write', 'completed', 'plan.md', {
+        filePath: 'plan.md',
+        artifact: { userFacing: true, summary: 'Plan' },
+      }),
+      said('Done'),
+    ]
+    for (const turnDuration of ['top-left', 'top-right'] as const) {
+      const rows = foldAs(items, false, {}, 'quiet', {
+        turnDuration,
+        leadingTurnKey: 'u:one',
+        leadingTurnPrefix: {
+          ...emptyPrefix,
+          startedAt: '2026-12-01T10:00:00Z',
+          latestMs: Date.parse('2026-12-01T10:00:36Z'),
+        },
+        turnFolds: { defaultOpen: false, overrides: {} },
+      })
+      expect(rows.map((row) => row.kind)).toEqual(['turn-meta', 'item', 'changes', 'made', 'artifacts'])
+      expect(rows[0]).toMatchObject({ position: 'top', meta: { id: 'tm:u:one', steps: 3, took: 36 } })
     }
   })
 
