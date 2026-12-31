@@ -1,9 +1,12 @@
-use super::{Row, Timeline, is_human_user_message, turn_key_for_human_row};
+use super::{
+    Row, Timeline, disk::Backing, is_human_user_message, item_at_ms, turn_key_for_human_row,
+};
 use serde_json::{Value, json};
 
 pub struct LeadingTurn<'a> {
     pub key: String,
     rows: &'a [Row],
+    backing: &'a Backing,
 }
 
 impl Timeline {
@@ -26,6 +29,7 @@ impl Timeline {
                 |row| turn_key_for_human_row(row, epoch),
             ),
             rows,
+            backing: &self.backing,
         })
     }
 }
@@ -40,15 +44,19 @@ impl LeadingTurn<'_> {
         let mut last_tool_failed = false;
         let mut latest_ms = None;
         for row in body {
+            if let Some(tool) = self.backing.tools.get(&row.start) {
+                steps += 1;
+                latest_ms = latest_ms.max(tool.at_ms);
+                last_tool_failed = tool.output_is_error;
+                continue;
+            }
             let item = &row.item;
             let kind = item["type"].as_str();
             if matches!(
                 kind,
                 Some("user_message" | "assistant_message" | "tool_call" | "handoff")
-            ) && let Some(at) = item["at"].as_str()
-                && let Ok(time) = chrono::DateTime::parse_from_rfc3339(at)
-            {
-                latest_ms = latest_ms.max(Some(time.timestamp_millis()));
+            ) {
+                latest_ms = latest_ms.max(item_at_ms(item));
             }
             match kind {
                 Some("error") => blocked = true,

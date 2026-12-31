@@ -881,6 +881,45 @@ fn leading_turn_counts_only_the_missing_part_back_to_the_human_prompt() {
 }
 
 #[test]
+fn prefix_counts_deferred_tools_without_reading_their_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = timeline(&dir);
+    log.push(&json!({"type":"user_message","text":"go"}));
+    let mut shell = large_shell("a", "check", &"x".repeat(8 * 1024 * 1024));
+    shell["at"] = json!("2026-12-01T10:00:34.123Z");
+    shell["detail"]["outputIsError"] = json!(true);
+    log.push_owned(shell);
+    let retry = log.push(&json!({
+        "type":"tool_call","callId":"b","status":"completed","detail":{"type":"unknown"}
+    }));
+    let reply = log.push(&json!({"type":"assistant_message","text":"done"}));
+    let prefix = |timeline: &Timeline, start| {
+        timeline
+            .leading_turn("ep", start)
+            .unwrap()
+            .prefix()
+            .unwrap()
+    };
+    let failed = prefix(&log, retry);
+    let recovered = prefix(&log, reply);
+    assert_eq!(failed["steps"], 1);
+    assert_eq!(failed["lastToolFailed"], true);
+    assert_eq!(failed["latestMs"], 1_796_119_234_123_i64);
+    assert_eq!(recovered["steps"], 2);
+    assert_eq!(recovered["lastToolFailed"], false);
+    log.save().unwrap();
+    let scanned = timeline(&dir);
+    let indexed = index::read(log.path()).unwrap();
+    fs::rename(log.path(), dir.path().join("offline.jsonl")).unwrap();
+    for timeline in [&log, &scanned, &indexed] {
+        assert_eq!(timeline.backing.tools.len(), 2);
+        assert!(timeline.estimated_bytes() < 64 * 1024);
+        assert_eq!(prefix(timeline, retry), failed);
+        assert_eq!(prefix(timeline, reply), recovered);
+    }
+}
+
+#[test]
 fn leading_turn_distinguishes_interruptions_from_recoverable_failures() {
     let dir = tempfile::tempdir().unwrap();
     for (event, blocked) in [
@@ -1243,9 +1282,16 @@ fn damaged_or_stale_index_rebuilds_from_the_authoritative_log() {
     }
     let path = log.path().to_owned();
     let db = index::path(&path);
-    let mut log = timeline(&dir);
+    let log = timeline(&dir);
     assert!(db.is_file());
     assert!(log.estimated_bytes() < 512 * 1024);
+    assert_eq!(index::read(&path).unwrap().rows_len(), 66);
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute("UPDATE metadata SET stamp='v1:' || substr(stamp,4)", [])
+        .unwrap();
+    assert!(index::read(&path).is_none());
+    let mut log = timeline(&dir);
     assert_eq!(index::read(&path).unwrap().rows_len(), 66);
     let saved = fs::read(&db).unwrap();
     log.push(&large_shell("0", "changed", "ok"));

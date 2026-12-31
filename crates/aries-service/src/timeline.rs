@@ -997,6 +997,11 @@ pub fn is_human_user_message(item: &Value) -> bool {
         )
 }
 
+fn item_at_ms(item: &Value) -> Option<i64> {
+    let at = chrono::DateTime::parse_from_rfc3339(item["at"].as_str()?).ok()?;
+    Some(at.timestamp_millis())
+}
+
 pub fn turn_key_for_human_row(row: &Row, epoch: &str) -> String {
     if let Some(mid) = row.item["messageId"]
         .as_str()

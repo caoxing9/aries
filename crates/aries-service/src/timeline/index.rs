@@ -22,7 +22,7 @@ pub(super) fn fingerprint(path: &Path) -> Option<String> {
     let id = std::os::unix::fs::MetadataExt::ino(&meta);
     #[cfg(not(unix))]
     let id = 0;
-    Some(format!("v1:{id}:{}:{}", meta.len(), modified.as_nanos()))
+    Some(format!("v2:{id}:{}:{}", meta.len(), modified.as_nanos()))
 }
 
 pub(super) fn path(log: &Path) -> PathBuf {

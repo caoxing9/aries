@@ -1,4 +1,6 @@
-use super::{Row, Timeline, clip_chars, item_has_subagent_signal, normalize_item_on_read};
+use super::{
+    Row, Timeline, clip_chars, item_at_ms, item_has_subagent_signal, normalize_item_on_read,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -18,6 +20,8 @@ pub(super) struct Position {
 #[derive(Serialize, Deserialize)]
 pub(super) struct Tool {
     pub id: String,
+    pub(super) at_ms: Option<i64>,
+    pub(super) output_is_error: bool,
     name: String,
     shell: bool,
     command: Option<String>,
@@ -40,6 +44,8 @@ impl Tool {
                 .as_str()
                 .filter(|id| !id.is_empty())?
                 .to_owned(),
+            at_ms: item_at_ms(item),
+            output_is_error: detail["outputIsError"] == true,
             name: item["name"].as_str().unwrap_or("tool").to_owned(),
             shell: detail["type"] == "shell",
             command: detail["command"]
@@ -88,7 +94,7 @@ impl Backing {
 
     pub fn bytes(&self) -> usize {
         self.positions.capacity() * 32
-            + self.tools.capacity() * 128
+            + self.tools.capacity() * 144
             + self
                 .tools
                 .values()
