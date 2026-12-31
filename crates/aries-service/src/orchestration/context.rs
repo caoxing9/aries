@@ -143,6 +143,11 @@ pub(super) fn read_attached_context_file(
     };
     let meta = fs::symlink_metadata(&candidate)
         .map_err(|_| format!("Attached file not found: {raw_path}"))?;
+    if meta.is_dir() {
+        return Err(format!(
+            "Cannot attach the directory `{raw_path}`. To review it, omit `path` (CLI `--attach`) and name the directory in the prompt. To attach content, choose a regular file."
+        ));
+    }
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err(format!(
             "Attached file must be a regular non-symlink file: {raw_path}"
