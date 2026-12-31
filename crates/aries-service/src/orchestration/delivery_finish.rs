@@ -21,7 +21,7 @@ pub(super) fn finish_worker_delivery(
     shared: &Shared,
     agent_id: &str,
     notify_parent: bool,
-    parent_id: Option<String>,
+    mut parent_id: Option<String>,
     canceled_by_parent: bool,
     active_op_id: Option<String>,
     failure_info: Option<operation::FailureInfo>,
@@ -50,7 +50,7 @@ pub(super) fn finish_worker_delivery(
         let _ = host.persist();
     }
 
-    if notify_parent && let Some(parent_id) = parent_id {
+    if notify_parent && let Some(parent_id) = parent_id.take() {
         let failed = delivery["status"] == "failed";
         let interrupted = delivery["status"] == "interrupted";
         let canceled = delivery["status"] == "canceled";
@@ -252,18 +252,7 @@ pub(super) fn finish_worker_delivery(
                 refresh_unapplied_direct_workers(&mut host, &parent_id);
             }
         }
-    } else if let Some(parent_id) = parent_id {
-        {
-            let mut host = shared.borrow_mut();
-            let root = root_of(&host.state, &parent_id);
-            host.update_agent(&parent_id);
-            if root != parent_id {
-                host.update_agent(&root);
-            }
-            host.notify_worker_waiters();
-        }
-        maybe_release_deferred_parent_notification(shared, &parent_id);
-    } else {
+    } else if parent_id.is_none() {
         let mut host = shared.borrow_mut();
         host.orch.settling_workers.remove(agent_id);
         if let Some(worker) = host.state.agents.get_mut(agent_id) {
@@ -274,6 +263,18 @@ pub(super) fn finish_worker_delivery(
     }
 
     drain_worker_queue_inner(shared, agent_id, canceled_by_parent);
+    if let Some(parent_id) = parent_id {
+        {
+            let mut host = shared.borrow_mut();
+            let root = root_of(&host.state, &parent_id);
+            host.update_agent(&parent_id);
+            if root != parent_id {
+                host.update_agent(&root);
+            }
+            host.notify_worker_waiters();
+        }
+        maybe_release_deferred_parent_notification(shared, &parent_id);
+    }
     maybe_flush_inbox(shared, agent_id);
     {
         let mut host = shared.borrow_mut();

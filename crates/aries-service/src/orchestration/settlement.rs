@@ -412,20 +412,50 @@ pub(super) fn on_finished_with_interruption(
         )
     };
 
-    if let Some((wt_dir, base_sha)) = worktree_info {
-        if notify_parent || active_op_id.is_some() {
-            let mut host = shared.borrow_mut();
-            if notify_parent {
-                if let Some(worker) = host.state.agents.get_mut(agent_id) {
-                    execution::mark_settling(worker);
-                }
-                host.orch.settling_workers.insert(agent_id.to_owned());
+    let hold_queue = if (worktree_info.is_some() || run_dir_info.is_some())
+        && (notify_parent || active_op_id.is_some())
+    {
+        let mut host = shared.borrow_mut();
+        let has_followups = host
+            .state
+            .worker_queues
+            .get(agent_id)
+            .is_some_and(|queue| !queue.is_empty());
+        if notify_parent || has_followups {
+            if let Some(worker) = host.state.agents.get_mut(agent_id) {
+                execution::mark_settling(worker);
             }
-            if let Some(ref oid) = active_op_id {
-                operation::mark_settling(&mut host.state, oid);
-            }
-            let _ = host.persist();
+            host.orch.settling_workers.insert(agent_id.to_owned());
         }
+        if let Some(ref oid) = active_op_id {
+            operation::mark_settling(&mut host.state, oid);
+        }
+        let _ = host.persist();
+        has_followups && !notify_parent
+    } else {
+        false
+    };
+    let finish = move |shared: &Shared, agent_id: &str, delivery: Value| {
+        if hold_queue {
+            let mut host = shared.borrow_mut();
+            host.orch.settling_workers.remove(agent_id);
+            if let Some(worker) = host.state.agents.get_mut(agent_id) {
+                execution::clear_settling(worker);
+            }
+            host.update_agent(agent_id);
+        }
+        finish_worker_delivery(
+            shared,
+            agent_id,
+            notify_parent,
+            parent_id,
+            canceled_by_parent,
+            active_op_id,
+            failure_info,
+            delivery,
+        );
+    };
+    if let Some((wt_dir, base_sha)) = worktree_info {
         let shared = shared.clone();
         let worker_id = agent_id.to_owned();
         tokio::task::spawn_local(async move {
@@ -451,31 +481,9 @@ pub(super) fn on_finished_with_interruption(
                     delivery["diffStat"] = diff;
                 }
             }
-            finish_worker_delivery(
-                &shared,
-                &worker_id,
-                notify_parent,
-                parent_id,
-                canceled_by_parent,
-                active_op_id,
-                failure_info,
-                delivery,
-            );
+            finish(&shared, &worker_id, delivery);
         });
     } else if let Some(run_dir) = run_dir_info {
-        if notify_parent || active_op_id.is_some() {
-            let mut host = shared.borrow_mut();
-            if notify_parent {
-                if let Some(worker) = host.state.agents.get_mut(agent_id) {
-                    execution::mark_settling(worker);
-                }
-                host.orch.settling_workers.insert(agent_id.to_owned());
-            }
-            if let Some(ref oid) = active_op_id {
-                operation::mark_settling(&mut host.state, oid);
-            }
-            let _ = host.persist();
-        }
         let shared = shared.clone();
         let worker_id = agent_id.to_owned();
         tokio::task::spawn_local(async move {
@@ -494,27 +502,9 @@ pub(super) fn on_finished_with_interruption(
                     delivery["artifacts"] = json!(artifacts);
                 }
             }
-            finish_worker_delivery(
-                &shared,
-                &worker_id,
-                notify_parent,
-                parent_id,
-                canceled_by_parent,
-                active_op_id,
-                failure_info,
-                delivery,
-            );
+            finish(&shared, &worker_id, delivery);
         });
     } else {
-        finish_worker_delivery(
-            shared,
-            agent_id,
-            notify_parent,
-            parent_id,
-            canceled_by_parent,
-            active_op_id,
-            failure_info,
-            worker_summary,
-        );
+        finish(shared, agent_id, worker_summary);
     }
 }

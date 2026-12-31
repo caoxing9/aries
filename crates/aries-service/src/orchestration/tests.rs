@@ -293,17 +293,84 @@ fn queued_delivery_keeps_parent_waiting_without_reporting_the_active_turn() {
     );
     assert!(!tree::has_active_notifying_subtree(&state, "lead"));
     state.operations.get_mut("second").unwrap()["notifyParent"] = json!(true);
-    let index = tree::AgentIndex::build(&state);
-    assert!(index.has_active_notifying_subtree(&state, "lead"));
-    assert_eq!(index.active_notifying_workers(&state, "lead"), 1);
-    assert!(
-        inbox::active_blocking_groups(&state, "lead")
-            .0
-            .contains("batch")
-    );
-    assert!(!tree::is_notifying_worker(&state.agents["child"]));
+    for status in ["running", "idle"] {
+        state.agents.get_mut("child").unwrap()["status"] = json!(status);
+        let index = tree::AgentIndex::build(&state);
+        assert!(index.has_active_notifying_subtree(&state, "lead"));
+        assert_eq!(index.active_notifying_workers(&state, "lead"), 1);
+        assert!(
+            inbox::active_blocking_groups(&state, "lead")
+                .0
+                .contains("batch")
+        );
+        assert!(!tree::is_notifying_worker(&state.agents["child"]));
+    }
+    state.agents.get_mut("child").unwrap()["subtreeStopped"] = json!(true);
+    assert!(!tree::has_active_notifying_subtree(&state, "lead"));
+    state.agents.get_mut("child").unwrap()["subtreeStopped"] = json!(false);
     operation::cancel_queued_operations_for_target(&mut state, "child");
     assert!(!tree::has_active_notifying_subtree(&state, "lead"));
+    assert!(inbox::active_blocking_groups(&state, "lead").0.is_empty());
+}
+
+#[tokio::test]
+async fn queued_reply_waits_for_independent_artifacts_and_can_be_canceled_while_settling() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = tempfile::tempdir().unwrap();
+    std::fs::write(run.path().join("summary.txt"), "reviewed").unwrap();
+    let mut state = State::default();
+    state
+        .agents
+        .insert("lead".into(), json!({"id":"lead","status":"idle"}));
+    state.agents.insert(
+        "child".into(),
+        json!({
+            "id":"child","provider":"codex","status":"idle","parentAgentId":"lead",
+            "lineage":{"parentAgentId":"lead","notifyParent":false,
+                "isolation":"isolated-dir","runDir":run.path()}
+        }),
+    );
+    let mut host = Host::new(dir.path().to_path_buf(), state).unwrap();
+    host.state.operations.insert(
+        "first".into(),
+        json!({"id":"first","phase":"running","targetAgentId":"child","notifyParent":false}),
+    );
+    host.state.operations.insert(
+        "second".into(),
+        json!({"id":"second","phase":"queued","targetAgentId":"child","notifyParent":true}),
+    );
+    host.state.worker_queues.insert(
+        "child".into(),
+        vec![json!({"operationId":"second","text":"review"})],
+    );
+    let shared: Shared = std::rc::Rc::new(std::cell::RefCell::new(host));
+    let tasks = tokio::task::LocalSet::new();
+    tasks
+        .run_until(async {
+            on_finished(&shared, "child", &Outcome::Completed, Some("done"));
+            delivery_finish::drain_worker_queue(&shared, "child");
+            let mut host = shared.borrow_mut();
+            assert_eq!(host.state.operations["first"]["phase"], "settling");
+            assert_eq!(host.state.agents["child"]["lineage"]["settling"], true);
+            assert_eq!(host.state.operations["second"]["phase"], "queued");
+            assert!(tree::has_active_notifying_subtree(&host.state, "lead"));
+            operation::cancel_queued_operations_for_target(&mut host.state, "child");
+            assert!(!tree::has_active_notifying_subtree(&host.state, "lead"));
+        })
+        .await;
+    tasks.await;
+    let host = shared.borrow();
+    assert_eq!(host.state.operations["first"]["phase"], "completed");
+    assert_eq!(
+        host.state.operations["first"]["artifacts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(host.state.agents["child"]["lineage"]["settling"].is_null());
+    assert!(!host.orch.settling_workers.contains("child"));
+    assert!(!host.state.inbox.contains_key("lead"));
 }
 
 #[test]

@@ -31,6 +31,7 @@ fn is_worker_actively_busy(state: &State, worker_id: &str, worker: &Value) -> bo
             == Some(true)
             && worker["status"] != "error"
             && !is_collaboration_stopped(state, worker_id))
+        || has_queued_notification(state, worker_id)
 }
 
 pub(crate) fn root_of(state: &State, agent_id: &str) -> String {
@@ -203,16 +204,19 @@ pub(crate) fn is_notifying_worker(agent: &Value) -> bool {
             .is_some_and(|p| !p.is_empty())
 }
 
-pub(super) fn has_notifying_task(state: &State, worker_id: &str, worker: &Value) -> bool {
-    is_notifying_worker(worker)
-        || state.worker_queues.get(worker_id).is_some_and(|queue| {
-            queue.iter().any(|item| {
-                item["operationId"]
-                    .as_str()
-                    .and_then(|id| state.operations.get(id))
-                    .is_some_and(|op| op["notifyParent"] == true)
-            })
+fn has_queued_notification(state: &State, worker_id: &str) -> bool {
+    state.worker_queues.get(worker_id).is_some_and(|queue| {
+        queue.iter().any(|item| {
+            item["operationId"]
+                .as_str()
+                .and_then(|id| state.operations.get(id))
+                .is_some_and(|op| op["notifyParent"] == true)
         })
+    }) && !is_collaboration_stopped(state, worker_id)
+}
+
+pub(super) fn has_notifying_task(state: &State, worker_id: &str, worker: &Value) -> bool {
+    is_notifying_worker(worker) || has_queued_notification(state, worker_id)
 }
 
 pub(super) fn has_pending_worker_delivery(queue: &[Value]) -> bool {
