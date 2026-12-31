@@ -2,7 +2,9 @@ use super::super::{
     Limits,
     board::remove_review_diff_artifact,
     context::{normalize_isolation, parse_spawn_context},
-    execution, followup, inbox, operation,
+    execution, followup,
+    hosted::{self, Hosted},
+    inbox, operation,
     router::{agent_route_or_default, resolve_target_or_route_with_quota},
     settlement::can_manage_mention,
     teardown::SpawnReservation,
@@ -102,8 +104,12 @@ fn validate_and_reserve_step1(
     shared: &Shared,
     kind: &str,
     request: &Value,
+    hosted: Option<&Hosted>,
 ) -> Result<(SpawnPlan, SpawnReservation), String> {
     let mention = kind == "agent.worker.mention.request";
+    if mention && hosted.is_some() {
+        return Err("An @mention works only with the agents of this computer".into());
+    }
     let from_token = trimmed_opt(&request["token"]);
     let agent_initiated = from_token.is_some();
     let prompt = text(request, "prompt")?.to_owned();
@@ -307,16 +313,20 @@ fn validate_and_reserve_step1(
     let raw_route = request
         .get("route")
         .filter(|v| !v.is_null() && agent_role.is_none());
-    let route_for_resolve = agent_route_or_default(raw_route, raw_to, agent_initiated);
     let (prov, family, _label, resolved_model, route_reason, used_fallback, _candidates) =
-        resolve_target_or_route_with_quota(
-            &config,
-            Some(parent_prov),
-            raw_to,
-            route_for_resolve.as_ref(),
-            agent_initiated,
-            crate::account::cached_quota,
-        )?;
+        match hosted {
+            Some(hosted) => {
+                hosted.resolve(Some(parent_prov), raw_to, raw_route, agent_initiated)?
+            }
+            None => resolve_target_or_route_with_quota(
+                &config,
+                Some(parent_prov),
+                raw_to,
+                agent_route_or_default(raw_route, raw_to, agent_initiated).as_ref(),
+                agent_initiated,
+                crate::account::cached_quota,
+            )?,
+        };
     if (mention || agent_role.is_some()) && (used_fallback || raw_to != Some(prov.as_str())) {
         return Err("The mentioned provider is not available".into());
     }
@@ -330,14 +340,17 @@ fn validate_and_reserve_step1(
         .and_then(|r| r.model.clone())
         .or_else(|| selection("model"))
         .or(resolved_model);
+    if let Some(hosted) = &hosted {
+        hosted.has_model(&prov, explicit_model.as_deref())?;
+    }
     let target_thinking = match &agent_role {
         Some(role) => role.thinking_option_id.clone(),
         None => selection("thinkingOptionId").or_else(|| {
-            provider::configured_thinking(
-                family,
-                &config["providers"][&prov],
-                explicit_model.as_deref()?,
-            )
+            let model = explicit_model.as_deref()?;
+            match hosted {
+                Some(hosted) => hosted.thinking(&prov, model),
+                None => provider::configured_thinking(family, &config["providers"][&prov], model),
+            }
         }),
     };
     let parent_family = provider::family(parent_prov, &config["providers"][parent_prov])
@@ -351,7 +364,12 @@ fn validate_and_reserve_step1(
         None => None,
     }
     .or_else(|| selection("modeId"));
-    let default_mode = if parent_prov == prov && agent_role.is_none() {
+    let trusted = hosted.is_none_or(|hosted| hosted.peer.trusted);
+    let same_provider = match hosted {
+        Some(_) => parent_family == family,
+        None => parent_prov == prov,
+    };
+    let default_mode = if same_provider && trusted && agent_role.is_none() {
         parent_mode
     } else {
         provider::offered_mode(family)
@@ -367,6 +385,11 @@ fn validate_and_reserve_step1(
         default_mode.to_owned()
     } else {
         provider::mode(family, Some(mode))
+    };
+    let child_mode = if trusted {
+        child_mode
+    } else {
+        provider::cap_mode(family, Some(&child_mode), 3)
     };
     let workspace = agent_role
         .as_ref()
@@ -442,7 +465,16 @@ fn validate_and_reserve_step1(
             parent_rank,
             parent_provider: parent_prov.to_owned(),
             parent_session_id,
-            target_provider: prov,
+            agent_host: hosted.map(|hosted| {
+                let mut host = hosted.said();
+                host["provider"] = json!(prov);
+                host
+            }),
+            target_provider: if hosted.is_some() {
+                crate::peers::FAMILY.to_owned()
+            } else {
+                prov
+            },
             target_family: family,
             target_model: explicit_model,
             route_reason,
@@ -467,8 +499,13 @@ fn verify_step3_invariants(host: &Host, plan: &SpawnPlan) -> Result<(), String> 
         return Err("Parent conversation is archived".into());
     }
     let config = crate::config::read(&host.home).map_err(|err| err.to_string())?;
+    let chosen_provider = plan
+        .agent_host
+        .as_ref()
+        .and_then(|host| host["provider"].as_str())
+        .unwrap_or(&plan.target_provider);
     if let Some(role) = &plan.agent_role
-        && crate::roles::resolve(&config, Some(&role.id), Some(&plan.target_provider))?.as_ref()
+        && crate::roles::resolve(&config, Some(&role.id), Some(chosen_provider))?.as_ref()
             != Some(role)
     {
         return Err("The role changed. Select the role again".into());
@@ -529,7 +566,9 @@ pub(super) async fn handle_spawn(
     kind: &str,
     request: &Value,
 ) -> Result<Value, String> {
-    let (plan, mut spawn_reservation) = validate_and_reserve_step1(shared, kind, request)?;
+    let hosted = hosted::asked(request).await?;
+    let (plan, mut spawn_reservation) =
+        validate_and_reserve_step1(shared, kind, request, hosted.as_ref())?;
     let from_dirty = request["fromDirty"].as_bool().unwrap_or(true);
     let mut prepared = prepare_workspace(&plan, from_dirty).await?;
     let mut allocated_run_dir: Option<String> = None;
@@ -643,6 +682,14 @@ pub(super) async fn handle_spawn(
         }
         if plan.used_fallback {
             out["usedFallback"] = json!(true);
+        }
+        if let Some(agent_host) = &plan.agent_host {
+            out["agentHost"] = agent_host.clone();
+            if prepared.isolation == "isolated-dir" {
+                out["note"] = json!(
+                    "This folder is not a git repository, so the worker got an empty folder and cannot see the project. Use --isolation readonly or shared to let it read the project itself."
+                );
+            }
         }
         if !pending_inbox.is_empty() {
             out["pendingInbox"] = json!(pending_inbox);

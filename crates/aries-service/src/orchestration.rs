@@ -6,6 +6,7 @@ mod delivery;
 mod delivery_finish;
 pub(crate) mod execution;
 mod followup;
+mod hosted;
 mod inbox;
 mod limits;
 pub(crate) use limits::{Limits, paused_after_failures};
@@ -63,7 +64,7 @@ pub(crate) use board::{
     copy_isolated_dir_artifacts, list_all_run_dir_relative_paths,
     list_all_run_dir_relative_paths_checked, shared_entry_name,
 };
-pub(crate) use context::build_handoff_brief;
+pub(crate) use context::{build_handoff_brief, context_brief};
 pub(crate) use delivery_finish::{on_permission_asked, on_permission_settled};
 #[cfg(test)]
 pub(crate) use mcp::mcp_tools;

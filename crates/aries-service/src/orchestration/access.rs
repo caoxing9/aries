@@ -44,6 +44,9 @@ pub(super) fn auto_answer_permission_in(
     agent_id: &str,
     request: &Value,
 ) -> Option<Value> {
+    if crate::peers::is_folder_ask(request) {
+        return None;
+    }
     let agent = state.agents.get(agent_id)?;
     let config = crate::config::read(home).unwrap_or(Value::Null);
     let prov = agent["provider"].as_str().unwrap_or_default();

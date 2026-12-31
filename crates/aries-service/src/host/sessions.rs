@@ -59,6 +59,11 @@ impl SessionPool {
             last_keepalive: Instant::now(),
         }
     }
+
+    fn next_generation(&mut self) -> u64 {
+        self.next_gen = self.next_gen.wrapping_add(1).max(1);
+        self.next_gen
+    }
 }
 
 pub(super) fn normalize_dirs(value: &Value, cwd: &str) -> Vec<String> {
@@ -285,6 +290,9 @@ pub(super) fn session(
     if !host.state.agents.contains_key(agent_id) {
         return Err("Unknown agent".into());
     }
+    if let Some(peer) = crate::peers::of(&host.state.agents[agent_id]) {
+        return Ok(peer_session(shared, host, agent_id, peer));
+    }
     let borrowed = host.state.agents[agent_id]["cwd"]
         .as_str()
         .is_some_and(|cwd| crate::borrow::of_cwd(&host.home, cwd).is_some());
@@ -502,11 +510,7 @@ pub(super) fn session(
         computer: computer.filter(|_| family != "claude"),
         skydive: skydive.filter(|_| family != "claude"),
     };
-    host.sessions.next_gen = host.sessions.next_gen.wrapping_add(1);
-    if host.sessions.next_gen == 0 {
-        host.sessions.next_gen = 1;
-    }
-    let generation = host.sessions.next_gen;
+    let generation = host.sessions.next_generation();
     let usage = if start.session.is_some() {
         &agent["lastUsage"]
     } else {
@@ -547,4 +551,48 @@ pub(super) fn session(
     );
     host.sessions.behind.remove(agent_id);
     Ok(commands)
+}
+
+fn peer_session(
+    shared: &Shared,
+    host: &mut Host,
+    agent_id: &str,
+    peer: crate::peers::Peer,
+) -> UnboundedSender<Command> {
+    let agent = &host.state.agents[agent_id];
+    let field = |key: &str| {
+        agent[key]
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    let start = crate::peers::Start {
+        peer,
+        worker: agent_id.to_owned(),
+        cwd: field("cwd").unwrap_or_default(),
+        record: agent["agentHost"].clone(),
+        model: field("model"),
+        thinking: field("thinkingOptionId"),
+        mode: provider::mode(crate::peers::FAMILY, agent["currentModeId"].as_str()),
+        intro: field("workerInstructions"),
+    };
+    let generation = host.sessions.next_generation();
+    let (heard, agent) = (shared.clone(), agent_id.to_owned());
+    let commands = crate::peers::start(
+        shared,
+        start,
+        Box::new(move |event| handle_event(&heard, &agent, generation, event)),
+    );
+    host.sessions.live.insert(
+        agent_id.to_owned(),
+        LiveSession {
+            experiments: Rc::default(),
+            commands: commands.clone(),
+            session_commands: None,
+            task: tokio::task::spawn_local(async {}),
+            generation,
+        },
+    );
+    host.sessions.behind.remove(agent_id);
+    commands
 }

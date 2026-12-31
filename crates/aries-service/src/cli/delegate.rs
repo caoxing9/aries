@@ -12,8 +12,40 @@ fn push_csv(target: &mut Vec<String>, raw: &str) {
     );
 }
 
+fn print_providers(providers: &Value, indent: &str) {
+    for p in providers.as_array().into_iter().flatten() {
+        let prov = p["provider"].as_str().unwrap_or_default();
+        let status = p["status"].as_str().unwrap_or_default();
+        let models: Vec<String> = p["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                let id = m["id"].as_str()?;
+                Some(if m["isDefault"] == true {
+                    format!("{id} (default)")
+                } else {
+                    id.to_owned()
+                })
+            })
+            .collect();
+        let summary = if models.is_empty() {
+            "(default)".to_owned()
+        } else {
+            models.join(", ")
+        };
+        println!("{indent}{prov}\t[{status}]\t{summary}");
+        for role in p["roles"].as_array().into_iter().flatten() {
+            let name = role["name"].as_str().unwrap_or_default();
+            let description = role["description"].as_str().unwrap_or_default();
+            println!("{indent}  @{name}\t{description}");
+        }
+    }
+}
+
 pub(super) async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), crate::Error> {
     let mut to = None;
+    let mut agent_host = None;
     let mut route_strategy = None;
     let mut prefer_quota = false;
     let mut require_caps = Vec::new();
@@ -39,10 +71,11 @@ pub(super) async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), cra
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: aries delegate [--to <@role|provider|provider:model> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP]... [--exclude PROVIDER]... [--fallback SPEC1,SPEC2] [--role NAME] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff|fork] [--attach FILE|board:ITEM_ID]... [--notify|--no-notify] [--group ID] [--label NAME] [--effort LEVEL] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
+                    "Usage: aries delegate [--agent-host NAME|ID] [--to <@role|provider|provider:model> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP]... [--exclude PROVIDER]... [--fallback SPEC1,SPEC2] [--role NAME] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|attach|diff|fork] [--attach FILE|board:ITEM_ID]... [--notify|--no-notify] [--group ID] [--label NAME] [--effort LEVEL] [--timeout SECS] [--no-from-dirty] [--prompt-file FILE] [--json] [PROMPT...]\n\
                      Without `--to` or `--route`, an authenticated agent delegates to a ready provider from another family.\n\
+                     --agent-host runs the worker with the agent of a paired computer, on this computer's folder: its account thinks, the files and commands stay here. Only Claude Code can do this. The Aries desktop app must be open here, and Aries on the other computer. If that computer cannot be reached the command fails; nothing runs here instead.\n\
                      Use --to @name for a saved role. --role NAME applies execution defaults to the routed provider.\n\
-                     Use `aries delegate --list [--json]` to list saved roles, providers, models, capabilities, and cached quota.\n\
+                     Use `aries delegate --list [--json]` to list saved roles, providers, models, capabilities, cached quota, and paired computers whose agents can be used.\n\
                      Reads prompt from stdin when piped."
                 );
                 return Ok(());
@@ -51,6 +84,9 @@ pub(super) async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), cra
                 rest.next();
             }
             "--list" => list_only = true,
+            "--agent-host" => {
+                agent_host = Some(rest.next().ok_or("--agent-host needs a value")?.clone())
+            }
             "--to" => to = Some(rest.next().ok_or("--to needs a value")?.clone()),
             "--route" => route_strategy = Some(rest.next().ok_or("--route needs a value")?.clone()),
             "--prefer-quota" => prefer_quota = true,
@@ -119,33 +155,18 @@ pub(super) async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), cra
             println!("{}", serde_json::to_string_pretty(&targets)?);
             return Ok(());
         }
-        for p in targets["providers"].as_array().into_iter().flatten() {
-            let prov = p["provider"].as_str().unwrap_or_default();
-            let status = p["status"].as_str().unwrap_or_default();
-            let models: Vec<String> = p["models"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|m| {
-                    let id = m["id"].as_str()?;
-                    Some(if m["isDefault"] == true {
-                        format!("{id} (default)")
-                    } else {
-                        id.to_owned()
-                    })
-                })
-                .collect();
-            let summary = if models.is_empty() {
-                "(default)".to_owned()
-            } else {
-                models.join(", ")
-            };
-            println!("{prov}\t[{status}]\t{summary}");
-            for role in p["roles"].as_array().into_iter().flatten() {
-                let name = role["name"].as_str().unwrap_or_default();
-                let description = role["description"].as_str().unwrap_or_default();
-                println!("  @{name}\t{description}");
+        print_providers(&targets["providers"], "");
+        for host in targets["agentHosts"].as_array().into_iter().flatten() {
+            println!(
+                "\nOn {} (--agent-host {})\t[{}]",
+                host["name"].as_str().unwrap_or_default(),
+                host["id"].as_str().unwrap_or_default(),
+                host["status"].as_str().unwrap_or_default(),
+            );
+            if let Some(error) = host["error"].as_str() {
+                println!("  {error}");
             }
+            print_providers(&host["providers"], "  ");
         }
         return Ok(());
     }
@@ -193,6 +214,7 @@ pub(super) async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), cra
             "token": token,
             "parentAgentId": parent,
             "to": to,
+            "agentHost": agent_host,
             "route": route_val,
             "context": context_val,
             "role": role,
@@ -216,13 +238,20 @@ pub(super) async fn cli_delegate(home: &Path, args: &[String]) -> Result<(), cra
         .map(|r| format!(", route={r}"))
         .unwrap_or_default();
     println!(
-        "Delegated worker {} ({} / {}, isolation={}, remainingDepth={}{route_note})",
+        "Delegated worker {}{} ({} / {}, isolation={}, remainingDepth={}{route_note})",
         answer["workerId"].as_str().unwrap_or_default(),
+        answer["agentHost"]["name"]
+            .as_str()
+            .map(|name| format!(" to {name}"))
+            .unwrap_or_default(),
         answer["agent"]["provider"].as_str().unwrap_or_default(),
         answer["agent"]["model"].as_str().unwrap_or("default"),
         answer["isolation"].as_str().unwrap_or_default(),
         answer["remainingDepth"].as_u64().unwrap_or(0),
     );
+    if let Some(note) = answer["note"].as_str() {
+        println!("Note: {note}");
+    }
     if let Some(next) = answer["next"].as_str() {
         println!("Next: {next}");
     }

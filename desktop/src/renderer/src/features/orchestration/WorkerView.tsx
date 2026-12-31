@@ -430,6 +430,15 @@ export function WorkerView({
               · {modelDisplay}
             </span>
           )}
+          {worker.agentOf && (
+            <span
+              data-testid="worker-agent-of"
+              title={t('It runs on that computer, with its sign-in, and works on this folder here')}
+              className="min-w-0 shrink truncate text-xs text-muted-foreground"
+            >
+              {tf('Agent of {}', worker.agentOf)}
+            </span>
+          )}
           <span className="ml-auto flex shrink-0 items-center gap-1.5">
             {!running && (
               <StatusDot

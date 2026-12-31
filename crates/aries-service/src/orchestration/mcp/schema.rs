@@ -35,7 +35,7 @@ pub(crate) fn tool_schema(tool: OrchMcpTool) -> Value {
     match tool {
         OrchMcpTool::Targets => json!({
             "name": tool.tool_name(),
-            "description": "List ready providers, saved @roles, models, efforts, quota, and allowAutoRoute flags.",
+            "description": "List ready providers, saved @roles, models, efforts, quota, and allowAutoRoute flags, and in agentHosts the paired computers whose agents can be used, with their status and models.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -49,20 +49,22 @@ pub(crate) fn tool_schema(tool: OrchMcpTool) -> Value {
                 "type": "object",
                 "properties": {
                     "to": {"type": "string"},
-                    "route": {"type": "object"}
+                    "route": {"type": "object"},
+                    "agentHost": {"type": "string", "description": "Name or id of a paired computer from orch_targets agentHosts: its agent works on this computer's folder. Fails when it cannot be reached; never runs here instead."}
                 }
             },
             "annotations": {"readOnlyHint": true}
         }),
         OrchMcpTool::Delegate => json!({
             "name": tool.tool_name(),
-            "description": "Delegate to a provider or saved @role. Use readonly isolation for read-only tasks. Use native tools for same-provider work.",
+            "description": "Delegate to a provider or saved @role. Use readonly isolation for read-only tasks. Use native tools for same-provider work on this computer.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string"},
                     "to": {"type": "string"},
                     "route": {"type": "object"},
+                    "agentHost": {"type": "string", "description": "Paired computer from orch_targets; its agent works on the folder here."},
                     "role": {"type": "string", "description": "Execution defaults only. Use to=@name for a saved role."},
                     "isolation": {"type": "string", "enum": ["readonly", "isolated", "worktree", "shared"]},
                     "context": {"type": "string", "enum": ["clean", "brief", "diff", "attach", "fork"]},

@@ -29,6 +29,14 @@ interface Lent {
   at: number
   used: number
   unasked: string[]
+  worker?: LentTo
+}
+
+export interface LentTo {
+  id: string
+  home: string
+  cwd: string
+  readOnly: boolean
 }
 
 const NO = 'The user did not allow it. Do not try it another way: say what you need it for, or go on without it.'
@@ -36,9 +44,18 @@ const NO = 'The user did not allow it. Do not try it another way: say what you n
 const KEPT_HINT =
   'Files that hold secrets by their name, such as .env, are read only with secrets: true (Bun, which reads .env by itself, ends without a word when it cannot), and a server or a connection, also to this computer itself, needs network: true. The user is asked for either.'
 
+const READ_ONLY =
+  'The folder is lent to you only to read: nothing in it can be changed. Say what should be changed instead.'
+
 const NOT_TRUSTED =
   'Only an agent of a computer the user trusts fully runs commands outside the folder. If you need one, tell them what for: they can turn that on in Settings → Connections, or run it themselves.'
 const OUTSIDE_HINT = 'With outside: true a command runs as the user, not kept to the folder; they are asked.'
+
+function workerOf(v: unknown): LentTo | null {
+  if (!isObject(v)) return null
+  const [id, home, cwd] = [str(v.id), str(v.home), str(v.cwd)]
+  return id && home && cwd ? { id, home, cwd, readOnly: v.readOnly !== false } : null
+}
 
 export class Lender {
   private lent: Lent[]
@@ -53,7 +70,9 @@ export class Lender {
       const at = typeof x.at === 'number' ? x.at : 0
       const used = typeof x.used === 'number' ? x.used : at
       const unasked = (Array.isArray(x.unasked) ? x.unasked : []).flatMap((a) => str(a) ?? [])
-      return id && host && folder ? [{ id, host, folder, path: str(x.path) ?? folder, at, used, unasked }] : []
+      const worker = workerOf(x.worker)
+      if (!id || !host || !folder || (x.worker !== undefined && !worker)) return []
+      return [{ id, host, folder, path: str(x.path) ?? folder, at, used, unasked, ...(worker ? { worker } : {}) }]
     })
   }
 
@@ -70,13 +89,35 @@ export class Lender {
   }
 
   async open(host: string, path: string): Promise<string> {
+    return (await this.lend(host, path)).cwd
+  }
+
+  async openFor(
+    host: string,
+    path: string,
+    to: Omit<LentTo, 'cwd'>,
+    place?: string,
+  ): Promise<{ place: string; cwd: string }> {
+    const had = this.lent.find((l) => l.id === place && l.host === host && l.worker?.id === to.id)
+    if (had?.worker && had.path === path && had.worker.home === to.home && had.worker.readOnly === to.readOnly) {
+      const link = this.link(host)
+      await link.serve()
+      if (link.serves(had.id)) return { place: had.id, cwd: had.worker.cwd }
+    }
+    for (const left of this.lent.filter((l) => l.worker?.id === to.id && l.worker.home === to.home)) this.close(left.id)
+    const { id, cwd } = await this.lend(host, path, to)
+    return { place: id, cwd }
+  }
+
+  private async lend(host: string, path: string, to?: Omit<LentTo, 'cwd'>): Promise<{ id: string; cwd: string }> {
     const folder = await Folder.at(path)
     const link = this.link(host)
     const name = folder.root.split(/[\\/]/).filter(Boolean).at(-1) ?? 'folder'
     const made = await link.request({ type: 'borrow/open', name })
     const [id, cwd] = [str(made.id), str(made.cwd)]
     if (!id || !cwd) throw new Error('The other computer gave no place for the folder')
-    this.lent.push({ id, host, folder: folder.root, path, at: Date.now(), used: Date.now(), unasked: [] })
+    const worker = to ? { worker: { ...to, cwd } } : {}
+    this.lent.push({ id, host, folder: folder.root, path, at: Date.now(), used: Date.now(), unasked: [], ...worker })
     this.save()
     try {
       await link.serve()
@@ -84,7 +125,15 @@ export class Lender {
       this.close(id)
       throw error
     }
-    return cwd
+    return { id, cwd }
+  }
+
+  workerOf(id: string): LentTo | undefined {
+    return this.lent.find((l) => l.id === id)?.worker
+  }
+
+  workersIn(home: string): { id: string; worker: string }[] {
+    return this.lent.flatMap((l) => (l.worker?.home === home ? [{ id: l.id, worker: l.worker.id }] : []))
   }
 
   close(id: string): void {
@@ -122,6 +171,7 @@ export class Lender {
       computer: this.options.nameOf(l.host) ?? '',
       used: l.used,
       connected: this.links.get(l.host)?.open ?? false,
+      ...(l.worker ? { worker: l.worker.id } : {}),
     }))
   }
 
@@ -168,6 +218,7 @@ export class Lender {
       conversation: (str(call.title) ?? '').slice(0, 120),
     }
     const unasked = lent.unasked.includes(asked.agentId)
+    const readOnly = lent.worker?.readOnly === true
     switch (call.tool) {
       case 'folder_list':
         return folder.list(args)
@@ -190,8 +241,10 @@ export class Lender {
         return folder.read(args)
       }
       case 'folder_write':
+        if (readOnly) throw new Refused(READ_ONLY)
         return folder.write(args)
       case 'folder_edit':
+        if (readOnly) throw new Refused(READ_ONLY)
         return folder.edit(args)
       case 'folder_run': {
         const command = str(args.command)?.trim()
@@ -202,9 +255,11 @@ export class Lender {
         const env = this.options.env()
         const how = { root: folder.root, cwd, timeout: seconds, env, signal }
         const trusted = this.options.trusted(host)
+        if (args.outside === true && readOnly) throw new Refused(READ_ONLY)
         if (args.outside === true && !trusted) throw new Refused(NOT_TRUSTED)
-        if (trusted && (unasked || args.outside === true)) {
-          if (!unasked) {
+        const kept = !unasked || !!lent.worker
+        if (trusted && (!kept || args.outside === true)) {
+          if (kept) {
             const all = { network: true, secrets: true, signIn: false, outside: true }
             const what = { ...asked, kind: 'command' as const, text: command, cwd: folder.show(cwd), ...all }
             if ((await this.options.ask(what, signal)) === 'no') throw new Refused(NO)
@@ -213,6 +268,7 @@ export class Lender {
           return runFree(command, how)
         }
         const remote = await remoteCommand(command, folder.root, env)
+        if (remote && readOnly) throw new Refused(READ_ONLY)
         const secrets = !remote && (args.secrets === true || (!network && this.trusted.has(lent.id)))
         if (!unasked && (remote || network || (secrets && !this.trusted.has(lent.id)))) {
           const answer = await this.options.ask(
@@ -233,7 +289,7 @@ export class Lender {
         }
         if (signal.aborted || !this.lent.includes(lent)) throw new Refused('Stopped')
         if (remote) return runRemote(remote, how)
-        const said = await run({ ...how, command, network, secrets })
+        const said = await run({ ...how, command, network, secrets, readOnly })
         const hints = said.startsWith('Exit code 0')
           ? []
           : [
@@ -241,7 +297,8 @@ export class Lender {
               ...(!secrets && (/not permitted|EPERM|permission ?denied/i.test(said) || existsSync(join(cwd, '.env')))
                 ? [KEPT_HINT]
                 : []),
-              ...(trusted ? [OUTSIDE_HINT] : []),
+              ...(trusted && !readOnly ? [OUTSIDE_HINT] : []),
+              ...(readOnly && /not permitted|EPERM|permission ?denied/i.test(said) ? [READ_ONLY] : []),
             ]
         return [said, ...hints.map((hint) => `(${hint})`)].join('\n')
       }
@@ -259,6 +316,7 @@ class Link {
   private failures = 0
   private timer: ReturnType<typeof setTimeout> | null = null
   private next = 1
+  private served = new Set<string>()
   private readonly waiting = new Map<string, { resolve: (v: Json) => void; reject: (e: Error) => void }>()
   private readonly calls = new Map<string, { folder: unknown; abort: AbortController }>()
 
@@ -289,8 +347,17 @@ class Link {
   }
 
   async serve(): Promise<void> {
-    if (this.ws) await this.request({ type: 'borrow/serve', ids: this.ids() })
+    if (this.ws) await this.offer(this.ws)
     else await this.connect()
+  }
+
+  serves(id: string): boolean {
+    return this.served.has(id)
+  }
+
+  private async offer(ws: WebSocket): Promise<void> {
+    const { ids } = await this.ask(ws, { type: 'borrow/serve', ids: this.ids() })
+    this.served = new Set(Array.isArray(ids) ? ids.map(String) : [])
   }
 
   async request(message: Json): Promise<Json> {
@@ -319,7 +386,7 @@ class Link {
       .then(async (ws) => {
         try {
           if (this.stopped || ws.readyState !== WebSocket.OPEN) throw new Error('The connection ended')
-          await this.ask(ws, { type: 'borrow/serve', ids: this.ids() })
+          await this.offer(ws)
           if (this.stopped || ws.readyState !== WebSocket.OPEN) throw new Error('The connection ended')
           this.ws = ws
           this.failures = 0

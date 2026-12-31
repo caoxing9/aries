@@ -77,54 +77,57 @@ pub(crate) fn list_targets(config: &Value) -> Value {
         .filter(|e| e["enabled"] != false)
         .map(|e| {
             let prov = e["provider"].as_str().unwrap_or_default();
-            let models: Vec<Value> = e["models"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|m| {
-                    let mut model = json!({
-                        "id": m["id"],
-                        "label": m["label"],
-                        "isDefault": m["isDefault"] == true,
-                    });
-                    // The reasoning levels `effort` takes for this model, by id.
-                    let efforts: Vec<&Value> = m["thinkingOptions"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|o| &o["id"])
-                        .filter(|id| id.is_string())
-                        .collect();
-                    if !efforts.is_empty() {
-                        model["efforts"] = json!(efforts);
-                    }
-                    model
-                })
-                .collect();
-            let mut item = json!({
-                "provider": e["provider"],
-                "label": e["label"],
-                "family": e["family"],
-                "enabled": e["enabled"] == true,
-                "status": e["status"],
-                "signedIn": e["signedIn"] == true,
-                "allowAutoRoute": e["allowAutoRoute"] != false,
-                "models": models,
-                "capabilities": e["capabilities"],
-            });
-            if e["roles"].is_array() {
-                item["roles"] = e["roles"].clone();
-            }
-            if let Some(note) = e["orchestrationNote"].as_str().filter(|s| !s.is_empty()) {
-                item["note"] = json!(note);
-            }
-            if let Some(quota) = crate::account::cached_quota(prov) {
-                item["quota"] = quota;
-            }
-            item
+            target_item(e, crate::account::cached_quota(prov))
         })
         .collect();
     json!({ "providers": entries })
+}
+
+pub(super) fn target_item(e: &Value, quota: Option<Value>) -> Value {
+    let models: Vec<Value> = e["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| {
+            let mut model = json!({
+                "id": m["id"],
+                "label": m["label"],
+                "isDefault": m["isDefault"] == true,
+            });
+            let efforts: Vec<&Value> = m["thinkingOptions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|o| &o["id"])
+                .filter(|id| id.is_string())
+                .collect();
+            if !efforts.is_empty() {
+                model["efforts"] = json!(efforts);
+            }
+            model
+        })
+        .collect();
+    let mut item = json!({
+        "provider": e["provider"],
+        "label": e["label"],
+        "family": e["family"],
+        "enabled": e["enabled"] == true,
+        "status": e["status"],
+        "signedIn": e["signedIn"] == true,
+        "allowAutoRoute": e["allowAutoRoute"] != false,
+        "models": models,
+        "capabilities": e["capabilities"],
+    });
+    if e["roles"].is_array() {
+        item["roles"] = e["roles"].clone();
+    }
+    if let Some(note) = e["orchestrationNote"].as_str().filter(|s| !s.is_empty()) {
+        item["note"] = json!(note);
+    }
+    if let Some(quota) = quota {
+        item["quota"] = quota;
+    }
+    item
 }
 
 pub(super) fn pick_entry_model(entry: &Value, wanted: Option<&str>) -> Option<String> {
@@ -166,9 +169,7 @@ pub(crate) fn resolve_target(
     config: &Value,
     spec: &str,
 ) -> Result<(String, &'static str, Option<String>), String> {
-    let snapshot = provider::snapshot(config);
-    let entries = snapshot["entries"].as_array().cloned().unwrap_or_default();
-    resolve_target_with_entries(config, &entries, spec)
+    resolve_target_with_entries(config, &snapshot_entries(config), spec)
 }
 
 fn resolve_target_with_entries(
@@ -605,14 +606,33 @@ pub(crate) fn resolve_route_with_quota<F>(
 where
     F: Fn(&str) -> Option<Value>,
 {
+    let entries = snapshot_entries(config);
+    resolve_route_among(config, &entries, caller_provider, route_spec, quota_of)
+}
+
+fn snapshot_entries(config: &Value) -> Vec<Value> {
+    provider::snapshot(config)["entries"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn resolve_route_among<F>(
+    config: &Value,
+    entries: &[Value],
+    caller_provider: Option<&str>,
+    route_spec: &RouteSpec,
+    quota_of: F,
+) -> Result<RouteResolution, String>
+where
+    F: Fn(&str) -> Option<Value>,
+{
     let strategy = validate_route_strategy(&route_spec.strategy)?;
-    let snapshot = provider::snapshot(config);
-    let entries = snapshot["entries"].as_array().cloned().unwrap_or_default();
     let caller_prov = caller_provider.map(str::trim).filter(|s| !s.is_empty());
     let caller_family = caller_prov.and_then(|cp| provider::family(cp, &config["providers"][cp]));
 
     let mut candidates: Vec<RouteCandidate> = Vec::new();
-    for entry in &entries {
+    for entry in entries {
         let Some(prov) = entry["provider"].as_str() else {
             continue;
         };
@@ -740,7 +760,7 @@ where
     // Opt-in ONLY fallback: never silently degrade when `fallback` is empty.
     if !route_spec.fallback.is_empty() {
         if let Some((prov, family, label, model, fb_spec)) =
-            resolve_explicit_fallbacks(config, &entries, &route_spec.fallback)
+            resolve_explicit_fallbacks(config, entries, &route_spec.fallback)
         {
             return Ok(RouteResolution {
                 provider: prov,
@@ -822,7 +842,9 @@ pub(super) fn resolve_target_or_route_with_quota<F>(
 where
     F: Fn(&str) -> Option<Value>,
 {
-    let resolved = resolve_target_or_route_any(config, caller_provider, to, route_val, quota_of)?;
+    let entries = snapshot_entries(config);
+    let resolved =
+        resolve_target_or_route_any(config, &entries, caller_provider, to, route_val, quota_of)?;
     if agent_initiated && config["providers"][&resolved.0]["allowAutoRoute"] == false {
         return Err(format!(
             "'{}' is reserved for the user's manual use (allowAutoRoute=false) and cannot be chosen by an agent. If the user asked for it, do not substitute another target: ask them to start their message with @{} to address it directly. Otherwise pick an auto-routable target.",
@@ -832,8 +854,9 @@ where
     Ok(resolved)
 }
 
-fn resolve_target_or_route_any<F>(
+pub(super) fn resolve_target_or_route_any<F>(
     config: &Value,
+    entries: &[Value],
     caller_provider: Option<&str>,
     to: Option<&str>,
     route_val: Option<&Value>,
@@ -864,7 +887,7 @@ where
             Some(v) => merge_route_specs(shorthand, v)?,
             None => shorthand,
         };
-        let res = resolve_route_with_quota(config, caller_provider, &merged, quota_of)?;
+        let res = resolve_route_among(config, entries, caller_provider, &merged, quota_of)?;
         return Ok((
             res.provider,
             res.family,
@@ -881,7 +904,7 @@ where
         && let Some(v) = route_obj
     {
         let parsed = parse_route_spec(v)?;
-        let res = resolve_route_with_quota(config, caller_provider, &parsed, quota_of)?;
+        let res = resolve_route_among(config, entries, caller_provider, &parsed, quota_of)?;
         return Ok((
             res.provider,
             res.family,
@@ -901,11 +924,8 @@ where
         Some(v) => parse_route_spec(v)?.fallback,
         None => Vec::new(),
     };
-    let snapshot = provider::snapshot(config);
-    let entries = snapshot["entries"].as_array().cloned().unwrap_or_default();
-
     if fallbacks.is_empty() {
-        let (prov, family, model) = resolve_target_with_entries(config, &entries, explicit_spec)?;
+        let (prov, family, model) = resolve_target_with_entries(config, entries, explicit_spec)?;
         let entry = entries
             .iter()
             .find(|e| e["provider"].as_str() == Some(prov.as_str()))
@@ -915,7 +935,7 @@ where
         return Ok((prov, family, label, model, None, false, Vec::new()));
     }
 
-    let primary_ready = match resolve_target_with_entries(config, &entries, explicit_spec) {
+    let primary_ready = match resolve_target_with_entries(config, entries, explicit_spec) {
         Ok((prov, family, model)) => {
             let entry = entries
                 .iter()
@@ -938,7 +958,7 @@ where
     }
 
     if let Some((prov, family, label, model, fb_spec)) =
-        resolve_explicit_fallbacks(config, &entries, &fallbacks)
+        resolve_explicit_fallbacks(config, entries, &fallbacks)
     {
         return Ok((
             prov,

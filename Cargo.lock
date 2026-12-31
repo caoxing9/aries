@@ -184,6 +184,7 @@ dependencies = [
  "futures-util",
  "portable-pty",
  "rusqlite",
+ "rustix",
  "security-framework",
  "serde",
  "serde_json",
@@ -196,6 +197,7 @@ dependencies = [
  "toml",
  "toml_edit",
  "uuid",
+ "windows-sys 0.61.2",
  "zstd",
 ]
 

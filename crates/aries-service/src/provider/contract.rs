@@ -213,6 +213,7 @@ pub enum Event {
     ContextMode(String),
     Busy,
     Activity,
+    Peer(Value),
     PolicyDenied {
         tool: String,
         reason: String,

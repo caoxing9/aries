@@ -201,7 +201,10 @@ pub(crate) async fn serve(home: PathBuf) -> Result<(), crate::Error> {
                 models::watch::poll(&host);
                 crate::provider::approvals::poll(&host);
             }
-            _ = inboxes.tick() => orchestration::reconcile_inboxes(&host),
+            _ = inboxes.tick() => {
+                orchestration::reconcile_inboxes(&host);
+                crate::peers::sweep(&host);
+            }
             _ = worktree_gc_tick.tick() => worktree_gc::spawn_periodic_sweep(&host),
             _ = pushes.tick() => {
                 let host = &mut *host.borrow_mut();

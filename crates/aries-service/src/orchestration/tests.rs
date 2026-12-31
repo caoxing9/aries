@@ -1665,6 +1665,13 @@ fn mcp_call_request_forwards_context_notify_and_route_preview() {
         .1;
     assert!(plain["context"].is_null());
     assert_eq!(plain["notifyParent"], true);
+    assert!(plain["agentHost"].is_null());
+    let there = json!({"prompt": "x", "agentHost": "Mini"});
+    let there = mcp_tool_request("orch_delegate", "tok", &there, false)
+        .unwrap()
+        .1;
+    assert_eq!(there["agentHost"], "Mini");
+    assert!(there["route"].is_null());
     assert_eq!(plain["route"], json!({"strategy": "different_family"}));
     let empty_route = mcp_tool_request(
         "orch_delegate",

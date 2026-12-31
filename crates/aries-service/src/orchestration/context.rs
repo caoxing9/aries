@@ -334,6 +334,10 @@ pub(super) fn build_side_context_brief(
         .filter(|s| !s.trim().is_empty())
 }
 
+pub(crate) fn context_brief(host: &mut Host, agent_id: &str) -> Option<String> {
+    build_side_context_brief(host, agent_id, None, 8_000)
+}
+
 pub(super) fn build_context_brief_inner(
     host: &mut Host,
     agent_id: &str,

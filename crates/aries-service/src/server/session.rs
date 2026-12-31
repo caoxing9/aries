@@ -6,7 +6,7 @@ use super::{
 use crate::{
     borrow,
     host::{Shared, envelope},
-    lens, state, todo, transfer,
+    lens, peers, state, todo, transfer,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -104,7 +104,8 @@ pub(crate) async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin + 'static
     let is_todo_agent = session_auth.is_todo_agent();
     let _confirm_guard = session_auth.confirm_guard();
     let compaction_status = hello["capabilities"]["compaction_status"] == true;
-    let mut events = (!is_todo_agent).then(|| shared.borrow().events.subscribe());
+    let wants_events = !is_todo_agent && hello["capabilities"]["events"] != false;
+    let mut events = wants_events.then(|| shared.borrow().events.subscribe());
     let (done, mut finished) = mpsc::unbounded_channel();
     let (mut ws_sink, mut ws_stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel(256);
@@ -126,6 +127,7 @@ pub(crate) async fn serve_connection<S: AsyncRead + AsyncWrite + Unpin + 'static
         shared,
         session_auth,
         who: borrow::Connection::new(hello["lent"].as_str().map(str::to_owned)),
+        desk: peers::Connection::new(),
         bridged: hello["bridged"] == true,
         terminal_output: None,
         slots: HashMap::new(),

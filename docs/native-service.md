@@ -99,6 +99,19 @@ target/debug/aries-service daemon start
 
 代码在 [`borrow.rs`](../crates/aries-service/src/borrow.rs)（出借方）和 [`desktop/src/main/borrow/`](../desktop/src/main/borrow)（借用方），端到端测试是 `desktop/e2e/borrow.mjs`。
 
+### 把任务委派给另一台电脑的智能体
+
+`aries delegate --agent-host <名字|ID>`、`orch_delegate` / `orch_route` 的 `agentHost` 把子任务交给一台已配对（「只用智能体」）的电脑。子对话、工作目录、worktree、diff、apply 和清理都在这台电脑；推理和额度在对方。目前只支持 Claude Code。
+
+- **谁拿着配对**：配对和借出文件夹都在桌面端，所以桌面端要开着。它为每个本机服务开一条连接（`peers/serve`），服务要连对方或借出文件夹时向它发 `peers.call`。代码在 [`peers/`](../crates/aries-service/src/peers) 和 [`desk.ts`](../desktop/src/main/borrow/desk.ts)。
+- **不会改在本机执行**：名字不对、对方离线、没有可用的 Claude Code 或模型，都直接报错，不留下子对话或 worktree。
+- **断线**：任务送达后断线会重连最多 10 次，按时间线游标补上缺的内容，不重发消息。还没送达就连不上、对方会话消失或对方中途重启，这一轮都算失败。
+- **权限**：未完全信任的电脑不会以跳过确认的模式开始；完全信任的沿用父对话的模式。即使完全信任，子任务的命令也只在文件夹沙箱里运行，要出去（`outside: true`）仍须用户同意。文件夹的询问（联网、密钥文件）只由用户回答，不会自动放行。
+- **只读**：由这台电脑执行，写入工具一律拒绝，命令在不能写该文件夹的沙箱里运行。
+- **限制**：Git 仓库以外，隔离的子任务只看得到自己的空目录；不支持原地移交和回退。
+
+端到端测试是 `desktop/e2e/delegate-remote.mjs`。
+
 ## 当前覆盖
 
 | 功能 | 原生服务 |

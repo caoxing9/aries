@@ -1,7 +1,7 @@
 import type { ConnState, EventListener, Link } from '@aries/core/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BorrowAsk, LentFolder } from '../../../shared/borrow'
-import { AppClient, type GuestLink, type Guests, visible } from './appClient'
+import { type BorrowAsk, type LentFolder, visible } from '../../../shared/borrow'
+import { AppClient, type GuestLink, type Guests } from './appClient'
 
 type Json = Record<string, unknown>
 

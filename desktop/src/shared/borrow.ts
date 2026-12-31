@@ -6,6 +6,7 @@ export interface LentFolder {
   computer: string
   used: number
   connected: boolean
+  worker?: string
 }
 
 export interface BorrowAsk {
@@ -22,6 +23,19 @@ export interface BorrowAsk {
   secrets: boolean
   signIn: boolean
   outside: boolean
+}
+
+export const visible = (text: string): string =>
+  text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
+
+export function askWarning(ask: Omit<BorrowAsk, 'id'>, say: (text: string) => string = (text) => text): string {
+  if (ask.kind === 'read') return say('Its contents go to that computer and to the model')
+  if (ask.outside) return say('It runs as you, with all your files and sign-ins, not only in this folder')
+  if (ask.signIn) return say('It runs with your git sign-in, which that computer does not get')
+  if (ask.network && ask.secrets)
+    return say('With the network and your files with secrets, such as .env: it can send them anywhere')
+  if (ask.network) return say('With the network: it can send what it reads anywhere')
+  return say('It can read files with secrets, such as .env: what it prints goes to that computer and to the model')
 }
 
 export type BorrowAnswer = 'no' | 'once' | 'always'

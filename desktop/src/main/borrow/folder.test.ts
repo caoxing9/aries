@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -160,6 +161,35 @@ describe.runIf(canRun())('a command from another computer', () => {
     expect(await go('cat .env.example node_modules/certs/ca.pem')).toMatch(/^Exit code 0/)
     expect(await go('cat .env', { secrets: true })).toContain('tell-no-one')
   })
+
+  it('changes nothing when it may only read, by any way round', async () => {
+    const kept = {
+      'src/a.ts': 'one\ntwo\nthree\n',
+      '.env.example': 'KEY=',
+      'node_modules/dep/index.js': 'as it was',
+      '.gitignore': 'dist\n',
+    }
+    mkdirSync(join(root, 'node_modules/dep'), { recursive: true })
+    for (const [path, text] of Object.entries(kept)) writeFileSync(join(root, path), text)
+    for (const path of Object.keys(kept))
+      for (const way of [
+        `rm -f ${path}`,
+        `mv ${path} moved`,
+        `mv ${path} $HOME/moved`,
+        `echo x >> ${path}`,
+        `ln ${path} $HOME/linked && echo x >> $HOME/linked`,
+        `ln ${path} linked`,
+        `chmod 000 ${path}`,
+      ])
+        await go(way, { readOnly: true })
+    await go('touch made; mkdir -p node_modules/made; cp -c src/a.ts cloned', { readOnly: true })
+    for (const [path, text] of Object.entries(kept)) expect(readFileSync(join(root, path), 'utf8'), path).toBe(text)
+    expect(readdirSync(root).sort()).toEqual(['.env.example', '.gitignore', 'node_modules', 'src'])
+    expect(readdirSync(join(root, 'node_modules'))).toEqual(['dep'])
+    expect(await go('cat src/a.ts; echo x > $HOME/x; cat $HOME/x', { readOnly: true })).toBe(
+      'Exit code 0\none\ntwo\nthree\nx',
+    )
+  }, 30_000)
 
   it('has git in a worktree, but neither its hooks nor the other worktrees', async () => {
     const main = join(base, 'main')

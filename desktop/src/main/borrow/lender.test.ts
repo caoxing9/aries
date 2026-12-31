@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,6 +15,8 @@ let server: WebSocketServer
 let theirs: WebSocket | null
 let lenders: Lender[]
 let trusted: boolean
+let forgotten: boolean
+let opened: number
 const results = new Map<string, (said: Json) => void>()
 
 beforeEach(async () => {
@@ -23,6 +25,8 @@ beforeEach(async () => {
   writeFileSync(join(base, 'web', '.env'), 'KEY=1')
   lenders = []
   trusted = false
+  forgotten = false
+  opened = 0
   theirs = null
   server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await new Promise<void>((resolve) => server.once('listening', () => resolve()))
@@ -35,7 +39,12 @@ beforeEach(async () => {
       if (type === 'hello') say('status', { status: 'server_info' })
       if (type !== 'session') return
       if (message.type === 'borrow/result') results.get(String(message.callId))?.(message)
-      else say(`${String(message.type)}/response`, { requestId: message.requestId, id: ID, cwd: '/there' })
+      else if (message.type === 'borrow/serve')
+        say('borrow/serve/response', { requestId: message.requestId, ids: forgotten ? [] : message.ids })
+      else {
+        opened++
+        say(`${String(message.type)}/response`, { requestId: message.requestId, id: ID, cwd: '/there' })
+      }
     })
   })
 })
@@ -134,4 +143,57 @@ it.skipIf(process.platform === 'win32')('runs a command as the user only for a c
     return 'once'
   })
   expect((await go({ outside: true })).error).toBe('Stopped')
+})
+
+it.skipIf(process.platform === 'win32')('keeps the agent of a delegated task to the folder', async () => {
+  let answer: 'no' | 'once' = 'no'
+  const ask = vi.fn<LenderOptions['ask']>(async () => answer)
+  const own = lender(ask)
+  trusted = true
+  const web = join(base, 'web')
+  const to = { id: 'w1', home: '/home/.aries', readOnly: false }
+  expect(await own.openFor('mini', web, to)).toEqual({ place: ID, cwd: '/there' })
+  expect(await own.openFor('mini', web, to, ID)).toEqual({ place: ID, cwd: '/there' })
+  expect(own.list()).toHaveLength(1)
+  expect(opened).toBe(1)
+  forgotten = true
+  await own.openFor('mini', web, to, ID)
+  expect(opened).toBe(2)
+  expect(own.list()).toHaveLength(1)
+  expect(own.list()[0].worker).toBe('w1')
+  expect(own.workersIn('/home/.aries')).toEqual([{ id: ID, worker: 'w1' }])
+  expect(own.workersIn('/other')).toEqual([])
+
+  own.setUnasked(ID, 'a1', true)
+  writeFileSync(join(base, 'beside.txt'), 'out of the folder\n')
+  const go = (more: Json) => call('a1', 'folder_run', { command: 'cat ../beside.txt', ...more })
+  expect(String((await go({})).text)).not.toContain('out of the folder')
+  expect(ask).not.toHaveBeenCalled()
+  expect(String((await go({ outside: true })).error)).toContain('did not allow')
+  answer = 'once'
+  expect(String((await go({ outside: true })).text)).toContain('out of the folder')
+  expect(ask).toHaveBeenCalledTimes(2)
+})
+
+it.skipIf(process.platform === 'win32')('changes nothing in a folder lent only to read', async () => {
+  const ask = vi.fn<LenderOptions['ask']>(async () => 'once')
+  const own = lender(ask)
+  trusted = true
+  await own.openFor('mini', join(base, 'web'), { id: 'w1', home: '/home/.aries', readOnly: true })
+  own.setUnasked(ID, 'a1', true)
+  const refused = async (tool: string, args: Json) =>
+    expect(String((await call('a1', tool, args)).error)).toContain('only to read')
+  await refused('folder_write', { path: 'a.txt', content: 'a' })
+  await refused('folder_edit', { path: '.env', old: '1', new: '2' })
+  await refused('folder_run', { command: 'touch a.txt', outside: true })
+  await call('a1', 'folder_run', { command: 'touch a.txt; echo x > .env' })
+  expect(existsSync(join(base, 'web', 'a.txt'))).toBe(false)
+  expect(readFileSync(join(base, 'web', '.env'), 'utf8')).toBe('KEY=1')
+  expect(ask).not.toHaveBeenCalled()
+
+  own.stop()
+  const again = lender(ask)
+  again.start()
+  await vi.waitFor(() => expect(again.list()[0].connected).toBe(true))
+  await refused('folder_write', { path: 'a.txt', content: 'a' })
 })

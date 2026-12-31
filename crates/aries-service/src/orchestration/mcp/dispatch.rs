@@ -39,15 +39,18 @@ pub(crate) fn mcp_tool_request(
             "token": token,
             "to": args["to"],
             "route": args["route"],
+            "agentHost": args["agentHost"],
         }),
         OrchMcpTool::Delegate => {
             let to = args["to"].as_str().map(str::trim).filter(|s| !s.is_empty());
-            let route = agent_route_or_default(args.get("route"), to, !token.trim().is_empty())
-                .unwrap_or(Value::Null);
+            let picks_default = !token.trim().is_empty() && args["agentHost"].is_null();
+            let route =
+                agent_route_or_default(args.get("route"), to, picks_default).unwrap_or(Value::Null);
             json!({
                 "type": "agent.worker.spawn.request",
                 "token": token,
                 "to": args["to"],
+                "agentHost": args["agentHost"],
                 "route": route,
                 "context": mcp_delegate_context(args),
                 "prompt": args["prompt"],

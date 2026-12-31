@@ -787,6 +787,7 @@ export interface Agent {
   workspaceId?: string
   title: string
   provider: string
+  agentOf?: string
   cwd: string
   model?: string
   modeId?: string
@@ -1073,6 +1074,7 @@ export function agentOf(v: unknown): Agent | null {
     contextMax: num(usage, 'contextWindowMaxTokens'),
     costUsd: num(usage, 'totalCostUsd'),
     status: str(v, 'status') ?? 'idle',
+    ...(str(obj(v, 'agentHost'), 'name') ? { agentOf: str(obj(v, 'agentHost'), 'name') } : {}),
     requiresAttention: bool(v, 'requiresAttention') ?? false,
     attentionReason: str(v, 'attentionReason'),
     ...(str(v, 'lastError') ? { lastError: str(v, 'lastError') } : {}),

@@ -1,7 +1,13 @@
 import { type ConnState, type EventListener, ServiceClient, ServiceError } from '@aries/core/client'
 import type { Project } from '@aries/core/model'
 import { t, tf } from '@/i18n'
-import type { BorrowAnswer, BorrowAsk, LentFolder } from '../../../shared/borrow'
+import {
+  askWarning as warningOf,
+  type BorrowAnswer,
+  type BorrowAsk,
+  type LentFolder,
+  visible,
+} from '../../../shared/borrow'
 
 type Json = Record<string, unknown>
 
@@ -52,18 +58,7 @@ const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
 export const placeIn = (directory: string): string | null =>
   /[\\/]borrowed[\\/]([0-9a-f]{32})(?:[\\/]|$)/.exec(directory)?.[1] ?? null
 
-export const visible = (text: string): string =>
-  text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`)
-
-export function askWarning(ask: BorrowAsk): string {
-  if (ask.kind === 'read') return t('Its contents go to that computer and to the model')
-  if (ask.outside) return t('It runs as you, with all your files and sign-ins, not only in this folder')
-  if (ask.signIn) return t('It runs with your git sign-in, which that computer does not get')
-  if (ask.network && ask.secrets)
-    return t('With the network and your files with secrets, such as .env: it can send them anywhere')
-  if (ask.network) return t('With the network: it can send what it reads anywhere')
-  return t('It can read files with secrets, such as .env: what it prints goes to that computer and to the model')
-}
+export const askWarning = (ask: BorrowAsk): string => warningOf(ask, t)
 
 function permission(ask: BorrowAsk): Json {
   const command = ask.kind === 'command'

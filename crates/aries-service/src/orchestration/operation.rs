@@ -726,6 +726,9 @@ pub(crate) fn worker_status_projection(
         "unreadCompleted": unread_completed,
         "next": next,
     });
+    if let Some(peer) = crate::peers::of(worker) {
+        out["agentHost"] = json!({"id": peer.id, "name": peer.name});
+    }
     if let Some(id) = op_id {
         out["operationId"] = json!(id);
     }
