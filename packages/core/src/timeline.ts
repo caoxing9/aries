@@ -785,12 +785,13 @@ export interface LeadingTurnPrefix {
   steps: number
   dockedSteps: number
   blocked: boolean
+  runningCallIds?: string[]
   lastToolFailed: boolean
 }
 
 function leadingTurnPrefixOf(value: unknown): LeadingTurnPrefix | undefined {
   if (!value || typeof value !== 'object') return
-  const { steps, dockedSteps, startedAt, latestMs, blocked, lastToolFailed } = value as Json
+  const { steps, dockedSteps, startedAt, latestMs, blocked, runningCallIds, lastToolFailed } = value as Json
   if (
     typeof steps !== 'number' ||
     !Number.isSafeInteger(steps) ||
@@ -809,6 +810,11 @@ function leadingTurnPrefixOf(value: unknown): LeadingTurnPrefix | undefined {
     steps,
     dockedSteps,
     blocked,
+    ...(Array.isArray(runningCallIds) &&
+    runningCallIds.length &&
+    runningCallIds.every((id) => typeof id === 'string' && id.length > 0)
+      ? { runningCallIds }
+      : {}),
     lastToolFailed,
   }
 }
@@ -1116,6 +1122,9 @@ function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | 
   const end = page.endCursor
   if (!from || !to || !end || payload.reset !== false || payload.hasNewer === true) return null
   if (end.epoch !== to.epoch || end.seq < to.seq) return null
+  const pending = base.leadingTurnPrefix?.runningCallIds
+  const refreshed = pending && leadingTurnPrefixOf(payload.refreshedTurnPrefix)
+  if (pending && !refreshed) return null
   const state: { items: Item[] | null; idx: ItemIndex | null } = { items: null, idx: null }
   const ensureDraft = (): { items: Item[]; idx: ItemIndex } => {
     if (!state.items) {
@@ -1135,7 +1144,7 @@ function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | 
       const draft = ensureDraft()
       applyLiveInPlace(draft.items, item, draft.idx, seqId)
     } else if (start < from.seq) {
-      if (item.kind === 'tool' && base.leadingTurnPrefix) return null
+      if (item.kind === 'tool' && base.leadingTurnPrefix && !refreshed) return null
       if (item.kind === 'todo') earlier = { ...earlier, todo: item }
     } else if (item.kind === 'assistant' || item.kind === 'reasoning') {
       const cur = state.items ?? base.items
@@ -1158,14 +1167,20 @@ function joinSince(base: TimelineTailState, payload: Json): TimelineTailState | 
   }
   if (state.idx) state.idx.owner = null
   const turnSubagents = mergeTurnSubagentsSnapshot(base.turnSubagents, page.turnSubagents, 'page')
+  let items = state.items ?? base.items
+  if (pending) {
+    const hidden = new Set(pending)
+    items = items.filter((item) => item.kind !== 'tool' || !hidden.has(item.callId))
+  }
   return {
-    items: state.items ?? base.items,
+    items,
     hasOlder: base.hasOlder,
     startCursor: from,
     endCursor: end,
     earlier,
     ...(turnSubagents ? { turnSubagents } : {}),
     ...leadingTurnOf(base),
+    ...(refreshed ? { leadingTurnPrefix: refreshed } : {}),
     gap: false,
   }
 }
@@ -1177,11 +1192,23 @@ export async function refreshTail(from: {
   stale: () => boolean
   keepUnconfirmed: (shown: Item[], record: Item[]) => Item[]
 }): Promise<{ timeline: TimelineTailState; payload: Json } | null> {
-  const kept = from.current()
-  if (kept?.endCursor && kept.startCursor && !kept.gap) {
-    const payload = await from.ask({ direction: 'after', cursor: kept.endCursor, limit: MOST_ROWS })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const kept = from.current()
+    if (!kept?.endCursor || !kept.startCursor || kept.gap) break
+    const payload = await from.ask({
+      direction: 'after',
+      cursor: kept.endCursor,
+      limit: MOST_ROWS,
+      ...(kept.leadingTurnPrefix?.runningCallIds ? { leadingTurnCursor: kept.startCursor } : {}),
+    })
     if (from.stale()) return null
     const now = from.current()
+    if (
+      kept.leadingTurnPrefix?.runningCallIds &&
+      now?.startCursor?.epoch === kept.startCursor.epoch &&
+      now.startCursor.seq < kept.startCursor.seq
+    )
+      continue
     const base = now && same(now.endCursor, kept.endCursor) ? now : kept
     const joined = now && same(now.startCursor, kept.startCursor) ? joinSince(base, payload) : null
     if (now && joined) {
@@ -1203,6 +1230,7 @@ export async function refreshTail(from: {
         payload,
       }
     }
+    break
   }
   const shown = from.current()?.items.length ?? 0
   const payload = await from.ask({ direction: 'tail', limit: Math.min(MOST_ROWS, Math.max(FIRST_ROWS, shown)) })

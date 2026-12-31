@@ -854,10 +854,12 @@ fn leading_turn_counts_only_the_missing_part_back_to_the_human_prompt() {
         log.push(&json!({"type":"user_message","source":source,"text":"update","at":"2026-12-01T10:00:15Z"}));
     }
     log.push(
-        &json!({"type":"tool_call","callId":"b","status":"completed","at":"2026-12-01T10:00:10Z"}),
+        &json!({"type":"tool_call","callId":"b","status":"completed","detail":{"type":"shell","command":"ls"},"at":"2026-12-01T10:00:10Z"}),
     );
     let reply =
         log.push(&json!({"type":"assistant_message","text":"done","at":"2026-12-01T10:00:37Z"}));
+    log.save().unwrap();
+    let log = timeline(&dir);
     let turn = log.leading_turn("ep", reply).unwrap();
     assert_eq!(turn.key, format!("s:ep:{prompt}"));
     assert_eq!(
@@ -865,7 +867,7 @@ fn leading_turn_counts_only_the_missing_part_back_to_the_human_prompt() {
         json!({
             "startedAt":"2026-12-01T10:00:00Z",
             "latestMs":chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:15Z").unwrap().timestamp_millis(),
-            "steps":2,"dockedSteps":1,"blocked":false,"lastToolFailed":false
+            "steps":2,"dockedSteps":1,"blocked":false,"runningCallIds":[],"lastToolFailed":false
         })
     );
     assert_eq!(
@@ -880,7 +882,10 @@ fn leading_turn_distinguishes_interruptions_from_recoverable_failures() {
     for (event, blocked) in [
         (json!({"type":"error","message":"stopped"}), true),
         (json!({"type":"tool_call","status":"canceled"}), true),
-        (json!({"type":"tool_call","status":"running"}), true),
+        (
+            json!({"type":"tool_call","callId":"parallel","status":"running"}),
+            true,
+        ),
         (json!({"type":"tool_call","status":"failed"}), false),
         (
             json!({"type":"tool_call","status":"completed","error":"bad"}),
@@ -902,6 +907,15 @@ fn leading_turn_distinguishes_interruptions_from_recoverable_failures() {
         let reply = log.push(&json!({"type":"assistant_message","text":"done"}));
         let before = log.leading_turn("ep", retry).unwrap().prefix().unwrap();
         assert_eq!(before["blocked"], blocked, "{event}");
+        assert_eq!(
+            before["runningCallIds"],
+            if event["status"] == "running" {
+                json!(["parallel"])
+            } else {
+                json!([])
+            },
+            "{event}"
+        );
         assert_eq!(before["lastToolFailed"], !blocked, "{event}");
         let after = log.leading_turn("ep", reply).unwrap().prefix().unwrap();
         assert_eq!(after["blocked"], blocked, "{event}");

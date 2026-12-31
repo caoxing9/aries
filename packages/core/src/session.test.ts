@@ -959,6 +959,57 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     client.stop()
   })
 
+  it('refreshes a partial turn when a tool from an earlier page finishes over the live stream', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const session = createSession(client, { notify: () => {}, watching: (id) => id === 'a' })
+    session.start()
+    await settle()
+    const load = session.loadTimeline('a')
+    await settle()
+    const page = {
+      epoch: 'ep',
+      hasOlder: true,
+      leadingTurnKey: 'u:one',
+      entries: [{ seqStart: 4, seqEnd: 4, item: { type: 'assistant_message', text: 'Checking' } }],
+    }
+    const prefix = { steps: 2, dockedSteps: 0, blocked: false, lastToolFailed: false }
+    fake.answerTimeline(0, { ...page, leadingTurnPrefix: { ...prefix, blocked: true, runningCallIds: ['early'] } })
+    await load
+    fake.emitEvent('agent_stream', {
+      agentId: 'a',
+      epoch: 'ep',
+      seq: 5,
+      event: { type: 'timeline', item: { type: 'tool_call', callId: 'early', status: 'completed' } },
+    })
+    fake.emitEvent('agent_stream', {
+      agentId: 'a',
+      epoch: 'ep',
+      seq: 6,
+      event: { type: 'timeline', item: { type: 'assistant_message', text: 'Done' } },
+    })
+    fake.emitEvent('agent_stream', { agentId: 'a', event: { type: 'turn_completed' } })
+    await settle()
+    expect(fake.timelineAsks[0]).toMatchObject({
+      direction: 'after',
+      cursor: { epoch: 'ep', seq: 6 },
+      leadingTurnCursor: { epoch: 'ep', seq: 4 },
+    })
+    fake.answerTimeline(0, {
+      epoch: 'ep',
+      reset: false,
+      endCursor: { epoch: 'ep', seq: 6 },
+      refreshedTurnPrefix: prefix,
+      entries: [],
+    })
+    await settle()
+    const current = session.store.getState().timelines.a
+    expect(current.leadingTurnPrefix?.blocked).toBe(false)
+    expect(current.items.map((item) => item.kind)).toEqual(['assistant', 'assistant'])
+    expect(current.endCursor?.seq).toBe(6)
+    client.stop()
+  })
+
   it('reloads watched agent on turn_completed but clears attention only when hooks.watching is true', async () => {
     const fake = fakeLink()
     const client = clientFor(fake)

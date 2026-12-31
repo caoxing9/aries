@@ -940,6 +940,58 @@ describe('applyLiveBatch and indexed tool/compaction lookup', () => {
     expect(fresh?.timeline.endCursor?.seq).toBe(4)
   })
 
+  it('keeps more than 200 rows and a concurrent older page when refreshing an unseen running call', async () => {
+    const prefix = { steps: 42, dockedSteps: 0, blocked: true, runningCallIds: ['early'], lastToolFailed: false }
+    const entries = Array.from({ length: 290 }, (_, i) => ({
+      seqStart: i + 4,
+      seqEnd: i + 4,
+      item: { type: 'tool_call', callId: 'c' + i, status: 'completed' },
+    }))
+    const page = { epoch: 'ep', hasOlder: true, leadingTurnKey: 'u:one', leadingTurnPrefix: prefix }
+    let current: TimelineTailState = pageOf({ ...page, entries: entries.slice(40) })
+    const first = current.items[0]
+    const asks: unknown[] = []
+    const fresh = await refreshTail({
+      ask: async ({ direction, leadingTurnCursor }) => {
+        asks.push([direction, leadingTurnCursor])
+        if (asks.length === 1) {
+          current = {
+            ...current,
+            ...withOlder(current, current, {
+              ...page,
+              leadingTurnPrefix: { ...prefix, steps: 2 },
+              entries: entries.slice(0, 40),
+            }),
+          }
+        }
+        return {
+          epoch: 'ep',
+          reset: false,
+          endCursor: { epoch: 'ep', seq: 294 },
+          entries: [{ seqStart: 2, seqEnd: 294, item: { type: 'tool_call', callId: 'early', status: 'completed' } }],
+          refreshedTurnPrefix: {
+            steps: asks.length === 1 ? 42 : 2,
+            dockedSteps: 0,
+            blocked: false,
+            lastToolFailed: false,
+          },
+        }
+      },
+      current: () => current,
+      events: () => [],
+      stale: () => false,
+      keepUnconfirmed: (_, record) => record,
+    })
+    expect(asks).toEqual([
+      ['after', { epoch: 'ep', seq: 44 }],
+      ['after', { epoch: 'ep', seq: 4 }],
+    ])
+    expect(fresh?.timeline.items).toHaveLength(290)
+    expect(fresh?.timeline.items[40]).toBe(first)
+    expect(fresh?.timeline.startCursor?.seq).toBe(4)
+    expect(fresh?.timeline.leadingTurnPrefix).toMatchObject({ steps: 2, blocked: false })
+  })
+
   it('parses turnSubagents and leadingTurnKey across pageOf, joinSince, and withOlder', async () => {
     const liveSnap = (revision: number, phase: string, turns: Record<string, unknown>, epoch = 'e1') => ({
       parentAgentId: 'p1',

@@ -36,6 +36,7 @@ impl LeadingTurn<'_> {
         let mut steps = 0;
         let mut docked_steps = 0;
         let mut blocked = false;
+        let mut running_call_ids = Vec::new();
         let mut last_tool_failed = false;
         let mut latest_ms = None;
         for row in body {
@@ -63,8 +64,11 @@ impl LeadingTurn<'_> {
                     {
                         docked_steps += 1;
                     }
-                    if matches!(status, Some("canceled" | "running")) {
-                        blocked = true;
+                    blocked |= matches!(status, Some("canceled" | "running"));
+                    if status == Some("running")
+                        && let Some(id) = item["callId"].as_str().filter(|id| !id.is_empty())
+                    {
+                        running_call_ids.push(id);
                     }
                     if failed || !item["error"].is_null() {
                         last_tool_failed = true;
@@ -81,6 +85,7 @@ impl LeadingTurn<'_> {
             "steps": steps,
             "dockedSteps": docked_steps,
             "blocked": blocked,
+            "runningCallIds": running_call_ids,
             "lastToolFailed": last_tool_failed,
         }))
     }

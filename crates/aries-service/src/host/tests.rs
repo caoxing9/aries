@@ -1747,6 +1747,23 @@ fn fetch_timeline_emits_turn_subagents_and_leading_turn_key_across_pagination() 
     assert_eq!(tail["turnSubagents"]["epoch"], "parent");
     assert!(tail["turnSubagents"]["turns"]["u:m2"].is_object());
     assert!(tail["turnSubagents"]["turns"].get("u:m1").is_none());
+    let after = dispatch(
+        &shared,
+        &json!({
+            "type": "fetch_agent_timeline_request",
+            "requestId": "req-after-hidden",
+            "agentId": "parent",
+            "direction": "after",
+            "cursor": tail["endCursor"],
+            "leadingTurnCursor": tail["startCursor"],
+            "brief": true,
+        }),
+    )
+    .unwrap();
+    let delta = &after["message"]["payload"];
+    assert_eq!(delta["entries"], json!([]));
+    assert_eq!(delta["refreshedTurnPrefix"], tail["leadingTurnPrefix"]);
+
     let tail_rev = tail["turnSubagents"]["revision"].as_u64().unwrap();
     assert!(tail_rev >= 1);
 

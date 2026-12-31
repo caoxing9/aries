@@ -14,8 +14,6 @@
 //! be the whole reply again each time), only once something follows it
 //! or its turn ends.
 
-mod leading_turn;
-
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -1056,6 +1054,8 @@ pub fn item_has_subagent_signal(item: &Value) -> bool {
 pub fn row_has_subagent_signal(row: &Row) -> bool {
     item_has_subagent_signal(&row.item)
 }
+
+mod leading_turn;
 
 #[cfg(test)]
 mod tests;
