@@ -97,6 +97,7 @@ import {
   cancelSignIn,
   clearSignIn,
   cancelInstall,
+  configAt,
   installAgent,
   isThisMac,
   loadAgentUpdate,
@@ -105,6 +106,7 @@ import {
   refreshProviderModels,
   refreshProviders,
   sendSignInReply,
+  setConfig,
   signIn,
   signOut,
   updateAgent,
@@ -191,6 +193,36 @@ export function AgentsSection() {
         </Button>
       </div>
       {adding && <AddProviderDialog onClose={() => setAdding(false)} />}
+    </SCard>
+  )
+}
+
+export function CarryOverApprovalCard() {
+  const config = usePages((s) => s.config)
+  if (!isThisMac() || window.aries?.platform !== 'darwin') return null
+  const on = !config || configAt(config, '/carryOverCliApproval') !== false
+  const title = t("Keep macOS's approval after an update")
+  return (
+    <SCard>
+      <SRow
+        id="carry-over-approval"
+        title={title}
+        hint={t(
+          "Open an agent's CLI once, and Aries marks its later versions as approved, so macOS does not ask again. Only versions from the same developer that Apple has notarized",
+        )}
+        reset={
+          on ? null : (
+            <SResetButton label={t('Reset to default')} onClick={() => void setConfig('/carryOverCliApproval', true)} />
+          )
+        }
+      >
+        <Switch
+          checked={on}
+          disabled={!config}
+          onCheckedChange={(next) => void setConfig('/carryOverCliApproval', next)}
+          aria-label={title}
+        />
+      </SRow>
     </SCard>
   )
 }

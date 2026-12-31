@@ -90,7 +90,7 @@ import { toggleUsageShown, useFamilyReadings } from '../UsageSummary'
 import { ChildDisplayTitle } from '../orchestration/ChildOrigin'
 import { Markdown } from '../timeline/Markdown'
 import { useHasNotch } from '../island'
-import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
+import { AgentsSection, CarryOverApprovalCard, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
 import { DictationEngineCard } from './SettingsDictation'
 import { EnvironmentSection } from './SettingsEnvironment'
@@ -293,6 +293,12 @@ const SEARCH_ITEMS: SearchItem[] = [
     tab: 'providers',
     label: 'Coding agents',
     keywords: 'claude codex antigravity parker sign in login preferred model routing 服务商 登录 首选模型 自动编排',
+  },
+  {
+    id: 'carry-over-approval',
+    tab: 'providers',
+    label: "Keep macOS's approval after an update",
+    keywords: 'gatekeeper quarantine homebrew downloaded from the internet open popup 弹窗 允许 打开 升级 更新',
   },
   {
     id: 'orchestration-enabled',
@@ -587,9 +593,12 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                 {tab === 'appearance' && <Appearance />}
                 {tab === 'chat' && <Chat />}
                 {tab === 'providers' && (
-                  <SSection title={t('Coding agents')}>
-                    <AgentsSection />
-                  </SSection>
+                  <>
+                    <SSection title={t('Coding agents')}>
+                      <AgentsSection />
+                    </SSection>
+                    <CarryOverApprovalCard />
+                  </>
                 )}
                 {tab === 'orchestration' && <OrchestrationSettingsCard />}
                 {tab === 'environment' && <EnvironmentSection />}

@@ -148,6 +148,7 @@ impl Host {
         let home_for_push = home.clone();
         let mut host = Self {
             models: crate::models::watch::Watch::new(&home),
+            approvals: Default::default(),
             home,
             state,
             events: broadcast::channel(4096).0,

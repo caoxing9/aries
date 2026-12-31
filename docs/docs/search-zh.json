@@ -124,6 +124,7 @@
 {"p":"常见问题","u":"troubleshooting.html#%E6%89%8B%E6%9C%BA%E8%BF%9E%E4%B8%8D%E4%B8%8A","h":"手机连不上","t":"Mac 是否醒着，并且开着 Aries？ 在同一个 Wi-Fi 下时，iPhone 上是否允许了 Aries 访问「本地网络」？在 iPhone 的「设置 › 隐私与安全性 › 本地网络」里。 有些访客网络和公司网络会隔离设备。换成移动数据试试，手机会改走点对点。 还是不行，就在 Mac 的「设置 › 连接」里移除这台手机，重新配对。"},
 {"p":"常见问题","u":"troubleshooting.html#%E5%AF%B9%E8%AF%9D%E4%B8%8D%E8%A7%81%E4%BA%86","h":"对话不见了","t":"列表显示的是你所连的那台电脑。在侧边栏顶部的菜单里，或手机「对话」的右上角，看看现在是哪一台。归档过的对话在历史里。"},
 {"p":"常见问题","u":"troubleshooting.html#homebrew-%E6%B2%A1%E6%9C%89-trust-%E5%91%BD%E4%BB%A4","h":"Homebrew 没有 trust 命令","t":"运行 brew update，再试一次。"},
+{"p":"常见问题","u":"troubleshooting.html#macos-%E8%AF%A2%E9%97%AE%E6%98%AF%E5%90%A6%E6%89%93%E5%BC%80-claudecodex-%E6%88%96-antigravity","h":"macOS 询问是否打开 claude、codex 或 antigravity","t":"用 Homebrew 安装的命令第一次运行时，macOS 会这样问。选「打开」即可。之后的版本由 Aries 标记为已允许，升级后不会再问。仅限同一开发者、且经过 Apple 公证的版本。想每次都由自己确认，关掉「设置 › 服务商 › 升级后沿用 macOS 的允许」。"},
 {"p":"常见问题","u":"troubleshooting.html#%E5%90%AC%E5%86%99%E6%88%96%E6%93%8D%E4%BD%9C%E7%94%B5%E8%84%91%E6%B2%A1%E6%9C%89%E5%8F%8D%E5%BA%94","h":"听写或操作电脑没有反应","t":"两者都需要 macOS 的权限。在「系统设置 › 隐私与安全性」里查看「麦克风」「辅助功能」和「屏幕录制」，改完之后重启 Aries。"},
 {"p":"常见问题","u":"troubleshooting.html#%E5%91%8A%E8%AF%89%E6%88%91%E4%BB%AC","h":"告诉我们","t":"「帮助 › 反馈问题…」可以直接提交，不需要 GitHub 账号。「帮助 › 复制诊断信息」会复制版本信息和日志末尾，密钥已隐去，可以贴进反馈里。也可以在 GitHub 上提 issue。"}
 ]

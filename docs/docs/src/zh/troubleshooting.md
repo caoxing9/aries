@@ -25,6 +25,10 @@ Aries 会在 shell 的 `PATH`、常见的安装目录，以及 Claude 和 Codex 
 
 运行 `brew update`，再试一次。
 
+## macOS 询问是否打开 `claude`、`codex` 或 `antigravity`
+
+用 Homebrew 安装的命令第一次运行时，macOS 会这样问。选「打开」即可。之后的版本由 Aries 标记为已允许，升级后不会再问。仅限同一开发者、且经过 Apple 公证的版本。想每次都由自己确认，关掉「设置 › 服务商 › 升级后沿用 macOS 的允许」。
+
 ## 听写或操作电脑没有反应
 
 两者都需要 macOS 的权限。在「系统设置 › 隐私与安全性」里查看「麦克风」「辅助功能」和「屏幕录制」，改完之后重启 Aries。
