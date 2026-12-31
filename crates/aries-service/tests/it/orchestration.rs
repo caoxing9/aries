@@ -7830,8 +7830,7 @@ done
     assert_eq!(stalled_after["payload"]["agent"]["status"], "error");
 }
 
-#[tokio::test]
-async fn simultaneous_cohort_timeouts_emit_single_circuit_breaker_notification() {
+async fn timed_out_cohort() -> (Service, Socket, String) {
     let dir = tempfile::tempdir().unwrap();
     let repo_dir = dir.path().join("repo");
     fs::create_dir_all(&repo_dir).unwrap();
@@ -7938,8 +7937,60 @@ done
         "expected exactly 1 circuit breaker notification across 4 simultaneous failures, got {breaker_notices}: {timeline}"
     );
 
-    // Dismissing the tripped circuit breaker clears attention, failure count, and queued inbox
-    // without waking the parent conversation.
+    (svc, sock, parent_id)
+}
+
+#[tokio::test]
+async fn raising_failure_limit_delivers_queued_results_without_a_new_message() {
+    let (svc, mut sock, parent_id) = timed_out_cohort().await;
+    let fetch = json!({"type": "fetch_agent_request", "agentId":parent_id});
+    let paused = ask(&mut sock, fetch.clone()).await;
+    let agent = &paused["payload"]["agent"];
+    assert_eq!(agent["workerFailureLimit"], 3);
+    assert!(agent["pendingInboxCount"].as_u64().unwrap_or_default() > 0);
+    let change = |limit| json!({"type":"set_daemon_config_request","config":{"orchestration":{"maxConsecutiveFailures":limit}}});
+    let _ = ask(&mut sock, change(4)).await;
+    let blocked = ask(&mut sock, fetch.clone()).await;
+    assert_eq!(blocked["payload"]["agent"]["workerFailureLimit"], 4);
+    assert_eq!(
+        blocked["payload"]["agent"]["pendingInboxCount"],
+        agent["pendingInboxCount"]
+    );
+    let saved = ask(&mut sock, change(5)).await;
+    assert_eq!(
+        saved["payload"]["config"]["orchestration"]["maxConsecutiveFailures"],
+        5
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    let log = svc.0.path().join("claude.log");
+    while !fs::read_to_string(&log)
+        .unwrap_or_default()
+        .contains("Aries Worker Results")
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "pending results did not reach the parent"
+        );
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    let after = ask(&mut sock, fetch).await;
+    let parent = &after["payload"]["agent"];
+    assert_eq!(parent["workerFailureLimit"], 5);
+    assert_eq!(parent["pendingInboxCount"].as_u64().unwrap_or(0), 0);
+    assert!(!(parent["requiresAttention"] == true && parent["attentionReason"] == "error"));
+    assert_eq!(
+        fs::read_to_string(log)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("Aries Worker Results"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn simultaneous_cohort_timeouts_emit_single_circuit_breaker_notification() {
+    let (_svc, mut sock, parent_id) = timed_out_cohort().await;
     let dismissed_cb = ask(
         &mut sock,
         json!({

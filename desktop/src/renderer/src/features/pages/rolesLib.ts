@@ -10,7 +10,7 @@ import {
   providerDefaultModel,
   providerFamily,
 } from '@aries/core/model'
-import { modeRank } from '@aries/core/orchestration'
+import { modeForRank, modeRank } from '@aries/core/orchestration'
 import { choiceFor, defaultThinking, forbiddenModel, thinkingOptions } from '../composer/controls'
 
 type Json = Record<string, unknown>
@@ -159,6 +159,40 @@ export function draftForExistingRole(role: AgentRole): RoleDraft {
   }
 }
 
+function sourceModeRank(
+  provider: Provider | undefined,
+  providerId: string,
+  modeId: string,
+  providers: readonly Provider[],
+): number {
+  const declared = provider?.capabilities?.modeRanks?.[modeId]
+  if (declared !== undefined) return declared
+  if (modeId === 'read-only') return 0
+  return modeRank(providerFamily(provider?.id ?? providerId, providers), modeId, provider)
+}
+
+function nextRoleMode(
+  draft: RoleDraft,
+  prev: Provider | undefined,
+  next: Provider,
+  providers: readonly Provider[],
+  fallbackMode: string,
+): string | null {
+  if (!next.modes.length) return ''
+  if (!draft.modeId) return (prev?.modes.length ?? 0) > 0 ? '' : fallbackMode
+  const sourceRank = sourceModeRank(prev, draft.provider, draft.modeId, providers)
+  const nextFam = providerFamily(next.id, providers)
+  const exact = next.modes.find((m) => m.id === draft.modeId)
+  if (exact && modeRank(nextFam, exact.id, next) === sourceRank) return exact.id
+  if (sourceRank === 0) {
+    const ro = next.capabilities?.readOnlyMode
+    if (ro && next.modes.some((m) => m.id === ro)) return ro
+  }
+  const candidate = modeForRank(next, sourceRank)
+  if (candidate && modeRank(nextFam, candidate, next) <= sourceRank) return candidate
+  return exact ? null : draft.modeId
+}
+
 export function switchRoleProvider(
   draft: RoleDraft,
   nextProviderId: string,
@@ -170,6 +204,8 @@ export function switchRoleProvider(
     return { ...draft, provider: nextProviderId, model: '', modeId: '', thinkingOptionId: '' }
   }
   const defaults = defaultsFromProvider(next)
+  const modeId = nextRoleMode(draft, prev, next, providers, defaults.modeId)
+  if (modeId === null) return draft
   const prevModels = selectableModelsForRole(prev)
   const nextModels = selectableModelsForRole(next)
   const model = !nextModels.length
@@ -179,16 +215,6 @@ export function switchRoleProvider(
       : draft.model && nextModels.some((m) => m.id === draft.model)
         ? draft.model
         : defaults.model
-
-  const prevModes = prev?.modes ?? []
-  const nextModes = next.modes
-  const modeId = !nextModes.length
-    ? ''
-    : !draft.modeId && prevModes.length > 0
-      ? ''
-      : draft.modeId && nextModes.some((m) => m.id === draft.modeId)
-        ? draft.modeId
-        : defaults.modeId
 
   const prevLevels = roleThinkingOptions(prev, draft.model)
   const nextLevels = roleThinkingOptions(next, model)
@@ -311,9 +337,7 @@ export function removeRole(roles: readonly AgentRole[], roleId: string): AgentRo
 }
 
 export function isRoleReadOnlyMode(provider: Provider | undefined, modeId: string | undefined): boolean {
-  if (!provider || !modeId) return false
-  if (provider.capabilities?.readOnlyMode && modeId === provider.capabilities.readOnlyMode) return true
-  return modeRank(providerFamily(provider.id, [provider]), modeId, provider) === 0
+  return !!provider && !!modeId && modeRank(providerFamily(provider.id, [provider]), modeId, provider) === 0
 }
 
 export function roleModeHint({

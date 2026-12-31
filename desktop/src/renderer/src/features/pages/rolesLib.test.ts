@@ -213,7 +213,7 @@ describe('rolesLib', () => {
     expect(onCodex.provider).toBe('codex')
     expect(onCodex.model).toBe('gpt-5.4')
     expect(onCodex.thinkingOptionId).toBe('medium')
-    expect(onCodex.modeId).toBe('auto')
+    expect(onCodex.modeId).toBe('read-only')
     expect(onCodex.name).toBe('reviewer')
     expect(onCodex.icon).toBe('🔍')
     expect(onCodex.description).toBe('Find regressions')
@@ -232,9 +232,12 @@ describe('rolesLib', () => {
     expect(onBare.context).toBe('diff')
     expect(onBare.notifyParent).toBe('true')
     expect(onBare.shortcut).toBe('review')
+
+    const backOnClaude = switchRoleProvider(onBare, 'claude', [claude, codex, bare])
+    expect(backOnClaude.modeId).toBe('default')
   })
 
-  it('preserves compatible selections and explicit provider-default overrides when switching accounts', () => {
+  it('preserves read-only, compatible selections, and explicit provider-default overrides when switching accounts', () => {
     const existing: AgentRole = {
       id: 'r-review',
       name: 'reviewer',
@@ -260,11 +263,76 @@ describe('rolesLib', () => {
     expect(onClaude.provider).toBe('claude')
     expect(onClaude.model).toBe('')
     expect(onClaude.thinkingOptionId).toBe('')
-    expect(onClaude.modeId).toBe('default')
+    expect(onClaude.modeId).toBe('plan')
     expect(onClaude.workspace).toBe('shared')
     expect(onClaude.context).toBe('diff')
     expect(onClaude.notifyParent).toBe('true')
     expect(onClaude.shortcut).toBe('review')
+
+    const followDefault = draftForExistingRole({ id: 'r-def', name: 'worker', provider: 'codex' })
+    const defaultOnClaude = switchRoleProvider(followDefault, 'claude', [codex, claude])
+    expect(defaultOnClaude.modeId).toBe('')
+    expect(defaultOnClaude.model).toBe('')
+    expect(defaultOnClaude.thinkingOptionId).toBe('')
+  })
+
+  it('maps permission modes by rank across families, removed accounts, and colliding mode names without escalating', () => {
+    const modeOpt = (id: string) => ({ id, label: id, description: '' })
+    const makeProvider = (id: string, modes: string[], extra: Partial<Provider> = {}): Provider => ({
+      id,
+      label: id,
+      status: 'ready',
+      enabled: true,
+      models: [],
+      modes: modes.map(modeOpt),
+      ...extra,
+    })
+
+    const all: Provider[] = [
+      makeProvider('claude', ['bypassPermissions', 'auto', 'acceptEdits', 'default', 'plan'], {
+        defaultMode: 'bypassPermissions',
+      }),
+      makeProvider('codex', ['full-access', 'auto', 'read-only'], { defaultMode: 'full-access' }),
+      makeProvider('dsh', ['full-access', 'auto', 'read-only'], { family: 'dsh', defaultMode: 'full-access' }),
+      makeProvider('custom-ro', ['full-access', 'inspect-only'], {
+        defaultMode: 'full-access',
+        capabilities: { readOnlyMode: 'inspect-only' },
+      }),
+      makeProvider('writable-only', ['full-access', 'auto'], { family: 'codex', defaultMode: 'full-access' }),
+      makeProvider('offline-work', [], { status: 'unavailable', enabled: false }),
+      makeProvider('ranked-a', ['custom'], { capabilities: { modeRanks: { custom: 0 } } }),
+      makeProvider('ranked-b', ['custom', 'safe'], {
+        defaultMode: 'custom',
+        capabilities: { modeRanks: { custom: 4, safe: 0 } },
+      }),
+      makeProvider('ranked-only-full', ['custom'], {
+        defaultMode: 'custom',
+        capabilities: { modeRanks: { custom: 4 } },
+      }),
+    ]
+
+    const cases: [string, string, string, string, string][] = [
+      ['codex', 'read-only', 'claude', 'claude', 'plan'],
+      ['claude', 'plan', 'dsh', 'dsh', 'read-only'],
+      ['claude', 'plan', 'custom-ro', 'custom-ro', 'inspect-only'],
+      ['removed-account', 'read-only', 'claude', 'claude', 'plan'],
+      ['removed-account', 'plan', 'dsh', 'dsh', 'read-only'],
+      ['offline-work', 'read-only', 'claude', 'claude', 'plan'],
+      ['removed-account', 'default', 'codex', 'codex', 'read-only'],
+      ['codex', 'auto', 'claude', 'claude', 'acceptEdits'],
+      ['ranked-a', 'custom', 'ranked-b', 'ranked-b', 'safe'],
+      ['codex', 'read-only', 'writable-only', 'writable-only', 'read-only'],
+      ['ranked-a', 'custom', 'ranked-only-full', 'ranked-a', 'custom'],
+    ]
+
+    for (const [fromProvider, fromMode, toProvider, expectedProvider, expectedMode] of cases) {
+      const next = switchRoleProvider(
+        draftForExistingRole({ id: 'r', name: 'role', provider: fromProvider, modeId: fromMode }),
+        toProvider,
+        all,
+      )
+      expect([next.provider, next.modeId]).toEqual([expectedProvider, expectedMode])
+    }
   })
 
   it('clears and restores thinking levels cleanly when switching models without touching unrelated fields', () => {

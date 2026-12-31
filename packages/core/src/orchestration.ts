@@ -275,6 +275,7 @@ export function modeRank(family: string, modeId?: string, provider?: Provider): 
   if (!modeId) return 1
   const declared = provider?.capabilities?.modeRanks?.[modeId]
   if (declared !== undefined) return declared
+  if (provider?.capabilities?.readOnlyMode === modeId) return 0
   if (family === 'codex' || family === 'dsh') {
     if (modeId === 'read-only' || modeId === 'plan') return 0
     if (modeId === 'auto') return 2

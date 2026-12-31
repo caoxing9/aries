@@ -96,8 +96,8 @@ export function supportsAriesReview(
   provider?: string,
   providerCommands?: readonly (string | { name: string })[],
 ): boolean {
-  if (!provider || isClaude(provider) || isCodex(provider)) return false
-  return !providerCommands?.some((c) => (typeof c === 'string' ? c : c.name).toLowerCase() === 'review')
+  if (!provider || isClaude(provider) || isCodex(provider) || !Array.isArray(providerCommands)) return false
+  return !providerCommands.some((c) => (typeof c === 'string' ? c : c.name).toLowerCase() === 'review')
 }
 
 export function native(

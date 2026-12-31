@@ -76,12 +76,13 @@ function pluginName(space: string, commands: SlashCommand[]): string {
 }
 
 export function slashRows(
-  commands: SlashCommand[],
+  commands: SlashCommand[] | undefined,
   query: string,
   provider?: string,
   includeOrchestration = false,
   providers?: readonly Provider[],
 ): Row[] {
+  const list = commands ?? []
   const shortcutDetail = (shortcut: 'btw' | 'review', fallback: string): string => {
     if (!providers) return t(fallback)
     const found = findShortcutRole(providers, shortcut)
@@ -106,7 +107,7 @@ export function slashRows(
       ]
     : []
   const seen = new Set<string>()
-  const all = [...builtin, ...commands].filter((c) => !hidden(c.name) && !seen.has(c.name) && !!seen.add(c.name))
+  const all = [...builtin, ...list].filter((c) => !hidden(c.name) && !seen.has(c.name) && !!seen.add(c.name))
   const space = (c: SlashCommand): string | null => (c.name.includes(':') ? c.name.slice(0, c.name.indexOf(':')) : null)
   const plugins = new Map<string, SlashCommand[]>()
   for (const c of all) {
@@ -338,10 +339,10 @@ function ActiveSuggestions({
     if (!triggerKind) return []
     if (triggerKind === 'slash') {
       const live = !!ctx.agentId
-      if (!Array.isArray(commands) && !live) return []
-      const list = Array.isArray(commands) ? commands : []
+      const loaded = Array.isArray(commands) ? commands : undefined
+      if (!loaded && !live) return []
       return slashRows(
-        triggerStart ? list : list.filter((c) => c.skill),
+        loaded ? (triggerStart ? loaded : loaded.filter((c) => c.skill)) : undefined,
         triggerQuery,
         ctx.provider ? providerFamily(ctx.provider, providers) : undefined,
         live && triggerStart,

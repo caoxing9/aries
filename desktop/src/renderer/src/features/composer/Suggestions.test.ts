@@ -113,6 +113,9 @@ describe('slashRows', () => {
       },
     ]
 
+    expect(slashRows(undefined, '', 'antigravity', true, providers).map((row) => row.label)).toEqual(['/btw'])
+    expect(slashRows([], '', 'antigravity', true, providers).map((row) => row.label)).toEqual(['/btw', '/review'])
+
     const agyRows = slashRows([command('compact')], '', 'antigravity', true, providers)
     expect(agyRows.map((row) => row.label)).toEqual(['/btw', '/review', '/compact'])
     expect(agyRows[0].detail).toContain('@fixer · Claude · Auto')
@@ -122,11 +125,14 @@ describe('slashRows', () => {
     const agyNativeReview = slashRows([command('compact'), command('review')], '', 'antigravity', true, providers)
     expect(agyNativeReview.map((row) => row.label)).toEqual(['/btw', '/compact', '/review'])
     expect(agyNativeReview[2].section).toBe('Commands')
+    expect(agyNativeReview[2].detail).not.toContain('Opens in Aries')
 
+    expect(slashRows([], '', 'claude', true, providers).map((row) => row.label)).toEqual(['/btw'])
     expect(slashRows([command('compact')], '', 'claude', true, providers).map((row) => row.label)).toEqual([
       '/btw',
       '/compact',
     ])
+    expect(slashRows([], '', 'codex', true, providers).map((row) => row.label)).toEqual(['/btw'])
     expect(slashRows([command('compact')], '', 'codex', true, providers).map((row) => row.label)).toEqual([
       '/btw',
       '/compact',
