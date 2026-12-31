@@ -1136,7 +1136,11 @@ export function createSession(
     }))
     try {
       const body: Json = { agentId, text, messageId }
-      const roles = extra.roleMentions !== undefined ? extra.roleMentions : roleMentionsOf(text, get().providers)
+      const imageNames = (extra.images ?? [])
+        .map((image) => (typeof image.name === 'string' ? image.name : ''))
+        .filter(Boolean)
+      const roles =
+        extra.roleMentions !== undefined ? extra.roleMentions : roleMentionsOf(text, get().providers, imageNames)
       if (roles.length) body.roleMentions = roles
       if (extra.activeTurnBehavior) body.activeTurnBehavior = extra.activeTurnBehavior
       if (extra.images?.length) body.images = extra.images

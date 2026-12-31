@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { textToSend } from './conversation'
 import { type Agent, type Model, type Provider, providerDefaultModel } from './model'
 import { conversationContext, withNotes, withQuotes } from './text'
 import {
@@ -249,6 +250,43 @@ describe('agent role mentions', () => {
 
     const quotePlusAttachedOnly = withQuotes([{ source: 'Codex', text: '@reviewer' }], `\n\n${attached}`)
     expect(roleMentionsOf(quotePlusAttachedOnly, entries)).toEqual([])
+
+    const titledAgent = { id: 'other-2', title: '和 @reviewer 讨论 PR', provider: 'codex', cwd: '/repo' } as Agent
+    const titledAttached = conversationContext(titledAgent, [{ kind: 'user', text: '@前端 old' } as never])
+    expect(roleMentionsOf(`请参考 《和 @reviewer 讨论 PR》 总结一下\n\n${titledAttached}`, entries)).toEqual([])
+    expect(roleMentionsOf('未附加会话时 《和 @reviewer 讨论 PR》 仍算正文', entries)).toEqual([
+      { id: 'r-1', name: 'reviewer' },
+    ])
+    expect(roleMentionsOf('[@reviewer 1.png]', entries)).toEqual([])
+    expect(roleMentionsOf('[@reviewer 1.png] 看下这张图', entries)).toEqual([])
+    expect(roleMentionsOf('[@reviewer report.pdf] 看下文档', entries)).toEqual([])
+    expect(
+      roleMentionsOf(textToSend('', [{ name: '@reviewer 1.png', mime: 'image/png', data: 'a' }]), entries),
+    ).toEqual([])
+    expect(
+      roleMentionsOf(textToSend('', [{ name: '@reviewer [1].png', mime: 'image/png', data: 'a' }]), entries),
+    ).toEqual([])
+    expect(
+      roleMentionsOf(textToSend('', [{ name: '@reviewer shot', mime: 'image/png', data: 'a' }]), entries, [
+        '@reviewer shot',
+      ]),
+    ).toEqual([])
+    expect(
+      roleMentionsOf(
+        withNotes(
+          [{ quote: 'Ask @reviewer', comment: 'Note @前端', draft: false }],
+          withQuotes(
+            [{ source: 'Codex', text: '@reviewer' }],
+            `[@reviewer 1.png] 参考 《和 @reviewer 讨论 PR》 请 @前端 和 @Reviewer 再让 @reviewer 复核\n\n${titledAttached}`,
+          ),
+        ),
+        entries,
+        ['@reviewer 1.png'],
+      ),
+    ).toEqual([
+      { id: 'r-2', name: '前端' },
+      { id: 'r-1', name: 'reviewer' },
+    ])
   })
 
   it('requires a task whenever any leading mention target is a role', () => {

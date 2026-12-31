@@ -7,7 +7,15 @@ import { client, draftAgent, notify, setDraft, showPage, stopAgent, useApp } fro
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { openFile } from '../terminal/files'
 import { createTerminal, sendInput, useTerminals } from '../terminal/terminals'
-import { attachmentsOf, deliverQueued, holdQueue, putAttachments, rewind, useConversation } from '../conversation/store'
+import {
+  attachmentsOf,
+  holdQueue,
+  putAttachments,
+  removeFromQueue,
+  rewind,
+  sendQueued,
+  useConversation,
+} from '../conversation/store'
 import type { Queued } from '@aries/core/conversation'
 import { onThisMac, useComposerUi } from './attach'
 import { isImageName, type Part, prependPartsSpec, segments } from './doc'
@@ -253,9 +261,7 @@ export function editQueued(agentId: string, id: string): void {
   const list = useConversation.getState().queues[agentId] ?? []
   const m = list.find((q) => q.id === id)
   if (!m) return
-  useConversation.setState((s) => ({
-    queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q) => q.id !== id) },
-  }))
+  removeFromQueue(agentId, id)
   putMessageBack(agentId, m)
 }
 
@@ -307,13 +313,8 @@ export function putMessageBack(agentId: string, m: Pick<Queued, 'text' | 'images
 }
 
 export function steerQueued(agentId: string, id: string): void {
-  const m = (useConversation.getState().queues[agentId] ?? []).find((q) => q.id === id)
-  if (!m) return
-  useConversation.setState((s) => ({
-    queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q) => q.id !== id) },
-  }))
   const agent = useApp.getState().agents[agentId]
-  void deliverQueued(agentId, m, agent && isRunning(agent) ? 'steer' : undefined)
+  void sendQueued(agentId, id, agent && isRunning(agent) ? 'steer' : undefined)
 }
 
 export function steerFirstQueued(agentId: string): boolean {
@@ -324,9 +325,7 @@ export function steerFirstQueued(agentId: string): boolean {
 }
 
 export function unqueue(agentId: string, id: string): void {
-  useConversation.setState((s) => ({
-    queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q: Queued) => q.id !== id) },
-  }))
+  removeFromQueue(agentId, id)
 }
 
 export function invertedBehavior(): SendBehavior {

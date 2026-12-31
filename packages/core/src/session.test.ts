@@ -1108,24 +1108,42 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
       roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
     })
 
-    const other = mkAgent('other', { title: 'Prev' })
+    const other = mkAgent('other', { title: '和 @reviewer 讨论' })
     const attachedConv = conversationContext(other, [{ kind: 'user', text: '@reviewer @前端开发 old turn' } as never])
     const wrappedNoUserRole = withNotes(
       [{ quote: 'Ask @reviewer', comment: 'Also @前端开发', draft: false }],
-      withQuotes([{ source: 'Codex', text: '@reviewer said ok' }], `总结这段内容\n\n${attachedConv}`),
+      withQuotes(
+        [{ source: 'Codex', text: '@reviewer said ok' }],
+        `参考 《和 @reviewer 讨论》 总结这段内容\n\n${attachedConv}`,
+      ),
     )
     await session.sendMessage('a1', wrappedNoUserRole, { messageId: 'm-excluded' })
     expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
 
     const wrappedWithUserRole = withNotes(
       [{ quote: 'Ask @reviewer', comment: 'Note @reviewer', draft: false }],
-      withQuotes([{ source: 'Codex', text: '@reviewer said ok' }], `请让 @前端开发 看下\n\n${attachedConv}`),
+      withQuotes(
+        [{ source: 'Codex', text: '@reviewer said ok' }],
+        `[@reviewer 1.png] 参考 《和 @reviewer 讨论》 请让 @前端开发 看下\n\n${attachedConv}`,
+      ),
     )
     await session.sendMessage('a1', wrappedWithUserRole, { messageId: 'm-wrapped-inline' })
     expect(fake.requests.at(-1)).toMatchObject({
       type: 'send_agent_message_request',
       roleMentions: [{ id: 'r-fe', name: '前端开发' }],
     })
+
+    await session.sendMessage('a1', '[@reviewer 1.png]', {
+      messageId: 'm-pure-pic',
+      images: [{ name: '@reviewer 1.png', mimeType: 'image/png', data: 'AAAA' }],
+    })
+    expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
+
+    await session.sendMessage('a1', '[@reviewer shot]', {
+      messageId: 'm-pure-pic-no-ext',
+      images: [{ name: '@reviewer shot', mimeType: 'image/png', data: 'AAAA' }],
+    })
+    expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
 
     await session.sendMessage('a1', '普通消息 @unknownRole @codex', { messageId: 'm-unknown' })
     expect(fake.requests.at(-1)).not.toHaveProperty('roleMentions')
@@ -1199,6 +1217,57 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
 
     conv.bindSession(null)
     client.stop()
+
+    const failTypes: Record<string, string> = { send_agent_message_request: 'Role changed' }
+    const failFake = fakeLink({ failRequestTypes: failTypes })
+    const failClient = clientFor(failFake)
+    const failSession = createSession(
+      failClient,
+      { notify: () => {}, watching: () => false },
+      { initial: { agents: { a1: mkAgent('a1', { status: 'running' }) }, providers } },
+    )
+    failSession.start()
+    await settle()
+    failSession.store.setState({ providers })
+    const failConv = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
+    failConv.bindSession(failSession)
+
+    failConv.sendOrQueue(mkAgent('a1', { status: 'running' }), {
+      text: '请让 @reviewer 看下附件',
+      images: [],
+      attachments: file,
+    })
+    failConv.sendOrQueue(mkAgent('a1', { status: 'running' }), {
+      text: '普通词 @lateRole 后续消息',
+      images: [],
+      attachments: [],
+    })
+    const [staleItem, plainItem] = failConv.store.getState().queues.a1
+    failFake.requests.length = 0
+    failSession.upsertAgent(mkAgent('a1', { status: 'idle' }))
+    await settle()
+
+    expect(failFake.requests).toHaveLength(1)
+    expect(failFake.requests[0]).toMatchObject({
+      type: 'send_agent_message_request',
+      roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
+    })
+    expect(failConv.store.getState().queues.a1).toEqual([{ ...staleItem, failed: true }, plainItem])
+
+    delete failTypes.send_agent_message_request
+    failConv.removeFromQueue('a1', staleItem.id)
+    await settle()
+
+    expect(failFake.requests).toHaveLength(2)
+    expect(failFake.requests[1]).toMatchObject({
+      type: 'send_agent_message_request',
+      text: '普通词 @lateRole 后续消息',
+    })
+    expect(failFake.requests[1]).not.toHaveProperty('roleMentions')
+    expect(failConv.store.getState().queues.a1).toEqual([])
+
+    failConv.bindSession(null)
+    failClient.stop()
   })
 
   it('resetState cancels scheduled streams, drops in-flight tails, and replaces the session slice', async () => {

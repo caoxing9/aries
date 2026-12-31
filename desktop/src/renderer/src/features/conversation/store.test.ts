@@ -3,7 +3,7 @@ import type { Agent, Provider } from '@aries/core/model'
 import { conversationContext } from '@aries/core/text'
 import { client, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
-import { steerQueued } from '../composer/actions'
+import { steerQueued, unqueue } from '../composer/actions'
 import { addQuote, findPictures, picturesKey, startFollowing, stopFollowing, useTimelineUi } from '../timeline/store'
 import { scrollFindRangeIntoView } from './Find'
 import { selectedTextIn, subscribeSelectionChange } from './MessageActions'
@@ -1050,10 +1050,12 @@ describe('waiting on workers queueing', () => {
           [parent.id]: [{ id: 'n1', quote: 'Ask @reviewer', comment: 'Ping @reviewer', draft: false }],
         },
       }))
-      const attached = conversationContext(makeAgent({ id: 'other', title: 'Other' }), [
+      const attached = conversationContext(makeAgent({ id: 'other', title: '和 @reviewer 讨论' }), [
         { kind: 'user', text: '@reviewer old turn' } as never,
       ])
-      expect(sendFromComposer(parent, `请让 @前端开发 看下\n\n${attached}`)).toBe(true)
+      expect(
+        sendFromComposer(parent, `[@reviewer 1.png] 参考 《和 @reviewer 讨论》 请让 @前端开发 看下\n\n${attached}`),
+      ).toBe(true)
       await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
       expect(request.mock.calls[0]?.[1]).toMatchObject({ roleMentions: [{ id: 'r-fe', name: '前端开发' }] })
 
@@ -1071,18 +1073,29 @@ describe('waiting on workers queueing', () => {
           { id: 'r-late', name: 'lateRole', provider: 'codex' },
         ]),
       })
+      request.mockRejectedValueOnce(new Error('Role changed'))
+      useConversation.setState((s) => ({ held: { ...s.held, [parent.id]: true } }))
       steerQueued(parent.id, firstQueued.id)
+      await vi.waitFor(() =>
+        expect(useConversation.getState().queues[parent.id]).toEqual([{ ...firstQueued, failed: true }, secondQueued]),
+      )
+      expect(useConversation.getState().held[parent.id]).toBe(true)
+
+      request.mockClear()
+      unqueue(parent.id, firstQueued.id)
+      expect(useConversation.getState().queues[parent.id]).toEqual([secondQueued])
+      expect(useConversation.getState().held[parent.id]).toBe(true)
+
       steerQueued(parent.id, secondQueued.id)
-      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
-      expect(request.mock.calls[0]?.[1]).toMatchObject({
-        activeTurnBehavior: 'steer',
-        roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
-      })
-      expect(request.mock.calls[1]?.[1]).toMatchObject({ activeTurnBehavior: 'steer' })
-      expect(request.mock.calls[1]?.[1]).not.toHaveProperty('roleMentions')
+      await vi.waitFor(() => expect(useConversation.getState().queues[parent.id]).toEqual([]))
+      expect(request).toHaveBeenCalledTimes(1)
+      expect(request.mock.calls[0]?.[1]).toMatchObject({ activeTurnBehavior: 'steer' })
+      expect(request.mock.calls[0]?.[1]).not.toHaveProperty('roleMentions')
+      expect(useConversation.getState().held[parent.id]).toBe(true)
     } finally {
       useSettings.setState({ sendBehavior: prevBehavior })
       useApp.setState({ providers: prevProviders, agents: {} })
+      useConversation.setState({ queues: {}, held: {} })
       useTimelineUi.setState({ notes: {}, quotes: {} })
     }
   })

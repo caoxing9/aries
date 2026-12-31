@@ -518,7 +518,7 @@ describe('another conversation mentioned', () => {
     bindSession(null)
   })
 
-  it('keeps attached-conversation mentions out of roleMentions and preserves queued snapshots on steerNow', () => {
+  it('keeps attached-conversation mentions out of roleMentions and preserves failed queued items on steerNow', async () => {
     const provider = (roles: NonNullable<Provider['roles']>): Provider[] => [
       { id: 'codex', label: 'Codex', status: 'ready', enabled: true, signedIn: true, models: [], modes: [], roles },
     ]
@@ -527,9 +527,10 @@ describe('another conversation mentioned', () => {
       { id: 'r-fe', name: '前端开发', provider: 'codex' },
     ])
     const s = bind('idle', initial)
+    s.state.agents.other = agent('other', '和 @reviewer 讨论')
     s.state.timelines.other = { items: [{ kind: 'user', text: '@reviewer old turn' }] }
     try {
-      addImage(K, image('ui.png'))
+      addImage(K, image('@reviewer 1.png'))
       insertText(K, ' @codex @前端开发 看下截图 ')
       const end = (useChat.getState().drafts[K] ?? '').length
       pickConversation(K, end, end, 'other')
@@ -542,8 +543,8 @@ describe('another conversation mentioned', () => {
       expect(sendFromComposer(s.state.agents[K])).toBe(true)
       const [sentAgentId, sentText, sentExtra] = s.sendMessage.mock.calls[0]
       expect(sentAgentId).toBe(K)
-      expect(sentText).toContain('[ui.png] @codex @前端开发 看下截图')
-      expect(sentExtra?.images).toEqual([{ name: 'ui.png', mimeType: 'image/png', data: 'AAAA' }])
+      expect(sentText).toContain('[@reviewer 1.png] @codex @前端开发 看下截图 《和 @reviewer 讨论》')
+      expect(sentExtra?.images).toEqual([{ name: '@reviewer 1.png', mimeType: 'image/png', data: 'AAAA' }])
       expect(roleMentionsOf(sentText, initial)).toEqual([{ id: 'r-fe', name: '前端开发' }])
 
       s.sendMessage.mockClear()
@@ -552,7 +553,10 @@ describe('another conversation mentioned', () => {
       useChat.setState({ queues: {} })
 
       useChat.setState({ sendNextAs: 'queue' })
-      setDraft(K, '请让 @reviewer 看下')
+      addImage(K, image('@reviewer 1.png'))
+      insertText(K, ' 请让 @reviewer 看下 ')
+      const pos = (useChat.getState().drafts[K] ?? '').length
+      pickConversation(K, pos, pos, 'other')
       expect(sendFromComposer(running)).toBe(true)
 
       useChat.setState({ sendNextAs: 'queue' })
@@ -565,25 +569,38 @@ describe('another conversation mentioned', () => {
         { id: 'r-late', name: 'lateRole', provider: 'codex' },
       ])
 
+      s.sendMessage.mockResolvedValueOnce(false)
       steerNow(running, firstQueued.id)
-      steerNow(running, secondQueued.id)
+      await Promise.resolve()
+      await Promise.resolve()
       expect(s.sendMessage).toHaveBeenNthCalledWith(
         1,
         K,
-        '请让 @reviewer 看下',
+        expect.stringContaining('请让 @reviewer 看下'),
         expect.objectContaining({
           activeTurnBehavior: 'steer',
           roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
         }),
       )
+      expect(useChat.getState().queues[K]).toEqual([{ ...firstQueued, failed: true }, secondQueued])
+
+      editQueued(K, firstQueued.id)
+      expect(useChat.getState().queues[K]).toEqual([secondQueued])
+      expect(useChat.getState().chips[K]).toEqual([expect.stringMatching(/^a:/), 'c:other'])
+      expect(attachmentsOf(K).map((a) => a.name)).toEqual(['@reviewer 1.png'])
+
+      steerNow(running, secondQueued.id)
+      await Promise.resolve()
+      await Promise.resolve()
       expect(s.sendMessage).toHaveBeenNthCalledWith(
         2,
         K,
         '普通词 @lateRole 别触发',
         expect.objectContaining({ activeTurnBehavior: 'steer', roleMentions: [] }),
       )
+      expect(useChat.getState().queues[K]).toEqual([])
     } finally {
-      useChat.setState({ queues: {}, sendNextAs: null })
+      useChat.setState({ queues: {}, held: {}, sendNextAs: null })
       bindSession(null)
     }
   })

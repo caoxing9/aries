@@ -440,11 +440,37 @@ export function splitConversationMentions(
   return out
 }
 
-export function messageWords(text: string): string {
+export function messageBody(text: string): { words: string; referred: Set<string> } {
   const body = bodyOf(text)
-  if (body.startsWith(CONTEXT_MARK.trimStart())) return ''
+  if (body.startsWith(CONTEXT_MARK.trimStart())) return { words: '', referred: new Set() }
   const at = body.indexOf(CONTEXT_MARK)
-  return at >= 0 ? body.slice(0, at).trimEnd() : body
+  return {
+    words: at >= 0 ? body.slice(0, at).trimEnd() : body,
+    referred: at >= 0 ? referredNames(body) : new Set(),
+  }
+}
+
+export function messageWords(text: string): string {
+  return messageBody(text).words
+}
+
+export function onlyPictureNames(text: string, names: readonly string[]): boolean {
+  return names.length > 0 && text.trim() === names.map((n) => `[${n}]`).join(' ')
+}
+
+export function sentSegments(text: string): ({ text: string } | { chip: string })[] {
+  const out: ({ text: string } | { chip: string })[] = []
+  const re = /\[([^[\]\n]{1,160})\]/g
+  let at = 0
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const name = m[1]
+    if (!/\.[A-Za-z0-9]{1,8}$/.test(name) || name.trim() !== name) continue
+    if (m.index > at) out.push({ text: text.slice(at, m.index) })
+    out.push({ chip: name })
+    at = m.index + m[0].length
+  }
+  if (at < text.length) out.push({ text: text.slice(at) })
+  return out
 }
 
 export function sentAt(iso: string | undefined, now = new Date()): string {

@@ -1,7 +1,7 @@
 import type { ServiceClient } from './client'
 import type { NewAgentChoice } from './session'
 import { t } from './i18n'
-import { messageWords } from './text'
+import { messageBody, onlyPictureNames, sentSegments, splitConversationMentions } from './text'
 import {
   type Agent,
   type AgentRole,
@@ -390,17 +390,28 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
   return out
 }
 
-export function roleMentionsOf(text: string, providers: readonly Provider[]): RoleMentionRef[] {
-  const words = messageWords(text)
+export function roleMentionsOf(
+  text: string,
+  providers: readonly Provider[],
+  imageNames?: readonly string[],
+): RoleMentionRef[] {
+  const { words, referred } = messageBody(text)
   if (!words || !providers.length || !words.includes('@')) return []
+  if (imageNames?.length && onlyPictureNames(words, imageNames)) return []
   const seen = new Set<string>()
   const roles: RoleMentionRef[] = []
-  for (const part of splitModelMentions(words, providers)) {
-    if (!('mention' in part) || !part.mention.role) continue
-    const { id, name } = part.mention.role
-    if (seen.has(id)) continue
-    seen.add(id)
-    roles.push({ id, name })
+  for (const seg of sentSegments(words)) {
+    if (!('text' in seg)) continue
+    for (const piece of splitConversationMentions(seg.text, referred)) {
+      if (!('text' in piece)) continue
+      for (const part of splitModelMentions(piece.text, providers)) {
+        if (!('mention' in part) || !part.mention.role) continue
+        const { id, name } = part.mention.role
+        if (seen.has(id)) continue
+        seen.add(id)
+        roles.push({ id, name })
+      }
+    }
   }
   return roles
 }

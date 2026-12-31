@@ -25,7 +25,7 @@ import { type SendBehavior, useSettings } from '@/store/settings'
 import { limitWindow } from '../pages/records'
 import { usePlanReading } from '../planLimits'
 import { removeAttachment, useConversation } from '../conversation/store'
-import type { Queued } from '@aries/core/conversation'
+import { type Queued, queueStatus } from '@aries/core/conversation'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
 import { useComposerUi } from './attach'
 import { editQueued, steerQueued, unqueue } from './actions'
@@ -95,11 +95,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
   if (!queue.length) return null
   const many = queue.length > 1
   const shown = many && !open ? queue.slice(0, 1) : queue
-  const state = held
-    ? t('Queued · paused — Esc to edit, send to continue')
-    : many
-      ? tf('Queued · {}, sent one by one as each turn ends', queue.length)
-      : t('Queued · sent when this turn ends')
+  const state = queueStatus(queue, held, true)
   return (
     <div className="border-b border-border/75 bg-card px-3 pt-1.5 pb-1" data-testid="queue">
       {many ? (

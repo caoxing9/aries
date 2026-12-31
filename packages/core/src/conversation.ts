@@ -129,6 +129,15 @@ export interface Queued {
   attachments: Json[]
   conversations?: { id: string; name: string }[]
   roleMentions?: RoleMentionRef[]
+  failed?: boolean
+}
+
+export function queueStatus(queue: readonly Queued[], held: boolean, withEsc = false): string {
+  if (queue[0]?.failed) return t('Queued · paused — edit, retry, or remove to continue')
+  if (held) return t(withEsc ? 'Queued · paused — Esc to edit, send to continue' : 'Queued · paused — send to continue')
+  return queue.length > 1
+    ? tf('Queued · {}, sent one by one as each turn ends', queue.length)
+    : t('Queued · sent when this turn ends')
 }
 
 export function uniqueBy<T>(list: T[], key: (item: T) => string): T[] {
@@ -208,27 +217,10 @@ export function withoutMark(tool: Tool): Tool {
 export function textToSend(text: string, images: ImageInput[]): string {
   const t = text.trim()
   if (t || images.length === 0) return t
-  return images.map((i) => `[${i.name}]`).join(' ')
+  return images.map((i) => `[${bracketName(i.name)}]`).join(' ')
 }
 
-export function onlyPictureNames(text: string, names: string[]): boolean {
-  return names.length > 0 && text.trim() === names.map((n) => `[${n}]`).join(' ')
-}
-
-export function sentSegments(text: string): ({ text: string } | { chip: string })[] {
-  const out: ({ text: string } | { chip: string })[] = []
-  const re = /\[([^[\]\n]{1,160})\]/g
-  let at = 0
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const name = m[1]
-    if (!/\.[A-Za-z0-9]{1,8}$/.test(name) || name.trim() !== name) continue
-    if (m.index > at) out.push({ text: text.slice(at, m.index) })
-    out.push({ chip: name })
-    at = m.index + m[0].length
-  }
-  if (at < text.length) out.push({ text: text.slice(at) })
-  return out
-}
+export { onlyPictureNames, sentSegments } from './text'
 
 export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp|heic|heif|bmp|tiff|avif)$/i.test(name)
 

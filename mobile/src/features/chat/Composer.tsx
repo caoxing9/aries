@@ -7,7 +7,7 @@ import * as ImagePicker from 'expo-image-picker'
 import { router } from 'expo-router'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { type Queued, sentSegments } from '@aries/core/conversation'
+import { type Queued, queueStatus, sentSegments } from '@aries/core/conversation'
 import { visibleHabitSuggestions } from '@aries/core/experiments'
 import { conversationMentions, parseLeadingModelMentions, plainMentionToken } from '@aries/core/mentions'
 import {
@@ -184,17 +184,14 @@ export function Chips({ chatKey, className }: { chatKey: string; className?: str
 
 const Queue = memo(function Queue({ agent }: { agent: Agent }) {
   const queue = useChat((s) => s.queues[agent.id] ?? NO_LIST)
+  const held = useChat((s) => !!s.held[agent.id])
   const [shown, setShown] = useState<string | null>(null)
   if (!queue.length) return null
   return (
     <View className="mx-3 mb-2 rounded-2xl border border-border bg-card px-3 pt-2 pb-1">
       <View className="flex-row items-center gap-1.5 pb-1">
         <Icon sf="clock.arrow.circlepath" md="history" size={12} color="faint" />
-        <Text className="text-xs text-faint">
-          {queue.length === 1
-            ? t('Queued · sent when this turn ends')
-            : tf('Queued · {}, sent one by one as each turn ends', queue.length)}
-        </Text>
+        <Text className="text-xs text-faint">{queueStatus(queue, held)}</Text>
       </View>
       {queue.map((q) => (
         <View key={q.id} className="min-h-9 flex-row items-center gap-1">
