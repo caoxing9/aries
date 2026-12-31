@@ -1,7 +1,7 @@
 use super::*;
 use crate::platform::gatekeeper::quarantine_for_test;
 use serde_json::json;
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::{cell::RefCell, fs, os::unix::fs::PermissionsExt, rc::Rc};
 
 struct Cask {
     _dir: tempfile::TempDir,
@@ -60,5 +60,48 @@ async fn diagnostic_asks_the_program_once_it_is_approved() {
     assert_eq!(
         unattended_executable("antigravity", &settings),
         Some(cask.wrapper)
+    );
+}
+
+#[tokio::test]
+async fn nothing_opens_an_unapproved_cask_on_its_own() {
+    let cask = cask_with_homebrew_wrapper("0181");
+    let settings = json!({"command": [cask.wrapper]});
+    for family in ["antigravity", "claude", "codex"] {
+        let commands = crate::provider::commands(family, &settings, "/", &Default::default()).await;
+        assert_eq!(commands.unwrap(), (json!([]), false), "{family}");
+    }
+    let config = json!({"providers": {"claude": settings}});
+    assert!(crate::provider::complete::resolve(&config, Some("claude"), None).is_err());
+    assert!(!cask.started.exists());
+}
+
+#[test]
+fn a_refused_open_says_what_to_do_and_is_not_retried() {
+    let told = |flags: &str, event: Event| {
+        let cask = cask_with_homebrew_wrapper(flags);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let hears = heard.clone();
+        let mut emit = explaining_a_refused_open(
+            "claude",
+            json!({"command": [cask.wrapper]}),
+            Box::new(move |event| {
+                if let Event::Idle(outcome) = event {
+                    hears.borrow_mut().push(outcome);
+                }
+            }),
+        );
+        emit(event);
+        heard.take().remove(0)
+    };
+    let killed = || Outcome::failed_with(FailureKind::TransientNetwork, "signal: 9");
+    assert_eq!(
+        told("0181", Event::Idle(killed())),
+        Outcome::failed_with(FailureKind::Fatal, NOT_ALLOWED)
+    );
+    assert_eq!(told("01c1", Event::Idle(killed())), killed());
+    assert_eq!(
+        told("0181", Event::Idle(Outcome::Canceled)),
+        Outcome::Canceled
     );
 }

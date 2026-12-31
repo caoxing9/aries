@@ -52,6 +52,7 @@ where
     F: std::future::Future<Output = Vec<(String, String)>> + 'static,
 {
     let (commands, inbox) = mpsc::unbounded_channel();
+    let emit = explaining_a_refused_open(start.family, start.settings.clone(), emit);
     let task = tokio::task::spawn_local(async move {
         for (name, value) in extra_env.await {
             match start.env.iter_mut().find(|(key, _)| *key == name) {
@@ -86,6 +87,9 @@ pub async fn commands(
     cwd: &str,
     outdated: &crate::models::watch::Outdated,
 ) -> io::Result<(Value, bool)> {
+    if awaits_first_open(family, settings) {
+        return Ok((json!([]), false));
+    }
     match ProviderFamily::parse(family) {
         Some(ProviderFamily::Claude) => claude::commands(settings, cwd)
             .await

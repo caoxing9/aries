@@ -58,7 +58,7 @@ async fn collect_unimported_sessions(
             continue;
         }
         let found = if family == "antigravity" {
-            if provider::executable("antigravity", &settings).is_none()
+            if provider::unattended_executable("antigravity", &settings).is_none()
                 || !provider::ops::auth::is_logged_in(family, &settings)
             {
                 Vec::new()
