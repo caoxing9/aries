@@ -5,6 +5,7 @@ import {
   formatModelDisplay,
   mentionableRoles,
   mentionModeId,
+  mentionTargetDisplayParts,
   mentionToken,
   mentionChoice,
   mentionableConversations,
@@ -387,6 +388,19 @@ describe('splitModelMentions', () => {
       targets: [{ provider: 'codex-alt', model: 'o3' }],
       prompt: 'check auth',
     })
+  })
+
+  it('resolves role target display parts using explicit or provider default model', () => {
+    const reviewer = { id: 'r-1', name: 'reviewer', provider: 'codex', model: 'o4-mini' }
+    const frontend = { id: 'r-2', name: '前端开发', provider: 'gemini' }
+    const withRoles: Provider[] = [
+      { ...providers[1], roles: [reviewer] },
+      { ...providers[2], roles: [frontend] },
+    ]
+    expect(mentionTargetDisplayParts({ provider: 'codex', role: reviewer, model: 'o4-mini' }, withRoles).full).toBe(
+      'Codex · o4-mini',
+    )
+    expect(mentionTargetDisplayParts({ provider: 'gemini', role: frontend }, withRoles).full).toBe('Gemini 2.5 Pro')
   })
 })
 

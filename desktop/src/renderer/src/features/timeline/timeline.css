@@ -66,6 +66,15 @@ html[data-bubble-style='plain'] .user-bubble {
   padding: 0;
   font-weight: var(--font-weight-semibold);
 }
+html[data-bubble-style='plain'] .user-bubble .role-mention {
+  font-weight: inherit;
+}
+html[data-bubble-custom='true']:not([data-bubble-style='line']):not([data-bubble-style='plain'])
+  .user-bubble
+  .role-mention {
+  color: inherit;
+  background: color-mix(in oklab, currentColor 14%, transparent);
+}
 /* Each message's time, always: the one among the actions under the pointer then goes. */
 .msg-time {
   display: none;

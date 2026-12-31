@@ -635,10 +635,26 @@ html[data-hidden] ::after {
 }
 :root {
   --code-solarized: #fdf6e3;
+  --role-mention-fg: color-mix(in oklab, var(--primary) 64%, var(--foreground));
+  --role-mention-bg: color-mix(in oklab, var(--primary) 8%, transparent);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --link-blue: #6cb2ff;
     --code-solarized: #002b36;
+    --role-mention-fg: color-mix(in oklab, var(--primary) 76%, var(--foreground));
+    --role-mention-bg: color-mix(in oklab, var(--primary) 12%, transparent);
   }
+}
+.role-mention {
+  display: inline;
+  color: var(--role-mention-fg);
+  background: var(--role-mention-bg);
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: var(--font-weight-medium);
+  border-radius: 4px;
+  padding: 0 0.16em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }

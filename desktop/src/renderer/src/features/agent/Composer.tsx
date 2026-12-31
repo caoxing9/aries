@@ -9,7 +9,7 @@ import type { SendBehavior } from '@/store/settings'
 import { attachFiles, syncFromDoc, useComposerUi } from '../composer/attach'
 import { SendAs } from '../composer/bars'
 import { draftChangeSpec, isEmpty, MODEL, type Outgoing, outgoing, setTextSpec } from '../composer/doc'
-import { bindView, configure, conversationLabel, session, setHandlers } from '../composer/editor'
+import { bindView, configure, configureRoleMentions, conversationLabel, session, setHandlers } from '../composer/editor'
 import { toLog } from '../composer/recall'
 import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
 import { dictate } from '../composer/dictation'
@@ -60,6 +60,7 @@ export function Composer({
   const dictating = useComposerUi((s) => s.dictating)
   const transcribing = useComposerUi((s) => s.transcribing)
   const draft = useApp((s) => s.drafts[key] ?? '')
+  const providers = useApp((s) => s.providers)
   const file = useRef<HTMLInputElement>(null)
   useZh()
 
@@ -211,6 +212,11 @@ export function Composer({
     const change = view ? draftChangeSpec(view.state, draft) : null
     if (view && change) view.dispatch(change)
   }, [draft, key])
+
+  useLayoutEffect(() => {
+    const view = viewRef.current
+    if (view) configureRoleMentions(view, providers)
+  }, [providers, key])
 
   useEffect(() => {
     const view = viewRef.current

@@ -12,8 +12,10 @@ import {
   type EditorState,
   type Extension,
   Prec,
+  type Range,
   StateEffect,
   StateField,
+  Transaction,
 } from '@codemirror/state'
 import {
   Decoration,
@@ -24,7 +26,8 @@ import {
   WidgetType,
 } from '@codemirror/view'
 import { t } from '@/i18n'
-import { modelDisplayParts } from '@aries/core/mentions'
+import { mentionTargetDisplayParts, modelDisplayParts, splitModelMentions } from '@aries/core/mentions'
+import type { Provider } from '@aries/core/model'
 import { useApp } from '@/store/app'
 import { useConversation } from '../conversation/store'
 import {
@@ -288,6 +291,47 @@ class ChipWidget extends WidgetType {
   }
 }
 
+export function roleMentionDecorations(providers: readonly Provider[]): Extension {
+  if (!providers.some((p) => p.roles?.length)) return []
+  return EditorView.decorations.compute(['doc', chipField], (state): DecorationSet => {
+    const text = state.doc.toString()
+    if (!text.includes('@')) return Decoration.none
+    const chips = state.field(chipField)
+    const marks = new Map<string, Decoration>()
+    const ranges: Range<Decoration>[] = []
+    let pos = 0
+    for (const part of splitModelMentions(text, providers)) {
+      if ('text' in part) {
+        pos += part.text.length
+        continue
+      }
+      const from = pos
+      const to = pos + part.raw.length
+      pos = to
+      if (!part.mention.role) continue
+      let overlapsChip = false
+      chips.between(from, to, (cFrom, cTo) => {
+        if (cFrom < to && cTo > from) {
+          overlapsChip = true
+          return false
+        }
+      })
+      if (overlapsChip) continue
+      const title = mentionTargetDisplayParts(part.mention, providers).full
+      let mark = marks.get(title)
+      if (!mark) {
+        mark = Decoration.mark({
+          class: 'role-mention',
+          attributes: { title, 'data-testid': 'composer-role-mention' },
+        })
+        marks.set(title, mark)
+      }
+      ranges.push(mark.range(from, to))
+    }
+    return ranges.length ? Decoration.set(ranges) : Decoration.none
+  })
+}
+
 const chipDecorations = EditorView.decorations.compute([chipField, 'selection'], (state): DecorationSet => {
   const sel = state.selection.main
   const key = state.facet(composerKey)
@@ -491,6 +535,7 @@ const theme = EditorView.theme({
 
 export const placeholderSlot = new Compartment()
 export const attributesSlot = new Compartment()
+export const roleMentionsSlot = new Compartment()
 
 const base: Extension = [
   history(),
@@ -514,6 +559,7 @@ const base: Extension = [
   }),
   placeholderSlot.of([]),
   attributesSlot.of([]),
+  roleMentionsSlot.of([]),
 ]
 
 const MAX_SESSIONS = 20
@@ -586,6 +632,13 @@ export function edit(
   const next = state.update(s).state
   storeSession(key, next)
   of(next)?.changed?.(next, true)
+}
+
+export function configureRoleMentions(view: EditorView, providers: readonly Provider[]): void {
+  view.dispatch({
+    effects: roleMentionsSlot.reconfigure(roleMentionDecorations(providers)),
+    annotations: Transaction.addToHistory.of(false),
+  })
 }
 
 export function configure(view: EditorView, placeholder: string, label: string): void {

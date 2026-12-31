@@ -74,6 +74,16 @@ export function formatModelDisplay(
   return modelDisplayParts(providerId, modelId, providers).full
 }
 
+export function mentionTargetDisplayParts(
+  mention: DirectModelTarget,
+  providers: readonly Provider[],
+): ModelDisplayParts {
+  const effectiveModel =
+    mention.model ??
+    (mention.role ? providerDefaultModel(providers.find((p) => p.id === mention.provider))?.id : undefined)
+  return modelDisplayParts(mention.provider, effectiveModel, providers)
+}
+
 export function modelShortLabel(provider: Pick<Provider, 'label'>, model: Pick<Model, 'id' | 'label'>): string {
   const mLabel = model.label || model.id
   const pLabel = provider.label.trim()

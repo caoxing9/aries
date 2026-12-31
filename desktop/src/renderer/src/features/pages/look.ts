@@ -218,10 +218,12 @@ export function applyLook(s: Settings): void {
     root.style.removeProperty('--bubble')
     root.style.removeProperty('--bubble-fg')
     root.style.removeProperty('--bubble-edge')
+    delete root.dataset.bubbleCustom
   } else {
     root.style.setProperty('--bubble', hexOf(bubble))
     root.style.setProperty('--bubble-edge', hexOf(bubble))
     root.style.setProperty('--bubble-fg', hexOf(luminance(bubble) > 0.45 ? 0x1f1e1d : 0xf5f4ee))
+    root.dataset.bubbleCustom = 'true'
   }
   root.dataset.tableLines = s.tableLines
   styleElement('aries-tone').textContent = TONES[s.sidebarTone] ?? ''

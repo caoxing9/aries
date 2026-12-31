@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { isZh, t, tf, useZh } from '@/i18n'
-import { type Agent, isRunning, type Provider, providerDefaultModel } from '@aries/core/model'
+import { type Agent, isRunning, type Provider } from '@aries/core/model'
 import { type Compaction, type Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import {
@@ -61,7 +61,12 @@ import {
   type TurnMeta,
 } from '@aries/core/fold'
 import { splitPullRequestLinks } from '@aries/core/github'
-import { type DirectModelTarget, formatModelDisplay, modelDisplayParts, splitModelMentions } from '@aries/core/mentions'
+import {
+  type MentionTextPart,
+  formatModelDisplay,
+  mentionTargetDisplayParts,
+  splitModelMentions,
+} from '@aries/core/mentions'
 import { LiveRow } from './Live'
 import { Markdown, PullRequestChip } from './Markdown'
 import { NoteLayer, SentNotes } from './Notes'
@@ -198,45 +203,29 @@ function SentFrom({ from }: { from: { agentId: string; title: string } }) {
   )
 }
 
-export function sentModelChipView(mention: DirectModelTarget, providers: readonly Provider[]) {
-  const role = mention.role
-  const effectiveModel =
-    mention.model ?? (role ? providerDefaultModel(providers.find((p) => p.id === mention.provider))?.id : undefined)
-  const parts = modelDisplayParts(mention.provider, effectiveModel, providers)
-  if (role) {
-    return {
-      roleIcon: role.icon?.trim() || undefined,
-      providerId: parts.providerId,
-      primary: `@${role.name}`,
-      secondary: undefined,
-      title: parts.full,
-    }
-  }
-  return {
-    roleIcon: undefined,
-    providerId: parts.providerId,
-    primary: parts.primary,
-    secondary: parts.secondary,
-    title: parts.full,
-  }
+type InlineMention = Extract<MentionTextPart, { raw: string }>
+
+export function sentMentionView({ mention, raw }: InlineMention, providers: readonly Provider[]) {
+  const parts = mentionTargetDisplayParts(mention, providers)
+  return mention.role ? { kind: 'role' as const, primary: raw, full: parts.full } : { kind: 'model' as const, ...parts }
 }
 
-function SentModelChip({ mention }: { mention: DirectModelTarget }) {
-  const providers = useApp((s) => s.providers)
-  const chip = sentModelChipView(mention, providers)
+function SentMention({ part, providers }: { part: InlineMention; providers: readonly Provider[] }) {
+  const chip = sentMentionView(part, providers)
+  if (chip.kind === 'role') {
+    return (
+      <span title={chip.full} data-testid="sent-role-mention" className="role-mention">
+        {chip.primary}
+      </span>
+    )
+  }
   return (
     <span
-      title={chip.title}
+      title={chip.full}
       data-testid="sent-model-chip"
       className="mx-0.5 inline-flex h-[21px] -translate-y-px items-center gap-[5px] rounded-full border border-current/15 bg-current/[0.07] pr-2 pl-1.5 align-middle text-sm leading-none text-inherit"
     >
-      {chip.roleIcon ? (
-        <span className="shrink-0 text-xs leading-none" aria-hidden="true">
-          {chip.roleIcon}
-        </span>
-      ) : (
-        <Mark provider={chip.providerId} size={14} />
-      )}
+      <Mark provider={chip.providerId} size={14} />
       <span className="font-medium tracking-[-0.005em]">{chip.primary}</span>
       {chip.secondary && (
         <>
@@ -464,7 +453,7 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
                             'text' in seg ? (
                               <span key={`${i}-${j}-${l}-${k}`}>{seg.text}</span>
                             ) : (
-                              <SentModelChip key={`${i}-${j}-${l}-${k}`} mention={seg.mention} />
+                              <SentMention key={`${i}-${j}-${l}-${k}`} part={seg} providers={providers} />
                             ),
                           )
                         ) : (

@@ -252,6 +252,7 @@ try {
   })
 
   const roles = async () => (await t.request('get_daemon_config_request')).config.orchestration.roles
+  const bindRoles = (roles) => t.request('set_daemon_config_request', { config: { orchestration: { roles } } })
   const openRoles = async () => {
     await page.keyboard.press('Meta+,')
     await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Roles', exact: true }).click()
@@ -452,6 +453,41 @@ try {
     await returnToChat()
   })
 
+  await step('inline role mentions stay editable and send as normal message text', async () => {
+    const saved = await roles()
+    const box = composer()
+    const agents = async () => (await t.request('fetch_agents_request', { page: { limit: 50 } })).entries
+    const count = (await agents()).length
+    const replies = page.getByText('Claude analyzed the repository')
+    const previousReplies = await replies.count()
+    const marks = box.locator('.role-mention')
+    await box.fill('请 @rev')
+    await page.getByRole('option').filter({ hasText: '@reviewer' }).click({ timeout: 7000 })
+    await marks.waitFor({ timeout: 5000 })
+    assert.equal(await box.textContent(), '请 @reviewer ')
+    await box.press('Backspace')
+    await box.press('Backspace')
+    assert.equal(await box.textContent(), '请 @reviewe')
+    assert.equal(await marks.count(), 0)
+    const text = '请 @reviewer @前端开发，检查 contact@reviewer.dev 和 @missing。'
+    await box.fill(text)
+    assert.deepEqual(await marks.allTextContents(), ['@reviewer'])
+    await bindRoles(saved.map((r) => (r.name === 'compare' ? { ...r, name: '前端开发' } : r)))
+    await marks.nth(1).waitFor({ timeout: 5000 })
+    assert.deepEqual(await marks.allTextContents(), ['@reviewer', '@前端开发'])
+    assert.equal(await box.textContent(), text)
+    await shot('inline-role-mentions')
+    await box.press('Enter')
+    const bubble = page.getByTestId('user-message').last().locator('.user-bubble')
+    const sent = bubble.locator('.role-mention')
+    await sent.nth(1).waitFor({ timeout: 7000 })
+    assert.deepEqual(await sent.allTextContents(), ['@reviewer', '@前端开发'])
+    assert.equal(await bubble.textContent(), text)
+    await replies.nth(previousReplies).waitFor({ timeout: 15_000 })
+    assert.equal((await agents()).length, count)
+    await bindRoles(saved)
+  })
+
   await step('/btw side chat in right workspace + quote to main', async () => {
     const box = composer()
     await box.fill('/btw What is in README.md?')
@@ -561,12 +597,11 @@ try {
     await page.getByRole('menuitem', { name: /Changes/i }).click()
     const changes = page.locator('[data-panel-page="changes"]')
     const saved = await roles()
-    const bind = async (roles) => t.request('set_daemon_config_request', { config: { orchestration: { roles } } })
-    await bind(saved.map((r) => (r.shortcut === 'review' ? { ...r, name: 'checkAndEdit', modeId: 'auto' } : r)))
+    await bindRoles(saved.map((r) => (r.shortcut === 'review' ? { ...r, name: 'checkAndEdit', modeId: 'auto' } : r)))
     const writable = changes.getByRole('button', { name: /Review changes · @checkAndEdit/ })
     await writable.waitFor({ timeout: 5000 })
     assert.match(await writable.getAttribute('title'), /shared workspace, can edit files/)
-    await bind(saved)
+    await bindRoles(saved)
     await changes.getByRole('button', { name: 'Review changes', exact: true }).click()
     const panel = page.getByTestId('workers-panel')
     const reviewRole = (await roles()).find((role) => role.shortcut === 'review')
