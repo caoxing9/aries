@@ -171,6 +171,15 @@ pub(super) async fn handle_request(ctx: &mut SessionContext, request: &Value) ->
         return RequestOutcome::Reply(rpc_error(req_id, error));
     }
     match kind {
+        "send_agent_message_request" => {
+            let result = host::send_message(&ctx.shared, request).await;
+            reply(
+                req_id,
+                result.map(|payload| {
+                    response_envelope("send_agent_message_response", req_id, payload)
+                }),
+            )
+        }
         "agent.timeline.set_subscription.request" => {
             let ids = request["agentIds"]
                 .as_array()

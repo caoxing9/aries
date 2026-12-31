@@ -26,9 +26,10 @@ pub(super) fn handle(
         "agent.artifacts.request" => fetch_artifacts(host, request).map(Reply::Payload),
         "fetch_agent_timeline_request" => fetch_timeline(host, request).map(Reply::Payload),
         "agent.turn_subagents.get.request" => get_turn_subagents(host, request).map(Reply::Payload),
-        "agent.tool_call.get.request" => get_tool_call(host, request).map(Reply::Payload),
+        "agent.tool_call.get.request" | "agent.fork_context.request" => history_job(host, request)
+            .and_then(|job| job())
+            .map(Reply::Payload),
         "agent.rewind.request" => rewind(shared, host, request),
-        "agent.fork_context.request" => fork_context(host, request).map(Reply::Payload),
         "agent.background_work.list.request" => {
             list_background_work(host, request).map(Reply::Payload)
         }
@@ -128,18 +129,54 @@ fn get_turn_subagents(host: &mut Host, request: &Value) -> Result<Value, String>
     }))
 }
 
-fn get_tool_call(host: &mut Host, request: &Value) -> Result<Value, String> {
-    let (agent, call) = (text(request, "agentId")?, text(request, "callId")?);
-    let mut item = host
-        .timeline(agent)?
-        .try_call(call)
-        .map_err(|error| error.to_string())?
-        .ok_or("That call is not in this conversation")?
-        .into_owned();
-    crate::timeline::normalize_item(&mut item);
-    let mut result = json!({"agentId":agent});
-    result["item"] = item;
-    Ok(result)
+type HistoryJob = Box<dyn FnOnce() -> Result<Value, String> + Send>;
+
+pub(super) async fn read_history(shared: &Shared, request: &Value) -> Result<Value, String> {
+    super::super::timeline_load::warm(shared, text(request, "agentId")?, false).await?;
+    let job = history_job(&mut shared.borrow_mut(), request)?;
+    tokio::task::spawn_blocking(job)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn history_job(host: &mut Host, request: &Value) -> Result<HistoryJob, String> {
+    let agent = text(request, "agentId")?.to_owned();
+    if request["type"] == "agent.fork_context.request" {
+        let title = host.state.agents.get(&agent).ok_or("Unknown agent")?["title"]
+            .as_str()
+            .unwrap_or("conversation")
+            .to_owned();
+        let uploads = host.home.join("uploads");
+        let snapshot = host
+            .timeline(&agent)?
+            .snapshot()
+            .map_err(|e| e.to_string())?;
+        let subagents =
+            crate::orchestration::active_workers_compaction_summary(&host.state, &agent);
+        return Ok(Box::new(move || {
+            fork_context(&agent, &title, &uploads, snapshot, subagents)
+        }));
+    }
+    let call = text(request, "callId")?.to_owned();
+    let snapshot = host
+        .timeline(&agent)?
+        .snapshot_call(&call)
+        .map_err(|e| e.to_string())?
+        .ok_or("That call is not in this conversation")?;
+    Ok(Box::new(move || {
+        let mut item = snapshot
+            .items()
+            .next()
+            .ok_or("Missing tool call")?
+            .map_err(|e| e.to_string())?;
+        if item["callId"] != call {
+            return Err("Timeline tool changed on disk".to_owned());
+        }
+        crate::timeline::normalize_item(&mut item);
+        let mut result = json!({"agentId":agent});
+        result["item"] = item;
+        Ok(result)
+    }))
 }
 
 fn rewind(shared: &Shared, host: &mut Host, request: &Value) -> Result<Reply, String> {
@@ -191,22 +228,24 @@ fn rewind(shared: &Shared, host: &mut Host, request: &Value) -> Result<Reply, St
     )))
 }
 
-fn fork_context(host: &mut Host, request: &Value) -> Result<Value, String> {
-    let agent_id = text(request, "agentId")?;
-    let title = host.state.agents.get(agent_id).ok_or("Unknown agent")?["title"]
-        .as_str()
-        .unwrap_or("conversation")
-        .to_owned();
+fn fork_context(
+    agent_id: &str,
+    title: &str,
+    uploads: &std::path::Path,
+    snapshot: crate::timeline::Snapshot,
+    subagents: Option<String>,
+) -> Result<Value, String> {
     use std::io::Write;
-    let uploads = host.home.join("uploads");
-    std::fs::create_dir_all(&uploads).map_err(|e| e.to_string())?;
-    let mut file = tempfile::NamedTempFile::new_in(&uploads).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(uploads).map_err(|e| e.to_string())?;
+    let mut file = tempfile::NamedTempFile::new_in(uploads).map_err(|e| e.to_string())?;
     let mut words = std::io::BufWriter::new(file.as_file_mut());
     writeln!(words, "# {title}\n\nAn earlier conversation, for context.")
         .map_err(|e| e.to_string())?;
     let mut count = 0;
-    host.timeline(agent_id)?
-        .visit(|item| {
+    snapshot
+        .items()
+        .try_for_each(|item| -> std::io::Result<()> {
+            let item = item?;
             let said = item["text"].as_str().unwrap_or_default().trim();
             match item["type"].as_str() {
                 Some("user_message") if !said.is_empty() => write!(words, "\n## User\n\n{said}\n")?,
@@ -230,9 +269,7 @@ fn fork_context(host: &mut Host, request: &Value) -> Result<Value, String> {
             Ok(())
         })
         .map_err(|e| e.to_string())?;
-    if let Some(subagents) =
-        crate::orchestration::active_workers_compaction_summary(&host.state, agent_id)
-    {
+    if let Some(subagents) = subagents {
         writeln!(words, "\n{subagents}").map_err(|e| e.to_string())?;
     }
     words.flush().map_err(|e| e.to_string())?;

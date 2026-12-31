@@ -205,6 +205,7 @@ describe('a conversation opened', () => {
     session.openAgent('a')
     await settle()
     expect(fake.timelineAsks).toHaveLength(1)
+    expect(fake.timelineAsks[0]).toMatchObject({ brief: true, briefToolInputs: true })
     expect(session.store.getState().timelines.a).toMatchObject({ loading: false, refreshing: true })
 
     fake.answerTimelines()

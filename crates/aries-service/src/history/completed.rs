@@ -3,17 +3,17 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 #[derive(Deserialize)]
-struct Event {
+struct Event<T> {
     r#type: String,
     #[serde(default)]
     timestamp: Value,
-    payload: Completion,
+    payload: Completion<T>,
 }
 
 #[derive(Deserialize)]
-struct Completion {
+struct Completion<T> {
     r#type: String,
-    item: Item,
+    item: T,
 }
 
 #[derive(Deserialize, Default)]
@@ -34,16 +34,40 @@ struct Item {
     result: Value,
 }
 
-pub(super) fn parse_codex_line(items: &mut Items, line: &str) {
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Kind {
+    r#type: String,
+    content: Value,
+    summary_text: Value,
+}
+
+fn completed<T: serde::de::DeserializeOwned>(line: &str) -> Option<Event<T>> {
     if !line.contains("\"item_completed\"") {
-        return;
+        return None;
     }
-    let Ok(event) = serde_json::from_str::<Event>(line) else {
+    let event: Event<T> = serde_json::from_str(line).ok()?;
+    (event.r#type == "event_msg" && event.payload.r#type == "item_completed").then_some(event)
+}
+
+pub(super) fn codex_line_kind(line: &str) -> Option<&'static str> {
+    let item = completed::<Kind>(line)?.payload.item;
+    match item.r#type.as_str() {
+        "CommandExecution" | "McpToolCall" => Some("tool_call"),
+        "ContextCompaction" => Some("compaction"),
+        "UserMessage" if !codex_words(&item.content).trim().is_empty() => Some("user_message"),
+        "AgentMessage" if !codex_words(&item.content).trim().is_empty() => {
+            Some("assistant_message")
+        }
+        "Reasoning" if !codex_words(&item.summary_text).trim().is_empty() => Some("reasoning"),
+        _ => None,
+    }
+}
+
+pub(super) fn parse_codex_line(items: &mut Items, line: &str) {
+    let Some(event) = completed::<Item>(line) else {
         return;
     };
-    if event.r#type != "event_msg" || event.payload.r#type != "item_completed" {
-        return;
-    }
     let item = event.payload.item;
     let id = item.id.as_str().unwrap_or_default();
     let status = if item

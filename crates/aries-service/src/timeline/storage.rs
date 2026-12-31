@@ -54,33 +54,21 @@ impl Timeline {
         }
     }
 
+    #[cfg(test)]
     pub fn load(path: PathBuf) -> io::Result<Self> {
-        let mut loaded = Self::preload(&path)?;
-        loaded.compact_if_needed()?;
-        Ok(loaded)
-    }
-
-    pub fn compact_if_needed(&mut self) -> io::Result<()> {
-        if self.needs_compaction {
-            self.rewrite(self.rows.len())?;
-            self.cache_index();
-        }
-        Ok(())
+        super::StagedLog::open(&path, false)?
+            .publish()
+            .map(|(timeline, _)| timeline)
     }
 
     pub fn read_only(path: &Path) -> io::Result<Self> {
-        Self::read_log(path, false)
-    }
-
-    pub fn preload(path: &Path) -> io::Result<Self> {
-        Self::read_log(path, true)
-    }
-
-    fn read_log(path: &Path, build_index: bool) -> io::Result<Self> {
         if let Some(timeline) = index::read(path) {
             return Ok(timeline);
         }
-        let initial = build_index.then(|| index::fingerprint(path)).flatten();
+        Self::scan_log(path)
+    }
+
+    pub(super) fn scan_log(path: &Path) -> io::Result<Self> {
         let mut backing = Backing::default();
         let mut rows = Vec::new();
         let mut by_start = HashMap::new();
@@ -133,15 +121,21 @@ impl Timeline {
         rows.sort_unstable_by_key(|r| r.start);
         let mut timeline = Self::from_rows(path.to_owned(), rows, floor, backing);
         timeline.needs_compaction = lines > 64 && lines > timeline.rows.len() * 2;
-        if !timeline.needs_compaction
-            && let Some(stamp) = initial
-        {
-            let _ = timeline.write_index(&stamp);
-        }
         Ok(timeline)
     }
 
     pub(super) fn rewrite(&mut self, keep: usize) -> io::Result<()> {
+        let (file, positions) = self.stage_rewrite(keep)?;
+        file.persist(&self.path)?;
+        let _ = fs::remove_file(index::path(&self.path));
+        self.use_positions(positions);
+        Ok(())
+    }
+
+    pub(super) fn stage_rewrite(
+        &self,
+        keep: usize,
+    ) -> io::Result<(tempfile::NamedTempFile, HashMap<u64, Position>)> {
         let dir = self
             .path
             .parent()
@@ -170,15 +164,17 @@ impl Timeline {
             out.flush()?;
         }
         file.as_file().sync_all()?;
-        file.persist(&self.path)?;
-        let _ = fs::remove_file(index::path(&self.path));
+        Ok((file, positions))
+    }
+
+    pub(super) fn use_positions(&mut self, positions: HashMap<u64, Position>) {
+        self.unsaved.clear();
         self.needs_compaction = false;
         self.backing.positions = positions;
         self.backing
             .tools
             .retain(|s, _| self.backing.positions.contains_key(s));
         self.estimated.set(None);
-        Ok(())
     }
 
     pub fn estimated_bytes(&self) -> usize {

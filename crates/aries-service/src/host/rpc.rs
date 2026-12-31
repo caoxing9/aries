@@ -72,6 +72,8 @@ pub(crate) fn handles_async(kind: &str) -> bool {
             | "import_agent_request"
             | "refresh_agent_request"
             | "fetch_agent_timeline_request"
+            | "agent.tool_call.get.request"
+            | "agent.fork_context.request"
             | "provider.login.start.request"
             | "provider.login.wait.request"
             | "provider.login.cancel.request"
@@ -88,6 +90,11 @@ pub(crate) fn handles_async(kind: &str) -> bool {
 }
 
 pub async fn create(shared: &Shared, request: &Value) -> Result<Value, String> {
+    if request["type"] == "send_agent_message_request" {
+        let mut payload = super::send_message(shared, request).await?;
+        payload["requestId"] = request["requestId"].clone();
+        return Ok(envelope("send_agent_message_response", payload));
+    }
     let source = &request["source"];
     if request["type"] != "workspace.create.request" || source["kind"] != "worktree" {
         return dispatch(shared, request);
@@ -129,6 +136,9 @@ pub async fn slow(shared: &Shared, request: &Value) -> Option<Result<Value, Stri
         return Some(res);
     }
     Some(match kind {
+        "agent.tool_call.get.request" | "agent.fork_context.request" => {
+            agent_data::read_history(shared, request).await.map(reply)
+        }
         "workspace.recovery.restore.request" => restore_recovery(shared, request, reply).await,
         "delete_agents_request" => delete::handle(shared, request, reply).await,
         "worktrees.storage.request" => worktree_gc::storage_report(shared).await.map(reply),

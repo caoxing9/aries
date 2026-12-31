@@ -39,7 +39,7 @@ pub(crate) use projection::{enrich, enrich_batch, provider_features};
 pub use provider_ops::commands;
 pub(crate) use rpc::handles_async;
 pub use rpc::{create, dispatch, slow};
-pub(crate) use turns::{check_input, send_turn};
+pub(crate) use turns::{check_input, send_message, send_turn};
 
 use artifacts::ArtifactCache;
 use checkouts::CheckoutWatch;

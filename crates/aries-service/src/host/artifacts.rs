@@ -68,6 +68,7 @@ struct ArtifactJob {
     rev: RevisionKey,
     from_cache: bool,
     candidates: Option<Vec<(String, &'static str)>>,
+    pending: Option<std::io::Result<crate::timeline::Snapshot>>,
     timeline_path: PathBuf,
     transcript_path: Option<PathBuf>,
     family: Option<&'static str>,
@@ -85,7 +86,14 @@ fn timeline_candidates(timeline: &Timeline) -> std::io::Result<Vec<(String, &'st
 }
 
 impl ArtifactJob {
-    fn read_candidates(&self) -> std::io::Result<Vec<(String, &'static str)>> {
+    fn read_candidates(&mut self) -> std::io::Result<Vec<(String, &'static str)>> {
+        if let Some(pending) = self.pending.take() {
+            let mut found = Vec::new();
+            for item in pending?.items() {
+                found.extend(scan::candidates(std::iter::once(&item?)));
+            }
+            return Ok(found);
+        }
         let timeline = Timeline::read_only(&self.timeline_path)?;
         if !timeline.is_empty() {
             return timeline_candidates(&timeline);
@@ -318,14 +326,17 @@ impl Host {
             .filter(|c| c.rev == rev && c.cwd == cwd && c.since == since)
             .map(|c| c.candidates.clone());
         let from_cache = cached.is_some();
+        let timeline = self.storage.timelines.get(&id);
         let candidates = cached.or_else(|| {
-            self.storage
-                .timelines
-                .get(&id)
-                .filter(|tl| tl.has_unsaved() || !tl.has_deferred_tools())
+            timeline
+                .filter(|tl| !tl.has_deferred_tools())
                 .and_then(|tl| timeline_candidates(tl).ok())
         });
+        let pending = timeline
+            .filter(|tl| candidates.is_none() && tl.has_unsaved())
+            .map(Timeline::snapshot);
         let (family, settings, session) = if candidates.is_none()
+            && pending.is_none()
             && let Some(sess) = record
                 .pointer("/persistence/sessionId")
                 .and_then(Value::as_str)
@@ -346,6 +357,7 @@ impl Host {
             rev,
             from_cache,
             candidates,
+            pending,
             transcript_path,
             family,
             settings,

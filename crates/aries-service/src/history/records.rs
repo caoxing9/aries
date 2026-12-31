@@ -213,7 +213,7 @@ pub fn codex_pictures(settings: &Value, session: &str, message: &str, text: &str
     let Some(path) = codex_record(settings, session) else {
         return Vec::new();
     };
-    let Ok(file) = super::stream::reader(&path) else {
+    let Ok(mut reader) = super::stream::reader(&path) else {
         return Vec::new();
     };
     let normalized_target = if trimmed.is_empty() {
@@ -221,7 +221,6 @@ pub fn codex_pictures(settings: &Value, session: &str, message: &str, text: &str
     } else {
         normalized_words(trimmed)
     };
-    let mut reader = BufReader::with_capacity(64 * 1024, file);
     let mut buf = Vec::new();
     let mut matched = Vec::new();
     while let Ok(Some(oversized)) = read_bounded_line(&mut reader, &mut buf, MAX_LINE_BYTES) {

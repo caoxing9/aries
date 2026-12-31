@@ -15,9 +15,10 @@
 //! or its turn ends.
 
 mod disk;
-mod import;
-pub(crate) use import::Import;
+pub(crate) use disk::Snapshot;
 mod index;
+mod staged;
+pub(crate) use staged::StagedLog;
 mod storage;
 
 use serde_json::{Value, json};
@@ -125,7 +126,7 @@ fn normalize_item_on_read(item: &mut Value) {
 /// `item` as a brief page has it: the long output of a call by its two ends,
 /// `detail.outputCut` the bytes there were. The whole call is asked for when
 /// it is opened ([`Timeline::call`]), so one with no id is left as it is.
-fn brief_owned(mut item: Value) -> Value {
+fn brief_owned(mut item: Value, brief_inputs: bool) -> Value {
     normalize_item_on_read(&mut item);
     if item["type"] != "tool_call" || item["callId"].as_str().is_none_or(str::is_empty) {
         return item;
@@ -135,6 +136,9 @@ fn brief_owned(mut item: Value) -> Value {
         ("input", "inputCut"),
         ("output", "outputCut"),
     ] {
+        if !brief_inputs && field != "output" {
+            continue;
+        }
         let said;
         let text = match &item["detail"][field] {
             Value::Null => continue,
@@ -145,6 +149,35 @@ fn brief_owned(mut item: Value) -> Value {
             }
         };
         if text.len() <= OUTPUT {
+            continue;
+        }
+        if field == "input" && !item["detail"][field].is_string() {
+            let bytes = text.len();
+            let input = &item["detail"][field];
+            let mut summary = if input.is_array() {
+                json!([])
+            } else {
+                json!({})
+            };
+            for key in [
+                "app",
+                "app_name",
+                "appName",
+                "bundle_id",
+                "name",
+                "title",
+                "file",
+                "line",
+                "summary",
+            ] {
+                match &input[key] {
+                    Value::String(value) => summary[key] = Value::String(clip_chars(value, 180)),
+                    Value::Number(_) => summary[key] = input[key].clone(),
+                    _ => {}
+                }
+            }
+            item["detail"][field] = summary;
+            item["detail"][marker] = json!(bytes);
             continue;
         }
         let head = text
@@ -797,6 +830,7 @@ impl Timeline {
     }
 
     /// The call `id` as it stands, whole.
+    #[cfg(test)]
     pub fn try_call(&self, id: &str) -> io::Result<Option<std::borrow::Cow<'_, Value>>> {
         self.call_index
             .get(id)
@@ -883,10 +917,24 @@ impl Timeline {
         let mut page_rows = Vec::new();
         let mut reader = disk::Reader::new(&self.path);
         let mut remaining = 1024 * 1024usize;
+        let mut disk_budget = 4 * 1024 * 1024u64;
         for row in rows {
+            if self.backing.tools.contains_key(&row.start)
+                && let Some(position) = self.backing.positions.get(&row.start)
+            {
+                if !page_rows.is_empty() && position.bytes > disk_budget {
+                    if forward {
+                        newer = true;
+                    } else {
+                        older = true;
+                    }
+                    break;
+                }
+                disk_budget = disk_budget.saturating_sub(position.bytes);
+            }
             let source = self.resolve(row, &mut reader)?;
             let item = if short {
-                brief_owned(source.into_owned())
+                brief_owned(source.into_owned(), request["briefToolInputs"] == true)
             } else {
                 source.into_owned()
             };

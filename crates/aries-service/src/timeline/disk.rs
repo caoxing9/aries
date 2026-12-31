@@ -5,8 +5,8 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     fs::File,
-    io::{self, BufReader, Read, Seek, SeekFrom},
-    path::Path,
+    io::{self, Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
 };
 
 #[derive(Clone, Copy)]
@@ -97,16 +97,35 @@ impl Backing {
     }
 }
 
-pub(super) struct Reader<'a> {
-    path: &'a Path,
-    file: Option<BufReader<File>>,
+enum Source {
+    Memory(Value),
+    Stored(u64, u64, Position),
+}
+
+pub(crate) struct Snapshot {
+    reader: Reader,
+    rows: Vec<Source>,
+}
+
+impl Snapshot {
+    pub fn items(mut self) -> impl Iterator<Item = io::Result<Value>> {
+        self.rows.into_iter().map(move |row| match row {
+            Source::Memory(item) => Ok(item),
+            Source::Stored(start, end, pos) => self.reader.read(start, end, pos),
+        })
+    }
+}
+
+pub(super) struct Reader {
+    path: PathBuf,
+    file: Option<File>,
     buffer: Vec<u8>,
 }
 
-impl<'a> Reader<'a> {
-    pub fn new(path: &'a Path) -> Self {
+impl Reader {
+    pub fn new(path: &Path) -> Self {
         Self {
-            path,
+            path: path.to_owned(),
             file: None,
             buffer: Vec::new(),
         }
@@ -114,7 +133,7 @@ impl<'a> Reader<'a> {
 
     pub fn read(&mut self, start: u64, end: u64, pos: Position) -> io::Result<Value> {
         if self.file.is_none() {
-            self.file = Some(BufReader::new(File::open(self.path)?));
+            self.file = Some(File::open(&self.path)?);
         }
         let file = self.file.as_mut().unwrap();
         file.seek(SeekFrom::Start(pos.offset))?;
@@ -131,10 +150,43 @@ impl<'a> Reader<'a> {
 }
 
 impl Timeline {
+    fn snapshot_rows(&self, rows: &[Row]) -> io::Result<Snapshot> {
+        let mut reader = Reader::new(&self.path);
+        let mut sources = Vec::with_capacity(rows.len());
+        for row in rows {
+            if !self.unsaved.contains(&row.start)
+                && let Some(pos) = self.backing.positions.get(&row.start)
+            {
+                if reader.file.is_none() {
+                    reader.file = Some(File::open(&self.path)?);
+                }
+                sources.push(Source::Stored(row.start, row.end, *pos));
+            } else {
+                sources.push(Source::Memory(row.item.clone()));
+            }
+        }
+        Ok(Snapshot {
+            reader,
+            rows: sources,
+        })
+    }
+
+    pub fn snapshot(&self) -> io::Result<Snapshot> {
+        self.snapshot_rows(&self.rows)
+    }
+
+    pub fn snapshot_call(&self, id: &str) -> io::Result<Option<Snapshot>> {
+        self.call_index
+            .get(id)
+            .and_then(|idx| self.rows.get(*idx))
+            .map(|row| self.snapshot_rows(std::slice::from_ref(row)))
+            .transpose()
+    }
+
     pub(super) fn resolve<'a>(
         &self,
         row: &'a Row,
-        reader: &mut Reader<'_>,
+        reader: &mut Reader,
     ) -> io::Result<Cow<'a, Value>> {
         let Some(tool) = self.backing.tools.get(&row.start) else {
             return Ok(Cow::Borrowed(&row.item));

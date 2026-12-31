@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::path::Path;
 
 pub fn earlier(record: &Path, limit: usize) -> Option<String> {
-    let timeline = crate::timeline::Timeline::load(record.to_path_buf()).ok()?;
+    let timeline = crate::timeline::Timeline::read_only(record).ok()?;
     let said: Vec<(&str, String)> = timeline
         .resident_items()
         .filter_map(|item| match item["type"].as_str() {

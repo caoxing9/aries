@@ -68,16 +68,7 @@ pub(super) fn read(log: &Path) -> Option<Timeline> {
 }
 
 impl Timeline {
-    pub(super) fn cache_index(&self) {
-        if self.has_unsaved() || self.rows.len() != self.backing.positions.len() {
-            return;
-        }
-        if let Some(stamp) = fingerprint(&self.path) {
-            let _ = self.write_index(&stamp);
-        }
-    }
-
-    pub(super) fn write_index(&self, stamp: &str) -> io::Result<()> {
+    pub(super) fn stage_index(&self, stamp: &str) -> io::Result<tempfile::NamedTempFile> {
         let file = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
         let mut db = Connection::open(file.path()).map_err(io::Error::other)?;
         let tx = db.transaction().map_err(io::Error::other)?;
@@ -94,9 +85,11 @@ impl Timeline {
                 .prepare("INSERT INTO positions VALUES(?,?,?,?,?)")
                 .map_err(io::Error::other)?;
             for row in &self.rows {
-                let Some(pos) = self.backing.positions.get(&row.start) else {
-                    return Ok(());
-                };
+                let pos = self
+                    .backing
+                    .positions
+                    .get(&row.start)
+                    .ok_or_else(|| io::Error::other("Missing timeline offset"))?;
                 let tool = self
                     .backing
                     .tools
@@ -110,9 +103,6 @@ impl Timeline {
         }
         tx.commit().map_err(io::Error::other)?;
         drop(db);
-        if fingerprint(&self.path).as_deref() == Some(stamp) {
-            file.persist(path(&self.path))?;
-        }
-        Ok(())
+        Ok(file)
     }
 }

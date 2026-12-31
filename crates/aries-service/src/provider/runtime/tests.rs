@@ -457,3 +457,24 @@ fn session_core_tracks_turn_lifecycle_replies_asks_and_stop_outcome() {
     assert!(matches!(&recorded[5], Event::Settled(id) if id == "ask-1"));
     assert!(matches!(&recorded[6], Event::Idle(Outcome::Canceled)));
 }
+
+#[test]
+fn replay_leaves_active_tool_offsets_and_log_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("active.jsonl");
+    let mut live = crate::timeline::Timeline::load(path.clone()).unwrap();
+    live.push(&json!({"type":"user_message","text":"first"}));
+    for n in 0..70 {
+        live.push(&json!({"type":"tool_call","callId":"one","name":"shell","status":"completed","detail":{"type":"shell","command":"echo","output":n.to_string()}}));
+        live.save().unwrap();
+    }
+    live.push(&json!({"type":"user_message","text":"second"}));
+    live.save().unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let context = earlier_conversation_handoff(Some(&path), 60_000).unwrap();
+    assert!(context.contains("first"));
+    assert!(live.try_call("one").is_ok());
+    assert_eq!(live.call("one").unwrap()["detail"]["output"], "69");
+    assert!(std::fs::read(path).unwrap() == before);
+    assert!(live.try_page("e", &json!({})).is_ok());
+}

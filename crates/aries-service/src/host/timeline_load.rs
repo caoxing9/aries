@@ -1,8 +1,5 @@
 use super::{Host, Shared, storage::save_timeline_with};
-use crate::{
-    history, provider,
-    timeline::{Import, Timeline},
-};
+use crate::{history, provider, timeline::StagedLog};
 use serde_json::{Value, json};
 use std::{io, path::PathBuf};
 
@@ -13,11 +10,7 @@ struct Load {
     provider: Option<String>,
     session: Option<String>,
     generation: u64,
-}
-
-enum Prepared {
-    Existing(Timeline, usize),
-    Imported(Import),
+    live: bool,
 }
 
 impl Load {
@@ -41,6 +34,7 @@ impl Load {
             .unwrap_or_else(|p| p.into_inner());
         Ok(Self {
             home: host.home.clone(),
+            live: host.sessions.live.contains_key(agent),
             generation: disk.effective_timeline_gen(&path),
             path,
             provider: record["provider"].as_str().map(str::to_owned),
@@ -51,24 +45,24 @@ impl Load {
         })
     }
 
-    fn prepare(&self) -> io::Result<Prepared> {
-        let mut timeline = Timeline::preload(&self.path)?;
-        if !timeline.is_empty() || timeline.seq() != 0 {
-            return Ok(Prepared::Existing(timeline, 0));
+    fn prepare(&self) -> io::Result<StagedLog> {
+        let mut prepared = StagedLog::open(&self.path, !self.live)?;
+        if !prepared.timeline.is_empty() || prepared.timeline.seq() != 0 {
+            return Ok(prepared);
         }
         let (Some(provider), Some(session)) = (&self.provider, &self.session) else {
-            return Ok(Prepared::Existing(timeline, 0));
+            return Ok(prepared);
         };
         let config = crate::config::read(&self.home)?;
         let settings = &config["providers"][provider];
         let Some(family) = provider::family(provider, settings) else {
-            return Ok(Prepared::Existing(timeline, 0));
+            return Ok(prepared);
         };
         let source = history::record(family, settings, session);
         if family == "codex" {
             return match source {
-                Some(source) => Import::prepare(&self.path, &source).map(Prepared::Imported),
-                None => Ok(Prepared::Existing(timeline, 0)),
+                Some(source) => StagedLog::import(&self.path, &source),
+                None => Ok(prepared),
             };
         }
         let (items, end) = match source {
@@ -76,42 +70,36 @@ impl Load {
             None => (history::read(family, settings, session), 0),
         };
         for item in items {
-            timeline.push_owned(item);
+            prepared.timeline.push_owned(item);
         }
-        Ok(Prepared::Existing(timeline, end))
+        if !self.live {
+            for item in prepared.timeline.unfinished("canceled") {
+                prepared.timeline.push_owned(item);
+            }
+        }
+        prepared.end = end;
+        Ok(prepared)
     }
 }
 
 impl Host {
-    fn install_timeline(&mut self, agent: &str, prepared: Prepared) -> io::Result<()> {
-        let (mut timeline, end) = match prepared {
-            Prepared::Imported(import) => {
-                let mut disk = self
-                    .storage
-                    .io_lock
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner());
-                let result = import.publish()?;
-                let generation = self.storage.timeline_io_gen.get().wrapping_add(1);
-                self.storage.timeline_io_gen.set(generation);
-                disk.record_timeline_gen(result.0.path().to_owned(), generation);
-                result
-            }
-            Prepared::Existing(timeline, end) => (timeline, end),
-        };
-        timeline.compact_if_needed()?;
-        if !self.sessions.live.contains_key(agent) {
-            for item in timeline.unfinished("canceled") {
-                timeline.push_owned(item);
-            }
-        }
+    fn install_timeline(
+        &mut self,
+        agent: &str,
+        mut prepared: StagedLog,
+        generation: u64,
+    ) -> io::Result<()> {
+        let archive = prepared.archive.take();
+        let (mut timeline, end) = self.publish_staged(prepared, generation)?;
         save_timeline_with(
             &self.storage.io_lock,
             &self.storage.timeline_io_gen,
             &mut timeline,
         )?;
         if end > 0 && !timeline.is_empty() {
-            self.state.agents.get_mut(agent).unwrap()["readTo"] = json!(end);
+            let record = self.state.agents.get_mut(agent).unwrap();
+            record["readTo"] = json!(end);
+            super::history_sync::set_archive(record, archive);
             self.persist()?;
         }
         self.insert_timeline(agent.to_owned(), timeline);
@@ -121,20 +109,27 @@ impl Host {
     pub(super) fn load_agent_timeline(&mut self, agent: &str) -> Result<(), String> {
         let plan = Load::plan(self, agent)?;
         let prepared = plan.prepare().map_err(|e| e.to_string())?;
-        self.install_timeline(agent, prepared)
+        self.install_timeline(agent, prepared, plan.generation)
             .map_err(|e| e.to_string())
     }
 }
 
 pub(super) async fn warm(shared: &Shared, agent: &str, existing_only: bool) -> Result<(), String> {
-    let queue = {
-        let host = shared.borrow();
+    let (queue, slots) = {
+        let mut host = shared.borrow_mut();
         if host.storage.timelines.contains_key(agent) {
             return Ok(());
         }
-        host.storage.load_queue.clone()
+        (
+            host.storage.load_queue(agent),
+            host.storage.load_slots.clone(),
+        )
     };
     let _guard = queue.lock().await;
+    if shared.borrow().storage.timelines.contains_key(agent) {
+        return Ok(());
+    }
+    let _slot = slots.acquire().await.map_err(|e| e.to_string())?;
     let plan = {
         let host = shared.borrow();
         if host.storage.timelines.contains_key(agent) {
@@ -155,6 +150,6 @@ pub(super) async fn warm(shared: &Shared, agent: &str, existing_only: bool) -> R
     if host.storage.timelines.contains_key(agent) || Load::plan(&host, agent)? != plan {
         return Ok(());
     }
-    host.install_timeline(agent, prepared.map_err(|e| e.to_string())?)
+    host.install_timeline(agent, prepared.map_err(|e| e.to_string())?, plan.generation)
         .map_err(|e| e.to_string())
 }

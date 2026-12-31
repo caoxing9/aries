@@ -6,9 +6,31 @@ use std::{
     path::Path,
 };
 
+pub(crate) fn is_archive(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zst"))
+}
+
+pub(crate) fn archive_stamp(path: &Path) -> Option<String> {
+    if !is_archive(path) {
+        return None;
+    }
+    let meta = path.metadata().ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    #[cfg(unix)]
+    let id = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let id = 0;
+    Some(format!("{id}:{}:{}", meta.len(), modified.as_nanos()))
+}
+
 pub(super) fn reader(path: &Path) -> io::Result<Box<dyn BufRead + Send>> {
     let file = File::open(path)?;
-    if path.extension().is_some_and(|e| e == "zst") {
+    if is_archive(path) {
         Ok(Box::new(BufReader::new(zstd::Decoder::new(file)?)))
     } else {
         Ok(Box::new(BufReader::with_capacity(128 * 1024, file)))
@@ -27,28 +49,27 @@ impl CodexStream {
     pub fn open(path: &Path, from: usize) -> io::Result<Self> {
         let mut items = Items::default();
         let mut offset = 0;
-        let input: Box<dyn BufRead + Send> =
-            if from > 0 && !path.extension().is_some_and(|e| e == "zst") {
-                let mut file = File::open(path)?;
-                let len = file.metadata()?.len() as usize;
-                if from >= len {
-                    offset = len;
-                } else {
-                    file.seek(SeekFrom::Start((from - 1) as u64))?;
-                    let mut boundary = [0; 2];
-                    file.read_exact(&mut boundary)?;
-                    if boundary.contains(&b'\n') {
-                        if let Some(kind) = codex_prev_kind(&mut file, from)? {
-                            items.note_kind(kind);
-                        }
-                        offset = from;
-                    }
-                }
-                file.seek(SeekFrom::Start(offset as u64))?;
-                Box::new(BufReader::new(file))
+        let input: Box<dyn BufRead + Send> = if from > 0 && !is_archive(path) {
+            let mut file = File::open(path)?;
+            let len = file.metadata()?.len() as usize;
+            if from >= len {
+                offset = len;
             } else {
-                reader(path)?
-            };
+                file.seek(SeekFrom::Start((from - 1) as u64))?;
+                let mut boundary = [0; 2];
+                file.read_exact(&mut boundary)?;
+                if boundary.contains(&b'\n') {
+                    if let Some(kind) = codex_prev_kind(&mut file, from)? {
+                        items.note_kind(kind);
+                    }
+                    offset = from;
+                }
+            }
+            file.seek(SeekFrom::Start(offset as u64))?;
+            Box::new(BufReader::new(file))
+        } else {
+            reader(path)?
+        };
         Ok(Self {
             input,
             items,

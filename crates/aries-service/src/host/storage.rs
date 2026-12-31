@@ -1,5 +1,5 @@
 use super::{Host, flusher::IoDiskState, now};
-use crate::timeline::Timeline;
+use crate::timeline::{StagedLog, Timeline};
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -15,7 +15,8 @@ pub(super) const MAX_WARM_TIMELINES: usize = 48;
 const MAX_IDLE_TIMELINE_BYTES: usize = 128 * 1024 * 1024;
 
 pub(super) struct StorageEngine {
-    pub(super) load_queue: Rc<tokio::sync::Mutex<()>>,
+    load_queues: HashMap<String, std::rc::Weak<tokio::sync::Mutex<()>>>,
+    pub(super) load_slots: Rc<tokio::sync::Semaphore>,
     pub(super) timelines: HashMap<String, Timeline>,
     pub(super) timeline_lru: HashMap<String, u64>,
     pub(super) timeline_tick: u64,
@@ -34,9 +35,21 @@ pub(super) struct StorageEngine {
 }
 
 impl StorageEngine {
+    pub(super) fn load_queue(&mut self, agent: &str) -> Rc<tokio::sync::Mutex<()>> {
+        if let Some(queue) = self.load_queues.get(agent).and_then(std::rc::Weak::upgrade) {
+            return queue;
+        }
+        self.load_queues.retain(|_, queue| queue.strong_count() > 0);
+        let queue = Rc::new(tokio::sync::Mutex::new(()));
+        self.load_queues
+            .insert(agent.to_owned(), Rc::downgrade(&queue));
+        queue
+    }
+
     pub(super) fn new() -> Self {
         Self {
-            load_queue: Default::default(),
+            load_queues: HashMap::new(),
+            load_slots: Rc::new(tokio::sync::Semaphore::new(3)),
             timelines: HashMap::new(),
             timeline_lru: HashMap::new(),
             timeline_tick: 0,
@@ -177,13 +190,38 @@ impl Host {
         write_res
     }
 
-    pub(super) fn load_timeline_locked(&self, path: PathBuf) -> io::Result<Timeline> {
-        let _disk = self
+    pub(super) fn publish_staged(
+        &self,
+        staged: StagedLog,
+        generation: u64,
+    ) -> io::Result<(Timeline, usize)> {
+        let mut disk = self
             .storage
             .io_lock
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        Timeline::load(path)
+        if disk.effective_timeline_gen(staged.timeline.path()) != generation {
+            return Err(io::Error::other("The timeline changed while loading"));
+        }
+        let replaced = staged.replaces_log();
+        let result = staged.publish()?;
+        if replaced {
+            let next = self.storage.timeline_io_gen.get().wrapping_add(1);
+            self.storage.timeline_io_gen.set(next);
+            disk.record_timeline_gen(result.0.path().to_owned(), next);
+        }
+        Ok(result)
+    }
+
+    pub(super) fn load_timeline_locked(&self, path: PathBuf) -> io::Result<Timeline> {
+        let generation = self
+            .storage
+            .io_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .effective_timeline_gen(&path);
+        self.publish_staged(StagedLog::open(&path, false)?, generation)
+            .map(|(timeline, _)| timeline)
     }
 
     pub(crate) fn watch_agents(&mut self, ids: &[String]) {

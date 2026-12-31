@@ -187,6 +187,12 @@ describe('genericToolDetailPanels and hasBody', () => {
     expect(hasBody(tool)).toBe(true)
   })
 
+  it('can expand a deferred tool even when the input preview is empty', () => {
+    const tool = unknownTool({ type: 'unknown', input: {}, inputCut: 9000 })
+    expect(genericToolDetailPanels(tool)).toEqual([])
+    expect(hasBody(tool)).toBe(true)
+  })
+
   it('reports no body when an unknown tool only carries internal metadata or empty objects', () => {
     const tool = unknownTool({
       type: 'unknown',

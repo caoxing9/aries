@@ -322,6 +322,37 @@ pub(super) fn turn(
     send_turn(shared, host, agent_id, prompt, None, None, message, input)
 }
 
+pub(crate) async fn send_message(shared: &Shared, request: &Value) -> Result<Value, String> {
+    check_input(request)?;
+    let agent = text(request, "agentId")?;
+    let prompt = text(request, "text")?;
+    super::timeline_load::warm(shared, agent, false).await?;
+    let already_sent = request["messageId"].as_str().is_some_and(|id| {
+        shared
+            .borrow()
+            .storage
+            .timelines
+            .get(agent)
+            .is_some_and(|timeline| timeline.sent(id.trim()).is_some())
+    });
+    if !already_sent
+        && let Err(error) = super::history_sync::follow_updates(shared, agent, true).await
+    {
+        eprintln!("Reading what was said outside Aries: {error}");
+    }
+    deliver_turn(
+        shared,
+        &mut shared.borrow_mut(),
+        agent,
+        prompt,
+        None,
+        None,
+        &request["messageId"],
+        request,
+        false,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send_turn(
     shared: &Shared,
@@ -332,6 +363,31 @@ pub(crate) fn send_turn(
     source: Option<&str>,
     message: &Value,
     input: &Value,
+) -> Result<Value, String> {
+    deliver_turn(
+        shared,
+        host,
+        agent_id,
+        prompt,
+        provider_prompt_override,
+        source,
+        message,
+        input,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deliver_turn(
+    shared: &Shared,
+    host: &mut Host,
+    agent_id: &str,
+    prompt: &str,
+    provider_prompt_override: Option<String>,
+    source: Option<&str>,
+    message: &Value,
+    input: &Value,
+    catch_up: bool,
 ) -> Result<Value, String> {
     let message_id = message
         .as_str()
@@ -358,7 +414,7 @@ pub(crate) fn send_turn(
     if let Some(seq) = host.timeline(agent_id)?.sent(&message_id) {
         return Ok(receipt(seq));
     }
-    if let Err(error) = host.catch_up(agent_id) {
+    if catch_up && let Err(error) = host.catch_up(agent_id) {
         eprintln!("Reading what was said outside Aries: {error}");
     }
     let pending_handoff = if source.is_none() {

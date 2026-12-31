@@ -14,11 +14,11 @@
 //! for, or listed, that this service was not already given.
 
 mod completed;
-use completed::parse_codex_line;
+use completed::{codex_line_kind, parse_codex_line};
 mod records;
 mod stamps;
 mod stream;
-pub(crate) use stream::{CodexStream, codex_preview, stream_codex};
+pub(crate) use stream::{CodexStream, archive_stamp, codex_preview, is_archive, stream_codex};
 
 pub use records::{claude_pictures, codex_pictures, record_for_cwd};
 pub use stamps::stamps;
@@ -321,13 +321,6 @@ fn codex_words(list: &Value) -> String {
         .filter_map(|part| part["text"].as_str().or(part.as_str()))
         .collect::<Vec<_>>()
         .join("\n\n")
-}
-
-/// Returns the timeline item kind emitted by a single Codex JSONL line, if any.
-fn codex_line_kind(line: &str) -> Option<&'static str> {
-    let mut items = Items::default();
-    parse_codex_line(&mut items, line);
-    items.last_kind
 }
 
 #[cfg(test)]
@@ -2160,6 +2153,7 @@ pub fn recent(
             &dir,
             3,
             &|name| {
+                let name = name.to_ascii_lowercase();
                 name.starts_with("rollout-")
                     && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
             },
@@ -2169,9 +2163,7 @@ pub fn recent(
         let dir = crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join("projects");
         all(&dir, 1, &|name| name.ends_with(".jsonl"), &mut records);
     }
-    records.retain(|(_, path)| {
-        !path.extension().is_some_and(|e| e == "zst") || !path.with_extension("").is_file()
-    });
+    records.retain(|(_, path)| !is_archive(path) || !path.with_extension("").is_file());
     records.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     let query = query.to_lowercase();
     let mut sessions = Vec::new();

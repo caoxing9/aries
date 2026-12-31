@@ -950,7 +950,13 @@ export function createSession(
   }
 
   const askTimeline = (agentId: string, body: Json) =>
-    client.request('fetch_agent_timeline_request', { agentId, ...body, brief: true, projection: 'projected' })
+    client.request('fetch_agent_timeline_request', {
+      agentId,
+      ...body,
+      brief: true,
+      briefToolInputs: true,
+      projection: 'projected',
+    })
 
   async function loadTimeline(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
     const request = ++nextTimelineTailRequest

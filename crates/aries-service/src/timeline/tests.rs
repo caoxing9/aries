@@ -1,7 +1,7 @@
 use super::*;
 
 fn brief(item: &Value) -> Value {
-    brief_owned(item.clone())
+    brief_owned(item.clone(), true)
 }
 
 fn timeline(dir: &tempfile::TempDir) -> Timeline {
@@ -998,7 +998,7 @@ fn replay_codex_history_on_disk() {
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("replay.jsonl");
     let started = std::time::Instant::now();
-    let (loaded, end) = Import::prepare(&log, source).unwrap().publish().unwrap();
+    let (loaded, end) = StagedLog::import(&log, source).unwrap().publish().unwrap();
     let page = loaded.try_page("bench", &json!({"brief":true})).unwrap();
     eprintln!(
         "import={:?} end={} rows={} deferred={} estimated={} log={} page={}",
@@ -1073,7 +1073,9 @@ fn deferred_tools_survive_updates_rewind_and_reopen() {
     assert!(log.has_deferred_tools());
     assert_eq!(log.turn_tool_summary(None), before);
     assert_eq!(log.current_turn_activity(), activity);
-    let page = log.page("epoch", &json!({"brief":true}));
+    let legacy = log.page("epoch", &json!({"brief":true}));
+    assert_eq!(legacy["entries"][0]["item"]["detail"]["command"], command);
+    let page = log.page("epoch", &json!({"brief":true,"briefToolInputs":true}));
     assert_eq!(
         page["entries"][0]["item"]["detail"]["commandCut"],
         command.len()
@@ -1191,16 +1193,86 @@ fn staged_import_is_atomic_and_skips_a_partial_last_line() {
         json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"run","command":["echo","hi"],"aggregated_output":"hi"}}})
     );
     fs::write(&source, format!("{line}{{\"partial\":")).unwrap();
-    let pending = Import::prepare(&path, &source).unwrap();
+    let pending = StagedLog::import(&path, &source).unwrap();
     assert!(!path.exists());
     drop(pending);
     assert!(!path.exists());
-    let (log, end) = Import::prepare(&path, &source).unwrap().publish().unwrap();
+    let (log, end) = StagedLog::import(&path, &source)
+        .unwrap()
+        .publish()
+        .unwrap();
     assert_eq!(end, line.len());
     assert_eq!(log.call("run").unwrap()["detail"]["command"], "echo hi");
     assert_eq!(timeline(&dir).seq(), 1);
     let original = fs::read(&path).unwrap();
     fs::write(&source, [line.as_bytes(), &[0xff, 0x0a]].concat()).unwrap();
-    assert!(Import::prepare(&path, &source).is_err());
+    assert!(StagedLog::import(&path, &source).is_err());
     assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn clipping_structured_input_requires_opt_in_and_preserves_summary_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut timeline = timeline(&dir);
+    let input = json!({"app":"Notes","title":"Remember","file":"example.rs","line":45,"prompt":"a".repeat(9000)});
+    let call = json!({"type":"tool_call","name":"example","callId":"example","status":"completed","detail":{"type":"unknown","input":input,"output":"ok"}});
+    timeline.push(&call);
+    timeline.save().unwrap();
+    let legacy = timeline.page("e", &json!({"brief":true}));
+    assert_eq!(legacy["entries"][0]["item"], call);
+    let current = timeline.page("e", &json!({"brief":true,"briefToolInputs":true}));
+    let detail = &current["entries"][0]["item"]["detail"];
+    assert_eq!(detail["inputCut"], input.to_string().len());
+    assert_eq!(
+        detail["input"],
+        json!({"app":"Notes","title":"Remember","file":"example.rs","line":45})
+    );
+    assert_eq!(timeline.call("example").unwrap()["detail"]["input"], input);
+}
+
+#[test]
+fn disk_budget_stops_before_another_large_body_even_when_brief_rows_are_small() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = timeline(&dir);
+    let output = "x".repeat(2200 * 1024);
+    for id in ["first", "last"] {
+        log.push_owned(large_shell(id, "echo", &output));
+        log.save().unwrap();
+    }
+    let tail = log.page("e", &json!({"brief":true}));
+    assert_eq!(starts(&tail), vec![(2, 2)]);
+    assert_eq!(tail["hasOlder"], true);
+    let before = log.page(
+        "e",
+        &json!({"brief":true,"direction":"before","cursor":tail["startCursor"]}),
+    );
+    assert_eq!(starts(&before), vec![(1, 1)]);
+    assert_eq!(before["hasOlder"], false);
+    let after = log.page(
+        "e",
+        &json!({"brief":true,"direction":"after","cursor":{"epoch":"e","seq":0}}),
+    );
+    assert_eq!(starts(&after), vec![(1, 1)]);
+    assert_eq!(after["hasNewer"], true);
+    assert_eq!(after["endCursor"]["seq"], 1);
+}
+
+#[test]
+fn background_snapshots_keep_their_file_and_unsaved_rows_across_a_rewind() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = timeline(&dir);
+    log.push(&json!({"type":"user_message","messageId":"start","text":"hello"}));
+    let original = large_shell("a", "command", "result");
+    log.push(&original);
+    log.save().unwrap();
+    log.push(&json!({"type":"assistant_message","text":"unsaved"}));
+    let snapshot = log.snapshot().unwrap();
+    let call = log.snapshot_call("a").unwrap().unwrap();
+    assert!(log.cut("start").unwrap());
+    assert!(log.is_empty());
+    let seen = snapshot.items().collect::<io::Result<Vec<_>>>().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[1], original);
+    assert_eq!(seen[2]["text"], "unsaved");
+    assert_eq!(call.items().next().unwrap().unwrap(), original);
 }
