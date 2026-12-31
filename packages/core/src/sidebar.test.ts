@@ -6,6 +6,7 @@ import {
   conversationTitle,
   DEFAULT_ORGANIZE,
   groups,
+  latestProjectId,
   mostUrgent,
   organizedEntries,
   pinChanges,
@@ -124,7 +125,7 @@ describe('rows', () => {
     expect(workspaceTitle(w, {})).toBe('aries/6e149a02-95c')
   })
 
-  it('groups the pinned first, then projects by activity or as dragged', () => {
+  it('groups the pinned first, then projects by name or as dragged', () => {
     const lists = {
       projects: by(project(), project({ id: 'p2', name: 'other', rootPath: '/o' })),
       workspaces: by(
@@ -148,6 +149,7 @@ describe('rows', () => {
     }
     const g = groups(lists)
     expect(g.map((x) => x.project?.id ?? 'pinned')).toEqual(['pinned', 'p2', 'p1'])
+    expect(latestProjectId(lists)).toBe('p2')
     expect(g[0].workspaces.map((w) => w.id)).toEqual(['w2'])
     expect(groups({ ...lists, order: ['p1', 'p2'] }).map((x) => x.project?.id ?? 'pinned')).toEqual([
       'pinned',
@@ -175,7 +177,7 @@ describe('rows', () => {
     expect(groups({ ...lists, open: 'w1' })[0].workspaces.map((w) => w.id)).toEqual(['w1'])
   })
 
-  it('by creation, activity moves neither a workspace nor its project', () => {
+  it('by creation, activity does not move a workspace', () => {
     const lists = {
       projects: by(project(), project({ id: 'p2', name: 'other', rootPath: '/o' })),
       workspaces: by(
@@ -197,9 +199,43 @@ describe('rows', () => {
       ['p1', ['w2', 'w1']],
     ])
     expect(shape(groups({ ...lists, sort: 'created' }))).toEqual([
-      ['p1', ['w1', 'w2']],
       ['p2', ['w3']],
+      ['p1', ['w1', 'w2']],
     ])
+  })
+
+  it('keeps every project in its place whichever one was used last', () => {
+    const used = (first: string, second: string) => ({
+      projects: by(project({ name: 'beta' }), project({ id: 'p2', name: 'alpha', rootPath: '/o' })),
+      workspaces: by(
+        ws({ id: 'w1', activityAt: first }),
+        ws({ id: 'w2', projectId: 'p2', projectRoot: '/o', directory: '/o', activityAt: second }),
+      ),
+      agents: by(
+        agent({ id: 'a1', workspaceId: 'w1', createdAt: first }),
+        agent({ id: 'a2', workspaceId: 'w2', createdAt: second }),
+      ),
+    })
+    const early = '2026-01-01T00:00:00Z'
+    const late = '2026-01-09T00:00:00Z'
+    const places = (order: string[], sort: 'updated' | 'created') =>
+      [used(early, late), used(late, early)].map((l) => groups({ ...l, order, sort }).map((g) => g.project?.id))
+    for (const sort of ['updated', 'created'] as const) {
+      expect(places([], sort)).toEqual([
+        ['p2', 'p1'],
+        ['p2', 'p1'],
+      ])
+      expect(places(['p1', 'p2'], sort)).toEqual([
+        ['p1', 'p2'],
+        ['p1', 'p2'],
+      ])
+      expect(places(['p1'], sort)).toEqual([
+        ['p2', 'p1'],
+        ['p2', 'p1'],
+      ])
+    }
+    expect(latestProjectId(used(early, late))).toBe('p2')
+    expect(latestProjectId(used(late, early))).toBe('p1')
   })
 
   it("orders a workspace's conversations by the chosen sort", () => {

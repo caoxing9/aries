@@ -318,11 +318,11 @@ export function PaletteBody() {
                 aria-expanded="true"
                 aria-controls="palette-list"
                 aria-activedescendant={flat[active] ? `palette-${active}` : undefined}
-                className="h-full min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted-foreground/70"
+                className="h-full min-w-0 flex-1 bg-transparent text-lg text-foreground outline-none placeholder:text-muted-foreground/70"
               />
               <D.Close
                 aria-label={t('Close')}
-                className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-[17px]"
+                className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground [&_svg]:size-(--icon-lg)"
               >
                 <X />
               </D.Close>
@@ -341,7 +341,7 @@ export function PaletteBody() {
                     setActive(0)
                   }}
                   className={cn(
-                    'h-7 rounded-lg px-2.5 text-[13px] transition-colors',
+                    'h-7 rounded-lg px-2.5 text-sm transition-colors',
                     tab === x.id
                       ? 'bg-accent text-foreground'
                       : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
@@ -358,12 +358,10 @@ export function PaletteBody() {
             role="listbox"
             className="scroll-thin min-h-0 flex-1 overflow-y-auto px-2 pb-2"
           >
-            {flat.length === 0 && <div className="px-3 py-4 text-[14px] text-muted-foreground">{t('No results')}</div>}
+            {flat.length === 0 && <div className="px-3 py-4 text-base text-muted-foreground">{t('No results')}</div>}
             {groups.map((g, gi) => (
               <div key={g.title ?? gi} role="group" aria-label={g.title ? t(g.title) : undefined}>
-                <div
-                  className={cn('px-2 pb-1 text-[12px] font-medium text-muted-foreground', g.title ? 'pt-3' : 'pt-2')}
-                >
+                <div className={cn('px-2 pb-1 text-xs font-medium text-muted-foreground', g.title ? 'pt-3' : 'pt-2')}>
                   {g.title ? t(g.title) : null}
                 </div>
                 {g.items.map((e) => {
@@ -381,7 +379,7 @@ export function PaletteBody() {
                       onMouseMove={() => setActive(index)}
                       className={cn('flex h-10 cursor-default items-center gap-2.5 rounded-lg px-2', on && 'bg-accent')}
                     >
-                      <span className="relative flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
+                      <span className="relative flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-(--icon-md)">
                         {ICONS[e.kind]}
                         {e.status && (
                           <StatusDot
@@ -390,16 +388,14 @@ export function PaletteBody() {
                           />
                         )}
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-[14px] text-foreground">
+                      <span className="min-w-0 flex-1 truncate text-base text-foreground">
                         {shown(e)}
                         {detail && <span className="text-muted-foreground"> · {detail}</span>}
                       </span>
                       {on ? (
-                        <CornerDownLeft className="size-4 shrink-0 text-muted-foreground" />
+                        <CornerDownLeft className="size-(--icon-md) shrink-0 text-muted-foreground" />
                       ) : (
-                        e.shortcut && (
-                          <span className="shrink-0 text-[13px] text-muted-foreground/60">{e.shortcut}</span>
-                        )
+                        e.shortcut && <span className="shrink-0 text-sm text-muted-foreground/60">{e.shortcut}</span>
                       )}
                     </div>
                   )
@@ -407,7 +403,7 @@ export function PaletteBody() {
               </div>
             ))}
           </div>
-          <div className="flex h-11 shrink-0 items-center gap-5 border-t px-4 text-[12px] text-muted-foreground">
+          <div className="flex h-11 shrink-0 items-center gap-5 border-t px-4 text-xs text-muted-foreground">
             <Hint label={t('Close')} keys={['Esc']} />
             <Hint label={t('Change type')} keys={['←', '→']} />
             <Hint label={t('Open')} keys={['↵']} />

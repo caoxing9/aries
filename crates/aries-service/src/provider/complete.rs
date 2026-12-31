@@ -58,7 +58,7 @@ fn candidate_target(
     if !FAMILIES.contains(&family) {
         return None;
     }
-    super::executable(family, &settings)?;
+    super::unattended_executable(family, &settings)?;
     let model = model_override
         .map(str::trim)
         .filter(|m| !m.is_empty())

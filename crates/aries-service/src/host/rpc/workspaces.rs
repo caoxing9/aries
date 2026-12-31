@@ -5,7 +5,7 @@ use super::super::{
     projection::{enrich_agent, provider_features},
     sessions::normalize_dirs,
     text,
-    turns::{family_of, turn},
+    turns::{AgentSetup, agent_setup, turn},
 };
 use super::{PostEffects, Reply};
 use crate::{provider, state::id};
@@ -156,10 +156,10 @@ pub(super) fn handle(
     host: &mut Host,
     kind: &str,
     request: &Value,
-    made: &mut Option<Value>,
+    checkout: Option<(Value, AgentSetup)>,
     effects: &mut PostEffects,
 ) -> Option<Result<Reply, String>> {
-    handle_inner(shared, host, kind, request, made, effects).transpose()
+    handle_inner(shared, host, kind, request, checkout, effects).transpose()
 }
 
 fn handle_inner(
@@ -167,7 +167,7 @@ fn handle_inner(
     host: &mut Host,
     kind: &str,
     request: &Value,
-    made: &mut Option<Value>,
+    checkout: Option<(Value, AgentSetup)>,
     effects: &mut PostEffects,
 ) -> Result<Option<Reply>, String> {
     let payload = match kind {
@@ -262,7 +262,7 @@ fn handle_inner(
         }
         "workspace.create.request" | "create_agent_request" => {
             return Ok(Some(create_workspace_or_agent(
-                shared, host, kind, request, made,
+                shared, host, kind, request, checkout,
             )?));
         }
         _ => return Ok(None),
@@ -334,7 +334,7 @@ fn create_workspace_or_agent(
     host: &mut Host,
     kind: &str,
     request: &Value,
-    made: &mut Option<Value>,
+    checkout: Option<(Value, AgentSetup)>,
 ) -> Result<Reply, String> {
     let key = request["idempotencyKey"].as_str();
     if let Some(agent) = key
@@ -349,7 +349,10 @@ fn create_workspace_or_agent(
         ));
     }
     let input = request.get("agent").unwrap_or(request);
-    let family = family_of(&host.home, input)?;
+    let (made, AgentSetup { family, role }) = match checkout {
+        Some((workspace, setup)) => (Some(workspace), setup),
+        None => (None, agent_setup(&host.home, input)?),
+    };
     let config = &input["config"];
     let provider = text(config, "provider")?;
     let (workspace, activated_project) = if kind == "create_agent_request" {
@@ -371,9 +374,7 @@ fn create_workspace_or_agent(
             .project(text(source, if worktree { "cwd" } else { "path" })?)?;
         host.publish("project.update", json!({"kind":"upsert","project":project}));
         let workspace = if worktree {
-            let workspace = made
-                .take()
-                .ok_or("A worktree is checked out before its workspace is made")?;
+            let workspace = made.ok_or("A worktree is checked out before its workspace is made")?;
             host.state
                 .workspaces
                 .insert(text(&workspace, "id")?.to_owned(), workspace.clone());
@@ -410,6 +411,16 @@ fn create_workspace_or_agent(
         "currentModeId":provider::mode(family, config["modeId"].as_str()),
         "availableModes":provider::modes(family),"pendingPermissions":[],
         "title":prompt.chars().take(72).collect::<String>(),"createdAt":created,"updatedAt":created});
+    if let Some(role) = role {
+        agent["model"] = json!(role.model);
+        agent["currentModeId"] = json!(
+            role.mode_id
+                .as_deref()
+                .unwrap_or_else(|| provider::offered_mode(family))
+        );
+        agent["thinkingOptionId"] = json!(role.thinking_option_id);
+        role.attach(&mut agent);
+    }
     if feature_values
         .as_object()
         .is_some_and(|map| !map.is_empty())

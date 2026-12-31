@@ -18,10 +18,12 @@ use tokio::sync::broadcast;
 impl Host {
     pub fn new(home: PathBuf, mut state: State) -> io::Result<Self> {
         state.reconcile();
-        let config = crate::config::read(&home)?;
+        let config = crate::roles::initialize(&home)?;
+        let limits = crate::orchestration::Limits::from_config(&config);
         let mut interrupted_deliveries: Vec<(String, Value)> = Vec::new();
         let mut legacy_peer_deliveries: Vec<(String, Value)> = Vec::new();
         for (agent_id, agent) in state.agents.iter_mut() {
+            limits.sync_failure_limit(agent);
             let legacy_inbox = agent
                 .as_object_mut()
                 .and_then(|record| record.remove("peerInbox"));
@@ -148,6 +150,7 @@ impl Host {
         let home_for_push = home.clone();
         let mut host = Self {
             models: crate::models::watch::Watch::new(&home),
+            approvals: Default::default(),
             home,
             state,
             events: broadcast::channel(4096).0,
@@ -155,6 +158,7 @@ impl Host {
             terminals: Default::default(),
             probing: HashSet::new(),
             push: crate::push::Pusher::new(home_for_push),
+            outbox: Default::default(),
             worktree_sweep_running: false,
             orch: OrchestrationRuntime::new(),
             storage: StorageEngine::new(),
@@ -209,7 +213,7 @@ impl Host {
             }
             let populated = {
                 let timeline = host.timeline(&agent).map_err(io::Error::other)?;
-                if timeline.page(&agent, &json!({"limit":1}))["entries"] == json!([]) {
+                if timeline.is_empty() {
                     for row in &rows {
                         timeline.push(row);
                     }

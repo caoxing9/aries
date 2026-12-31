@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Subagent } from './conversation'
 import { foldAs, summarize, workTally } from './fold'
 import { type Agent, type Provider, agentOf, permissionOf } from './model'
-import { isChildRunning, isChildWaiting } from './subagents'
+import { formatChildName, isChildRunning, isChildWaiting } from './subagents'
 import { type Item, pageOf } from './timeline'
 import {
   childLifecycle,
@@ -144,6 +144,7 @@ describe('turnSubagents wire codec and merge guards', () => {
             provider: 'codex',
             model: 'openai/gpt-5.4',
             role: 'Review',
+            agentRoleName: 'reviewer',
             detail: 'Waiting approval',
             additions: 12,
             deletions: 4,
@@ -205,6 +206,7 @@ describe('turnSubagents wire codec and merge guards', () => {
             provider: 'codex',
             model: 'openai/gpt-5.4',
             role: 'Review',
+            agentRoleName: 'reviewer',
             detail: 'Waiting approval',
             additions: 12,
             deletions: 4,
@@ -242,6 +244,9 @@ describe('turnSubagents wire codec and merge guards', () => {
         },
       },
     })
+    const entry = parsed!.live.active[0]
+    expect(formatChildName(turnSubagentToNameCtx(entry, providers))).toBe('#1 reviewer · Audit auth')
+    expect(sameTurnSubagentEntries([entry], [{ ...entry, agentRoleName: 'QA' }])).toBe(false)
   })
 
   it('guards out-of-order revisions, replaces on epoch bump, and merges older/page turns cleanly', () => {

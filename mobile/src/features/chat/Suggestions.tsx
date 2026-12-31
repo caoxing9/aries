@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo } from 'react'
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native'
 import { applyPick, filterCommands, relativeTo, type Trigger, triggerAt } from '@aries/core/conversation'
-import { filterMentionableProviders, mentionableConversations } from '@aries/core/mentions'
+import { filterMentionableProviders, mentionableConversations, mentionableRoles } from '@aries/core/mentions'
 import { hidden, hint } from '@aries/core/slash'
 import { ago } from '@aries/core/time'
 import { Icon } from '@/components/Icon'
@@ -10,6 +10,7 @@ import { t } from '@/lib/i18n'
 import { loadCommands, pickConversation, pickMention, setDraft, suggestFiles, useChat } from './store'
 
 const MOST = 8
+const MIN_FILES = 4
 const SUGGEST_DEBOUNCE_MS = 70
 
 interface Props {
@@ -131,15 +132,17 @@ function Mentions({
   }, [query, cwd])
 
   const conversations = useMemo(() => mentionableConversations(agents, agentId, query), [agents, agentId, query])
+  const roles = useMemo(() => mentionableRoles(providers, query), [providers, query])
   const models = useMemo(() => filterMentionableProviders(providers, provider, query), [providers, provider, query])
+  const fileLimit = Math.max(MIN_FILES, MOST - conversations.length - models.length - roles.length)
   const files =
     cwd && found?.cwd === cwd
-      ? found.entries.slice(0, Math.max(0, MOST - conversations.length - models.length)).map((e) => ({
+      ? found.entries.slice(0, fileLimit).map((e) => ({
           path: relativeTo(e.path, cwd),
           dir: e.directory,
         }))
       : []
-  if (!conversations.length && !models.length && !files.length) return null
+  if (!roles.length && !conversations.length && !models.length && !files.length) return null
 
   const pickModel = (providerId: string, model?: string) => {
     const insert = `@${providerId}${model ? `:${model}` : ''} `
@@ -149,6 +152,22 @@ function Mentions({
 
   return (
     <Panel>
+      {roles.map(({ role, provider }, i) => (
+        <Pressable
+          key={role.id}
+          onPress={() => pickModel(role.name)}
+          accessibilityRole="button"
+          accessibilityLabel={'@' + role.name}
+          className={`flex-row items-center gap-2 px-3 py-2.5 active:bg-accent${i ? ' border-t border-border' : ''}`}
+        >
+          <Text className="text-sm font-medium text-foreground" numberOfLines={1}>
+            {[role.icon, '@' + role.name].filter(Boolean).join(' ')}
+          </Text>
+          <Text className="flex-1 text-xs text-muted-foreground" numberOfLines={1}>
+            {role.description || provider.label}
+          </Text>
+        </Pressable>
+      ))}
       {conversations.map((a, i) => {
         const workspace = a.workspaceId ? workspaces[a.workspaceId] : undefined
         const place = workspace?.projectName || a.cwd.split('/').filter(Boolean).pop()
@@ -161,7 +180,7 @@ function Mentions({
             }}
             accessibilityRole="button"
             accessibilityLabel={`${t('Conversation')}: ${a.title}`}
-            className={`flex-row items-center gap-2 px-3 py-2.5 active:bg-accent ${i ? 'border-t border-border' : ''}`}
+            className={`flex-row items-center gap-2 px-3 py-2.5 active:bg-accent${i || roles.length ? ' border-t border-border' : ''}`}
           >
             <Icon sf="bubble.left" md="chat-bubble-outline" size={14} color="muted-foreground" />
             <Text className="flex-1 text-sm text-foreground" numberOfLines={1}>
@@ -179,7 +198,7 @@ function Mentions({
           <Pressable
             key={`model:${m.provider.id}`}
             onPress={() => pickModel(m.provider.id, first?.id)}
-            className={rowClass(i === 0 && !conversations.length)}
+            className={rowClass(i === 0 && !roles.length && !conversations.length)}
           >
             <Text className="font-mono text-sm text-foreground" numberOfLines={1}>
               {`@${m.provider.label}`}
@@ -221,7 +240,7 @@ function Mentions({
             pickMention(chatKey, from, to, f.path, f.dir)
             onCaret(from + 2)
           }}
-          className={rowClass(i === 0 && !conversations.length && !models.length)}
+          className={rowClass(i === 0 && !roles.length && !conversations.length && !models.length)}
         >
           <Text className="font-mono text-sm text-foreground" numberOfLines={1}>
             {f.dir ? `${f.path}/` : f.path}

@@ -45,7 +45,7 @@ export function PictureHover({ url, name, children }: { url?: string; name: stri
           alt={name}
           className="max-h-[calc(var(--radix-tooltip-content-available-height)-44px)] max-w-[calc(var(--radix-tooltip-content-available-width)-16px)] rounded-lg object-contain"
         />
-        <div className="max-w-[300px] truncate px-1 pb-0.5 text-[11.5px] text-muted-foreground">{name}</div>
+        <div className="max-w-[300px] truncate px-1 pb-0.5 text-xs text-muted-foreground">{name}</div>
       </TooltipContent>
     </Tooltip>
   )

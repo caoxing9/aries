@@ -18,7 +18,7 @@ import './timeline.css'
 registerPanel({
   id: ARTIFACTS_PANEL,
   label: 'Artifacts',
-  icon: <Layers className="size-4" />,
+  icon: <Layers className="size-(--icon-md)" />,
   placement: 'right',
   order: 5,
   component: ArtifactsPanel,
@@ -27,7 +27,7 @@ registerPanel({
 registerPanel({
   id: PREVIEW_PANEL,
   label: 'Preview',
-  icon: <FileText className="size-4" />,
+  icon: <FileText className="size-(--icon-md)" />,
   placement: 'right',
   order: 10,
   component: PreviewPanel,
@@ -37,7 +37,7 @@ registerPanel({
 registerPanel({
   id: BROWSER_PANEL,
   label: 'Browser',
-  icon: <Globe className="size-4" />,
+  icon: <Globe className="size-(--icon-md)" />,
   placement: 'right',
   order: 20,
   component: BrowserPanel,

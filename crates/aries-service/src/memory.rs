@@ -787,7 +787,7 @@ pub fn role_of(agent: &Value) -> Role {
     }
     match (lineage["role"].as_str(), lineage["isolation"].as_str()) {
         (Some("handoff"), _) => Role::Full,
-        (Some("reviewer" | "side"), _) | (_, Some("shared-readonly")) => Role::ReadOnly,
+        (_, Some("shared-readonly")) => Role::ReadOnly,
         _ => Role::Worker,
     }
 }
@@ -1629,7 +1629,9 @@ mod tests {
             Role::Worker
         );
         assert_eq!(
-            role_of(&json!({"parentAgentId":"p","lineage":{"role":"reviewer"}})),
+            role_of(
+                &json!({"parentAgentId":"p","lineage":{"role":"reviewer","isolation":"shared-readonly"}})
+            ),
             Role::ReadOnly
         );
         assert_eq!(

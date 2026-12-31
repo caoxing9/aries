@@ -187,11 +187,24 @@ function hiddenFor(idx: SidebarIndex, open?: string): Set<string> {
   return next
 }
 
+const shownWorkspaces = (workspaces: Record<string, Workspace>, hidden: Set<string>): Workspace[] =>
+  Object.values(workspaces).filter((w) => !w.archiving && !hidden.has(w.id))
+
+export function latestProjectId({ workspaces, agents }: Pick<Lists, 'workspaces' | 'agents'>): string | undefined {
+  let latest: Workspace | undefined
+  for (const w of shownWorkspaces(workspaces, getSidebarIndex(agents).hiddenDefault)) {
+    if (!latest || w.activityAt > latest.activityAt) latest = w
+  }
+  return latest?.projectId
+}
+
+const byNameThenId = (a: Project, b: Project): number => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)
+
 export function groups({ projects, workspaces, agents, order, open, sort = 'updated' }: Lists): Group[] {
   const idx = getSidebarIndex(agents)
   const allAgents = idx.all
   const hidden = hiddenFor(idx, open)
-  const shown = Object.values(workspaces).filter((w) => !w.archiving && !hidden.has(w.id))
+  const shown = shownWorkspaces(workspaces, hidden)
   const stamp =
     sort === 'created'
       ? (w: Workspace) => idx.firstCreatedByWorkspace.get(w.id) ?? w.activityAt
@@ -201,7 +214,6 @@ export function groups({ projects, workspaces, agents, order, open, sort = 'upda
   const list: Project[] = Object.values(projects)
   const seenProjects = new Set(list.map((p) => p.id))
   const byProject = new Map<string, Workspace[]>()
-  const latestByProject = new Map<string, string>()
   const ids = new Set<string>()
   const pinned: Workspace[] = []
 
@@ -216,9 +228,6 @@ export function groups({ projects, workspaces, agents, order, open, sort = 'upda
         kind: '',
       })
     }
-    const s = stamp(w)
-    const prev = latestByProject.get(w.projectId)
-    if (prev === undefined || s > prev) latestByProject.set(w.projectId, s)
     if (w.pinned) {
       pinned.push(w)
     } else {
@@ -236,12 +245,7 @@ export function groups({ projects, workspaces, agents, order, open, sort = 'upda
     if (!orderRank.has(order[i])) orderRank.set(order[i], i)
   }
   const place = (p: Project) => orderRank.get(p.id) ?? -1
-  list.sort(
-    (a, b) =>
-      place(a) - place(b) ||
-      cmpIsoDesc(latestByProject.get(a.id) ?? '', latestByProject.get(b.id) ?? '') ||
-      a.name.localeCompare(b.name),
-  )
+  list.sort((a, b) => place(a) - place(b) || byNameThenId(a, b))
 
   const out: Group[] = []
   pinned.sort(newest)

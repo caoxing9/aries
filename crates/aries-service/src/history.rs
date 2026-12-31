@@ -13,8 +13,12 @@
 //! Only by the session id a conversation here has: nothing is looked
 //! for, or listed, that this service was not already given.
 
+mod completed;
+use completed::{codex_line_kind, parse_codex_line};
 mod records;
 mod stamps;
+mod stream;
+pub(crate) use stream::{CodexStream, archive_stamp, codex_preview, is_archive, stream_codex};
 
 pub use records::{claude_pictures, codex_pictures, record_for_cwd};
 pub use stamps::stamps;
@@ -319,108 +323,14 @@ fn codex_words(list: &Value) -> String {
         .join("\n\n")
 }
 
-/// Returns the timeline item kind emitted by a single Codex JSONL line, if any.
-fn codex_line_kind(line: &str) -> Option<&'static str> {
-    if !line.contains("\"item_completed\"") {
-        return None;
-    }
-    let entry: Value = serde_json::from_str(line).ok()?;
-    if entry["type"] != "event_msg" || entry["payload"]["type"] != "item_completed" {
-        return None;
-    }
-    let item = &entry["payload"]["item"];
-    match item["type"].as_str()? {
-        "UserMessage" => {
-            (!codex_words(&item["content"]).trim().is_empty()).then_some("user_message")
-        }
-        "AgentMessage" => {
-            (!codex_words(&item["content"]).trim().is_empty()).then_some("assistant_message")
-        }
-        "Reasoning" => {
-            (!codex_words(&item["summary_text"]).trim().is_empty()).then_some("reasoning")
-        }
-        "ContextCompaction" => Some("compaction"),
-        "CommandExecution" | "McpToolCall" => Some("tool_call"),
-        _ => None,
-    }
-}
-
+#[cfg(test)]
 fn codex_items_from(slice: &str, prev_kind: Option<&'static str>) -> Vec<Value> {
     let mut items = Items::default();
     if let Some(kind) = prev_kind {
         items.note_kind(kind);
     }
     for line in slice.split_inclusive('\n') {
-        if !line.contains("\"item_completed\"") {
-            continue;
-        }
-        let Ok(entry) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if entry["type"] != "event_msg" || entry["payload"]["type"] != "item_completed" {
-            continue;
-        }
-        let item = &entry["payload"]["item"];
-        let id = item["id"].as_str().unwrap_or_default();
-        let status = if item["status"]
-            .as_str()
-            .is_some_and(|status| status.to_lowercase().contains("fail"))
-        {
-            "failed"
-        } else {
-            "completed"
-        };
-        match item["type"].as_str() {
-            Some("UserMessage") => {
-                let text = codex_words(&item["content"]);
-                if !text.trim().is_empty() {
-                    let mut said = json!({"type":"user_message","text":text,"messageId":id});
-                    if !entry["timestamp"].is_null() {
-                        said["at"] = entry["timestamp"].clone();
-                    }
-                    items.push(said);
-                }
-            }
-            Some("AgentMessage") => items.text_at(
-                "assistant_message",
-                &codex_words(&item["content"]),
-                &entry["timestamp"],
-            ),
-            Some("Reasoning") => items.text("reasoning", &codex_words(&item["summary_text"])),
-            Some("ContextCompaction") => {
-                items.push(json!({"type":"compaction","status":status,"compactionId":item["id"]}));
-            }
-            Some("CommandExecution") => {
-                let command = match &item["command"] {
-                    Value::Array(parts) => parts
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    other => other.as_str().unwrap_or_default().to_owned(),
-                };
-                items.push(tool(
-                    id,
-                    "shell",
-                    status,
-                    json!({"type":"shell","command":command,"cwd":item["cwd"],
-                        "output":item["aggregated_output"],"exitCode":item["exit_code"]}),
-                    None,
-                ));
-            }
-            Some("McpToolCall") => items.push(tool(
-                id,
-                &format!(
-                    "{}.{}",
-                    item["server"].as_str().unwrap_or_default(),
-                    item["tool"].as_str().unwrap_or_default()
-                ),
-                status,
-                json!({"type":"unknown","input":item["arguments"],"output":item["result"]}),
-                None,
-            )),
-            _ => {}
-        }
+        parse_codex_line(&mut items, line);
     }
     items.asked()
 }
@@ -469,6 +379,7 @@ fn codex_prev_kind(file: &mut fs::File, before: usize) -> std::io::Result<Option
     Ok(None)
 }
 
+#[cfg(test)]
 fn codex_items(record: &str, from: usize) -> Vec<Value> {
     if from >= record.len() {
         return Vec::new();
@@ -1943,6 +1854,14 @@ fn claude_tail_self_contained(tail: &str) -> bool {
 }
 
 pub fn since(family: &str, path: &Path, from: usize) -> std::io::Result<(Vec<Value>, usize)> {
+    if family == "codex" {
+        let mut items = Vec::new();
+        let end = stream_codex(path, from, |item| {
+            items.push(item);
+            Ok(())
+        })?;
+        return Ok((items, end));
+    }
     if from > 0 {
         let mut file = fs::File::open(path)?;
         let len = file.metadata()?.len() as usize;
@@ -1962,11 +1881,6 @@ pub fn since(family: &str, path: &Path, from: usize) -> std::io::Result<(Vec<Val
             if tail.is_empty() {
                 return Ok((Vec::new(), from));
             }
-            if family == "codex" {
-                let prev_kind = codex_prev_kind(&mut file, from)?;
-                let items = codex_items_from(&tail, prev_kind);
-                return Ok((items, from + tail.len()));
-            }
             if claude_tail_self_contained(&tail) {
                 let items = claude_items(&tail, false, 0);
                 return Ok((items, from + tail.len()));
@@ -1978,11 +1892,7 @@ pub fn since(family: &str, path: &Path, from: usize) -> std::io::Result<(Vec<Val
     if serde_json::from_str::<Value>(&text[last..]).is_err() {
         text.truncate(last);
     }
-    let items = if family == "codex" {
-        codex_items(&text, from)
-    } else {
-        claude_items(&text, false, from)
-    };
+    let items = claude_items(&text, false, from);
     Ok((items, text.len()))
 }
 
@@ -1996,8 +1906,23 @@ pub fn last_choice(
     session: &str,
 ) -> (Option<String>, Option<String>) {
     record(family, settings, session)
-        .and_then(|path| fs::read_to_string(path).ok())
-        .map(|text| last_choice_in(family, &text))
+        .and_then(|path| stream::reader(&path).ok())
+        .map(|mut reader| {
+            let mut choice = (None, None);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if !matches!(reader.read_line(&mut line), Ok(n) if n > 0) {
+                    break;
+                }
+                if family == "codex" && !line.contains("\"turn_context\"") {
+                    continue;
+                }
+                let (model, effort) = last_choice_in(family, &line);
+                choice = (model.or(choice.0), effort.or(choice.1));
+            }
+            choice
+        })
         .unwrap_or_default()
 }
 
@@ -2214,7 +2139,7 @@ pub fn recent(
     limit: usize,
     query: &str,
 ) -> Vec<Value> {
-    use std::io::{BufRead, BufReader};
+    use std::io::BufRead;
     // Only Claude Code's and Codex's sessions are kept where they can be
     // read and continued: another family (Gemini CLI, Antigravity) has
     // none to give, rather than Claude Code's under its own name.
@@ -2227,13 +2152,18 @@ pub fn recent(
         all(
             &dir,
             3,
-            &|name| name.starts_with("rollout-") && name.ends_with(".jsonl"),
+            &|name| {
+                let name = name.to_ascii_lowercase();
+                name.starts_with("rollout-")
+                    && (name.ends_with(".jsonl") || name.ends_with(".jsonl.zst"))
+            },
             &mut records,
         );
     } else {
         let dir = crate::models::kept(settings, "CLAUDE_CONFIG_DIR", ".claude").join("projects");
         all(&dir, 1, &|name| name.ends_with(".jsonl"), &mut records);
     }
+    records.retain(|(_, path)| !is_archive(path) || !path.with_extension("").is_file());
     records.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     let query = query.to_lowercase();
     let mut sessions = Vec::new();
@@ -2243,11 +2173,11 @@ pub fn recent(
             .into_iter()
             .take(if query.is_empty() { limit } else { limit * 5 })
     {
-        let Ok(file) = fs::File::open(&path) else {
+        let Ok(file) = stream::reader(&path) else {
             continue;
         };
         let (mut id, mut cwd, mut first) = (None::<String>, None::<String>, None::<String>);
-        for line in BufReader::new(file).lines().take(120).map_while(Result::ok) {
+        for line in file.lines().take(120).map_while(Result::ok) {
             let Ok(entry) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };

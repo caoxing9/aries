@@ -75,6 +75,7 @@ interface Rules {
   user: string
   network: boolean
   secrets: boolean
+  readOnly?: boolean
   worktree: Worktree | null
 }
 
@@ -97,29 +98,35 @@ function remoteProfile(git: string): string {
   ].join('\n')
 }
 
-export function profile({ root, home, user, network, secrets, worktree }: Rules): string {
+export function profile({ root, home, user, network, secrets, readOnly, worktree }: Rules): string {
   const regex = (body: string) => under(root, `(.*/)?${body}`)
   const git = anyCase('.git')
   const installed = `(${INSTALLED.map(anyCase).join('|')})/`
   const own = `(subpath ${quoted(root)}) (subpath ${quoted(home)})`
+  const kept = `(subpath ${quoted(home)}) ${DEVICES}`
   const shared = worktree ? `(subpath ${quoted(worktree.common)})` : ''
+  const taking = readOnly ? 'file-read-data' : 'file-read-data file-write-unlink file-link file-clone'
   return [
     '(version 1)',
     '(allow default)',
     '(deny file-write*)',
-    `(allow file-write* ${own} ${DEVICES})`,
-    `(deny file-write* ${PROTECTED.map((name) => regex(`${anyCase(name)}(/|$)`)).join(' ')})`,
-    `(allow file-write* ${OPEN.map((path) => regex(`${anyCase(path)}(/|$)`)).join(' ')} ${regex(installed)})`,
-    `(allow file-write* ${regex(`${git}/`)})`,
-    `(deny file-write* ${regex(`${git}$`)} ${GIT_KEPT.map((body) => regex(`${git}/${body}`)).join(' ')})`,
-    ...(worktree
-      ? [
-          `(allow file-write* ${shared})`,
-          `(deny file-write* (subpath ${quoted(join(worktree.common, 'worktrees'))}))`,
-          `(allow file-write* (subpath ${quoted(worktree.dir)}))`,
-          `(deny file-write* (literal ${quoted(worktree.common)}) (literal ${quoted(worktree.dir)}) ${GIT_KEPT.map((body) => under(worktree.common, body)).join(' ')})`,
-        ]
-      : []),
+    ...(readOnly
+      ? [`(allow file-write* ${kept})`, '(deny file-link file-clone)']
+      : [
+          `(allow file-write* ${own} ${DEVICES})`,
+          `(deny file-write* ${PROTECTED.map((name) => regex(`${anyCase(name)}(/|$)`)).join(' ')})`,
+          `(allow file-write* ${OPEN.map((path) => regex(`${anyCase(path)}(/|$)`)).join(' ')} ${regex(installed)})`,
+          `(allow file-write* ${regex(`${git}/`)})`,
+          `(deny file-write* ${regex(`${git}$`)} ${GIT_KEPT.map((body) => regex(`${git}/${body}`)).join(' ')})`,
+          ...(worktree
+            ? [
+                `(allow file-write* ${shared})`,
+                `(deny file-write* (subpath ${quoted(join(worktree.common, 'worktrees'))}))`,
+                `(allow file-write* (subpath ${quoted(worktree.dir)}))`,
+                `(deny file-write* (literal ${quoted(worktree.common)}) (literal ${quoted(worktree.dir)}) ${GIT_KEPT.map((body) => under(worktree.common, body)).join(' ')})`,
+              ]
+            : []),
+        ]),
     `(deny file-read* ${PRIVATE.map((path) => `(subpath ${quoted(path)})`).join(' ')})`,
     '(allow file-read-metadata)',
     `(allow file-read* ${own} ${shared} ${TOOLCHAINS.map((dir) => `(subpath ${quoted(join(user, dir))})`).join(' ')})`,
@@ -129,8 +136,8 @@ export function profile({ root, home, user, network, secrets, worktree }: Rules)
     ...(secrets
       ? []
       : [
-          `(deny file-read-data file-write-unlink file-link file-clone ${regex(`${eitherCase(SECRET)}$`)})`,
-          `(allow file-read-data file-write-unlink file-link file-clone ${regex(`${eitherCase(NOT_SECRET)}$`)} ${regex(installed)})`,
+          `(deny ${taking} ${regex(`${eitherCase(SECRET)}$`)})`,
+          `(allow ${taking} ${regex(`${eitherCase(NOT_SECRET)}$`)} ${regex(installed)})`,
           `(deny file-write-unlink ${regex(`${git}$`)} ${GIT_KEPT.map((body) => regex(`${git}/${body}`)).join(' ')})`,
         ]),
     '(deny mach-lookup)',
@@ -157,6 +164,7 @@ export interface Run {
   cwd: string
   network: boolean
   secrets: boolean
+  readOnly?: boolean
   timeout: number
   env: NodeJS.ProcessEnv
   signal?: AbortSignal
@@ -176,6 +184,7 @@ export async function run(r: Run): Promise<string> {
       TERM: 'dumb',
       CI: '1',
       GIT_TERMINAL_PROMPT: '0',
+      ...(r.readOnly ? { GIT_OPTIONAL_LOCKS: '0' } : {}),
       ...(await identity(r.root, r.env)),
       ...(existsSync(join(user, '.rustup')) ? { RUSTUP_HOME: join(user, '.rustup') } : {}),
     }

@@ -59,7 +59,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
         className,
       )}
     >
-      {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      {copied ? <Check className="size-(--icon-sm)" /> : <Copy className="size-(--icon-sm)" />}
     </button>
   )
 }
@@ -135,11 +135,11 @@ export const CodeBlock = memo(function CodeBlock({ code, lang }: { code: string;
       />
       {html ? (
         <div
-          className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-(length:--code-size) leading-[1.6] [&_pre]:!bg-transparent"
+          className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-(length:--code-size) leading-relaxed [&_pre]:!bg-transparent"
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : (
-        <pre className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-(length:--code-size) leading-[1.6]">
+        <pre className="scroll-thin overflow-x-auto px-4 py-3 font-mono text-(length:--code-size) leading-relaxed">
           <code>{code}</code>
         </pre>
       )}
@@ -166,12 +166,12 @@ export const FileChip = memo(function FileChip({ path }: { path: string }) {
         className="mx-0.5 inline-flex h-5 max-w-[320px] items-center gap-[5px] rounded-md border bg-foreground/[0.04] pr-1.5 pl-[3px] align-baseline hover:bg-foreground/[0.08]"
       >
         {dir ? (
-          <Folder className="size-[13px] shrink-0 text-muted-foreground" />
+          <Folder className="size-(--icon-sm) shrink-0 text-muted-foreground" />
         ) : isPicture(ext) && !file.startsWith('~') ? (
           <img src={fileUrl(file)} alt="" className="size-3.5 shrink-0 rounded-[3px] object-cover" />
         ) : (
           <span
-            className="flex h-[15px] shrink-0 items-center rounded-[3px] px-[3px] text-[9px] font-bold"
+            className="flex h-[15px] shrink-0 items-center rounded-[3px] px-[3px] text-2xs leading-none font-semibold"
             style={{
               color: `light-dark(${light}, ${dark})`,
               background: `color-mix(in oklab, light-dark(${light}, ${dark}) 18%, transparent)`,
@@ -180,7 +180,7 @@ export const FileChip = memo(function FileChip({ path }: { path: string }) {
             {ext ? ext.toUpperCase().slice(0, 4) : 'FILE'}
           </span>
         )}
-        <span className="self-baseline truncate text-[14px] leading-[18px] font-medium text-foreground">{name}</span>
+        <span className="self-baseline truncate text-sm font-medium text-foreground">{name}</span>
       </button>
     </FileContextMenu>
   )
@@ -274,18 +274,16 @@ export const PullRequestChip = memo(function PullRequestChip({
       <PrGlyph
         state={meta?.state}
         draft={meta?.draft}
-        className={cn('size-3 shrink-0', onBubble && !meta && 'text-current opacity-75')}
+        className={cn('size-(--icon-xs) shrink-0', onBubble && !meta && 'text-current opacity-75')}
       />
-      <span className="self-baseline truncate text-[13px] leading-[18px] font-medium">
-        {shortPullRequestLabel(pr.repo, pr.number)}
-      </span>
+      <span className="self-baseline truncate text-sm font-medium">{shortPullRequestLabel(pr.repo, pr.number)}</span>
       {pr.tab === 'code' && (
-        <span className={cn('shrink-0 text-[11px]', onBubble ? 'opacity-75' : 'text-muted-foreground')}>
+        <span className={cn('shrink-0 text-2xs', onBubble ? 'opacity-75' : 'text-muted-foreground')}>
           · {t('Code')}
         </span>
       )}
       {pr.tab === 'checks' && (
-        <span className={cn('shrink-0 text-[11px]', onBubble ? 'opacity-75' : 'text-muted-foreground')}>
+        <span className={cn('shrink-0 text-2xs', onBubble ? 'opacity-75' : 'text-muted-foreground')}>
           · {t('Checks')}
         </span>
       )}
@@ -315,7 +313,7 @@ const PullRequestLink = memo(function PullRequestLink({ pr, children }: { pr: Pu
       <PrGlyph
         state={meta?.state}
         draft={meta?.draft}
-        className="mr-1 inline size-[13px] -translate-y-px align-middle"
+        className="mr-1 inline size-(--icon-sm) -translate-y-px align-middle"
       />
       <InLink.Provider value>{children}</InLink.Provider>
     </a>
@@ -424,7 +422,7 @@ const components: Components = {
   },
   table: ({ children }) => (
     <div className="scroll-thin my-3 overflow-x-auto rounded-lg border">
-      <table className="md-table w-full border-collapse text-[13px]">{children}</table>
+      <table className="md-table w-full border-collapse text-sm">{children}</table>
     </div>
   ),
   th: ({ children }) => (
@@ -459,12 +457,11 @@ export const Markdown = memo(function Markdown({
       urlTransform={keepFileUrls}
       components={components}
       className={cn(
-        'space-y-0 selectable text-(length:--message-size) leading-(--message-leading) break-words',
-        '[&_p]:my-[calc(var(--spacing)*3*var(--para))] [&_ul]:my-[calc(var(--spacing)*3*var(--para))] [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-[calc(var(--spacing)*3*var(--para))] [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1',
-        '[&_h1]:mt-5 [&_h1]:mb-2 [&_h1]:text-[19px] [&_h1]:font-semibold [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-[17px] [&_h2]:font-semibold',
-        '[&_h3]:mt-4 [&_h3]:mb-1.5 [&_h3]:text-[15px] [&_h3]:font-semibold [&_strong]:font-semibold',
+        'md-content space-y-0 selectable text-(length:--message-size) leading-(--message-leading) break-words',
+        !streaming && '[&>p]:text-pretty',
+        '[&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1 [&_strong]:font-semibold',
         '[&_blockquote]:my-3 [&_blockquote]:border-l-[3px] [&_blockquote]:border-border [&_blockquote]:pl-3.5 [&_blockquote]:text-foreground/85',
-        '[&_hr]:my-5 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
+        '[&_hr]:my-5',
         className,
       )}
     >

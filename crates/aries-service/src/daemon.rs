@@ -191,11 +191,20 @@ pub(crate) async fn serve(home: PathBuf) -> Result<(), crate::Error> {
     todos_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         tokio::select! {
-            _ = schedules.tick() => schedule::due(&host),
+            _ = schedules.tick() => {
+                schedule::due(&host);
+                schedule::send_waiting(&host);
+            }
             _ = todos_tick.tick() => todo::tick(&host),
             _ = checkouts.tick() => host::watch_checkouts(&host),
-            _ = models.tick() => models::watch::poll(&host),
-            _ = inboxes.tick() => orchestration::reconcile_inboxes(&host),
+            _ = models.tick() => {
+                models::watch::poll(&host);
+                crate::provider::approvals::poll(&host);
+            }
+            _ = inboxes.tick() => {
+                orchestration::reconcile_inboxes(&host);
+                crate::peers::sweep(&host);
+            }
             _ = worktree_gc_tick.tick() => worktree_gc::spawn_periodic_sweep(&host),
             _ = pushes.tick() => {
                 let host = &mut *host.borrow_mut();

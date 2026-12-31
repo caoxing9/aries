@@ -130,53 +130,20 @@ async fn rpc_client_handles_responses_errors_interleaved_requests_and_eof() {
 }
 
 #[test]
-fn resolved_extra_dirs_deduplicates_and_applies_isolated_dir_rules() {
-    let non_git = sample_start(
+fn only_explicit_workspace_roots_are_granted_to_the_provider() {
+    let mut start = sample_start(
         "/tmp/run",
         vec![
-            " ".to_owned(),
-            "/tmp/run".to_owned(),
-            " /tmp/extra ".to_owned(),
-            "/tmp/extra".to_owned(),
+            " ".into(),
+            "/tmp/run".into(),
+            " /tmp/extra ".into(),
+            "/tmp/extra".into(),
         ],
-        AccessPolicy::IsolatedDir {
-            run_dir: "/tmp/run".to_owned(),
-            workspace_dir: "/tmp/workspace".to_owned(),
-            board_shared_dir: Some("/tmp/shared".to_owned()),
-            git_dir: None,
-            autonomous: true,
-        },
+        AccessPolicy::Standard,
     );
-    assert_eq!(
-        resolved_extra_dirs(&non_git),
-        vec!["/tmp/extra", "/tmp/workspace", "/tmp/shared"]
-    );
-
-    let with_git = sample_start(
-        "/tmp/run",
-        vec!["/tmp/shared".to_owned()],
-        AccessPolicy::IsolatedDir {
-            run_dir: "/tmp/run".to_owned(),
-            workspace_dir: "/tmp/workspace".to_owned(),
-            board_shared_dir: Some("/tmp/shared".to_owned()),
-            git_dir: Some("/tmp/workspace/.git".to_owned()),
-            autonomous: true,
-        },
-    );
-    assert_eq!(resolved_extra_dirs(&with_git), vec!["/tmp/shared"]);
-
-    let same_dir = sample_start(
-        "/tmp/run",
-        Vec::new(),
-        AccessPolicy::IsolatedDir {
-            run_dir: "/tmp/run".to_owned(),
-            workspace_dir: "/tmp/run".to_owned(),
-            board_shared_dir: Some("/tmp/run".to_owned()),
-            git_dir: None,
-            autonomous: false,
-        },
-    );
-    assert!(resolved_extra_dirs(&same_dir).is_empty());
+    assert_eq!(resolved_extra_dirs(&start), vec!["/tmp/extra"]);
+    start.access_policy = AccessPolicy::IsolatedDir { git_dir: None };
+    assert!(resolved_extra_dirs(&start).is_empty());
 }
 
 #[test]
@@ -489,4 +456,25 @@ fn session_core_tracks_turn_lifecycle_replies_asks_and_stop_outcome() {
     assert!(matches!(&recorded[4], Event::Item(v) if v["text"] == "third"));
     assert!(matches!(&recorded[5], Event::Settled(id) if id == "ask-1"));
     assert!(matches!(&recorded[6], Event::Idle(Outcome::Canceled)));
+}
+
+#[test]
+fn replay_leaves_active_tool_offsets_and_log_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("active.jsonl");
+    let mut live = crate::timeline::Timeline::load(path.clone()).unwrap();
+    live.push(&json!({"type":"user_message","text":"first"}));
+    for n in 0..70 {
+        live.push(&json!({"type":"tool_call","callId":"one","name":"shell","status":"completed","detail":{"type":"shell","command":"echo","output":n.to_string()}}));
+        live.save().unwrap();
+    }
+    live.push(&json!({"type":"user_message","text":"second"}));
+    live.save().unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let context = earlier_conversation_handoff(Some(&path), 60_000).unwrap();
+    assert!(context.contains("first"));
+    assert!(live.try_call("one").is_ok());
+    assert_eq!(live.call("one").unwrap()["detail"]["output"], "69");
+    assert!(std::fs::read(path).unwrap() == before);
+    assert!(live.try_page("e", &json!({})).is_ok());
 }

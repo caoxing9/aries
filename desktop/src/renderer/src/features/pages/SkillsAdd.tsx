@@ -87,7 +87,7 @@ export function InstallSkills({
           </Button>
           {found && found.length > 0 && (
             <Button onClick={install} disabled={!!busy || ticked.size === 0}>
-              {busy && <Spinner className="size-3.5" />}
+              {busy && <Spinner className="size-(--icon-sm)" />}
               {ticked.size === 1 ? t('Add 1 skill') : tf('Add {} skills', ticked.size)}
             </Button>
           )}
@@ -104,7 +104,7 @@ export function InstallSkills({
               if (e.key === 'Enter') look()
             }}
             placeholder={t('owner/repo, a GitHub link, or ~/a/folder')}
-            className="font-mono text-[12.5px]"
+            className="font-mono text-sm"
             spellCheck={false}
             aria-label={t('Where from')}
           />
@@ -129,8 +129,8 @@ export function InstallSkills({
           </Button>
         </div>
         {busy && !found ? (
-          <div className="flex items-center gap-2 py-6 text-[13px] text-muted-foreground">
-            <Spinner className="size-4" />
+          <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+            <Spinner className="size-(--icon-md)" />
             {busy}
           </div>
         ) : error ? (
@@ -157,13 +157,13 @@ export function InstallSkills({
                     }
                   />
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="flex items-center gap-2 text-[13px] font-medium">
+                    <span className="flex items-center gap-2 text-sm font-medium">
                       {s.name}
                       {s.there && (
-                        <span className="text-[11px] font-normal text-warning">{t('There already: replaced')}</span>
+                        <span className="text-2xs font-normal text-warning">{t('There already: replaced')}</span>
                       )}
                     </span>
-                    <span className="line-clamp-2 text-[12px] text-muted-foreground">
+                    <span className="line-clamp-2 text-xs text-muted-foreground">
                       {s.description || t('No description')}
                     </span>
                   </span>
@@ -172,7 +172,7 @@ export function InstallSkills({
             })}
           </div>
         ) : (
-          <p className="text-[12px] leading-relaxed text-muted-foreground">
+          <p className="text-xs leading-relaxed text-muted-foreground">
             {t(
               'A skill is a folder with a SKILL.md. A repository may hold several, in skills/ or .claude/skills/; all found are listed to pick from.',
             )}
@@ -231,14 +231,14 @@ export function NewSkill({
             {t('Cancel')}
           </Button>
           <Button onClick={create} disabled={saving || !ready}>
-            {saving && <Spinner className="size-3.5" />}
+            {saving && <Spinner className="size-(--icon-sm)" />}
             {t('Create')}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-3 pb-3">
-        <label className="flex flex-col gap-1.5 text-[12px] text-muted-foreground">
+        <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
           {t('Name')}
           <Input
             autoFocus
@@ -249,18 +249,16 @@ export function NewSkill({
             spellCheck={false}
           />
         </label>
-        <label className="flex flex-col gap-1.5 text-[12px] text-muted-foreground">
+        <label className="flex flex-col gap-1.5 text-xs text-muted-foreground">
           {t('What it is for')}
           <Textarea
             value={about}
             onChange={(e) => setAbout(e.target.value)}
             rows={3}
             placeholder={t('Writes release notes from merged PRs. Use when asked for release notes or a changelog.')}
-            className="text-[13px]"
+            className="text-sm"
           />
-          <span className="text-[11.5px]">
-            {t('Agents pick a skill by this, so say what it does and when to use it.')}
-          </span>
+          <span className="text-xs">{t('Agents pick a skill by this, so say what it does and when to use it.')}</span>
         </label>
       </div>
     </Modal>

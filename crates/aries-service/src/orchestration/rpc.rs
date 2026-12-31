@@ -5,6 +5,7 @@ mod maintain;
 mod spawn;
 mod spawn_prep;
 mod sync;
+mod targets;
 mod wait;
 
 use super::followup;
@@ -18,6 +19,8 @@ pub(crate) fn handles_async(kind: &str) -> bool {
         kind,
         "agent.handoff.prepare.request"
             | "agent.handoff.request"
+            | "agent.orchestration.targets.request"
+            | "agent.orchestration.route.request"
             | "agent.worker.mention.request"
             | "agent.worker.spawn.request"
             | "agent.worker.read.request"
@@ -44,6 +47,8 @@ pub(crate) async fn handle_async(
     let result = match kind {
         "agent.handoff.prepare.request" => handoff::handle_prepare(shared, request).await,
         "agent.handoff.request" => handoff::handle_handoff(shared, request).await,
+        "agent.orchestration.targets.request" => targets::handle_targets(shared, request).await,
+        "agent.orchestration.route.request" => targets::handle_route(shared, request).await,
         "agent.worker.spawn.request" | "agent.worker.mention.request" => {
             spawn::handle_spawn(shared, kind, request).await
         }

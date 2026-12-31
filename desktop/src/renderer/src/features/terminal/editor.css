@@ -38,7 +38,8 @@
   align-items: center;
   gap: 4px 6px;
   padding: 6px 10px !important;
-  font-size: 12px;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
 }
 .cm-panel.cm-search input,
 .cm-panel.cm-search button {
@@ -80,7 +81,8 @@
   top: 6px;
   right: 8px;
   color: var(--muted-foreground);
-  font-size: 16px;
+  font-size: var(--text-xl);
+  line-height: var(--text-xl--line-height);
   background: none;
   border: none;
 }

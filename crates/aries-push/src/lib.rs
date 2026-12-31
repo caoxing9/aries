@@ -842,6 +842,31 @@ pub fn usage_push(
     )
 }
 
+pub fn signed_out_push(host: &str, integration: &str, wants: &Wants) -> Value {
+    let zh = zh(&wants.lang);
+    to_app(
+        json!({
+            "token": wants.token,
+            "env": wants.env,
+            "title": if zh {
+                format!("{integration}登录已失效")
+            } else {
+                format!("{integration} is signed out")
+            },
+            "body": if zh {
+                "在电脑上的 Aries「集成」页里重新授权，没发出去的消息会自动补发"
+            } else {
+                "Sign in again under Integrations in Aries on the computer: messages held back are then sent"
+            },
+            "category": Kind::Usage.category(),
+            "thread": "integrations",
+            "collapse": format!("signed-out-{}", clip(integration, 40)),
+            "data": { "host": host },
+        }),
+        wants,
+    )
+}
+
 // ------------------------------------------------------- the Live Activity
 
 /// The type the phone's Live Activity is (`AriesActivityAttributes` in its

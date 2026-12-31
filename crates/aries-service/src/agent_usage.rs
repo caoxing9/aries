@@ -409,6 +409,16 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn unread(name: &str, family: &str, label: &str, error: &str) -> Value {
+    json!({
+        "providerId": name,
+        "family": family,
+        "displayName": label,
+        "windows": [],
+        "error": error,
+    })
+}
+
 async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Option<Value> {
     let label = display_label(name, settings, "antigravity", "Antigravity");
     let how = sign_in(name, settings);
@@ -423,6 +433,14 @@ async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Option<
     }
     let how = how?;
     let agy = provider::executable("antigravity", settings)?;
+    if provider::system_asks_first(&agy) {
+        return Some(unread(
+            name,
+            "antigravity",
+            &label,
+            provider::NOT_OPENED_YET,
+        ));
+    }
     let mut asked = command(&agy, settings, &[]);
     asked.arg("--version");
     let known = output(asked, Duration::from_secs(10))
@@ -471,13 +489,7 @@ async fn antigravity_usage(name: &str, settings: &Value, home: &Path) -> Option<
     Some(match said {
         Ok(summary) => antigravity_entry(name, &label, &summary),
         Err(error) => {
-            let mut entry = json!({
-                "providerId": name,
-                "family": "antigravity",
-                "displayName": label,
-                "windows": [],
-                "error": error,
-            });
+            let mut entry = unread(name, "antigravity", &label, error);
             // Which CLI to update: a client on this computer offers to, the way it was installed.
             if error == UPDATE {
                 entry["updateProgram"] = json!(agy.display().to_string());
@@ -645,6 +657,11 @@ fn antigravity_entry(name: &str, label: &str, summary: &Value) -> Value {
 
 async fn grok_usage(name: &str, settings: &Value) -> Option<Value> {
     let grok = provider::executable("grok", settings)?;
+    if provider::system_asks_first(&grok) {
+        let label = display_label(name, settings, "grok", "Grok");
+        return provider::local_signed_in("grok", settings)
+            .then(|| unread(name, "grok", &label, provider::NOT_OPENED_YET));
+    }
     // An older Grok Build takes `acp` (below) for a prompt: it is asked
     // nothing.
     if provider::ops::auth::check_grok_cli(&grok, settings)

@@ -39,14 +39,14 @@ function ReviewBar({ workspace, path, count }: { workspace: Workspace; path: str
         : tf('Send {} line comments, with a note…', count)
   return (
     <div className="flex h-12 w-full max-w-3xl shrink-0 items-center gap-2 self-center rounded-full border border-foreground/10 bg-popover/95 pr-1.5 pl-4 backdrop-blur-xl">
-      <Pencil className="size-4 shrink-0 text-muted-foreground" />
+      <Pencil className="size-(--icon-md) shrink-0 text-muted-foreground" />
       <input
         value={note}
         onChange={(e) => setNote(cwd, path, e.target.value)}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
         aria-label={t('Review note')}
-        className="selectable h-full min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground/80"
+        className="selectable h-full min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground/80"
       />
       <button
         type="button"
@@ -58,7 +58,7 @@ function ReviewBar({ workspace, path, count }: { workspace: Workspace; path: str
           empty ? 'bg-foreground/[0.06] text-muted-foreground/60' : 'bg-primary text-primary-foreground',
         )}
       >
-        {sending ? <WorkingMark className="size-4 text-current" /> : <ArrowUp className="size-[17px]" />}
+        {sending ? <WorkingMark className="size-(--icon-md) text-current" /> : <ArrowUp className="size-(--icon-lg)" />}
       </button>
     </div>
   )
@@ -81,9 +81,9 @@ export function DiffPane({ workspace, path }: { workspace: Workspace; path: stri
     <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pt-1 pb-3" data-pane="diff">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[18px] border border-foreground/10 bg-popover/60">
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border/70 px-3">
-          <FileDiff className="size-[15px] shrink-0 text-muted-foreground" />
-          <span className="min-w-0 shrink truncate text-[14px] font-semibold">{name}</span>
-          {dir && <span className="min-w-0 shrink truncate text-[12px] text-muted-foreground/70">{dir}</span>}
+          <FileDiff className="size-(--icon-md) shrink-0 text-muted-foreground" />
+          <span className="min-w-0 shrink truncate text-base font-semibold">{name}</span>
+          {dir && <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">{dir}</span>}
           <span className="flex-1" />
           {files.length > 0 && <ReviewChangesButton workspace={workspace} paths={files.map((file) => file.path)} />}
           <Stat {...sum} />
@@ -105,7 +105,7 @@ export function DiffPane({ workspace, path }: { workspace: Workspace; path: stri
             <Spinner />
           </div>
         ) : !files.length ? (
-          <div className="flex flex-1 items-center justify-center text-[14px] text-muted-foreground">
+          <div className="flex flex-1 items-center justify-center text-base text-muted-foreground">
             {t('No changes')}
           </div>
         ) : (
@@ -114,7 +114,7 @@ export function DiffPane({ workspace, path }: { workspace: Workspace; path: stri
               files={files}
               layout={single ? 'unified' : layout}
               wrap={false}
-              className="text-[12.5px]"
+              className="text-sm"
               comments={comments}
               onComment={(file, r, text) =>
                 addComment(cwd, { path: file, side: r.side, start: r.start, end: r.end, text })

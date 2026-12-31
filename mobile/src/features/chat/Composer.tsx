@@ -9,7 +9,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { type Queued, sentSegments } from '@aries/core/conversation'
 import { visibleHabitSuggestions } from '@aries/core/experiments'
-import { mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
+import { mentionIssue, parseLeadingModelMentions, plainMentionToken } from '@aries/core/mentions'
 import {
   type Agent,
   isBusyOrWaiting,
@@ -525,7 +525,7 @@ export const Composer = memo(function Composer({ agent, bottom }: { agent: Agent
               if (attached.length) clearAttachments(key)
               sent()
             } else if (created.length > 0 && failedTargets.length > 0) {
-              const retryTokens = failedTargets.map((x) => `@${x.provider}${x.model ? `:${x.model}` : ''}`).join(' ')
+              const retryTokens = failedTargets.map(plainMentionToken).join(' ')
               const suffix = parseLeadingModelMentions(submittedDraft, currentProviders)?.prompt ?? direct.prompt
               const next = `${retryTokens} ${suffix}`.trim()
               setDraft(key, next, next.length)

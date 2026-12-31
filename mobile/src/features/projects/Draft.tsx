@@ -150,13 +150,13 @@ export function Draft({
       return
     }
     const selected = direct ? mentionChoice(choice, direct.targets[0], providers) : choice
-    if (direct && !direct.prompt && !attachmentsOf(NEW_DRAFT).length) {
+    if (direct && !direct.prompt && !attached.length) {
       chooseForDraft(selected)
       setDraft(NEW_DRAFT, '', 0)
       return
     }
     setBusy(true)
-    rememberChoice(selected)
+    if (!direct?.targets[0]?.role) rememberChoice(selected)
     await conversationsComing(NEW_DRAFT)
     const first = firstMessage(NEW_DRAFT, contextKey, direct?.prompt)
     if (!first) {
@@ -166,7 +166,7 @@ export function Draft({
     setPending(messageOf(NEW_DRAFT).trim() || first.prompt)
     sent()
     void KeyboardController.dismiss()
-    const input = { ...selected, ...first }
+    const input = { ...selected, ...first, agentRoleId: direct?.targets[0]?.role?.id }
     const id = asWorktree
       ? await createInProject(repo, input, { base: from })
       : workspace

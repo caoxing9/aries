@@ -14,6 +14,7 @@ mod storage;
 mod subagents;
 #[cfg(test)]
 mod tests;
+mod timeline_load;
 mod turn_events;
 mod turns;
 
@@ -38,7 +39,7 @@ pub(crate) use projection::{enrich, enrich_batch, provider_features};
 pub use provider_ops::commands;
 pub(crate) use rpc::handles_async;
 pub use rpc::{create, dispatch, slow};
-pub(crate) use turns::{check_input, send_turn};
+pub(crate) use turns::{check_input, send_message, send_turn};
 
 use artifacts::ArtifactCache;
 use checkouts::CheckoutWatch;
@@ -99,10 +100,12 @@ pub struct Host {
     pub state: State,
     pub events: broadcast::Sender<Arc<EventFrame>>,
     pub(crate) models: crate::models::watch::Watch,
+    pub(crate) approvals: crate::provider::approvals::Approvals,
     pub restart: bool,
     pub terminals: crate::terminal::Terminals,
     pub probing: HashSet<String>,
     pub push: crate::push::Pusher,
+    pub(crate) outbox: crate::schedule::Outbox,
     pub(crate) worktree_sweep_running: bool,
     pub(crate) orch: OrchestrationRuntime,
     storage: StorageEngine,

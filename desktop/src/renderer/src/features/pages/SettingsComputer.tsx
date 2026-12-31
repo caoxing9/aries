@@ -123,7 +123,7 @@ export function ComputerSection() {
             }
           >
             {status.installed ? (
-              <Check className="size-4 text-(--ok)" />
+              <Check className="size-(--icon-md) text-(--ok)" />
             ) : status.downloading ? (
               <Spinner />
             ) : status.supported ? (
@@ -142,7 +142,7 @@ export function ComputerSection() {
               hint={t('Lets Aries click, type and read the apps’ windows.')}
             >
               {grants.accessibility ? (
-                <Check className="size-4 text-(--ok)" />
+                <Check className="size-(--icon-md) text-(--ok)" />
               ) : (
                 <Button size="sm" variant="outline" onClick={() => grant('accessibility')}>
                   {t('Allow')}
@@ -155,7 +155,7 @@ export function ComputerSection() {
               hint={t('Lets Aries see the apps’ windows, for screenshots of them.')}
             >
               {grants.screenRecording ? (
-                <Check className="size-4 text-(--ok)" />
+                <Check className="size-(--icon-md) text-(--ok)" />
               ) : (
                 <Button size="sm" variant="outline" onClick={() => grant('screenRecording')}>
                   {t('Allow')}
@@ -168,7 +168,7 @@ export function ComputerSection() {
       {status?.error && <ErrorLine message={status.error} onRetry={() => void ask('computer/install')} />}
       {error && <ErrorLine message={error} onRetry={() => void ask('computer/status')} />}
       {enabled && (
-        <p className="px-1 text-[12px] text-muted-foreground">
+        <p className="px-1 text-xs text-muted-foreground">
           {t('Sessions started from now on have it; a running one gets it when it starts again.')}
         </p>
       )}
@@ -394,7 +394,7 @@ function SkydiveSection({ browserRow }: { browserRow: ReactNode }) {
           >
             <div className="flex items-center gap-2">
               <Input
-                className="h-8 w-56 font-mono text-[12px]"
+                className="h-8 w-56 font-mono text-xs"
                 aria-label={t('API key')}
                 type="password"
                 autoComplete="off"
@@ -503,7 +503,7 @@ function SkydiveServer({
           ]}
         />
         <Input
-          className="h-8 w-56 font-mono text-[12px]"
+          className="h-8 w-56 font-mono text-xs"
           aria-label={t('Server address')}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -616,7 +616,7 @@ function SkydiveModel({
           />
         ) : (
           <Input
-            className="h-8 w-56 font-mono text-[12px]"
+            className="h-8 w-56 font-mono text-xs"
             aria-label={t('Model')}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}

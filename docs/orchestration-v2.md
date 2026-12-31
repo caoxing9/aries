@@ -6,6 +6,31 @@ This document defines the unified cross-layer contract for Aries multi-agent orc
 
 > The primary conversation is the single human narrative axis; multi-agent orchestration is an execution capability inside a human turn. Sub-agents remain discoverable after completion by default (`showCompletedSubtasks: true`) so users can always inspect what ran, while users who prefer a minimal live-only workspace can opt in to auto-hiding settled sub-agents once finished. Completed orchestration work in the timeline still settles into phased, drill-down summaries.
 
+## Saved agent roles
+
+In **Settings → Roles**, choose an existing provider account, model, thinking level and permission mode. Add a name and optional icon, description and instructions. Type `@reviewer` followed by a task in a new or existing conversation, choose a role in `/delegate`, or run `aries delegate --to @reviewer "Check the migration"`. Names are case-insensitive and cannot overlap a provider ID or label.
+
+On first use the service seeds `orchestration.roles` with four editable presets. An existing list, including `[]`, is authoritative. Removing the last role leaves direct provider and model selection available. **Restore default roles** adds missing presets without replacing existing IDs, names or shortcut bindings. It skips names already used by accounts.
+
+| Preset | Workspace | Context | Delivery to parent | Shortcut |
+| --- | --- | --- | --- | --- |
+| worker | Isolated | Conversation brief | On | |
+| reviewer | Shared | Git diff | Off | /review |
+| side | Shared | Fork or summary | Off | /btw |
+| compare | Shared | Conversation brief | On | |
+
+The last three presets start with the chosen provider’s read-only mode. Rename any preset or change its permissions independently. A shortcut belongs to at most one role. Assigning it to a different role transfers the binding. Removing its role leaves the shortcut unassigned until the user chooses another one. Review and side chat preferences from older settings supply the initial accounts and models when available.
+
+Each role has an `id`, a unique mention `name` and a `provider` account ID. The optional provider settings are `model`, `modeId` and `thinkingOptionId`. Accounts retain their own credentials and MCP settings. The optional `workspace`, `context` and `notifyParent` guide delegated tasks. Unset options follow the calling operation. When neither the role nor the caller chooses a workspace, a read-only role uses the parent directory with read-only enforcement. A writable role gets an isolated workspace. Explicit isolation keeps a separate directory and the provider’s native permission mode. Context can be `clean`, `brief`, `diff` or `fork`. A fork uses a parent session in the same account and directory when possible. Other providers or directories receive a summary. Directly attached files and messages stay attached. Starting a root conversation uses the role’s account, model, mode, thinking and instructions.
+
+Clients pass `agentRoleId` on creation or delegation and `roleShortcut` when invoking a bound action. The service verifies the account and binding before checkout. It copies the role’s instructions into the new session, so changing or deleting a role affects future selections. Provider snapshots and target listings omit instructions. The service refuses unavailable accounts without substitution.
+
+`aries delegate --to @reviewer "Check the migration"` and MCP `to: "@reviewer"` select the complete saved role. The older CLI `--role NAME` and MCP `role` options select execution defaults for an independently chosen target. They do not transfer a different account’s model, thinking level or instructions. Use explicit isolation for an ad hoc read-only request. The Review changes button always follows its assigned role. The desktop composer offers the role shortcut for `/review` only after loading the provider commands and confirming no native command takes precedence. The phone passes `/review` through to the provider.
+
+Providers handle native approvals. A worktree grants no extra authority. An explicit read-only request stays read-only. Automatic delegation respects the parent permission ceiling and manual-only accounts. A direct mention from a planning or read-only conversation uses the target provider’s read-only mode. The stored lineage origin describes the UI action. Permissions come from the selected mode and isolation.
+
+**Settings → Multi-agent** controls automatic delegation. The global `orchestration.maxDepth` defaults to 4, `maxWorkersPerGroup` to 4 and `maxConsecutiveFailures` to 3. Depth accepts 1–255. The other two limits accept positive integers through 2,147,483,647. Automation-specific restrictions can lower the effective limits. Peer delivery has its own `peerMessageLimit`.
+
 ## 0. Execution Contract
 
 Every supervised agent now carries an `execution` object with schema version `1`.
@@ -76,14 +101,14 @@ legacy `lineage.managedBy` field is updated from the same transition.
 Every supervised worker records who owns its output:
 - `managedBy: "agent"` — spawned programmatically via `aries_orch` MCP or `aries delegate` with an `ARIES_AGENT_TOKEN`. Its isolated worktree is scaffolding owned by the lead agent. It does **not** surface human "Apply" badges or global "Ready to apply" attention alerts while the lead agent manages it (unless explicitly handed off or stranded after an error/stop with unmerged changes).
 - `managedBy: "user"` — manual actions such as `/delegate`, `/review-with`, **Review changes**, and `/btw` stay user-owned. Any worktree or artifact deliverables surface directly to the user for review and Apply.
-- In an existing chat a leading `@provider[:model]` uses `agent.worker.mention.request` (human request, **no agent token**). It pins the named account without switching the lead or falling back to another account. The service marks `lineage.userMention`, enforces read-only for review and requires a compatible isolated mode within the lead’s permission ceiling for edits. It returns the task and result to the lead as an automated delivery, not a new human instruction.
+- In an existing chat a leading `@provider[:model]` uses `agent.worker.mention.request` (human request, **no agent token**). It pins the named account without switching the lead or falling back to another account. The service marks `lineage.userMention` and uses the selected permission mode. A planning or read-only parent caps mentions at read-only. The wording of the task does not change the mode. A role can override the default workspace and turn off automatic result delivery.
 - For edits, only a lead with orchestration enabled, usable credentials, permission and a working notification path can own verification and integration (`managedBy: "agent"`). Otherwise the user owns the result. No automatic Apply. Unconsumed changes are available to the user when the lead finishes, stops, fails, trips its circuit breaker or is no longer available.
 - An older service rejecting the mention RPC leaves the draft and attachments intact for retry after an update. A queued mention must be sent directly or after the current turn. In a new chat the first mention selects the model. Start the chat before naming multiple models with attachments or on mobile.
 
 ### 1.2 Agent-Side Closure (`apply` & `cleanup`)
-Lead agents get closure actions via both `aries_orch` MCP and `aries worker` CLI. The MCP schema budget of **< 850 bytes** is a repository constraint, not a provider limit. The service owns provider/model discovery, so `targets` returns the current catalog and `delegate` without `to` automatically chooses a ready different-family provider. Agents should never write scripts to inspect provider configuration. Use `route` to preview a route. Delegation accepts a `context` string (`clean`, `brief`, `diff`), `path` (a file or `board:<id>`) and `notifyParent`. Manual-only accounts require explicit user selection and are excluded from automatic routing and fallbacks.
-- `aries_orch` `action: "apply"` / `aries worker apply <id> [--remove-worktree] [--path <rel>...] [--overwrite] [--json]`
-- `aries_orch` `action: "cleanup"` / `aries worker cleanup <id> [--force] [--json]`
+Lead agents get closure actions via both `aries_orch` MCP (`orch_*` tools) and `aries worker` CLI. Each MCP tool schema stays strictly under **< 850 bytes** so ACP hosts accept every tool cleanly without multiplexing unrelated operations through an untyped `action` field. The service owns provider/model discovery, so `orch_targets` returns the current catalog and `orch_delegate` without `to` automatically chooses a ready different-family provider. Agents should never write scripts to inspect provider configuration. Use `orch_route` to preview a route. Delegation accepts a `context` string (`clean`, `brief`, `diff`, `attach`), `path` (a file or `board:<id>`) and `notifyParent`. Manual-only accounts require explicit user selection and are excluded from automatic routing and fallbacks. `agentHost` (CLI `--agent-host`) names a paired computer whose Claude Code does the thinking while the worker's folder, worktree and closure stay on this one; `orch_targets` lists them in `agentHosts`. One that cannot be used is an error, never a reason to run the task here.
+- `orch_apply` / `aries worker apply <id> [--remove-worktree] [--path <rel>...] [--overwrite] [--json]`
+- `orch_cleanup` / `aries worker cleanup <id> [--force] [--json]`
 - Token authorization verifies the caller is in the same orchestration tree and is not an ancestor-violating child (children cannot apply/cleanup ancestors or unrelated workers).
 
 ### 1.3 Objective Git Reconciliation (`lineage.settledReason`)

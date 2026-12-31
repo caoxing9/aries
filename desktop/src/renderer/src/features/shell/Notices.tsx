@@ -13,9 +13,9 @@ export function NoticeBar({ top = 40 }: { top?: number }) {
         key={notice.id}
         role={error ? 'alert' : 'status'}
         data-testid="notice"
-        className="pointer-events-auto flex max-w-[480px] min-w-0 items-center gap-2 rounded-xl bg-foreground py-1 pr-1 pl-3.5 text-[13px] leading-[18px] text-background shadow-lg animate-in fade-in-0 slide-in-from-top-2 zoom-in-95 duration-200"
+        className="pointer-events-auto flex max-w-[480px] min-w-0 items-center gap-2 rounded-xl bg-foreground py-1 pr-1 pl-3.5 text-sm text-background shadow-lg animate-in fade-in-0 slide-in-from-top-2 zoom-in-95 duration-200"
       >
-        {error && <CircleAlert className="size-3.5 shrink-0 text-[#e5675a] dark:text-[#b53333]" />}
+        {error && <CircleAlert className="size-(--icon-sm) shrink-0 text-[#e5675a] dark:text-[#b53333]" />}
         <span className="line-clamp-2 min-w-0 py-[5px]" title={message}>
           {message}
         </span>
@@ -37,7 +37,7 @@ export function NoticeBar({ top = 40 }: { top?: number }) {
             className="grid size-7 shrink-0 place-items-center rounded-lg text-background/60 outline-none hover:bg-background/15 hover:text-background focus-visible:ring-2 focus-visible:ring-background/40"
             onClick={() => dismissNotice()}
           >
-            <X className="size-3.5" />
+            <X className="size-(--icon-sm)" />
           </button>
         )}
       </div>

@@ -13,12 +13,8 @@ export function DictationStatus() {
   const heard = useMic((s) => s.heard)
   if (transcribing) {
     return (
-      <span
-        role="status"
-        data-testid="dictation-status"
-        className={`${shell} gap-1.5 text-[12px] text-muted-foreground`}
-      >
-        <Spinner className="size-3.5" />
+      <span role="status" data-testid="dictation-status" className={`${shell} gap-1.5 text-xs text-muted-foreground`}>
+        <Spinner className="size-(--icon-sm)" />
         {t('Writing what you said…')}
       </span>
     )

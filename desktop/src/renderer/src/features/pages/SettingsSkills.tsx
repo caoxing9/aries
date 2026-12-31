@@ -232,17 +232,15 @@ function SkillRow({
       </span>
       <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[13px] font-medium">{skill.name}</span>
+          <span className="truncate text-sm font-medium">{skill.name}</span>
           {skill.magpie ? <MagpieBadge /> : unshared(skill) && <Badge>{t('Not shared')}</Badge>}
           {skill.versions > 1 && <Badge tone="warning">{tf('{} versions', skill.versions)}</Badge>}
           {troubled(skill) && <Badge tone="warning">{t('Needs a fix')}</Badge>}
         </div>
         <AgentMarks skill={skill} />
-        <p className="col-start-1 truncate text-[12px] leading-5 text-muted-foreground">
-          {skill.description || t('No description')}
-        </p>
+        <p className="col-start-1 truncate text-xs text-muted-foreground">{skill.description || t('No description')}</p>
         <span
-          className="text-right text-[11px] text-muted-foreground tabular-nums"
+          className="text-right text-2xs text-muted-foreground tabular-nums"
           title={usage ? tf('Used {} times', usage.uses) : undefined}
         >
           {counted ? lastUsed(usage) : day(skill.updated)}
@@ -263,7 +261,7 @@ function SkillRow({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="icon" variant="ghost" className="size-7" aria-label={tf('Actions for {}', skill.name)}>
-              <MoreHorizontal className="size-4" />
+              <MoreHorizontal className="size-(--icon-md)" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -353,7 +351,7 @@ function SkillDetail({
           )}
           <span className="flex-1" />
           {skill?.magpie && (
-            <span className="text-[12px] text-muted-foreground">{t('Kept by Magpie: change it there')}</span>
+            <span className="text-xs text-muted-foreground">{t('Kept by Magpie: change it there')}</span>
           )}
           {skill && unshared(skill) ? (
             <Button onClick={onShare}>
@@ -370,8 +368,8 @@ function SkillDetail({
     >
       {skill && (
         <div className="flex flex-col gap-4 pb-3">
-          <p className="text-[13px] leading-6 whitespace-pre-wrap">{skill.description || t('No description')}</p>
-          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 border-t pt-4 text-[12px]">
+          <p className="text-sm leading-relaxed whitespace-pre-wrap">{skill.description || t('No description')}</p>
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 border-t pt-4 text-xs">
             <Detail label={t('Agents that have it')}>
               <span className="flex flex-col gap-1">
                 <span className="-mx-1.5 -my-0.5 flex flex-wrap gap-0.5">
@@ -393,7 +391,7 @@ function SkillDetail({
                         )}
                       >
                         <span className={cn('flex', !has && 'opacity-30 grayscale')}>
-                          <ProviderMark family={id} size={13} />
+                          <ProviderMark family={id} size={14} />
                         </span>
                         {label}
                       </button>
@@ -401,7 +399,7 @@ function SkillDetail({
                   })}
                 </span>
                 {!skill.magpie && (
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-2xs text-muted-foreground">
                     {t('Click an agent to turn it on or off for it: its link is added or taken out.')}
                   </span>
                 )}
@@ -426,7 +424,7 @@ function SkillDetail({
                         <Button
                           size="sm"
                           variant="link"
-                          className="ml-auto h-5 px-0 text-[11px]"
+                          className="ml-auto h-5 px-0 text-2xs"
                           disabled={busy}
                           onClick={() => onKeep(c.path)}
                         >
@@ -436,14 +434,14 @@ function SkillDetail({
                     </span>
                     <button
                       type="button"
-                      className="truncate text-left font-mono text-[11px] text-muted-foreground hover:text-foreground"
+                      className="truncate text-left font-mono text-2xs text-muted-foreground hover:text-foreground"
                       title={t('Copy path')}
                       onClick={() => copyPath(c.path)}
                     >
                       {c.shown}
                     </button>
                     {(c.problems ?? []).map((code) => (
-                      <span key={code} className="text-[11px] text-warning">
+                      <span key={code} className="text-2xs text-warning">
                         {t(PROBLEMS[code] ?? code)}
                       </span>
                     ))}
@@ -455,7 +453,7 @@ function SkillDetail({
               <Detail label={t('From')}>
                 <button
                   type="button"
-                  className="text-left font-mono text-[12px] text-muted-foreground hover:text-foreground"
+                  className="text-left font-mono text-xs text-muted-foreground hover:text-foreground"
                   onClick={() =>
                     void window.aries.openExternal(
                       `https://github.com/${skill.source?.repo}${skill.source?.dir ? `/tree/HEAD/${skill.source.dir}` : ''}`,
@@ -675,7 +673,7 @@ export function SkillsSection() {
               <DropdownMenuRadioItem value="all">{t('All agents')}</DropdownMenuRadioItem>
               {AGENTS.map(([id, name]) => (
                 <DropdownMenuRadioItem key={id} value={id}>
-                  <ProviderMark family={id} size={13} />
+                  <ProviderMark family={id} size={14} />
                   {name}
                   <span className="ml-auto pl-3 text-muted-foreground tabular-nums">
                     {skills.filter((s) => s.agents[id]).length}
@@ -714,8 +712,8 @@ export function SkillsSection() {
         </DropdownMenu>
       </div>
       {conflicts.length > 0 && (
-        <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 py-1.5 pr-1.5 pl-3 text-[12.5px]">
-          <Brush className="size-3.5 shrink-0 text-warning" />
+        <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 py-1.5 pr-1.5 pl-3 text-sm">
+          <Brush className="size-(--icon-sm) shrink-0 text-warning" />
           <span className="flex-1">
             {conflicts.length === 1
               ? tf('{} has versions that differ: agents may take another than you think', conflicts[0].name)
@@ -731,8 +729,8 @@ export function SkillsSection() {
         </div>
       )}
       {notShared.length > 0 && (
-        <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 py-1.5 pr-1.5 pl-3 text-[12.5px]">
-          <Share2 className="size-3.5 shrink-0 text-warning" />
+        <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 py-1.5 pr-1.5 pl-3 text-sm">
+          <Share2 className="size-(--icon-sm) shrink-0 text-warning" />
           <span className="flex-1">
             {notShared.length === 1
               ? t('1 skill is not shared with every agent')
@@ -755,7 +753,7 @@ export function SkillsSection() {
               </Empty>
             </div>
           ) : shown.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-8 text-[12.5px] text-muted-foreground">
+            <div className="flex flex-col items-center gap-2 py-8 text-sm text-muted-foreground">
               {t('No skills match')}
               <Button
                 size="sm"
@@ -801,7 +799,7 @@ export function SkillsSection() {
             role="toolbar"
             aria-label={t('Picked skills')}
             style={{ left: barAt }}
-            className="fixed bottom-6 z-40 flex whitespace-nowrap -translate-x-1/2 animate-in items-center gap-1 rounded-xl border bg-popover p-1.5 text-[12.5px] text-popover-foreground shadow-lg duration-150 fade-in-0 slide-in-from-bottom-2"
+            className="fixed bottom-6 z-40 flex whitespace-nowrap -translate-x-1/2 animate-in items-center gap-1 rounded-xl border bg-popover p-1.5 text-sm text-popover-foreground shadow-lg duration-150 fade-in-0 slide-in-from-bottom-2"
           >
             <Button
               size="icon"
@@ -819,7 +817,7 @@ export function SkillsSection() {
               <Button
                 size="sm"
                 variant="link"
-                className="h-7 px-1 text-[12.5px]"
+                className="h-7 px-1 text-sm"
                 onClick={() =>
                   setSelected(new Set([...selected, ...shown.filter((s) => !s.magpie).map((s) => s.name)]))
                 }
@@ -851,7 +849,7 @@ export function SkillsSection() {
           </div>,
           document.body,
         )}
-      <p className="px-1 text-[12px] leading-snug text-muted-foreground">
+      <p className="px-1 text-xs text-muted-foreground">
         {t(
           'Shared skills are kept in ~/.agents/skills, which Codex, the Gemini CLI, Grok and Antigravity read; Aries links them for Claude, in Aries and out of it. Agents have a change from their next message.',
         )}
@@ -885,7 +883,7 @@ export function SkillsSection() {
             </Button>
             {choices.length === 1 && sharing && (
               <Button disabled={busy} onClick={() => share(sharing, choices[0])}>
-                {busy && <Spinner className="size-3.5" />}
+                {busy && <Spinner className="size-(--icon-sm)" />}
                 {t('Share it')}
               </Button>
             )}
@@ -906,14 +904,14 @@ export function SkillsSection() {
                     onClick={() => share(sharing, c)}
                     className="flex min-w-0 flex-1 flex-col px-3 py-2.5 text-left disabled:opacity-60"
                   >
-                    <span className="flex items-center gap-2 text-[13px]">
+                    <span className="flex items-center gap-2 text-sm">
                       {tf('The one in {}', places.join(', '))}
-                      {c.updated ? <span className="text-[11px] text-muted-foreground">{day(c.updated)}</span> : null}
+                      {c.updated ? <span className="text-2xs text-muted-foreground">{day(c.updated)}</span> : null}
                     </span>
                     {c.description && (
-                      <span className="line-clamp-2 text-[12px] text-muted-foreground">{c.description}</span>
+                      <span className="line-clamp-2 text-xs text-muted-foreground">{c.description}</span>
                     )}
-                    <span className="truncate font-mono text-[11px] text-muted-foreground/80">{c.shown}</span>
+                    <span className="truncate font-mono text-2xs text-muted-foreground/80">{c.shown}</span>
                   </button>
                   <Button
                     size="icon"
@@ -923,7 +921,7 @@ export function SkillsSection() {
                     title={revealLabel()}
                     onClick={() => void window.aries.revealPath(c.path)}
                   >
-                    <FolderOpen className="size-3.5" />
+                    <FolderOpen className="size-(--icon-sm)" />
                   </Button>
                 </div>
               )
@@ -959,7 +957,7 @@ export function SkillsSection() {
               {t('Cancel')}
             </Button>
             <Button disabled={busy} onClick={() => sharingMany && shareMany(sharingMany)}>
-              {busy && <Spinner className="size-3.5" />}
+              {busy && <Spinner className="size-(--icon-sm)" />}
               {t('Share it')}
             </Button>
           </>

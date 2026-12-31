@@ -1,11 +1,6 @@
-use super::{
-    git::is_safe_readonly_git,
-    isolated::is_safe_env_assignments,
-    paths::advance_reachable_cwds,
-    sed::{is_safe_readonly_sed, is_safe_sed_in_roots},
-};
+use super::{git::is_safe_readonly_git, sed::is_safe_readonly_sed};
 use crate::shell::{binary_basename, is_benign_devnull_redirect, parse_shell_statements};
-use std::{collections::HashMap, path::Path};
+use std::collections::HashMap;
 
 pub fn is_safe_readonly_shell(cmd: &str) -> bool {
     let Some(stmts) = parse_shell_statements(cmd) else {
@@ -132,13 +127,13 @@ fn expand_literal_shell_argv(
         .collect()
 }
 
-pub(super) fn is_safe_readonly_segment(argv: &[String]) -> bool {
+fn is_safe_readonly_segment(argv: &[String]) -> bool {
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     let Some((&first, rest)) = refs.split_first() else {
         return false;
     };
     match binary_basename(first) {
-        "git" => is_safe_readonly_git(rest, false),
+        "git" => is_safe_readonly_git(rest),
         "ls" | "cat" | "head" | "tail" | "wc" | "pwd" | "which" | "stat" | "file" | "tree"
         | "grep" | "ag" | "nl" | "cut" | "uniq" | "tr" | "basename" | "dirname" | "realpath"
         | "uname" | "date" | "true" | "false" | "echo" | "printf" => true,
@@ -197,56 +192,36 @@ pub(super) fn is_safe_readonly_segment(argv: &[String]) -> bool {
     }
 }
 
-pub(super) fn is_safe_readonly_shell_in_roots(
-    cmd: &str,
-    start_cwd: &Path,
-    read_roots: &[&Path],
-) -> bool {
-    let Some(stmts) = parse_shell_statements(cmd) else {
-        return false;
-    };
-    let mut reachable_cwds = vec![start_cwd.to_path_buf()];
-    for stmt in &stmts {
-        for seg in &stmt.pipeline {
-            if seg.has_unsafe_expansion
-                || seg.has_var_expansion
-                || !is_safe_env_assignments(&seg.env_vars)
-            {
-                return false;
-            }
-            if !seg
-                .redirects
-                .iter()
-                .all(|(op, t)| is_benign_devnull_redirect(op, t))
-            {
-                return false;
-            }
-            let refs: Vec<&str> = seg.argv.iter().map(String::as_str).collect();
-            let Some((&first, rest)) = refs.split_first() else {
-                return false;
-            };
-            let bin = binary_basename(first);
-            if bin == "cd" {
-                if rest.len() != 1
-                    || !advance_reachable_cwds(&mut reachable_cwds, rest[0], read_roots)
-                {
-                    return false;
-                }
-                continue;
-            }
-            if bin == "sed" {
-                if !reachable_cwds
-                    .iter()
-                    .all(|cwd| is_safe_sed_in_roots(rest, cwd, read_roots))
-                {
-                    return false;
-                }
-                continue;
-            }
-            if !is_safe_readonly_segment(&seg.argv) {
-                return false;
-            }
-        }
-    }
-    true
+pub(super) fn is_safe_env_assignments(vars: &[String]) -> bool {
+    vars.iter().all(|entry| {
+        let key = entry.split_once('=').map_or(entry.as_str(), |(k, _)| k);
+        let upper = key.to_ascii_uppercase();
+        !matches!(
+            upper.as_str(),
+            "PATH"
+                | "IFS"
+                | "ENV"
+                | "BASH_ENV"
+                | "ZDOTDIR"
+                | "NODE_OPTIONS"
+                | "PYTHONPATH"
+                | "PYTHONSTARTUP"
+                | "RUBYOPT"
+                | "PERL5OPT"
+                | "GIT_SSH"
+                | "GIT_SSH_COMMAND"
+                | "GIT_EXEC_PATH"
+                | "GIT_PAGER"
+                | "GIT_EXTERNAL_DIFF"
+                | "GIT_EDITOR"
+                | "GIT_SEQUENCE_EDITOR"
+                | "GIT_ASKPASS"
+                | "SSH_ASKPASS"
+                | "PAGER"
+                | "EDITOR"
+                | "VISUAL"
+        ) && !upper.starts_with("LD_")
+            && !upper.starts_with("DYLD_")
+            && !upper.starts_with("GIT_CONFIG_")
+    })
 }

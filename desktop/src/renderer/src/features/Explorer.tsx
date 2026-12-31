@@ -86,7 +86,7 @@ function PanelTab({
       >
         <span
           className={cn(
-            'text-[12px] font-medium',
+            'text-xs font-medium',
             on ? 'text-foreground' : suspended ? 'text-muted-foreground/55' : 'text-muted-foreground',
           )}
         >
@@ -102,7 +102,7 @@ function PanelTab({
           on ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
         )}
       >
-        <X className="size-3" />
+        <X className="size-(--icon-xs)" />
       </button>
     </div>
   )
@@ -123,7 +123,7 @@ function AddMenu({ panels }: { panels: PanelDef[] }) {
           title={t('Open a panel')}
           className="no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          <Plus className="size-4" />
+          <Plus className="size-(--icon-md)" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
@@ -143,9 +143,9 @@ function AddMenu({ panels }: { panels: PanelDef[] }) {
               openPanelTab(p)
             }}
           >
-            <span className="flex [&>svg]:size-4">{p.icon}</span>
+            <span className="flex [&>svg]:size-(--icon-md)">{p.icon}</span>
             <span className="flex-1">{t(p.label)}</span>
-            {!p.multiple && opened.has(p.id) && <Check className="size-4" />}
+            {!p.multiple && opened.has(p.id) && <Check className="size-(--icon-md)" />}
             {p.shortcut && <DropdownMenuShortcut>{p.shortcut}</DropdownMenuShortcut>}
           </DropdownMenuItem>
         ))}
@@ -156,7 +156,7 @@ function AddMenu({ panels }: { panels: PanelDef[] }) {
               togglePanel(terminal.id, 'bottom')
             }}
           >
-            <SquareTerminal className="size-4" />
+            <SquareTerminal className="size-(--icon-md)" />
             <span className="flex-1">{t(terminal.label)}</span>
             {terminal.shortcut && <DropdownMenuShortcut>{terminal.shortcut}</DropdownMenuShortcut>}
           </DropdownMenuItem>
@@ -184,13 +184,13 @@ function LauncherRow({
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left transition-colors hover:bg-accent [&>svg]:size-4"
+      className="flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left transition-colors hover:bg-accent [&>svg]:size-(--icon-md)"
     >
-      <span className="flex text-muted-foreground [&>svg]:size-4">{icon}</span>
-      <span className="text-[14px] text-foreground">{label}</span>
+      <span className="flex text-muted-foreground [&>svg]:size-(--icon-md)">{icon}</span>
+      <span className="text-base text-foreground">{label}</span>
       {extra}
       <span className="flex-1" />
-      {keys && <span className="text-[12px] text-muted-foreground/70">{keys}</span>}
+      {keys && <span className="text-xs text-muted-foreground/70">{keys}</span>}
     </button>
   )
 }
@@ -271,7 +271,7 @@ export function Explorer({ workspace }: { workspace: Workspace }) {
           onClick={toggleExplorer}
           className="no-drag flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          <PanelRight className="size-4" />
+          <PanelRight className="size-(--icon-md)" />
         </button>
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden">

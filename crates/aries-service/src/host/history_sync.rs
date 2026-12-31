@@ -13,31 +13,104 @@ struct Outside {
     settings: Value,
     session: String,
     read_to: Option<usize>,
+    archive: Option<String>,
     ended: DateTime<FixedOffset>,
     known: HashSet<String>,
 }
 
+struct Source {
+    path: PathBuf,
+    archive: Option<String>,
+}
+
+pub(super) fn set_archive(record: &mut Value, stamp: Option<String>) {
+    if let Some(stamp) = stamp {
+        record["readArchive"] = Value::String(stamp);
+    } else if let Some(record) = record.as_object_mut() {
+        record.remove("readArchive");
+    }
+}
+
+struct Batch {
+    said: Vec<Value>,
+    end: usize,
+    more: Option<history::CodexStream>,
+}
+
 impl Outside {
-    fn record(&self) -> Option<PathBuf> {
-        history::record(self.family, &self.settings, &self.session)
+    fn record(&self, changed_only: bool) -> std::io::Result<Option<Source>> {
+        let Some(path) = history::record(self.family, &self.settings, &self.session) else {
+            return Ok(None);
+        };
+        let archive = history::archive_stamp(&path);
+        if archive.is_some() && archive == self.archive {
+            return Ok(None);
+        }
+        if changed_only {
+            let meta = path.metadata()?;
+            let written = match self.read_to {
+                Some(_) if history::is_archive(&path) => true,
+                Some(end) => meta.len() > end as u64,
+                None => meta
+                    .modified()
+                    .is_ok_and(|at| DateTime::<Utc>::from(at) > self.ended + SETTLES),
+            };
+            if !written {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Source { path, archive }))
     }
 
-    fn read(&self, path: &Path) -> std::io::Result<(Vec<Value>, usize)> {
-        let (mut said, end) = history::since(self.family, path, self.read_to.unwrap_or(0))?;
-        if self.read_to.is_none() {
-            let begins = said.iter().position(|m| {
-                m["type"] == "user_message"
-                    && m["messageId"]
-                        .as_str()
-                        .is_none_or(|id| !self.known.contains(id))
-                    && m["at"]
-                        .as_str()
-                        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                        .is_some_and(|at| at > self.ended)
+    fn read(&self, path: &Path, stream: Option<history::CodexStream>) -> std::io::Result<Batch> {
+        let starts_new_turn = |m: &Value| {
+            m["type"] == "user_message"
+                && m["messageId"]
+                    .as_str()
+                    .is_none_or(|id| !self.known.contains(id))
+                && m["at"]
+                    .as_str()
+                    .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                    .is_some_and(|at| at > self.ended)
+        };
+        let from = self.read_to.unwrap_or(0);
+        if self.family == "codex" {
+            let mut stream = match stream {
+                Some(stream) => stream,
+                None => history::CodexStream::open(path, from)?,
+            };
+            let mut said = Vec::new();
+            let mut start = stream.offset().max(from);
+            while let Some(item) = stream.next_item()? {
+                if self.read_to.is_none() && said.is_empty() && !starts_new_turn(&item) {
+                    start = stream.offset();
+                    continue;
+                }
+                said.push(item);
+                if said.len() >= 512 || stream.offset() - start >= 4 * 1024 * 1024 {
+                    return Ok(Batch {
+                        said,
+                        end: stream.offset(),
+                        more: Some(stream),
+                    });
+                }
+            }
+            return Ok(Batch {
+                said,
+                end: stream.offset(),
+                more: None,
             });
+        }
+        let (mut said, end) = history::since(self.family, path, from)?;
+        if self.read_to.is_none() {
+            let begins = said.iter().position(starts_new_turn);
             said = begins.map(|at| said.split_off(at)).unwrap_or_default();
         }
-        Ok((said, end))
+        Ok(Batch {
+            said,
+            end,
+            more: None,
+        })
     }
 }
 
@@ -48,22 +121,59 @@ pub(super) enum Told {
 }
 
 pub(super) async fn follow(shared: &Shared, agent: &str) -> Result<(), String> {
-    let Some(outside) = shared.borrow_mut().outside(agent) else {
+    follow_updates(shared, agent, false).await
+}
+
+pub(super) async fn follow_updates(
+    shared: &Shared,
+    agent: &str,
+    changed_only: bool,
+) -> Result<(), String> {
+    let Some(mut outside) = shared.borrow_mut().outside(agent) else {
         return Ok(());
     };
-    let (outside, read) = tokio::task::spawn_blocking(move || {
-        let read = outside.record().map(|path| outside.read(&path));
-        (outside, read)
-    })
-    .await
-    .map_err(|error| error.to_string())?;
-    let Some(read) = read else { return Ok(()) };
-    let (said, end) = read.map_err(|error| error.to_string())?;
-    let mut host = shared.borrow_mut();
-    if host.outside(agent).as_ref() != Some(&outside) {
-        return Ok(());
+    let mut source = None;
+    let mut stream = None;
+    loop {
+        let read = tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+            let source = match source {
+                Some(source) => source,
+                None => {
+                    let Some(source) = outside.record(changed_only)? else {
+                        return Ok(None);
+                    };
+                    source
+                }
+            };
+            let batch = outside.read(&source.path, stream)?;
+            Ok(Some((outside, source, batch)))
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())?;
+        let Some((expected, mut record, batch)) = read else {
+            return Ok(());
+        };
+        let mut host = shared.borrow_mut();
+        if host.outside(agent).as_ref() != Some(&expected) {
+            return Ok(());
+        }
+        let archive = if batch.more.is_none() {
+            record.archive.take()
+        } else {
+            None
+        };
+        host.went_on(agent, batch.said, batch.end, archive)?;
+        if batch.more.is_none() {
+            return Ok(());
+        }
+        let Some(next) = host.outside(agent) else {
+            return Ok(());
+        };
+        outside = next;
+        source = Some(record);
+        stream = batch.more;
     }
-    host.went_on(agent, said, end)
 }
 
 pub(super) fn tell_codex(host: &Host, agents: &[String], told: &Told) {
@@ -114,34 +224,50 @@ impl Host {
         let family = provider::family(p, &settings).filter(|f| matches!(*f, "claude" | "codex"))?;
         let ended = DateTime::parse_from_rfc3339(r["updatedAt"].as_str()?).ok()?;
         let read_to = r["readTo"].as_u64().map(|end| end as usize);
+        let archive = r["readArchive"].as_str().map(str::to_owned);
         let path = self.home.join("timelines").join(format!("{agent}.jsonl"));
         if !self.storage.timelines.contains_key(agent) && !path.exists() {
             return None;
         }
-        let known = self
-            .timeline(agent)
-            .ok()?
-            .items()
-            .filter(|item| item["type"] == "user_message")
-            .filter_map(|item| item["messageId"].as_str().map(str::to_owned))
-            .collect();
+        let known = if read_to.is_some() {
+            HashSet::new()
+        } else {
+            self.timeline(agent)
+                .ok()?
+                .resident_items()
+                .filter(|item| item["type"] == "user_message")
+                .filter_map(|item| item["messageId"].as_str().map(str::to_owned))
+                .collect()
+        };
         Some(Outside {
             family,
             settings,
             session,
             read_to,
+            archive,
             ended,
             known,
         })
     }
 
-    fn went_on(&mut self, agent: &str, said: Vec<Value>, end: usize) -> Result<(), String> {
+    fn went_on(
+        &mut self,
+        agent: &str,
+        said: Vec<Value>,
+        end: usize,
+        archive: Option<String>,
+    ) -> Result<(), String> {
         if said.is_empty() {
+            if archive.is_some() {
+                let record = self.state.agents.get_mut(agent).ok_or("Unknown agent")?;
+                set_archive(record, archive);
+                self.persist().map_err(|error| error.to_string())?;
+            }
             return Ok(());
         }
         let timeline = self.timeline(agent)?;
-        for item in &said {
-            timeline.push(item);
+        for item in said {
+            timeline.push_owned(item);
         }
         let st = &mut self.storage;
         let tl = st.timelines.get_mut(agent).unwrap();
@@ -150,6 +276,7 @@ impl Host {
         self.sessions.behind.insert(agent.to_owned());
         let record = self.state.agents.get_mut(agent).ok_or("Unknown agent")?;
         record["readTo"] = json!(end);
+        set_archive(record, archive);
         record["updatedAt"] = now();
         clear_prediction(record, self.sessions.live.get(agent));
         let _ = crate::habits::clear_for_agent(&self.home, agent, record);
@@ -160,20 +287,28 @@ impl Host {
     }
 
     pub(super) fn catch_up(&mut self, agent: &str) -> Result<(), String> {
-        let Some((o, path)) = self.outside(agent).and_then(|o| o.record().map(|p| (o, p))) else {
+        let Some(mut outside) = self.outside(agent) else {
             return Ok(());
         };
-        let meta = std::fs::metadata(&path).map_err(|error| error.to_string())?;
-        let written = match o.read_to {
-            Some(end) => meta.len() > end as u64,
-            None => meta
-                .modified()
-                .is_ok_and(|at| DateTime::<Utc>::from(at) > o.ended + SETTLES),
-        };
-        if !written {
+        let Some(mut record) = outside.record(true).map_err(|e| e.to_string())? else {
             return Ok(());
+        };
+        let mut stream = None;
+        loop {
+            let batch = outside
+                .read(&record.path, stream)
+                .map_err(|error| error.to_string())?;
+            let archive = if batch.more.is_none() {
+                record.archive.take()
+            } else {
+                None
+            };
+            self.went_on(agent, batch.said, batch.end, archive)?;
+            if batch.more.is_none() {
+                return Ok(());
+            }
+            outside.read_to = Some(batch.end);
+            stream = batch.more;
         }
-        let (said, end) = o.read(&path).map_err(|error| error.to_string())?;
-        self.went_on(agent, said, end)
     }
 }

@@ -12,7 +12,6 @@ import {
   FolderOpen,
   FolderTree,
   KeyRound,
-  MessageSquareDashed,
   MessageSquareText,
   Monitor,
   Minus,
@@ -25,6 +24,7 @@ import {
   Cable,
   Trash2,
   Undo2,
+  Users,
   Workflow,
   Wrench,
   X,
@@ -33,7 +33,12 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { APP_ICONS, type AppIconId } from '@aries/core/appIcons'
 import { experimentsAbout } from '@aries/core/experiments'
 import { isBottomTurnDuration, isTopTurnDuration, type TurnDurationPlacement } from '@aries/core/fold'
-import { providerAvailable } from '@aries/core/model'
+import {
+  ORCHESTRATION_LIMITS,
+  type OrchestrationLimitKey,
+  parseOrchestrationLimitInput,
+  resolveOrchestrationLimit,
+} from '@aries/core/orchestration'
 import { tookLabel } from '@aries/core/text'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -52,6 +57,7 @@ import {
   type Settings,
   type UpdateEvery,
   type UsageDisplayMode,
+  type UsageRefreshEvery,
   chiptuneHeard,
   menuBarIconOn,
   notchIslandOn,
@@ -90,7 +96,7 @@ import { toggleUsageShown, useFamilyReadings } from '../UsageSummary'
 import { ChildDisplayTitle } from '../orchestration/ChildOrigin'
 import { Markdown } from '../timeline/Markdown'
 import { useHasNotch } from '../island'
-import { AgentsSection, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
+import { AgentsSection, CarryOverApprovalCard, DefaultModelCard, TextGenerationCard } from './SettingsAgents'
 import { ConnectionsSections } from './SettingsConnections'
 import { DictationEngineCard } from './SettingsDictation'
 import { EnvironmentSection } from './SettingsEnvironment'
@@ -98,14 +104,8 @@ import { ExperimentsSection } from './SettingsExperiments'
 import { McpSection } from './SettingsMcp'
 import { ComputerSection } from './SettingsComputer'
 import { MemorySection } from './SettingsMemory'
+import { RolesSection } from './SettingsRoles'
 import { SkillsSection } from './SettingsSkills'
-import {
-  offeredModels,
-  type OrchestrationTarget,
-  orchestrationTargetOf,
-  orchestrationTargetPatch,
-  sortProviderModels,
-} from './agentsLib'
 import {
   SAdvanced,
   SBlock,
@@ -119,7 +119,7 @@ import {
   Seg,
   SettingsHighlightProvider,
 } from './settingsKit'
-import { configAt, isThisMac, loadConfig, patchConfig, setConfig, usePages } from './store'
+import { configAt, isThisMac, loadConfig, setConfig, usePages } from './store'
 import { setTodoEnabled } from '../todos/store'
 import { chordLabel } from './keys'
 import { setRecordingKey } from './shortcuts'
@@ -129,6 +129,7 @@ type Tab =
   | 'appearance'
   | 'chat'
   | 'providers'
+  | 'roles'
   | 'orchestration'
   | 'environment'
   | 'skills'
@@ -166,6 +167,12 @@ const TABS: TabDef[] = [
     label: 'Providers',
     about: 'Coding agent accounts, preferred models, auto-routing, and model lists.',
     icon: <Bot />,
+  },
+  {
+    id: 'roles',
+    label: 'Roles',
+    about: 'Set up reusable roles and mention them with @ in any conversation.',
+    icon: <Users />,
   },
   {
     id: 'orchestration',
@@ -230,7 +237,7 @@ const NAV_GROUPS: { heading?: string; tabs: Tab[] }[] = [
   { tabs: ['general', 'appearance', 'chat'] },
   {
     heading: 'AI & Agents',
-    tabs: ['providers', 'orchestration', 'environment', 'skills', 'memory', 'computer', 'mcp'],
+    tabs: ['providers', 'roles', 'orchestration', 'environment', 'skills', 'memory', 'computer', 'mcp'],
   },
   { heading: 'Code', tabs: ['worktrees'] },
   { heading: 'Connections & system', tabs: ['connections', 'maintenance'] },
@@ -254,10 +261,22 @@ const SEARCH_ITEMS: SearchItem[] = [
   { id: 'language', tab: 'appearance', label: 'Language', keywords: 'english chinese 中文 语言' },
   { id: 'interface-font', tab: 'appearance', label: 'Interface font', keywords: 'typography size mono 字体 字号' },
   {
+    id: 'disk-usage',
+    tab: 'appearance',
+    label: 'Disk usage',
+    keywords: 'disk storage free space composer 磁盘 硬盘 剩余 空间 输入框',
+  },
+  {
     id: 'usage-summary',
     tab: 'appearance',
     label: 'Top bar usage',
     keywords: 'usage quota limit top bar provider all conversation 用量 额度 顶栏 服务商 全部 对话',
+  },
+  {
+    id: 'usage-refresh',
+    tab: 'appearance',
+    label: 'Refresh usage',
+    keywords: 'usage quota limit refresh automatic manual interval 用量 额度 刷新 自动 手动 间隔',
   },
   { id: 'tool-calls', tab: 'chat', label: 'Tool calls', keywords: 'quiet full stream 工具调用 精简' },
   {
@@ -295,6 +314,19 @@ const SEARCH_ITEMS: SearchItem[] = [
     keywords: 'claude codex antigravity parker sign in login preferred model routing 服务商 登录 首选模型 自动编排',
   },
   {
+    id: 'carry-over-approval',
+    tab: 'providers',
+    label: "Keep macOS's approval after an update",
+    keywords: 'gatekeeper quarantine homebrew downloaded from the internet open popup 弹窗 允许 打开 升级 更新',
+  },
+  {
+    id: 'agent-roles',
+    tab: 'roles',
+    label: 'Agent roles',
+    keywords:
+      'roles agent role @ mention model thinking safety mode permissions instructions btw side chat review shortcut 角色 智能体 提及 模型 思考等级 安全等级 权限 指令 快捷 侧边聊 旁聊 审查',
+  },
+  {
     id: 'orchestration-enabled',
     tab: 'orchestration',
     label: 'Cross-provider collaboration',
@@ -330,8 +362,31 @@ const SEARCH_ITEMS: SearchItem[] = [
     label: 'Sub-agent naming',
     keywords: 'name format template prefix number sequence role provider model 命名 格式 规则 序号 角色',
   },
-  { id: 'default-side-chat', tab: 'orchestration', label: 'Default side chat', keywords: 'btw quick question 侧边聊' },
   { id: 'worker-timeout', tab: 'orchestration', label: 'Worker timeout', keywords: 'stalled advanced 超时 高级' },
+  {
+    id: 'peer-message-limit',
+    tab: 'orchestration',
+    label: 'Cross-conversation message limit',
+    keywords: 'peer_limit peerMessageLimit mentions unlimited advanced 跨对话 消息 次数 提及 不限 高级',
+  },
+  {
+    id: 'max-depth',
+    tab: 'orchestration',
+    label: 'Max delegation depth',
+    keywords: 'maxDepth depth nested auto delegate advanced 最大 委派 深度 嵌套 自动 高级',
+  },
+  {
+    id: 'max-workers-per-group',
+    tab: 'orchestration',
+    label: 'Max workers per group',
+    keywords: 'maxWorkersPerGroup group parallel wave workers advanced 每组 并行 子智能体 上限 自动 高级',
+  },
+  {
+    id: 'max-consecutive-failures',
+    tab: 'orchestration',
+    label: 'Consecutive failure limit',
+    keywords: 'maxConsecutiveFailures circuit breaker failures pause advanced 连续 失败 熔断 暂停 自动 高级',
+  },
   {
     id: 'env-vars',
     tab: 'environment',
@@ -487,13 +542,13 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
   }, [needle])
   return (
     <div className="flex h-full flex-col">
-      <div className="drag flex h-10 shrink-0 items-center pl-[calc(var(--titlebar-inset,0px)+1rem)] text-[14px] font-semibold">
+      <div className="drag flex h-10 shrink-0 items-center pl-[calc(var(--titlebar-inset,0px)+1rem)] text-base font-semibold">
         {t('Settings')}
       </div>
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-[220px] shrink-0 flex-col gap-2 px-2 pt-1 pb-4">
           <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-(--icon-sm) -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
               value={query}
@@ -504,7 +559,7 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
               }}
               placeholder={t('Search settings…')}
               aria-label={t('Search settings…')}
-              className="h-8 w-full rounded-md border bg-background/80 pr-7 pl-8 text-[12px] text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              className="h-8 w-full rounded-md border bg-background/80 pr-7 pl-8 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             />
             {query && (
               <button
@@ -513,14 +568,14 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                 onClick={() => setQuery('')}
                 className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
               >
-                <X className="size-3" />
+                <X className="size-(--icon-xs)" />
               </button>
             )}
           </div>
           {needle ? (
             <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto" role="list">
               {matches.length === 0 ? (
-                <div className="px-2 py-3 text-[12px] text-muted-foreground">{t('No matching settings')}</div>
+                <div className="px-2 py-3 text-xs text-muted-foreground">{t('No matching settings')}</div>
               ) : (
                 matches.map((item) => (
                   <button
@@ -529,8 +584,8 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                     onClick={() => jumpTo(item.tab, item.id)}
                     className="flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
                   >
-                    <span className="truncate text-[12px] text-foreground">{t(item.label)}</span>
-                    <span className="truncate text-[11px] text-muted-foreground">{t(TAB_BY_ID[item.tab].label)}</span>
+                    <span className="truncate text-xs text-foreground">{t(item.label)}</span>
+                    <span className="truncate text-2xs text-muted-foreground">{t(TAB_BY_ID[item.tab].label)}</span>
                   </button>
                 ))
               )}
@@ -543,7 +598,7 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                   className={cn('flex flex-col gap-0.5', !group.heading && gi > 0 && 'border-t pt-3')}
                 >
                   {group.heading && (
-                    <div className="px-2 pb-1 text-[11px] font-medium text-muted-foreground/80">{t(group.heading)}</div>
+                    <div className="px-2 pb-1 text-2xs font-medium text-muted-foreground/80">{t(group.heading)}</div>
                   )}
                   {group.tabs.map((id) => {
                     const x = TAB_BY_ID[id]
@@ -555,7 +610,7 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                         aria-label={t(x.label)}
                         aria-current={x.id === tab ? 'page' : undefined}
                         className={cn(
-                          'flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-left text-[12px] outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-[15px]',
+                          'flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 [&_svg]:size-(--icon-md)',
                           x.id === tab ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground',
                         )}
                       >
@@ -572,20 +627,28 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto" key={tab}>
           <SettingsHighlightProvider targetId={highlightId}>
             <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-6 pt-1 pb-8">
-              <header className="flex flex-col gap-1.5">
-                <h1 className="text-[22px] leading-tight font-semibold">{t(current.label)}</h1>
-                <p className="text-[12px] text-muted-foreground">{t(current.about)}</p>
-              </header>
+              {tab !== 'roles' && (
+                <header className="flex flex-col gap-1.5">
+                  <h1 className="text-2xl font-semibold">{t(current.label)}</h1>
+                  <p className="text-sm text-muted-foreground">{t(current.about)}</p>
+                </header>
+              )}
               <div className="flex flex-col gap-8">
                 {tab === 'general' && <General />}
                 {tab === 'appearance' && <Appearance />}
                 {tab === 'chat' && <Chat />}
                 {tab === 'providers' && (
-                  <SSection title={t('Coding agents')}>
-                    <AgentsSection />
-                  </SSection>
+                  <>
+                    <SSection title={t('Coding agents')}>
+                      <AgentsSection />
+                    </SSection>
+                    <CarryOverApprovalCard />
+                  </>
                 )}
-                {tab === 'orchestration' && <OrchestrationSettingsCard />}
+                {tab === 'roles' && <RolesSection />}
+                {tab === 'orchestration' && (
+                  <OrchestrationSettingsCard onOpenRoles={() => jumpTo('roles', 'agent-roles')} />
+                )}
                 {tab === 'environment' && <EnvironmentSection />}
                 {tab === 'skills' && <SkillsSection />}
                 {tab === 'memory' && <MemorySection />}
@@ -660,55 +723,6 @@ function LidRow() {
   )
 }
 
-function SideChatTargetSelect() {
-  const autoLabel = t('Current conversation')
-  const providers = useApp((s) => s.providers)
-  const config = usePages((s) => s.config)
-  const s = useSettings()
-  const current = orchestrationTargetOf(config, 'sideChatDefault')
-  const available = providers.filter(providerAvailable)
-  const p = current ? providers.find((x) => x.id === current.provider) : undefined
-  const m = p && current?.model ? offeredModels(p).find((mm) => mm.id === current.model) : undefined
-  const label = !current
-    ? autoLabel
-    : m && p
-      ? `${m.name} · ${p.label}`
-      : p
-        ? p.label
-        : current.model || current.provider
-  const pick = (choice: OrchestrationTarget | null) =>
-    void patchConfig(orchestrationTargetPatch('sideChatDefault', choice), t('Could not save the setting'))
-  const groups = [
-    {
-      items: [
-        {
-          id: 'auto',
-          label: autoLabel,
-          hint: t("Use the current conversation's provider and model"),
-          checked: !current,
-          onSelect: () => pick(null),
-        },
-      ],
-    },
-    ...available
-      .map((x) => {
-        const isFav = (id: string) => s.favoriteModels.includes(`${x.id}:${id}`)
-        const list = sortProviderModels(offeredModels(x), (mm) => mm.id, isFav, s.modelOrder[x.id] ?? [], true)
-        return {
-          heading: x.label,
-          items: list.map((mm) => ({
-            id: `${x.id}:${mm.id}`,
-            label: mm.name,
-            checked: !!current && current.provider === x.id && current.model === mm.id,
-            onSelect: () => pick({ provider: x.id, model: mm.id }),
-          })),
-        }
-      })
-      .filter((g) => g.items.length > 0),
-  ]
-  return <Select icon={<MessageSquareDashed />} label={label} groups={groups} ariaLabel={t('Default side chat')} />
-}
-
 function SystemPromptCard() {
   const config = usePages((s) => s.config)
   const [prompt, setPrompt] = useState('')
@@ -727,8 +741,8 @@ function SystemPromptCard() {
     <SCard>
       <SBlock id="system-prompt">
         <div className="flex flex-col gap-0.5">
-          <div className="text-[14px]">{t('Extra system prompt')}</div>
-          <div className="text-[12px] text-muted-foreground">{t("Appended to every agent's instructions")}</div>
+          <div className="text-base">{t('Extra system prompt')}</div>
+          <div className="text-xs text-muted-foreground">{t("Appended to every agent's instructions")}</div>
         </div>
         <Textarea
           value={prompt}
@@ -778,7 +792,7 @@ function Chat() {
           <SRow
             id="turn-duration"
             title={t('Turn duration')}
-            hint={t("Where a turn's duration and trace appear")}
+            hint={t('Position for replies without a fold button. Fold buttons always stay above the work.')}
             reset={
               s.turnDuration !== defaultSettings.turnDuration ? (
                 <SResetButton
@@ -912,150 +926,290 @@ function ContinueAfterLimitRow() {
   )
 }
 
-function OrchestrationSettingsCard() {
+function OrchestrationSettingsCard({ onOpenRoles }: { onOpenRoles: () => void }) {
   const s = useSettings()
   const config = usePages((s) => s.config)
   const rawEnabled = config ? configAt(config, '/orchestration/enabled') : undefined
   const enabled = typeof rawEnabled === 'boolean' ? rawEnabled : true
-  const sideChat = orchestrationTargetOf(config, 'sideChatDefault')
   const rawTimeout = config ? configAt(config, '/orchestration/workerTimeoutSecs') : undefined
   const timeoutSecs = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) ? rawTimeout : 1800
   const timeoutChoice = timeoutSecs === 0 ? '0' : timeoutSecs <= 900 ? '900' : timeoutSecs <= 1800 ? '1800' : '3600'
   return (
-    <SCard>
-      <SRow
-        id="orchestration-enabled"
-        title={t('Cross-provider collaboration')}
-        hint={t('Allow agents to share tasks with other available providers')}
-        reset={
-          !enabled ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() => void setConfig('/orchestration/enabled', true)}
-            />
-          ) : null
-        }
-      >
-        <Switch
-          checked={enabled}
-          onCheckedChange={(on) => void setConfig('/orchestration/enabled', on)}
-          aria-label={t('Cross-provider collaboration')}
-        />
-      </SRow>
-      <SRow
-        id="subtasks-display"
-        title={t('Subtasks display')}
-        hint={t('Where delegated workers, reviews, and side chats appear')}
-        reset={
-          s.orchestrationDisplay !== defaultSettings.orchestrationDisplay ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() => updateSettings({ orchestrationDisplay: defaultSettings.orchestrationDisplay })}
-            />
-          ) : null
-        }
-      >
-        <Seg<OrchestrationDisplay>
-          label={t('Subtasks display')}
-          value={s.orchestrationDisplay}
-          onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
-          options={[
-            { id: 'inline', label: t('In conversation') },
-            { id: 'sidebar-tree', label: t('Sidebar tree') },
-          ]}
-        />
-      </SRow>
-      <SRow
-        id="show-completed-subtasks"
-        title={t('Show completed sub-agents')}
-        hint={t(
-          'Keep completed sub-agents visible in the conversation bar and sidebar tree. Turn off to auto-hide them once finished',
-        )}
-        reset={
-          s.showCompletedSubtasks !== defaultSettings.showCompletedSubtasks ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() => updateSettings({ showCompletedSubtasks: defaultSettings.showCompletedSubtasks })}
-            />
-          ) : null
-        }
-      >
-        <Switch
-          checked={s.showCompletedSubtasks}
-          onCheckedChange={(showCompletedSubtasks) => updateSettings({ showCompletedSubtasks })}
-          aria-label={t('Show completed sub-agents')}
-        />
-      </SRow>
-      <SidebarTreeMaxVisibleRow />
-      <SRow
-        id="subtask-sort-order"
-        title={t('Sub-agent order')}
-        hint={t('Order sub-agents from newest to oldest or oldest to newest')}
-        reset={
-          s.subtaskSortOrder !== defaultSettings.subtaskSortOrder ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() => updateSettings({ subtaskSortOrder: defaultSettings.subtaskSortOrder })}
-            />
-          ) : null
-        }
-      >
-        <Seg<SubtaskSortOrder>
-          label={t('Sub-agent order')}
-          value={s.subtaskSortOrder}
-          onChange={(subtaskSortOrder) => updateSettings({ subtaskSortOrder })}
-          options={[
-            { id: 'asc', label: t('Ascending') },
-            { id: 'desc', label: t('Descending') },
-          ]}
-        />
-      </SRow>
-      <SubtaskNameFormatRow />
-      <SAdvanced label={t('Advanced')} targetIds={['default-side-chat', 'worker-timeout']}>
+    <div className="flex flex-col gap-3">
+      <SCard>
         <SRow
-          id="default-side-chat"
-          title={t('Default side chat')}
-          hint={t('Model used by default for /btw quick questions')}
+          id="orchestration-enabled"
+          title={t('Cross-provider collaboration')}
+          hint={t('Allow agents to share tasks with other available providers')}
           reset={
-            sideChat ? (
+            !enabled ? (
               <SResetButton
                 label={t('Reset to default')}
-                onClick={() =>
-                  void patchConfig(orchestrationTargetPatch('sideChatDefault', null), t('Could not save the setting'))
-                }
+                onClick={() => void setConfig('/orchestration/enabled', true)}
               />
             ) : null
           }
         >
-          {config ? <SideChatTargetSelect /> : <Spinner />}
+          <Switch
+            checked={enabled}
+            onCheckedChange={(on) => void setConfig('/orchestration/enabled', on)}
+            aria-label={t('Cross-provider collaboration')}
+          />
         </SRow>
         <SRow
-          id="worker-timeout"
-          title={t('Worker timeout')}
-          hint={t('Stop stalled delegated workers after this long so the main thread never hangs')}
+          id="subtasks-display"
+          title={t('Subtasks display')}
+          hint={t('Where delegated workers, reviews, and side chats appear')}
           reset={
-            timeoutChoice !== '1800' ? (
+            s.orchestrationDisplay !== defaultSettings.orchestrationDisplay ? (
               <SResetButton
                 label={t('Reset to default')}
-                onClick={() => void setConfig('/orchestration/workerTimeoutSecs', 1800)}
+                onClick={() => updateSettings({ orchestrationDisplay: defaultSettings.orchestrationDisplay })}
               />
             ) : null
           }
         >
-          <Seg<'900' | '1800' | '3600' | '0'>
-            label={t('Worker timeout')}
-            value={timeoutChoice}
-            onChange={(v) => void setConfig('/orchestration/workerTimeoutSecs', Number(v))}
+          <Seg<OrchestrationDisplay>
+            label={t('Subtasks display')}
+            value={s.orchestrationDisplay}
+            onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
             options={[
-              { id: '900', label: t('15 min') },
-              { id: '1800', label: t('30 min') },
-              { id: '3600', label: t('60 min') },
-              { id: '0', label: t('Off') },
+              { id: 'inline', label: t('In conversation') },
+              { id: 'sidebar-tree', label: t('Sidebar tree') },
             ]}
           />
         </SRow>
-      </SAdvanced>
-    </SCard>
+        <SRow
+          id="show-completed-subtasks"
+          title={t('Show completed sub-agents')}
+          hint={t(
+            'Keep completed sub-agents visible in the conversation bar and sidebar tree. Turn off to auto-hide them once finished',
+          )}
+          reset={
+            s.showCompletedSubtasks !== defaultSettings.showCompletedSubtasks ? (
+              <SResetButton
+                label={t('Reset to default')}
+                onClick={() => updateSettings({ showCompletedSubtasks: defaultSettings.showCompletedSubtasks })}
+              />
+            ) : null
+          }
+        >
+          <Switch
+            checked={s.showCompletedSubtasks}
+            onCheckedChange={(showCompletedSubtasks) => updateSettings({ showCompletedSubtasks })}
+            aria-label={t('Show completed sub-agents')}
+          />
+        </SRow>
+        <SidebarTreeMaxVisibleRow />
+        <SRow
+          id="subtask-sort-order"
+          title={t('Sub-agent order')}
+          hint={t('Order sub-agents from newest to oldest or oldest to newest')}
+          reset={
+            s.subtaskSortOrder !== defaultSettings.subtaskSortOrder ? (
+              <SResetButton
+                label={t('Reset to default')}
+                onClick={() => updateSettings({ subtaskSortOrder: defaultSettings.subtaskSortOrder })}
+              />
+            ) : null
+          }
+        >
+          <Seg<SubtaskSortOrder>
+            label={t('Sub-agent order')}
+            value={s.subtaskSortOrder}
+            onChange={(subtaskSortOrder) => updateSettings({ subtaskSortOrder })}
+            options={[
+              { id: 'asc', label: t('Ascending') },
+              { id: 'desc', label: t('Descending') },
+            ]}
+          />
+        </SRow>
+        <SubtaskNameFormatRow />
+        <SAdvanced
+          label={t('Advanced')}
+          targetIds={[
+            'worker-timeout',
+            'peer-message-limit',
+            'max-depth',
+            'max-workers-per-group',
+            'max-consecutive-failures',
+          ]}
+        >
+          <SRow
+            id="worker-timeout"
+            title={t('Worker timeout')}
+            hint={t('Stop stalled delegated workers after this long so the main thread never hangs')}
+            reset={
+              timeoutChoice !== '1800' ? (
+                <SResetButton
+                  label={t('Reset to default')}
+                  onClick={() => void setConfig('/orchestration/workerTimeoutSecs', 1800)}
+                />
+              ) : null
+            }
+          >
+            <Seg<'900' | '1800' | '3600' | '0'>
+              label={t('Worker timeout')}
+              value={timeoutChoice}
+              onChange={(v) => void setConfig('/orchestration/workerTimeoutSecs', Number(v))}
+              options={[
+                { id: '900', label: t('15 min') },
+                { id: '1800', label: t('30 min') },
+                { id: '3600', label: t('60 min') },
+                { id: '0', label: t('Off') },
+              ]}
+            />
+          </SRow>
+          <PeerMessageLimitRow />
+          <OrchestrationLimitRow
+            id="max-depth"
+            limitKey="maxDepth"
+            title={t('Max delegation depth')}
+            hint={t(
+              'Maximum nested depth for automatic agent delegation (1–255). Applies only to automatic delegation.',
+            )}
+          />
+          <OrchestrationLimitRow
+            id="max-workers-per-group"
+            limitKey="maxWorkersPerGroup"
+            title={t('Max workers per group')}
+            hint={t('Maximum parallel workers an agent can spawn in one group. Applies only to automatic delegation.')}
+          />
+          <OrchestrationLimitRow
+            id="max-consecutive-failures"
+            limitKey="maxConsecutiveFailures"
+            title={t('Consecutive failure limit')}
+            hint={t(
+              'Pause automatic delegation after this many consecutive worker failures. Applies only to automatic delegation.',
+            )}
+          />
+        </SAdvanced>
+      </SCard>
+      <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
+        <span>{t('Default roles for Review changes and /btw live in Roles.')}</span>
+        <button
+          type="button"
+          onClick={onOpenRoles}
+          className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+        >
+          {t('Open Roles')}
+          <ArrowRight className="size-(--icon-sm)" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function OrchestrationLimitRow({
+  id,
+  limitKey,
+  title,
+  hint,
+}: {
+  id: string
+  limitKey: OrchestrationLimitKey
+  title: string
+  hint: string
+}) {
+  const config = usePages((s) => s.config)
+  const { path, defaultValue, min, max } = ORCHESTRATION_LIMITS[limitKey]
+  const limit = resolveOrchestrationLimit(configAt(config, path), limitKey)
+  const hintId = `${id}-hint`
+  return (
+    <SRow
+      id={id}
+      title={title}
+      hint={<span id={hintId}>{hint}</span>}
+      reset={
+        limit !== defaultValue && (
+          <SResetButton label={t('Reset to default')} onClick={() => void setConfig(path, defaultValue)} />
+        )
+      }
+    >
+      <Input
+        key={limit}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        disabled={!config}
+        defaultValue={limit}
+        aria-label={title}
+        aria-describedby={hintId}
+        onBlur={({ currentTarget: input }) => {
+          const next = parseOrchestrationLimitInput(input.value, limitKey)
+          if (next === null) {
+            input.value = String(limit)
+            return
+          }
+          input.value = String(next)
+          if (next !== limit) void setConfig(path, next)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            e.currentTarget.value = String(limit)
+            e.currentTarget.blur()
+          }
+        }}
+        className="h-8 w-24 text-center font-mono text-sm tabular-nums"
+      />
+    </SRow>
+  )
+}
+
+function PeerMessageLimitRow() {
+  const config = usePages((s) => s.config)
+  const path = '/orchestration/peerMessageLimit'
+  const raw = configAt(config, path)
+  const defaultLimit = 4
+  const limit = typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? raw : defaultLimit
+  const title = t('Cross-conversation message limit')
+  return (
+    <SRow
+      id="peer-message-limit"
+      title={title}
+      hint={
+        <span id="peer-message-limit-hint">
+          {t('Total messages an agent can send to other conversations between your messages. Set to 0 for no limit.')}
+        </span>
+      }
+      reset={
+        limit !== defaultLimit && (
+          <SResetButton label={t('Reset to default')} onClick={() => void setConfig(path, defaultLimit)} />
+        )
+      }
+    >
+      <Input
+        key={limit}
+        type="number"
+        inputMode="numeric"
+        min={0}
+        disabled={!config}
+        defaultValue={limit}
+        aria-label={title}
+        aria-describedby="peer-message-limit-hint"
+        onBlur={({ currentTarget: input }) => {
+          const next = input.valueAsNumber
+          if (!/^\d+$/.test(input.value) || !Number.isSafeInteger(next)) {
+            input.value = String(limit)
+            return
+          }
+          input.value = String(next)
+          if (next !== limit) void setConfig(path, next)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            e.currentTarget.value = String(limit)
+            e.currentTarget.blur()
+          }
+        }}
+        className="h-8 w-20 text-center font-mono text-sm tabular-nums"
+      />
+    </SRow>
   )
 }
 
@@ -1121,7 +1275,7 @@ function SidebarTreeMaxVisibleRow() {
             e.currentTarget.blur()
           }
         }}
-        className="h-8 w-20 text-center font-mono text-[13px] tabular-nums"
+        className="h-8 w-20 text-center font-mono text-sm tabular-nums"
       />
     </SRow>
   )
@@ -1130,7 +1284,14 @@ function SidebarTreeMaxVisibleRow() {
 const SUBTASK_NAME_PREVIEW_SAMPLES: readonly { provider: string; ctx: ChildNameFormatContext }[] = [
   {
     provider: 'codex',
-    ctx: { seq: 1, roleKey: 'Task', rawTitle: 'foldAs 缓存优化', providerLabel: 'Codex', modelLabel: 'gpt-5.4' },
+    ctx: {
+      seq: 1,
+      roleKey: 'Task',
+      agentRoleName: '前端开发',
+      rawTitle: 'foldAs 缓存优化',
+      providerLabel: 'Codex',
+      modelLabel: 'gpt-5.4',
+    },
   },
   {
     provider: 'claude',
@@ -1144,8 +1305,8 @@ function SubtaskNameFormatRow() {
     <SBlock id="subtask-name-format" className="gap-3">
       <div className="flex items-start gap-4">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <div className="text-[14px] text-foreground">{t('Sub-agent naming')}</div>
-          <div className="text-[12px] leading-snug text-muted-foreground">
+          <div className="text-base text-foreground">{t('Sub-agent naming')}</div>
+          <div className="text-xs text-muted-foreground">
             {t('Choose how sub-agents are named across the sidebar, conversation bar, and summary')}
           </div>
         </div>
@@ -1168,7 +1329,7 @@ function SubtaskNameFormatRow() {
               aria-checked={active}
               onClick={() => updateSettings({ subtaskNameFormat: preset.template })}
               className={cn(
-                'h-7 rounded-lg border px-2.5 text-[12px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+                'h-7 rounded-lg border px-2.5 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
                 active
                   ? 'border-primary/40 bg-primary/10 font-medium text-foreground'
                   : 'border-border/70 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground',
@@ -1181,9 +1342,9 @@ function SubtaskNameFormatRow() {
       </div>
 
       <div className="flex flex-col gap-1 rounded-lg border border-border/60 bg-muted/30 px-3 py-2">
-        <span className="text-[11px] font-medium text-muted-foreground">{t('Preview')}</span>
+        <span className="text-2xs font-medium text-muted-foreground">{t('Preview')}</span>
         {SUBTASK_NAME_PREVIEW_SAMPLES.map((sample) => (
-          <div key={sample.ctx.seq} className="flex h-6 items-center gap-2 text-[12.5px]">
+          <div key={sample.ctx.seq} className="flex h-6 items-center gap-2 text-sm">
             <Mark provider={sample.provider} size={14} />
             <ChildDisplayTitle ctx={sample.ctx} format={format} className="font-medium text-foreground/90" />
           </div>
@@ -1384,7 +1545,7 @@ function DictationCard() {
             aria-label={t('Dictation key')}
             onClick={() => setRecording((r) => !r)}
             className={cn(
-              'flex h-7 min-w-[120px] items-center justify-center rounded-lg border bg-muted px-3 text-[14px] font-medium hover:bg-accent',
+              'flex h-7 min-w-[120px] items-center justify-center rounded-lg border bg-muted px-3 text-base font-medium hover:bg-accent',
               recording ? 'border-primary text-muted-foreground' : 'text-foreground',
             )}
           >
@@ -1637,8 +1798,8 @@ function Appearance() {
           {window.aries?.platform === 'darwin' && (
             <SBlock>
               <div className="flex flex-col gap-0.5">
-                <div className="text-[14px] text-foreground">{t('App icon')}</div>
-                <div className="text-[12px] leading-snug text-muted-foreground">
+                <div className="text-base text-foreground">{t('App icon')}</div>
+                <div className="text-xs text-muted-foreground">
                   {t('Another icon in the Dock while Aries is open; what shows while it works follows it')}
                 </div>
               </div>
@@ -1710,6 +1871,17 @@ function Appearance() {
             />
           </SRow>
           <SRow
+            id="disk-usage"
+            title={t('Disk usage')}
+            hint={t('Show used and free space below the composer for the local drive containing Aries data')}
+          >
+            <Switch
+              checked={s.showDiskUsage}
+              onCheckedChange={(showDiskUsage) => updateSettings({ showDiskUsage })}
+              aria-label={t('Disk usage')}
+            />
+          </SRow>
+          <SRow
             id="usage-summary"
             title={t('Top bar usage')}
             hint={t('Show remaining quota in the conversation header')}
@@ -1718,6 +1890,24 @@ function Appearance() {
               checked={s.usageSummary}
               onCheckedChange={(usageSummary) => updateSettings({ usageSummary })}
               aria-label={t('Top bar usage')}
+            />
+          </SRow>
+          <SRow
+            id="usage-refresh"
+            title={t('Refresh usage')}
+            hint={t('How often Aries reads plan limits by itself. Manually: only when you press Refresh')}
+          >
+            <Seg<UsageRefreshEvery>
+              label={t('Refresh usage')}
+              value={s.usageRefreshEvery}
+              onChange={(usageRefreshEvery) => updateSettings({ usageRefreshEvery })}
+              options={[
+                { id: 'manual', label: t('Manually') },
+                { id: '5m', label: t('Every 5 min') },
+                { id: '10m', label: t('Every 10 min') },
+                { id: '30m', label: t('Every 30 min') },
+                { id: 'hour', label: t('Hourly') },
+              ]}
             />
           </SRow>
           {s.usageSummary && (
@@ -1780,8 +1970,8 @@ function UsageBarProvidersBlock() {
   return (
     <SBlock>
       <div className="flex flex-col gap-0.5">
-        <div className="text-[14px] text-foreground">{t('Shown in top bar')}</div>
-        <div className="text-[12px] leading-snug text-muted-foreground">
+        <div className="text-base text-foreground">{t('Shown in top bar')}</div>
+        <div className="text-xs text-muted-foreground">
           {t('Click a provider to show or hide its quota in the top bar')}
         </div>
       </div>
@@ -1795,15 +1985,19 @@ function UsageBarProvidersBlock() {
               aria-pressed={shown}
               onClick={() => toggleUsageShown(g.family)}
               className={cn(
-                'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] transition-colors',
+                'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors',
                 shown
                   ? 'border-foreground/20 bg-secondary font-medium text-foreground hover:bg-accent'
                   : 'border-border/70 bg-transparent text-muted-foreground opacity-70 hover:bg-accent/50 hover:opacity-100',
               )}
             >
-              <ProviderMark family={g.family} size={13} />
+              <ProviderMark family={g.family} size={14} />
               <span>{g.name}</span>
-              {shown ? <Eye className="size-3 text-muted-foreground" /> : <EyeOff className="size-3" />}
+              {shown ? (
+                <Eye className="size-(--icon-xs) text-muted-foreground" />
+              ) : (
+                <EyeOff className="size-(--icon-xs)" />
+              )}
             </button>
           )
         })}
@@ -1826,7 +2020,7 @@ function TextSizeControl() {
       </Button>
       <button
         type="button"
-        className="flex h-7 w-10 items-center justify-center rounded-md font-mono text-[14px] hover:bg-accent"
+        className="flex h-7 w-10 items-center justify-center rounded-md font-mono text-base hover:bg-accent"
         aria-label={t('Back to the default size')}
         onClick={() => updateSettings({ fontSize: 14 })}
       >
@@ -1862,7 +2056,7 @@ function WidePercentControl() {
         aria-label={t('Wide width')}
         className="w-40 accent-primary"
       />
-      <span className="w-10 text-right text-[13px] tabular-nums text-muted-foreground">{percent}%</span>
+      <span className="w-10 text-right text-sm tabular-nums text-muted-foreground">{percent}%</span>
     </div>
   )
 }
@@ -1899,15 +2093,15 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
   const editTheme = (patch: Partial<Settings['colorTheme']>) => updateSettings({ colorTheme: { ...theme, ...patch } })
   const group = (title: string, children: ReactNode) => (
     <div className="flex flex-col gap-1">
-      <div className="px-1 pb-1 text-[12px] font-medium text-muted-foreground">{title}</div>
+      <div className="px-1 pb-1 text-xs font-medium text-muted-foreground">{title}</div>
       <div className="flex flex-col divide-y rounded-xl border bg-card">{children}</div>
     </div>
   )
   const row = (title: string, control: ReactNode, hint?: string) => (
     <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2">
       <span className="flex flex-col">
-        <span className="text-[13px]">{title}</span>
-        {hint && <span className="text-[11.5px] text-muted-foreground">{hint}</span>}
+        <span className="text-sm">{title}</span>
+        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
       </span>
       {control}
     </div>
@@ -2153,6 +2347,7 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                         ['top-right', 'Top right'],
                         ['off', 'Hidden'],
                       ]),
+                      t('Position for replies without a fold button. Fold buttons always stay above the work.'),
                     )}
                   </>,
                 )}
@@ -2235,7 +2430,7 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
           </div>
         </div>
         <div className="flex min-h-0 flex-col gap-2">
-          <div className="px-1 text-[12px] font-medium text-muted-foreground">{t('Preview')}</div>
+          <div className="px-1 text-xs font-medium text-muted-foreground">{t('Preview')}</div>
           <div
             className="scroll-thin min-h-0 flex-1 overflow-y-auto rounded-xl border bg-background p-5"
             data-testid="customize-preview"
@@ -2246,34 +2441,28 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                   <div className="user-bubble rounded-(--bubble-radius) bg-(--bubble) px-[14px] py-[9px] text-(length:--message-size) leading-[calc(var(--message-leading)-0.13)] text-(--bubble-fg)">
                     {t(PREVIEW_ASK)}
                   </div>
-                  <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums">11:02</span>
+                  <span className="msg-time pt-0.5 text-2xs text-(--fg-faint) tabular-nums">11:02</span>
                 </div>
               </div>
               <div className="font-(family-name:--read-font)">
                 {isTopTurnDuration(s.turnDuration) && (
                   <div
                     className={cn(
-                      'mb-1 flex items-center text-[11.5px] text-(--fg-faint) tabular-nums',
+                      'mb-1 flex items-center text-2xs text-(--fg-faint) tabular-nums',
                       s.turnDuration === 'top-right' ? 'justify-end' : 'justify-start',
                     )}
                   >
-                    <span>
-                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
-                    </span>
+                    <span>{tookLabel(14, isZh())}</span>
                   </div>
                 )}
                 <Markdown text={t(PREVIEW_REPLY)} />
                 <div className="mt-0.5 flex min-h-[22px] items-center gap-2">
                   {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-left' && (
-                    <span className="text-[11.5px] text-(--fg-faint) tabular-nums">
-                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
-                    </span>
+                    <span className="text-2xs text-(--fg-faint) tabular-nums">{tookLabel(14, isZh())}</span>
                   )}
-                  <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums">11:03</span>
+                  <span className="msg-time pt-0.5 text-2xs text-(--fg-faint) tabular-nums">11:03</span>
                   {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-right' && (
-                    <span className="ml-auto text-[11.5px] text-(--fg-faint) tabular-nums">
-                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
-                    </span>
+                    <span className="ml-auto text-2xs text-(--fg-faint) tabular-nums">{tookLabel(14, isZh())}</span>
                   )}
                 </div>
               </div>
@@ -2329,7 +2518,7 @@ function Slider({
         aria-label={label}
         className="w-36 accent-primary"
       />
-      <span className="w-12 text-right text-[13px] tabular-nums text-muted-foreground">
+      <span className="w-12 text-right text-sm tabular-nums text-muted-foreground">
         {value}
         {unit}
       </span>
@@ -2391,7 +2580,7 @@ function AppIconPicker({ current, onPick }: { current: AppIconId; onPick: (id: A
             >
               <img src={APP_ICON_IMAGES[icon.id]} alt="" draggable={false} className="block size-14" />
             </span>
-            <span className={cn('text-[11px]', on ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+            <span className={cn('text-2xs', on ? 'font-medium text-foreground' : 'text-muted-foreground')}>
               {t(icon.name)}
             </span>
           </button>
@@ -2412,16 +2601,16 @@ function ThemePicker({ current, onPick }: { current: string; onPick: (preset: st
           className="flex h-7 min-w-[180px] items-center gap-2 rounded-md border bg-background pr-2 pl-1.5 outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/50"
         >
           <ThemeChip preset={now[0]} />
-          <span className="flex-1 text-left text-[12px]">{t(now[1])}</span>
-          <ChevronDown className="size-3.5 text-muted-foreground" />
+          <span className="flex-1 text-left text-sm">{t(now[1])}</span>
+          <ChevronDown className="size-(--icon-sm) text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[200px]">
         {THEME_PRESETS.map(([key, name]) => (
-          <DropdownMenuItem key={key || 'ivory'} onSelect={() => onPick(key)} className="gap-2 text-[12px]">
+          <DropdownMenuItem key={key || 'ivory'} onSelect={() => onPick(key)} className="gap-2">
             <ThemeChip preset={key} />
             <span className="flex-1">{t(name)}</span>
-            {key === current && <Check className="size-4" />}
+            {key === current && <Check className="size-(--icon-md)" />}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -2471,13 +2660,13 @@ function ColorControl({
             className="flex size-full items-center justify-center rounded-full border-2 border-input bg-background"
             style={own && now !== null ? { background: hexOf(now) } : undefined}
           >
-            {!own && <Plus className="size-3 text-muted-foreground" />}
+            {!own && <Plus className="size-(--icon-xs) text-muted-foreground" />}
           </span>
         </button>
       </div>
       {editing && (
         <Input
-          className="h-7 w-[92px] text-[12px]"
+          className="h-7 w-[92px] text-xs"
           placeholder="#rrggbb"
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
@@ -2527,10 +2716,10 @@ function FontsDialog({ mono, read = false, onClose }: { mono: boolean; read?: bo
       onClick={() => pick(value)}
       className="flex h-[34px] w-full shrink-0 items-center gap-2 rounded-lg px-3 text-left hover:bg-accent"
     >
-      <span className="min-w-0 flex-1 truncate text-[14px]" style={family ? { fontFamily: `"${family}"` } : undefined}>
+      <span className="min-w-0 flex-1 truncate text-base" style={family ? { fontFamily: `"${family}"` } : undefined}>
         {label}
       </span>
-      <span className="w-4 text-primary">{chosen && <Check className="size-3.5" />}</span>
+      <span className="w-4 text-primary">{chosen && <Check className="size-(--icon-sm)" />}</span>
     </button>
   )
   return (
@@ -2669,7 +2858,7 @@ function WorktreesSection({ onOpenMaintenance }: { onOpenMaintenance: () => void
           </SRow>
         </SAdvanced>
       </SCard>
-      <div className="flex items-center justify-between px-1 text-[12px] text-muted-foreground">
+      <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
         <span>{t('Disk usage and one-click cleanup live in Maintenance.')}</span>
         <button
           type="button"
@@ -2677,7 +2866,7 @@ function WorktreesSection({ onOpenMaintenance }: { onOpenMaintenance: () => void
           className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
         >
           {t('Open Maintenance')}
-          <ArrowRight className="size-3.5" />
+          <ArrowRight className="size-(--icon-sm)" />
         </button>
       </div>
     </SSection>
@@ -2717,7 +2906,7 @@ function HostServiceCard() {
 export function RestartDialog({ onClose }: { onClose: () => void }) {
   return (
     <Sheet title={t('Restart service')} onOpenChange={(o) => !o && onClose()}>
-      <p className="text-[14px] leading-5 text-muted-foreground">
+      <p className="text-base text-muted-foreground">
         {t(
           'Running agents stop and resume when the service is back, if resume on startup is on. Terminals keep running',
         )}

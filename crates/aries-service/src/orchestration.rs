@@ -6,7 +6,10 @@ mod delivery;
 mod delivery_finish;
 pub(crate) mod execution;
 mod followup;
+mod hosted;
 mod inbox;
+mod limits;
+pub(crate) use limits::{Limits, paused_after_failures};
 mod mcp;
 mod operation;
 mod reconcile;
@@ -32,9 +35,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::{cmp::Reverse, fs, path::Path};
 
-pub const MAX_DEPTH: u8 = 4;
-pub const MAX_WORKERS_PER_GROUP: usize = 4;
-pub const MAX_CONSECUTIVE_FAILURES: u64 = 3;
+pub const DEFAULT_MAX_DEPTH: u8 = 4;
+pub const DEFAULT_MAX_WORKERS_PER_GROUP: usize = 4;
+pub const DEFAULT_MAX_CONSECUTIVE_FAILURES: u64 = 3;
 pub const MAX_INBOX_PER_PARENT: usize = 64;
 pub const HANDOFF_BUDGET_CHARS: usize = 12_000;
 pub const DEFAULT_WORKER_TIMEOUT_SECS: u64 = 1_800;
@@ -61,11 +64,14 @@ pub(crate) use board::{
     copy_isolated_dir_artifacts, list_all_run_dir_relative_paths,
     list_all_run_dir_relative_paths_checked, shared_entry_name,
 };
-pub(crate) use context::build_handoff_brief;
+pub(crate) use context::{build_handoff_brief, context_brief};
 pub(crate) use delivery_finish::{on_permission_asked, on_permission_settled};
 #[cfg(test)]
-pub(crate) use mcp::mcp_tool_schema;
+pub(crate) use mcp::mcp_tools;
 pub use mcp::{MESSAGES_ONLY, run_mcp_stdio};
+pub(crate) use mcp::{
+    OrchMcpCall, OrchMcpQualifier, OrchMcpTool, ParsedOrchMcpCall, parse_orch_mcp_call,
+};
 pub(crate) use operation::fail_active_operations_on_restart;
 pub(crate) use reconcile::{on_human_message, reconcile_inboxes};
 pub(crate) use router::list_targets;

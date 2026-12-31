@@ -88,14 +88,14 @@ function AddProjectDialog() {
         />
       ) : mode === 'open' && !local ? (
         <div className="flex flex-col gap-3">
-          <p className="text-[13px] text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t('Pick a folder on the connected computer; Aries lists it with your projects')}
           </p>
           <HostFolders confirm="Add “{}”" onPick={add} />
         </div>
       ) : mode === 'open' ? (
         <div className="flex flex-col gap-3">
-          <p className="text-[13px] text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {t('Pick a folder on this computer; Aries lists it with your projects')}
           </p>
           <Actions onCancel={close}>
@@ -119,8 +119,8 @@ function AddProjectDialog() {
           }}
         >
           <div className="flex items-center gap-2">
-            <Folder className="size-[15px] shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground" title={parent}>
+            <Folder className="size-(--icon-md) shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={parent}>
               {parent}
             </span>
             <Button type="button" variant="outline" size="sm" onClick={() => void pickParent()}>
@@ -193,7 +193,7 @@ function ProjectSettingsDialog() {
       title={project ? `${project.name} · aries.json` : ''}
       width={680}
     >
-      <p className="text-[13px] text-muted-foreground">
+      <p className="text-sm text-muted-foreground">
         {t('Setup and teardown scripts, services and other project settings, saved in the project')}
       </p>
       {text === null && !error ? (
@@ -221,11 +221,11 @@ function ProjectSettingsDialog() {
                 requestAnimationFrame(() => el.setSelectionRange(at + 2, at + 2))
               }
             }}
-            className="selectable h-[360px] resize-none rounded-lg py-2 font-mono text-[12.5px] leading-relaxed"
+            className="selectable h-[360px] resize-none rounded-lg py-2 font-mono text-sm leading-relaxed"
           />
         )
       )}
-      {error && <p className="text-[13px] text-destructive">{error}</p>}
+      {error && <p className="text-sm text-destructive">{error}</p>}
       <Actions onCancel={close}>
         <Button disabled={text === null} onClick={() => void save()}>
           {t('Save')}

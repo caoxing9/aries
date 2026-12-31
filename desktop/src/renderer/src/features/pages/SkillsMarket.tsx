@@ -97,7 +97,7 @@ function MarketRow({
     >
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[13px] font-medium">{skill.name}</span>
+          <span className="truncate text-sm font-medium">{skill.name}</span>
           {skill.official && <Badge tone="primary">{t('Official')}</Badge>}
           {skill.connector && (
             <span title={t('It works through a Codex app connector, which other agents do not have')}>
@@ -105,25 +105,25 @@ function MarketRow({
             </span>
           )}
           {skill.plugin && !skill.connector && (
-            <span className="truncate text-[11px] text-muted-foreground">{skill.plugin}</span>
+            <span className="truncate text-2xs text-muted-foreground">{skill.plugin}</span>
           )}
         </div>
-        <p className="truncate text-[12px] leading-5 text-muted-foreground">
-          {skill.description || <span className="font-mono text-[11.5px]">{skill.repo}</span>}
+        <p className="truncate text-xs text-muted-foreground">
+          {skill.description || <span className="font-mono text-xs">{skill.repo}</span>}
         </p>
       </div>
-      <span className="shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+      <span className="shrink-0 text-right text-2xs text-muted-foreground tabular-nums">
         {skill.installs !== undefined ? tf('{} installs', installs(skill.installs)) : vendor}
       </span>
       <span className="w-[68px] shrink-0 text-right" onClick={(e) => e.stopPropagation()}>
         {skill.there ? (
-          <span className="inline-flex items-center gap-1 text-[12px] text-muted-foreground">
-            <Check className="size-3.5" />
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+            <Check className="size-(--icon-sm)" />
             {t('Added already')}
           </span>
         ) : (
           <Button size="sm" variant="secondary" className="h-7" disabled={adding} onClick={onAdd}>
-            {adding ? <Spinner className="size-3.5" /> : t('Add')}
+            {adding ? <Spinner className="size-(--icon-sm)" /> : t('Add')}
           </Button>
         )}
       </span>
@@ -162,28 +162,28 @@ function SkillPreview({
         </Button>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex items-center gap-2">
-            <span className="text-[14px] font-semibold">{skill.name}</span>
+            <span className="text-base font-semibold">{skill.name}</span>
             {skill.official && <Badge tone="primary">{t('Official')}</Badge>}
             {skill.connector && <Badge tone="warning">{tf('{} connector', skill.plugin ?? 'Codex')}</Badge>}
           </div>
           <button
             type="button"
             onClick={() => void window.aries.openExternal(page)}
-            className="flex w-fit items-center gap-1 font-mono text-[11.5px] text-muted-foreground hover:text-foreground"
+            className="flex w-fit items-center gap-1 font-mono text-xs text-muted-foreground hover:text-foreground"
           >
             {skill.repo}
             {seen?.dir ? `/${seen.dir}` : ''}
-            <ExternalLink className="size-3" />
+            <ExternalLink className="size-(--icon-xs)" />
           </button>
         </div>
         {there ? (
           <Button size="sm" variant="secondary" disabled={adding || !seen} onClick={() => onAdd(seen?.dir)}>
-            {adding && <Spinner className="size-3.5" />}
+            {adding && <Spinner className="size-(--icon-sm)" />}
             {t('Replace')}
           </Button>
         ) : (
           <Button size="sm" disabled={adding || !seen} onClick={() => onAdd(seen?.dir)}>
-            {adding && <Spinner className="size-3.5" />}
+            {adding && <Spinner className="size-(--icon-sm)" />}
             {t('Add for every agent')}
           </Button>
         )}
@@ -192,39 +192,37 @@ function SkillPreview({
         {error ? (
           <ErrorLine message={error} onRetry={load} />
         ) : !seen ? (
-          <div className="flex items-center gap-2 py-6 text-[13px] text-muted-foreground">
-            <Spinner className="size-4" />
+          <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+            <Spinner className="size-(--icon-md)" />
             {t('Fetching it…')}
           </div>
         ) : (
           <div className="flex flex-col gap-4">
             {skill.connector && (
-              <p className="rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-[12.5px]">
+              <p className="rounded-lg border border-warning/30 bg-warning/8 px-3 py-2 text-sm">
                 {tf(
                   'It works through the {} app connector of Codex: other agents can read it, but not do what it says.',
                   skill.plugin ?? 'Codex',
                 )}
               </p>
             )}
-            {seen.description && <p className="text-[13px] leading-relaxed">{seen.description}</p>}
+            {seen.description && <p className="text-sm leading-relaxed">{seen.description}</p>}
             <div className="flex flex-col gap-1">
-              <span className="text-[11.5px] font-medium text-muted-foreground">
-                {tf('{} files', seen.files.length)}
-              </span>
+              <span className="text-xs font-medium text-muted-foreground">{tf('{} files', seen.files.length)}</span>
               <div className="flex flex-wrap gap-1.5">
                 {seen.files.map((f) => (
                   <span
                     key={f.path}
-                    className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+                    className="inline-flex items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-2xs text-muted-foreground"
                   >
-                    <FileText className="size-3" />
+                    <FileText className="size-(--icon-xs)" />
                     {f.path}
                   </span>
                 ))}
               </div>
             </div>
             <div className="rounded-lg border bg-card px-4 py-3">
-              <Markdown text={bodyOf(seen.body)} className="text-[13px]" />
+              <Markdown text={bodyOf(seen.body)} className="text-sm" />
             </div>
           </div>
         )}
@@ -358,8 +356,8 @@ export function SkillsMarket({
         ) : (
           <>
             <DialogHeader className="gap-1.5 px-6 pt-5">
-              <DialogTitle className="text-[15px] leading-snug">{t('Skills market')}</DialogTitle>
-              <DialogDescription className="text-[13px] leading-relaxed">
+              <DialogTitle>{t('Skills market')}</DialogTitle>
+              <DialogDescription className="text-sm leading-relaxed">
                 {t(
                   'Skills the vendors publish themselves, and those found on skills.sh. Added ones go to ~/.agents/skills, for every agent.',
                 )}
@@ -398,14 +396,14 @@ export function SkillsMarket({
                       aria-selected={source === c.id}
                       onClick={() => setSource(c.id)}
                       className={cn(
-                        'flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors',
+                        'flex h-7 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors',
                         source === c.id
                           ? 'border-foreground/20 bg-foreground text-background'
                           : 'text-muted-foreground hover:bg-accent hover:text-foreground',
                       )}
                     >
                       {c.label}
-                      <span className="text-[11px] tabular-nums opacity-60">{c.count}</span>
+                      <span className="text-2xs tabular-nums opacity-60">{c.count}</span>
                     </button>
                   ))}
                 </div>
@@ -415,8 +413,8 @@ export function SkillsMarket({
               {error ? (
                 <ErrorLine message={error} onRetry={() => load()} />
               ) : !collections ? (
-                <div className="flex items-center gap-2 py-8 text-[13px] text-muted-foreground">
-                  <Spinner className="size-4" />
+                <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+                  <Spinner className="size-(--icon-md)" />
                   {t('Fetching the vendors’ skills…')}
                 </div>
               ) : (
@@ -424,7 +422,7 @@ export function SkillsMarket({
                   {collections
                     .filter((c) => c.error && (source === 'all' || source === c.id))
                     .map((c) => (
-                      <p key={c.id} className="text-[12px] text-destructive">
+                      <p key={c.id} className="text-xs text-destructive">
                         {tf('Could not fetch {}: {}', c.label, c.error ?? '')}
                       </p>
                     ))}
@@ -433,26 +431,24 @@ export function SkillsMarket({
                       {rows(listed, source === 'all')}
                     </div>
                   ) : (
-                    !typed && (
-                      <p className="py-6 text-center text-[12.5px] text-muted-foreground">{t('No skills here')}</p>
-                    )
+                    !typed && <p className="py-6 text-center text-sm text-muted-foreground">{t('No skills here')}</p>
                   )}
                   {listed.length > SHOWN && (
-                    <p className="text-center text-[12px] text-muted-foreground">
+                    <p className="text-center text-xs text-muted-foreground">
                       {tf('{} more: type to find them', listed.length - SHOWN)}
                     </p>
                   )}
                   {typed && (
                     <div className="flex flex-col gap-2">
-                      <div className="flex items-center gap-2 text-[11.5px] font-medium text-muted-foreground">
-                        <Search className="size-3.5" />
+                      <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                        <Search className="size-(--icon-sm)" />
                         {t('On skills.sh')}
-                        {searching && <Spinner className="size-3" />}
+                        {searching && <Spinner className="size-(--icon-xs)" />}
                       </div>
                       {searchError ? (
-                        <p className="text-[12px] text-destructive">{searchError}</p>
+                        <p className="text-xs text-destructive">{searchError}</p>
                       ) : found && elsewhere.length === 0 ? (
-                        <p className="text-[12px] text-muted-foreground">
+                        <p className="text-xs text-muted-foreground">
                           {listed.length ? t('Nothing more there') : t('Nothing found')}
                         </p>
                       ) : elsewhere.length > 0 ? (

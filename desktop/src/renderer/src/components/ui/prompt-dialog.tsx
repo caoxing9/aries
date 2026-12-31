@@ -41,7 +41,7 @@ export function PromptDialog({
       <DialogContent className="sm:max-w-[400px]" showCloseButton={false}>
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
-            <DialogTitle className="text-[15px]">{title}</DialogTitle>
+            <DialogTitle>{title}</DialogTitle>
             <DialogDescription className="sr-only">{title}</DialogDescription>
           </DialogHeader>
           <Input autoFocus value={value} onChange={(e) => setValue(e.target.value)} />

@@ -1,8 +1,8 @@
 use super::{
     ToolRequest,
     classify::{is_read_tool, is_shell_tool},
-    isolated::is_safe_env_assignments,
     paths::same_canonical_path,
+    readonly::is_safe_env_assignments,
     sed::{is_safe_readonly_sed, sed_file_operands},
 };
 use crate::shell::{

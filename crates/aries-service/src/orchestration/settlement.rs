@@ -116,10 +116,7 @@ fn try_recover_policy_interruption(shared: &Shared, agent_id: &str) -> RecoveryR
             return RecoveryResult::NotApplicable;
         };
         if agent.pointer("/lineage/visibility").and_then(Value::as_str) != Some("supervised")
-            || !matches!(
-                agent.pointer("/lineage/role").and_then(Value::as_str),
-                Some("reviewer" | "side")
-            )
+            || agent["lineage"]["isolation"] != "shared-readonly"
             || agent
                 .pointer("/lineage/canceledByParent")
                 .and_then(Value::as_bool)

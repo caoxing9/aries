@@ -217,21 +217,16 @@ fn readonly_access_policy_uses_kernel_readonly_sandbox_without_approval_prompts(
     assert_eq!(thread_base_params(&start)["serviceTier"], "default");
     start.features = Value::Null;
 
-    // Autonomous isolated worktree runs kernel workspace-write sandbox with zero prompts,
-    // granting write access ONLY to `run_dir` + optional `git_dir` (never `workspace_dir`
-    // or `board_shared_dir`).
-    start.mode = "auto".into();
+    start.mode = "auto-review".into();
+    start.cwd = "/wt/1".into();
     start.additional_directories = vec!["/repo".into(), "/boards/root/shared".into()];
     start.access_policy = super::super::AccessPolicy::IsolatedDir {
-        run_dir: "/wt/1".into(),
-        workspace_dir: "/repo".into(),
-        board_shared_dir: Some("/boards/root/shared".into()),
         git_dir: Some("/repo/.git/worktrees/1".into()),
-        autonomous: true,
     };
     let wt_params = thread_base_params(&start);
     assert_eq!(wt_params["sandbox"], "workspace-write");
-    assert_eq!(wt_params["approvalPolicy"], "never");
+    assert_eq!(wt_params["approvalPolicy"], "on-request");
+    assert_eq!(wt_params["approvalsReviewer"], "auto_review");
     let wt_sandbox = turn_sandbox_policy(&start).expect("turn sandbox policy");
     assert_eq!(wt_sandbox["type"], "workspaceWrite");
     assert_eq!(
@@ -239,21 +234,24 @@ fn readonly_access_policy_uses_kernel_readonly_sandbox_without_approval_prompts(
         json!(["/wt/1", "/repo/.git/worktrees/1"])
     );
 
-    // Non-git IsolatedDir grants write access strictly to `run_dir` only.
-    start.access_policy = super::super::AccessPolicy::IsolatedDir {
-        run_dir: "/boards/root/runs/w1".into(),
-        workspace_dir: "/notes".into(),
-        board_shared_dir: Some("/boards/root/shared".into()),
-        git_dir: None,
-        autonomous: true,
-    };
+    start.cwd = "/boards/root/runs/w1".into();
+    start.access_policy = super::super::AccessPolicy::IsolatedDir { git_dir: None };
+    start.mode = "auto".into();
+    assert!(thread_base_params(&start).get("approvalPolicy").is_none());
+    assert!(turn_sandbox_policy(&start).is_none());
+    start.mode = "auto-review".into();
     let nongit_sandbox = turn_sandbox_policy(&start).expect("non-git sandbox policy");
     assert_eq!(
         nongit_sandbox["writableRoots"],
         json!(["/boards/root/runs/w1"])
     );
 
-    // Ordinary interactive user selecting "read-only" mode still asks on request.
+    for mode in ["plan", "read-only"] {
+        start.mode = mode.into();
+        assert!(turn_sandbox_policy(&start).is_none());
+        assert_eq!(thread_base_params(&start)["sandbox"], "read-only");
+    }
+
     start.mode = "read-only".into();
     start.additional_directories.clear();
     start.access_policy = super::super::AccessPolicy::Standard;
@@ -458,4 +456,34 @@ async fn bare_wire_version_omits_jsonrpc_and_null_notify_params() {
     tokio::time::timeout(Duration::from_secs(5), run_client)
         .await
         .expect("bare RpcClient test timed out");
+}
+
+#[test]
+fn interruption_uses_the_turn_error_and_only_adds_a_relevant_denial() {
+    let mut interruption = interruption::Interruption::default();
+    interruption.warning(&json!("Earlier warning"));
+    interruption.reviewed(&json!({"status":"denied","rationale":"No permission."}));
+    let error = json!({"codexErrorInfo":"tooManyDenials","message":"Too many denials."});
+    assert_eq!(
+        interruption.message(&error).as_deref(),
+        Some("Too many denials.\nNo permission.")
+    );
+    assert_eq!(
+        interruption
+            .message(&json!({"message":"No permission.","codexErrorInfo":"tooManyDenials"}))
+            .as_deref(),
+        Some("No permission.")
+    );
+    assert_eq!(
+        interruption
+            .message(&json!({"message":"Session budget reached."}))
+            .as_deref(),
+        Some("Session budget reached.")
+    );
+    interruption.reviewed(&json!({"status":"approved"}));
+    assert_eq!(interruption.message(&Value::Null), None);
+    assert_eq!(
+        interruption.message(&error).as_deref(),
+        Some("Too many denials.")
+    );
 }

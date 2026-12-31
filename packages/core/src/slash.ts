@@ -9,6 +9,7 @@ export type Native =
   | { kind: 'memory' }
   | { kind: 'mcp' }
   | { kind: 'btw'; prompt?: string }
+  | { kind: 'review'; prompt?: string }
   | { kind: 'handoff' }
   | { kind: 'delegate'; prompt?: string }
   | { kind: 'review-with'; prompt?: string }
@@ -22,11 +23,18 @@ export const ORCHESTRATION_SLASH_COMMANDS: ReadonlyArray<{
 }> = [
   {
     name: 'btw',
-    description: 'Read-only side question without polluting thread',
+    description: 'Side question without polluting thread',
     hint: '<question>',
     skill: false,
   },
 ]
+
+export const REVIEW_SLASH_COMMAND = {
+  name: 'review',
+  description: 'Review current changes',
+  hint: '[focus]',
+  skill: false as const,
+}
 
 export const LIMIT_RESET = 'limit-reset'
 
@@ -76,11 +84,27 @@ function isClaude(provider?: string): boolean {
   )
 }
 
+function isCodex(provider?: string): boolean {
+  return !!provider && provider.toLowerCase().startsWith('codex')
+}
+
 function isAntigravity(provider?: string): boolean {
   return !!provider && provider.toLowerCase().startsWith('antigravity')
 }
 
-export function native(text: string, provider?: string): Native | null {
+export function supportsAriesReview(
+  provider?: string,
+  providerCommands?: readonly (string | { name: string })[],
+): boolean {
+  if (!provider || isClaude(provider) || isCodex(provider) || !Array.isArray(providerCommands)) return false
+  return !providerCommands.some((c) => (typeof c === 'string' ? c : c.name).toLowerCase() === 'review')
+}
+
+export function native(
+  text: string,
+  provider?: string,
+  providerCommands?: readonly (string | { name: string })[],
+): Native | null {
   const trimmed = text.trim()
   const btw = /^\/btw(?:\s+([\s\S]+))?$/i.exec(trimmed)
   if (btw) return { kind: 'btw', prompt: btw[1]?.trim() || undefined }
@@ -88,6 +112,10 @@ export function native(text: string, provider?: string): Native | null {
   if (delegate) return { kind: 'delegate', prompt: delegate[1]?.trim() || undefined }
   const reviewWith = /^\/review-with(?:\s+([\s\S]+))?$/i.exec(trimmed)
   if (reviewWith) return { kind: 'review-with', prompt: reviewWith[1]?.trim() || undefined }
+  const review = /^\/review(?:\s+([\s\S]+))?$/i.exec(trimmed)
+  if (review && supportsAriesReview(provider, providerCommands)) {
+    return { kind: 'review', prompt: review[1]?.trim() || undefined }
+  }
   const name = commandOf(trimmed)?.toLowerCase()
   if (!name) return null
   switch (name) {
@@ -123,8 +151,12 @@ export function native(text: string, provider?: string): Native | null {
 
 export const hidden = (name: string): boolean => HIDDEN.includes(name.toLowerCase())
 
-export function hint(name: string, provider?: string): string | null {
-  const n = native(`/${name}`, provider)
+export function hint(
+  name: string,
+  provider?: string,
+  providerCommands?: readonly (string | { name: string })[],
+): string | null {
+  const n = native(`/${name}`, provider, providerCommands)
   if (!n) return null
   return n.kind === 'terminal' ? 'Opens a terminal running claude' : 'Opens in Aries'
 }

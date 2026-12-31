@@ -107,7 +107,7 @@ export function ModelPicker({ target }: { target: ControlTarget }) {
           type="button"
           aria-label={t('Model')}
           className={cn(
-            'group/model flex h-7 min-w-0 shrink items-center gap-1.5 rounded-full px-2 text-[13px] text-muted-foreground outline-none hover:bg-accent/70 hover:text-foreground',
+            'group/model flex h-7 min-w-0 shrink items-center gap-1.5 rounded-full px-2 text-sm text-muted-foreground outline-none hover:bg-accent/70 hover:text-foreground',
             'focus-visible:ring-2 focus-visible:ring-ring/40 data-[state=open]:bg-accent/70 data-[state=open]:text-foreground',
           )}
         >
@@ -116,7 +116,7 @@ export function ModelPicker({ target }: { target: ControlTarget }) {
           {(thinking || fast) && (
             <span className="flex shrink-0 items-center gap-1 @max-[420px]/controls:hidden">
               {thinking && <span>{t(thinking)}</span>}
-              {fast && <Zap className="size-3" />}
+              {fast && <Zap className="size-(--icon-xs)" />}
             </span>
           )}
         </button>
@@ -159,13 +159,13 @@ function Panel({ target, close }: { target: ControlTarget; close: () => void }) 
           <div className="flex min-w-0 flex-1 flex-col border-l border-border/70 bg-foreground/[0.025]">
             <div className="px-4 pt-2.5">
               <label className="flex items-center gap-1 border-b border-border/70 pb-1.5 focus-within:border-primary">
-                <Search className="size-4 text-muted-foreground/55" />
+                <Search className="size-(--icon-md) text-muted-foreground/55" />
                 <input
                   ref={search}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t('Search models…')}
-                  className="h-[26px] min-w-0 flex-1 bg-transparent text-[14px] caret-primary outline-none placeholder:text-muted-foreground/70"
+                  className="h-[26px] min-w-0 flex-1 bg-transparent text-base caret-primary outline-none placeholder:text-muted-foreground/70"
                 />
               </label>
             </div>
@@ -354,15 +354,15 @@ function List({
   if (view.note)
     return (
       <div className="flex flex-1 flex-col gap-1 p-4">
-        <div className="text-[13px] text-muted-foreground">{view.note[0]}</div>
-        {view.note[1] && <div className="text-[12px] text-muted-foreground/70">{view.note[1]}</div>}
+        <div className="text-sm text-muted-foreground">{view.note[0]}</div>
+        {view.note[1] && <div className="text-xs text-muted-foreground/70">{view.note[1]}</div>}
       </div>
     )
   const showAgent = !!needle || tab.kind === 'favorites'
   let gatewayHeading = false
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto py-1.5 pr-px pl-2">
-      {view.intro && <div className="px-2 py-1 text-[12px] text-muted-foreground">{view.intro}</div>}
+      {view.intro && <div className="px-2 py-1 text-xs text-muted-foreground">{view.intro}</div>}
       <div className="flex flex-col gap-0.5">
         {view.rows.map((r) => {
           const heading = r.gateway && !gatewayHeading && tab.kind === 'agent' && !needle
@@ -370,7 +370,7 @@ function List({
           return (
             <div key={keyOf(r)}>
               {heading && (
-                <div className="flex flex-col gap-0.5 px-2 pt-3 pb-1 text-[12px] text-muted-foreground/70">
+                <div className="flex flex-col gap-0.5 px-2 pt-3 pb-1 text-xs text-muted-foreground/70">
                   <span className="font-medium">{t('Through Magpie')}</span>
                   <span>{t("Still this agent's harness; the requests go to another provider")}</span>
                 </div>
@@ -402,7 +402,7 @@ function List({
           <button
             type="button"
             onClick={() => setShowOlder(!showOlder)}
-            className="flex h-8 items-center rounded-sm px-2 text-left text-[14px] text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground"
+            className="flex h-8 items-center rounded-sm px-2 text-left text-base text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground"
           >
             {showOlder ? t('Show less') : t('Show more')}
           </button>
@@ -437,15 +437,15 @@ function ModelRow({
         onClick={onPick}
         className="flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left outline-none"
       >
-        <Mark provider={r.provider} size={19} />
-        <span className="min-w-0 shrink truncate text-[14px]">{r.name}</span>
-        {selected && <Check className="size-3.5 shrink-0 text-muted-foreground" />}
+        <Mark provider={r.provider} size={18} />
+        <span className="min-w-0 shrink truncate text-base">{r.name}</span>
+        {selected && <Check className="size-(--icon-sm) shrink-0 text-muted-foreground" />}
         {r.subscription && (
-          <span className="shrink-0 rounded-sm border border-warning/50 px-1 text-[10px] leading-[14px] text-warning">
+          <span className="shrink-0 rounded-sm border border-warning/50 px-1 text-2xs text-warning">
             {t('Subscription')}
           </span>
         )}
-        {showAgent && <span className="truncate text-[12px] text-muted-foreground/70">{r.agent}</span>}
+        {showAgent && <span className="truncate text-xs text-muted-foreground/70">{r.agent}</span>}
         <span className="flex-1" />
       </button>
       <button
@@ -457,10 +457,10 @@ function ModelRow({
           starred ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100',
         )}
       >
-        <Star className={cn('size-3', starred ? 'fill-warning text-warning' : 'text-muted-foreground')} />
+        <Star className={cn('size-(--icon-xs)', starred ? 'fill-warning text-warning' : 'text-muted-foreground')} />
       </button>
       {n > 0 && (
-        <kbd className="flex h-5 min-w-5 items-center justify-center rounded-sm bg-foreground/[0.07] px-1 font-sans text-[13px] font-medium text-muted-foreground">
+        <kbd className="flex h-5 min-w-5 items-center justify-center rounded-sm bg-foreground/[0.07] px-1 font-sans text-sm font-medium text-muted-foreground">
           ⌘{n}
         </kbd>
       )}
@@ -480,14 +480,14 @@ function Reasoning({ target }: { target: ControlTarget }) {
     <div className="flex w-48 shrink-0 flex-col border-l border-border/70 bg-foreground/[0.025]">
       <div className="px-4 pt-2.5">
         <div className="flex h-[33px] items-center gap-2 border-b border-border/70 pb-1.5">
-          <span className="shrink-0 text-[14px] whitespace-nowrap text-muted-foreground">{t('Reasoning')}</span>
+          <span className="shrink-0 text-base whitespace-nowrap text-muted-foreground">{t('Reasoning')}</span>
           <span className="flex-1" />
-          <span className="min-w-0 truncate text-[13px] text-muted-foreground">{model}</span>
+          <span className="min-w-0 truncate text-sm text-muted-foreground">{model}</span>
         </div>
       </div>
       <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pt-2.5 pb-1.5">
         {opts.length === 0 && (
-          <div className="flex h-8 items-center px-2 text-[14px] text-muted-foreground">{t('No effort levels')}</div>
+          <div className="flex h-8 items-center px-2 text-base text-muted-foreground">{t('No effort levels')}</div>
         )}
         {opts.map((o) => (
           <button
@@ -497,11 +497,11 @@ function Reasoning({ target }: { target: ControlTarget }) {
             onClick={() => target.setThinking(o.id)}
             className="flex h-8 items-center gap-2 rounded-sm px-2 text-left hover:bg-foreground/[0.09]"
           >
-            <span className="min-w-0 flex-1 truncate text-[14px]">{t(o.label)}</span>
+            <span className="min-w-0 flex-1 truncate text-base">{t(o.label)}</span>
             {current === o.id ? (
-              <Check className="size-3.5" />
+              <Check className="size-(--icon-sm)" />
             ) : def === o.id ? (
-              <span className="text-[13px] text-muted-foreground/70">{t('Default')}</span>
+              <span className="text-sm text-muted-foreground/70">{t('Default')}</span>
             ) : null}
           </button>
         ))}
@@ -526,7 +526,7 @@ function Segments({
           title={s.title || undefined}
           onClick={s.press}
           className={cn(
-            'flex h-6 items-center justify-center gap-1 rounded-md px-2 text-[13px] hover:bg-accent/70 hover:text-foreground [&_svg]:size-3',
+            'flex h-6 items-center justify-center gap-1 rounded-md px-2 text-sm hover:bg-accent/70 hover:text-foreground [&_svg]:size-(--icon-xs)',
             s.on ? 'bg-foreground/10 text-foreground' : 'text-muted-foreground',
           )}
         >
@@ -631,8 +631,8 @@ function CodexBehind({ provider }: { provider: Provider }) {
   const installed = diagnostic && diagnostic !== 'loading' ? versionOf(diagnostic.version) : null
   if (!catalog || !installed || !newerVersion(catalog, installed)) return null
   return (
-    <div className="flex w-full items-start gap-1.5 text-[12px] text-warning">
-      <TriangleAlert className="mt-0.5 size-3 shrink-0" />
+    <div className="flex w-full items-start gap-1.5 text-xs text-warning">
+      <TriangleAlert className="mt-0.5 size-(--icon-xs) shrink-0" />
       <span className="flex-1">
         {tf(
           'This Codex CLI ({}) is older than the Codex its model list came from ({}): the newest models may be refused until it is updated',
@@ -673,30 +673,30 @@ export function AccessMode({ target }: { target: ControlTarget }) {
           type="button"
           aria-label={t('Mode')}
           className={cn(
-            'flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-full px-2 text-[13px] outline-none hover:bg-accent/70 data-[state=open]:bg-accent/70',
+            'flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-full px-2 text-sm outline-none hover:bg-accent/70 data-[state=open]:bg-accent/70',
             warn ? 'text-warning' : 'text-muted-foreground hover:text-foreground',
           )}
         >
-          <Icon className="size-3.5" />
+          <Icon className="size-(--icon-sm)" />
           <span className="truncate @max-[420px]/controls:hidden">{t(current.label)}</span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="max-w-[calc(100vw-24px)] min-w-64 p-1.5">
-        <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-[12px] font-medium text-muted-foreground">
+        <DropdownMenuLabel className="px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
           {t('Mode')}
         </DropdownMenuLabel>
         {c.modes.map((o) => {
           const Glyph = modeIcon(o.id)
           return (
             <DropdownMenuItem key={o.id} onSelect={() => target.setMode(o.id)} className="items-center gap-3 px-2 py-2">
-              <Glyph className="size-4 text-muted-foreground" />
+              <Glyph className="size-(--icon-md) text-muted-foreground" />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="text-[13.5px]">{t(o.label)}</span>
+                <span className="text-base">{t(o.label)}</span>
                 {o.description && (
-                  <span className="text-[12px] whitespace-nowrap text-muted-foreground">{t(o.description)}</span>
+                  <span className="text-xs whitespace-nowrap text-muted-foreground">{t(o.description)}</span>
                 )}
               </span>
-              <Check className={cn('size-4', c.mode === o.id ? 'opacity-100' : 'opacity-0')} />
+              <Check className={cn('size-(--icon-md)', c.mode === o.id ? 'opacity-100' : 'opacity-0')} />
             </DropdownMenuItem>
           )
         })}

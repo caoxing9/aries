@@ -4,10 +4,11 @@ use super::matcher::{
 };
 use super::model::{
     TurnSubagent, TurnSubagentKind, TurnSubagentStatus, clean_model_id, extract_diff_stat,
-    native_origin, native_role_key, native_subagent_subtitle, non_empty, non_empty_str, norm_str,
-    normalize_terminal_status, to_terminal_status, worker_execution_reason, worker_origin,
-    worker_role_key, worker_status,
+    is_worker_of, native_origin, native_role_key, native_subagent_subtitle, non_empty,
+    non_empty_str, norm_str, normalize_terminal_status, to_terminal_status,
+    worker_execution_reason, worker_origin, worker_role_key, worker_status,
 };
+use crate::state::State;
 use serde_json::Value;
 use std::{
     cmp::Ordering,
@@ -33,6 +34,8 @@ struct WorkerAcc<'a> {
 }
 
 pub(super) struct SettledTurnContext<'a> {
+    pub state: &'a State,
+    pub parent_id: &'a str,
     pub parent_provider: &'a str,
     pub workers: &'a [(&'a str, &'a Value)],
     pub workers_by_id: &'a HashMap<&'a str, &'a Value>,
@@ -66,6 +69,7 @@ fn push_native_fallback(
         provider: parent_provider.to_owned(),
         model: None,
         role: Some(native_role_key(obs.is_swarm).to_owned()),
+        agent_role_name: None,
         detail: None,
         additions: None,
         deletions: None,
@@ -307,9 +311,13 @@ fn emit_worker_entries(
             .model
             .as_deref()
             .or_else(|| acc.live_agent.and_then(|(_, a)| non_empty(&a["model"])));
+        let role_source = acc.live_agent.map(|(_, agent)| agent).or_else(|| {
+            ctx.state.agents.get(&acc.worker_id).filter(|agent| {
+                !agent["archivedAt"].is_null() && is_worker_of(agent, ctx.parent_id)
+            })
+        });
         let role_raw = acc.role.as_deref().or_else(|| {
-            acc.live_agent
-                .and_then(|(_, a)| a.pointer("/lineage/role").and_then(Value::as_str))
+            role_source.and_then(|agent| agent.pointer("/lineage/role").and_then(Value::as_str))
         });
         let seq = w_key.as_deref().and_then(|k| ctx.seq_map.get(k).copied());
         let title = non_empty_str(&acc.label)
@@ -351,6 +359,9 @@ fn emit_worker_entries(
             provider: prov_id.to_owned(),
             model: raw_model.and_then(clean_model_id),
             role: Some(worker_role_key(role_raw).to_owned()),
+            agent_role_name: role_source
+                .and_then(|agent| non_empty(&agent["agentRoleName"]))
+                .map(str::to_owned),
             detail,
             additions: diff.map(|d| d.0),
             deletions: diff.map(|d| d.1),
@@ -422,6 +433,7 @@ fn emit_native_entries(
                     provider: ctx.parent_provider.to_owned(),
                     model: sub.model.and_then(clean_model_id),
                     role: Some(native_role_key(sub.swarm).to_owned()),
+                    agent_role_name: None,
                     detail: native_subagent_subtitle(sub.title, sub.subtitle, sub.swarm),
                     additions: None,
                     deletions: None,

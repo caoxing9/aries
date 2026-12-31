@@ -66,6 +66,30 @@ async function run(lang) {
     ])
       await see(tr(...w))
     await shot('appearance')
+    const customize = main.getByRole('button', { name: tr('Customize…'), exact: true })
+    const compact = main.getByRole('switch', { name: tr('Compact'), exact: true })
+    const metrics = (locator) =>
+      locator.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return [style.fontSize, style.lineHeight, style.fontWeight]
+      })
+    const icon = await customize.locator('svg').elementHandle()
+    assert.deepEqual(await metrics(customize), ['13px', '18px', '500'])
+    assert.equal((await icon.boundingBox()).width, 14)
+    await compact.click()
+    await page.waitForFunction((el) => Math.abs(el.getBoundingClientRect().width - 14 * 0.82) < 0.1, icon)
+    assert.deepEqual(await metrics(customize), ['13px', '18px', '500'])
+    await compact.click()
+    await page.waitForFunction((el) => el.getBoundingClientRect().width === 14, icon)
+    await customize.click()
+    const preview = page.getByTestId('customize-preview')
+    await preview.getByText(zh ? '用时 14s' : 'Took 14s', { exact: true }).waitFor({ timeout: 5000 })
+    const prose = preview.locator('p').first()
+    const code = preview.locator('pre').first()
+    assert.deepEqual(await metrics(prose), ['15px', '24px', '400'])
+    assert.equal(await prose.evaluate((p) => getComputedStyle(p).textAutospace), 'normal')
+    assert.equal(await code.evaluate((pre) => getComputedStyle(pre).textAutospace), 'no-autospace')
+    await closeDialog()
     await toBottom()
     await shot('appearance-end')
     await main.getByRole('button', { name: tr('Color theme') }).click()
@@ -97,6 +121,7 @@ async function run(lang) {
       .waitFor()
 
     await tab('Chat')
+    await see(tr('Position for replies without a fold button. Fold buttons always stay above the work.'))
     for (const w of [
       ['Tool calls', '工具调用'],
       ['While an agent is running', '智能体运行期间'],
@@ -153,13 +178,31 @@ async function run(lang) {
     await see(tr('Sidebar max visible'))
     await see(tr('Sub-agent order'))
     await see(tr('Sub-agent naming'))
-    if (await main.getByText(tr('Default side chat'), { exact: true }).count()) {
+    if (await main.getByText(tr('Worker timeout'), { exact: true }).count()) {
       throw new Error('Advanced collaboration settings should be collapsed')
     }
     await main.getByRole('button', { name: tr('Advanced'), exact: true }).click()
-    await see(tr('Default side chat'))
     await see(tr('Worker timeout'))
+    const peerLimit = main.getByRole('spinbutton', { name: tr('Cross-conversation message limit') })
+    const savedLimit = async () => (await t.request('get_daemon_config_request')).config.orchestration?.peerMessageLimit
+    assert.equal(await peerLimit.inputValue(), '4')
+    await peerLimit.scrollIntoViewIfNeeded()
     await shot('orchestration')
+    await peerLimit.fill('12')
+    await peerLimit.press('Enter')
+    assert.equal(await savedLimit(), 12)
+    await peerLimit.fill('-1')
+    await peerLimit.press('Tab')
+    assert.equal(await peerLimit.inputValue(), '12')
+    await peerLimit.fill('0')
+    await peerLimit.press('Tab')
+    assert.equal(await savedLimit(), 0)
+    await main
+      .locator('#setting-peer-message-limit')
+      .getByRole('button', { name: tr('Reset to default') })
+      .click()
+    assert.equal(await peerLimit.inputValue(), '4')
+    assert.equal(await savedLimit(), 4)
 
     await tab('Worktrees')
     await see(tr('Cleanup rules'))

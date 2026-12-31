@@ -315,7 +315,7 @@ function useCommandHeld(enabled: boolean): boolean {
   return enabled && held
 }
 
-function SidebarNav({ focused }: { focused: string | null }) {
+function SidebarNav({ focused }: { focused: boolean }) {
   const navKey = useApp((s) =>
     s.view.kind === 'new' && !s.view.scoped ? 'new' : s.view.kind === 'page' ? `page:${s.view.page}` : '',
   )
@@ -323,7 +323,7 @@ function SidebarNav({ focused }: { focused: string | null }) {
   if (focused) {
     return (
       <div className="px-2 pb-2">
-        <NavItem icon={<Plus />} label={t('New')} active={navKey === 'new'} onClick={() => showNewWorkspace(focused)} />
+        <NavItem icon={<Plus />} label={t('New')} active={navKey === 'new'} onClick={() => showNewWorkspace()} />
         <NavItem icon={<Search />} label={t('Search')} onClick={() => openPalette(true)} hint="⌘K" />
       </div>
     )
@@ -357,19 +357,18 @@ function SidebarNav({ focused }: { focused: string | null }) {
 }
 
 export const Sidebar = memo(function Sidebar() {
-  const focus = useFocus((s) => s.projectId)
-  const focused = useApp((s) => (focus && s.projects[focus] ? focus : null))
+  const focused = useFocus((s) => s.on)
   useEffect(() => {
     ensureTodoSubscription()
     followComputers()
   }, [])
   if (focused) {
     return (
-      <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar" data-focus={focused}>
+      <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar" data-focus>
         <div className="drag h-10 shrink-0" />
         <HostLine />
-        <SidebarNav focused={focused} />
-        <FocusList projectId={focused} />
+        <SidebarNav focused />
+        <FocusList />
         <Footer />
       </aside>
     )
@@ -378,7 +377,7 @@ export const Sidebar = memo(function Sidebar() {
     <aside className="flex h-full w-full flex-col text-sidebar-foreground" data-testid="sidebar">
       <div className="drag h-10 shrink-0" />
       <HostLine />
-      <SidebarNav focused={null} />
+      <SidebarNav focused={false} />
       <ProjectList />
       <Footer />
     </aside>
@@ -392,18 +391,32 @@ const FOCUS_SECTIONS = [
   ['rest', 'Everything else'],
 ] as const
 
-function FocusList({ projectId }: { projectId: string }) {
-  const agents = useApp((s) => s.agents)
-  const workspaces = useApp((s) => s.workspaces)
-  const lists = useMemo(() => focusLists(projectId, agents, workspaces), [projectId, agents, workspaces])
+function ProjectTag({ agent }: { agent: Agent }) {
+  const name = useApp((s) => {
+    const workspace = agent.workspaceId ? s.workspaces[agent.workspaceId] : undefined
+    return workspace && (s.projects[workspace.projectId]?.name || workspace.projectName)
+  })
+  if (!name) return null
+  return (
+    <span
+      className="mr-1.5 ml-1 max-w-[88px] shrink-0 truncate text-2xs text-muted-foreground"
+      title={name}
+      data-testid="row-project"
+    >
+      {name}
+    </span>
+  )
+}
+
+function FocusList() {
+  const all = useLists()
+  const lists = useMemo(() => focusLists(all), [all])
   const [restOpen, setRestOpen] = useState(false)
   const [folded, setFolded] = useState<string[]>([])
   const empty = !lists.needs.length && !lists.running.length && !lists.done.length && !lists.rest.length
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-2" data-testid="focus-list">
-      {empty && (
-        <div className="mx-4 mt-2 text-[12px] text-muted-foreground">{t('No conversations in this project yet')}</div>
-      )}
+      {empty && <div className="mx-4 mt-2 text-xs text-muted-foreground">{t('No conversations yet')}</div>}
       {FOCUS_SECTIONS.map(([key, title]) => {
         const list = lists[key]
         if (!list.length) return null
@@ -415,7 +428,7 @@ function FocusList({ projectId }: { projectId: string }) {
         return (
           <div key={key} className="mb-3" data-testid={`focus-section-${key}`}>
             <SectionHeading title={`${t(title)} · ${list.length}`} folded={isFolded} onToggle={toggle} />
-            {!isFolded && list.map((a) => <ConversationRow key={a.id} agent={a} />)}
+            {!isFolded && list.map((a) => <ConversationRow key={a.id} agent={a} extra={<ProjectTag agent={a} />} />)}
           </div>
         )
       })}
@@ -442,13 +455,13 @@ function NavItem({
       aria-label={label}
       onClick={onClick}
       className={cn(
-        'mb-0.5 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[14px] text-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
+        'mb-0.5 flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-base text-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-(--icon-md) [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
         active && 'bg-sidebar-accent hover:bg-sidebar-accent',
       )}
     >
       {icon}
       <span className="min-w-0 flex-1 truncate">{label}</span>
-      {hint && <span className="mr-0.5 text-[11px] text-muted-foreground/70">{hint}</span>}
+      {hint && <span className="mr-0.5 text-2xs text-muted-foreground/70">{hint}</span>}
     </button>
   )
 }
@@ -474,7 +487,7 @@ export function RowButton({
         onClick()
       }}
       className={cn(
-        'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground [&>svg]:size-3.5',
+        'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground [&>svg]:size-(--icon-sm)',
         className,
       )}
     >
@@ -503,12 +516,12 @@ export function MenuRow({
   const Item = useContext(RightClicked) ? ContextMenuItem : DropdownMenuItem
   return (
     <Item variant={danger ? 'destructive' : 'default'} onSelect={onSelect} className="items-start">
-      {icon && <span className="mt-0.5 flex [&>svg]:size-4">{icon}</span>}
+      {icon && <span className="mt-0.5 flex [&>svg]:size-(--icon-md)">{icon}</span>}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate">{label}</span>
-        {description && <span className="truncate text-[11.5px] text-muted-foreground">{description}</span>}
+        {description && <span className="truncate text-xs text-muted-foreground">{description}</span>}
       </span>
-      {checked && <Check className="mt-0.5 ml-2 size-4" />}
+      {checked && <Check className="mt-0.5 ml-2 size-(--icon-md)" />}
     </Item>
   )
 }
@@ -522,7 +535,7 @@ function ConnMark() {
   return (
     <span className="flex size-4 shrink-0 items-center justify-center" data-conn={conn.status}>
       {conn.status === 'connecting' ? (
-        <Spinner className="size-3.5" />
+        <Spinner className="size-(--icon-sm)" />
       ) : (
         <span
           className={cn(
@@ -565,13 +578,13 @@ function HostLine() {
           >
             <span className="flex min-w-0 flex-1 items-center gap-[5px]">
               <ConnMark />
-              <span className="truncate text-[14px] font-medium">{words}</span>
+              <span className="truncate text-base font-medium">{words}</span>
             </span>
-            <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground/70" />
+            <ChevronsUpDown className="size-(--icon-sm) shrink-0 text-muted-foreground/70" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" style={{ width: width - 16 }}>
-          <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">
+          <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
             {otherSpaces.length ? t('Spaces on this Mac') : t('Hosts')}
           </DropdownMenuLabel>
           <MenuRow
@@ -597,7 +610,7 @@ function HostLine() {
           {!!hosts?.hosts.length && (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">
+              <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
                 {t('Other computers')}
               </DropdownMenuLabel>
               {hosts.hosts.map((h) => (
@@ -671,7 +684,7 @@ function ProjectsHeading({ always = false }: { always?: boolean }) {
       {bare ? (
         <span className="flex-1" />
       ) : (
-        <span className="flex-1 text-[12px] font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
+        <span className="flex-1 text-xs font-medium text-muted-foreground">{t(MODE_TITLE[organize.mode])}</span>
       )}
       <OrganizeMenu organize={organize} />
       {bare && <RowButton icon={<Plus />} label={t('New conversation')} onClick={() => showNewWorkspace()} />}
@@ -703,8 +716,8 @@ function OrganizeMenuContent({ organize }: { organize: Organize }) {
         </>
       )}
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger className="gap-2 text-[13px]">
-          <PanelLeft className="size-4 text-muted-foreground" />
+        <DropdownMenuSubTrigger className="gap-2 text-sm">
+          <PanelLeft className="size-(--icon-md) text-muted-foreground" />
           {t('Organize sidebar')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-44">
@@ -715,8 +728,8 @@ function OrganizeMenuContent({ organize }: { organize: Organize }) {
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger className="gap-2 text-[13px]">
-          <ArrowDownUp className="size-4 text-muted-foreground" />
+        <DropdownMenuSubTrigger className="gap-2 text-sm">
+          <ArrowDownUp className="size-(--icon-md) text-muted-foreground" />
           {t('Sort by')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-44">
@@ -725,8 +738,8 @@ function OrganizeMenuContent({ organize }: { organize: Organize }) {
         </DropdownMenuSubContent>
       </DropdownMenuSub>
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger className="gap-2 text-[13px]">
-          <MessageSquare className="size-4 text-muted-foreground" />
+        <DropdownMenuSubTrigger className="gap-2 text-sm">
+          <MessageSquare className="size-(--icon-md) text-muted-foreground" />
           {t('Agent type')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-44">
@@ -736,8 +749,8 @@ function OrganizeMenuContent({ organize }: { organize: Organize }) {
       </DropdownMenuSub>
       <DropdownMenuSeparator />
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger className="gap-2 text-[13px]">
-          <GitFork className="size-4 text-muted-foreground" />
+        <DropdownMenuSubTrigger className="gap-2 text-sm">
+          <GitFork className="size-(--icon-md) text-muted-foreground" />
           {t('Subtasks')}
         </DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="min-w-44">
@@ -769,7 +782,7 @@ function OrganizeMenu({ organize }: { organize: Organize }) {
           title={t('Organize sidebar')}
           className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground data-[state=open]:bg-foreground/[0.07]"
         >
-          <SlidersHorizontal className="size-3.5" />
+          <SlidersHorizontal className="size-(--icon-sm)" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">
@@ -957,12 +970,12 @@ export function SectionHeading({
       }}
       className="group/heading mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center gap-1 rounded-lg px-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >
-      <span className="truncate text-[12px] font-medium text-muted-foreground transition-colors group-hover/heading:text-foreground">
+      <span className="truncate text-xs font-medium text-muted-foreground transition-colors group-hover/heading:text-foreground">
         {title}
       </span>
       <ChevronDown
         className={cn(
-          'size-[13px] shrink-0 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100',
+          'size-(--icon-sm) shrink-0 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100',
           folded && '-rotate-90',
           folded && count === undefined && 'opacity-100',
         )}
@@ -970,7 +983,7 @@ export function SectionHeading({
       {!!count && (
         <span
           data-testid="section-count"
-          className="ml-auto shrink-0 text-[11px] text-muted-foreground/60 tabular-nums transition-opacity group-hover/section:opacity-0 group-has-[[data-state=open]]/section:opacity-0 group-has-[[data-testid=group-menu]:focus-visible]/section:opacity-0"
+          className="ml-auto shrink-0 text-2xs text-muted-foreground/60 tabular-nums transition-opacity group-hover/section:opacity-0 group-has-[[data-state=open]]/section:opacity-0 group-has-[[data-testid=group-menu]:focus-visible]/section:opacity-0"
         >
           {count}
         </span>
@@ -1112,7 +1125,7 @@ function GroupMenu({ group }: { group: UserGroup }) {
           data-testid="group-menu"
           className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07] hover:text-foreground"
         >
-          <Ellipsis className="size-3.5" />
+          <Ellipsis className="size-(--icon-sm)" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-44">
@@ -1148,7 +1161,7 @@ function MoveToGroup({ agent }: { agent: Agent }) {
   return (
     <Sub>
       <Trigger className="gap-2">
-        <FolderInput className="size-4 text-muted-foreground" />
+        <FolderInput className="size-(--icon-md) text-muted-foreground" />
         {t('Move to group')}
       </Trigger>
       <Content className="max-h-80 min-w-44 overflow-y-auto">
@@ -1293,28 +1306,28 @@ function ProjectGroup({
           className="flex h-8 min-w-0 flex-1 items-center gap-2 outline-none"
           title={project.rootPath}
         >
-          <span className="relative flex size-[15px] shrink-0 items-center justify-center">
+          <span className="relative flex size-(--icon-md) shrink-0 items-center justify-center">
             {hasItems ? (
               <>
                 {isOpen ? (
-                  <FolderOpen className="size-[15px] text-muted-foreground/75 group-has-focus-visible:hidden group-hover:hidden" />
+                  <FolderOpen className="size-(--icon-md) text-muted-foreground/75 group-has-focus-visible:hidden group-hover:hidden" />
                 ) : (
-                  <Folder className="size-[15px] text-muted-foreground/75 group-has-focus-visible:hidden group-hover:hidden" />
+                  <Folder className="size-(--icon-md) text-muted-foreground/75 group-has-focus-visible:hidden group-hover:hidden" />
                 )}
                 <ChevronDown
                   className={cn(
-                    'hidden size-[14px] text-muted-foreground group-has-focus-visible:block group-hover:block',
+                    'hidden size-(--icon-sm) text-muted-foreground group-has-focus-visible:block group-hover:block',
                     folded && '-rotate-90',
                   )}
                 />
               </>
             ) : (
-              <Folder className="size-[15px] text-muted-foreground/55 transition-colors group-hover:text-muted-foreground" />
+              <Folder className="size-(--icon-md) text-muted-foreground/55 transition-colors group-hover:text-muted-foreground" />
             )}
           </span>
           <span
             className={cn(
-              'min-w-0 flex-1 truncate text-[12.5px] font-medium transition-colors group-hover:text-foreground',
+              'min-w-0 flex-1 truncate text-sm font-medium transition-colors group-hover:text-foreground',
               hasItems ? 'text-muted-foreground' : 'text-muted-foreground/75',
             )}
           >
@@ -1338,7 +1351,7 @@ function ProjectGroup({
                 aria-label={t('Project actions')}
                 className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07]"
               >
-                <Ellipsis className="size-3.5" />
+                <Ellipsis className="size-(--icon-sm)" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -1383,9 +1396,9 @@ function DraftRow({ project }: { project: Project }) {
       className="mx-2 mb-0.5 flex h-8 items-center gap-2 rounded-lg bg-sidebar-accent pr-[8.5px] pl-2"
       data-testid="draft-row"
     >
-      <span className="min-w-0 flex-1 truncate text-[14px]">{t('New conversation')}</span>
+      <span className="min-w-0 flex-1 truncate text-base">{t('New conversation')}</span>
       <span className="flex w-[15px] items-center justify-center">
-        <SquarePen className="size-[13px] text-muted-foreground" />
+        <SquarePen className="size-(--icon-sm) text-muted-foreground" />
       </span>
     </div>
   )
@@ -1416,7 +1429,7 @@ function WorkspaceEntry({
         <button
           type="button"
           onClick={() => setLimit((l) => l + 20)}
-          className="mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center rounded-lg pl-2 text-[12px] text-muted-foreground hover:bg-sidebar-accent/60"
+          className="mx-2 mb-0.5 flex h-8 w-[calc(100%-1rem)] items-center rounded-lg pl-2 text-xs text-muted-foreground hover:bg-sidebar-accent/60"
         >
           {tf('Show {} more', more)}
         </button>
@@ -1428,7 +1441,7 @@ function WorkspaceEntry({
 function NumberBadge({ n }: { n?: number }) {
   if (!n) return null
   return (
-    <span className="mr-1 ml-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded bg-foreground/[0.08] px-[5px] text-[11px] font-medium text-muted-foreground">
+    <span className="mr-1 ml-auto flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded bg-foreground/[0.08] px-[5px] text-2xs font-medium text-muted-foreground">
       ⌘{n}
     </span>
   )
@@ -1515,14 +1528,12 @@ export function Row({
                 )}
               >
                 {!leadingAction && leading}
-                <span
-                  className={cn('min-w-0 flex-1 truncate text-[14px] text-foreground', activeChild && 'font-medium')}
-                >
+                <span className={cn('min-w-0 flex-1 truncate text-base text-foreground', activeChild && 'font-medium')}>
                   {title}
                 </span>
                 {muted && (
                   <BellOff
-                    className="size-3 shrink-0 text-muted-foreground/70"
+                    className="size-(--icon-xs) shrink-0 text-muted-foreground/70"
                     aria-label={t('Notifications muted')}
                     data-testid="row-muted"
                   />
@@ -1548,7 +1559,7 @@ export function Row({
                       aria-label={t('More')}
                       className="flex size-6 items-center justify-center rounded-md text-muted-foreground/80 hover:bg-foreground/[0.07]"
                     >
-                      <Ellipsis className="size-3.5" />
+                      <Ellipsis className="size-(--icon-sm)" />
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
@@ -1610,7 +1621,7 @@ function RowTitleField({ title, onDone }: { title: string; onDone: (name: string
         if (e.key === 'Enter') finish(true)
         else if (e.key === 'Escape') finish(false)
       }}
-      className="-ml-1 h-6 min-w-0 flex-1 rounded-md border border-ring/60 bg-background px-1 text-[14px] text-foreground outline-none ring-[3px] ring-ring/20"
+      className="-ml-1 h-6 min-w-0 flex-1 rounded-md border border-ring/60 bg-background px-1 text-base text-foreground outline-none ring-[3px] ring-ring/20"
       data-testid="row-title-field"
     />
   )
@@ -1795,7 +1806,7 @@ export const ConversationRow = memo(function ConversationRow({
           ) : !showTree && tree.runningCount + tree.waitingCount > 0 ? (
             <span
               className={cn(
-                'mr-1.5 shrink-0 text-[11px] tabular-nums',
+                'mr-1.5 shrink-0 text-2xs tabular-nums',
                 tree.waitingCount > 0 ? 'font-semibold text-(--warn)' : 'text-(--fg-faint)',
               )}
               data-testid="sidebar-subagent-count"
@@ -1916,7 +1927,7 @@ const WorkspaceRow = memo(function WorkspaceRow({ workspace: w, badge }: { works
           ) : !showTree && tree && tree.runningCount + tree.waitingCount > 0 ? (
             <span
               className={cn(
-                'mr-1.5 shrink-0 text-[11px] tabular-nums',
+                'mr-1.5 shrink-0 text-2xs tabular-nums',
                 tree.waitingCount > 0 ? 'font-semibold text-(--warn)' : 'text-(--fg-faint)',
               )}
               data-testid="sidebar-subagent-count"
@@ -1961,7 +1972,7 @@ function ServiceStatus() {
           : t('Starting the service…')
   return (
     <div className="flex flex-1 flex-col items-start gap-3 px-4 pt-4" data-testid="service-status">
-      {words && <p className="text-[12px] leading-[18px] text-muted-foreground">{words}</p>}
+      {words && <p className="text-xs text-muted-foreground">{words}</p>}
       {failed && !remote && (
         <Button variant="secondary" size="sm" onClick={() => client.reconnect()}>
           <RotateCw />
@@ -1993,7 +2004,7 @@ function FootButton({
           aria-label={label}
           onClick={onClick}
           className={cn(
-            'flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-4',
+            'flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent/60 active:opacity-70 [&>svg]:size-(--icon-md)',
             on && 'bg-sidebar-accent text-foreground hover:bg-sidebar-accent',
           )}
         >
@@ -2051,11 +2062,11 @@ function Footer() {
       <FootButton
         icon={
           <span className="relative flex size-4 items-center justify-center">
-            <Bell className="size-4" />
+            <Bell className="size-(--icon-md)" />
             {decisionsBadgeCount > 0 && (
               <span
                 className={cn(
-                  'absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-[9px] font-semibold text-white',
+                  'absolute -top-1 -right-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-0.5 text-2xs leading-none font-semibold text-white',
                   hasUrgentDecision ? 'bg-(--dot-warn)' : 'bg-primary',
                 )}
               >
@@ -2079,7 +2090,7 @@ function Footer() {
               elsewhere && 'bg-sidebar-accent',
             )}
           >
-            <Ellipsis className="size-4" />
+            <Ellipsis className="size-(--icon-md)" />
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="start">
@@ -2163,7 +2174,7 @@ function UpdateButton() {
           onClick={() => !busy && openUpdate()}
           className="relative flex size-8 items-center justify-center rounded-lg hover:bg-sidebar-accent/60 active:opacity-70"
         >
-          <CircleArrowUp className={cn('size-4', busy ? 'text-muted-foreground' : 'text-primary')} />
+          <CircleArrowUp className={cn('size-(--icon-md)', busy ? 'text-muted-foreground' : 'text-primary')} />
           {!busy && <span className="absolute top-[5px] right-[5px] size-1.5 rounded-full bg-[var(--dot-danger)]" />}
         </button>
       </TooltipTrigger>

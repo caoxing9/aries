@@ -87,7 +87,7 @@ export function ChildDisplayTitle({
 export function ChildOriginMark({
   origin,
   provider,
-  size = 13,
+  size = 14,
   className,
 }: {
   origin: ChildOrigin
@@ -119,7 +119,7 @@ export function ChildOriginBadge({ badge, className }: { badge?: string; classNa
   return (
     <span
       className={cn(
-        'shrink-0 rounded border border-border/65 px-1 py-px text-[10px] leading-[13px] font-normal text-muted-foreground/85 select-none',
+        'shrink-0 rounded border border-border/65 px-1 py-px text-2xs font-normal text-muted-foreground/85 select-none',
         className,
       )}
     >

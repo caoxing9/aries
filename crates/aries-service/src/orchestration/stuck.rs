@@ -99,7 +99,7 @@ pub(crate) fn detect_turn_loop(timeline: &Timeline) -> Option<LoopVerdict> {
             streak.clear();
             continue;
         }
-        streak.push(normalize_failed_call(item, err_field));
+        streak.push(normalize_failed_call(&item, err_field));
     }
 
     if streak.len() >= 3 {

@@ -55,7 +55,7 @@ function Changes({ workspace }: { workspace: Workspace }) {
   return (
     <>
       <div className="flex h-[30px] shrink-0 items-center gap-1.5 pr-2 pl-3">
-        <span className="text-[12px] text-muted-foreground">{plural(files.length, '1 file', '{} files')}</span>
+        <span className="text-xs text-muted-foreground">{plural(files.length, '1 file', '{} files')}</span>
         <Stat {...totals(files)} />
         <span className="flex-1" />
         <ReviewChangesButton workspace={workspace} paths={files.map((file) => file.path)} />
@@ -67,14 +67,14 @@ function Changes({ workspace }: { workspace: Workspace }) {
           aria-label={t('Open in a tab')}
           onClick={() => showPane(cwd, { kind: 'diff', path: null })}
         >
-          <Maximize2 className="size-4" />
+          <Maximize2 className="size-(--icon-md)" />
         </Button>
       </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
         <DiffFiles
           files={files}
           layout="unified"
-          className="text-[12px]"
+          className="text-xs"
           onQuote={(path, r, words) => quoteDiff(workspace, path, r, words)}
         />
       </div>

@@ -21,6 +21,7 @@ import {
   type Cursor,
   cutBefore,
   type Earlier,
+  type LeadingTurnPrefix,
   type Item,
   itemOf,
   olderAsk,
@@ -57,6 +58,7 @@ export interface Timeline {
   earlier?: Earlier
   turnSubagents?: TurnSubagentsSnapshot
   leadingTurnKey?: string
+  leadingTurnPrefix?: LeadingTurnPrefix
   gap?: boolean
   loading: boolean
   loadingOlder: boolean
@@ -116,6 +118,7 @@ export interface NewAgentChoice {
 }
 
 export interface NewAgent extends NewAgentChoice {
+  agentRoleId?: string
   prompt: string
   images?: Json[]
   attachments?: Json[]
@@ -308,6 +311,7 @@ export type Session = ReturnType<typeof createSession>
 
 export function agentInput(input: NewAgent, cwd: string): Json {
   const config: Json = { provider: input.provider, cwd }
+  if (input.agentRoleId) config.agentRoleId = input.agentRoleId
   if (input.model) config.model = input.model
   if (input.modeId) config.modeId = input.modeId
   if (input.thinkingId) config.thinkingOptionId = input.thinkingId
@@ -721,6 +725,7 @@ export function createSession(
       if (!refreshIds.has(agentId)) void loadTimeline(agentId, { quiet: true })
     }
     client.request('session.events.set_subscription.request', { events: sessionEvents }).catch(() => {})
+    const openedAs = client.state
     await Promise.all([
       client.request('project.list.request').then((p) => {
         const list = Array.isArray(p.projects) ? p.projects : []
@@ -748,7 +753,9 @@ export function createSession(
         .then(setBoards)
         .catch(() => {}),
     ])
-      .catch(failed('Could not load'))
+      .catch((error) => {
+        if (client.state === openedAs) failed('Could not load')(error)
+      })
       .finally(() => client.state.status === 'open' && set({ loaded: true }))
     loadLabels()
     loadSidebarGroups()
@@ -941,11 +948,18 @@ export function createSession(
       items: cutBefore(t.items, messageId),
       turnSubagents: undefined,
       leadingTurnKey: undefined,
+      leadingTurnPrefix: undefined,
     }))
   }
 
   const askTimeline = (agentId: string, body: Json) =>
-    client.request('fetch_agent_timeline_request', { agentId, ...body, brief: true, projection: 'projected' })
+    client.request('fetch_agent_timeline_request', {
+      agentId,
+      ...body,
+      brief: true,
+      briefToolInputs: true,
+      projection: 'projected',
+    })
 
   async function loadTimeline(agentId: string, { quiet = false, refreshing = false } = {}): Promise<void> {
     const request = ++nextTimelineTailRequest
@@ -989,6 +1003,7 @@ export function createSession(
           ...fresh.timeline,
           turnSubagents,
           leadingTurnKey: fresh.timeline.leadingTurnKey,
+          leadingTurnPrefix: fresh.timeline.leadingTurnPrefix,
           hasOlder: fresh.timeline.hasOlder === true,
           loading: false,
           refreshing: false,

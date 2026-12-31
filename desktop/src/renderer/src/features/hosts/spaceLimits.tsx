@@ -110,13 +110,13 @@ export function SpaceCapDialog({ home, name, onClose }: { home: string; name: st
       <DialogContent className="flex flex-col gap-4 sm:max-w-none" style={{ width: 'min(468px, calc(100vw - 48px))' }}>
         <DialogHeader>
           <DialogTitle>{tf('Monthly limit of “{}”', name)}</DialogTitle>
-          <DialogDescription className="text-[12px] leading-[19px] text-muted-foreground">
+          <DialogDescription className="text-xs text-muted-foreground">
             {t(
               'What the conversations of this space may cost a calendar month, at API list prices. Past it, the devices it is shared with cannot send messages or start conversations there until the next month; reading stays, and this Mac is not limited.',
             )}
           </DialogDescription>
         </DialogHeader>
-        {spend && <p className="text-[12px]">{tf('Used this month: ${}', spend.spent.toFixed(2))}</p>}
+        {spend && <p className="text-xs">{tf('Used this month: ${}', spend.spent.toFixed(2))}</p>}
         <form
           className="flex items-center gap-2"
           onSubmit={(e) => {
@@ -124,7 +124,7 @@ export function SpaceCapDialog({ home, name, onClose }: { home: string; name: st
             save()
           }}
         >
-          <span className="text-[14px] text-muted-foreground">$</span>
+          <span className="text-base text-muted-foreground">$</span>
           <Input
             autoFocus
             value={value}
@@ -135,9 +135,9 @@ export function SpaceCapDialog({ home, name, onClose }: { home: string; name: st
             placeholder={t('e.g. 50')}
             className="flex-1"
           />
-          <span className="text-[12px] text-muted-foreground">{t('a month')}</span>
+          <span className="text-xs text-muted-foreground">{t('a month')}</span>
         </form>
-        {error && <p className="text-[12px] text-destructive">{error}</p>}
+        {error && <p className="text-xs text-destructive">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>
             {t('Cancel')}

@@ -6,6 +6,7 @@ import {
   isSupervisedWorker,
   isWaitingOnWorkers,
   isWorkerActionableForApply,
+  isWorkerFailureBreakerTripped,
   MAX_CONSECUTIVE_WORKER_FAILURES,
   type Permission,
   type Project,
@@ -80,10 +81,10 @@ export interface GlobalAttentionSummary {
   total: number
 }
 
-export { MAX_CONSECUTIVE_WORKER_FAILURES }
+export { isWorkerFailureBreakerTripped, MAX_CONSECUTIVE_WORKER_FAILURES }
 
 export function isCollaborationPaused(a: Agent): boolean {
-  const breakerTripped = (a.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+  const breakerTripped = isWorkerFailureBreakerTripped(a)
   if (!a.collaborationStopped && !breakerTripped) return false
   if ((isSupervisedWorker(a) || a.scheduled) && (a.pendingInboxCount ?? 0) === 0) return false
   return true

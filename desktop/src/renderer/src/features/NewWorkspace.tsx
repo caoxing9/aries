@@ -30,7 +30,7 @@ import { plural, t, tf } from '@/i18n'
 import { type DirectModelTarget, mentionChoice, mentionIssue, parseLeadingModelMentions } from '@aries/core/mentions'
 import { type Project, projectOf, providerFamily } from '@aries/core/model'
 import { NEW_FOLDER_PARENT, newFolderProject } from '@aries/core/newFolder'
-import { groups } from '@aries/core/sidebar'
+import { groups, latestProjectId } from '@aries/core/sidebar'
 import { cn, tildify } from '@/lib/utils'
 import {
   client,
@@ -45,6 +45,7 @@ import {
   useApp,
 } from '@/store/app'
 import { useLayout } from '@/store/layout'
+import { useSettings } from '@/store/settings'
 import { useFitsExplorer } from './WorkspaceView'
 import { Timeline } from './timeline/Timeline'
 import { Composer, ComposerHint } from './agent/Composer'
@@ -52,6 +53,7 @@ import { DraftPickers, initialChoice } from './agent/pickers'
 import { AdditionalDirsChip } from './agent/WhereChip'
 import { conversationContext, runNative } from './composer/actions'
 import { ChipPreview } from './composer/bars'
+import { resolveDefaultMode } from './composer/controls'
 import type { Outgoing } from './composer/doc'
 import { McpDialog } from './composer/Mcp'
 import { native } from '@aries/core/slash'
@@ -66,7 +68,7 @@ import {
 import { AgentsOfChip, startOn, useAgentsOf, useLenders, useTrusted } from './hosts/borrow'
 import { useHosts } from './hosts/store'
 import { ProvidersOf } from './composer/providers'
-import { setNewScreenProject, useFocus } from '@/store/focus'
+import { setNewScreenProject } from '@/store/currentProject'
 import { refreshStatus, searchBranches, useReview } from './review/store'
 
 function useProjectList(): Project[] {
@@ -104,13 +106,23 @@ function Hint({ text, error }: { text?: string | null; error?: string | null }) 
   return <ComposerHint message={error ?? text} error={!!error} />
 }
 
+function useSuggestedProjectId(list: Project[]): string | undefined {
+  const workspaces = useApp((s) => s.workspaces)
+  const agents = useApp((s) => s.agents)
+  return useMemo(() => {
+    const latest = latestProjectId({ workspaces, agents })
+    return list.some((p) => p.id === latest) ? latest : list[0]?.id
+  }, [list, workspaces, agents])
+}
+
 export function NewWorkspace({ projectId }: { projectId?: string }) {
   const list = useProjectList()
+  const suggested = useSuggestedProjectId(list)
   const projects = useApp((s) => s.projects)
   const providers = useApp((s) => s.providers)
   const lastChoice = useApp((s) => s.lastChoice)
 
-  const [project, setProject] = useState(projectId ?? list[0]?.id)
+  const [project, setProject] = useState(projectId ?? suggested)
   const [worktree, setWorktreeState] = useState(() => localStorage.getItem(WORKTREE_KEY) === '1')
   const setWorktree = (on: boolean) => {
     setWorktreeState(on)
@@ -135,17 +147,13 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   useEffect(() => {
     if (projectId) setProject(projectId)
   }, [projectId])
-  const focus = useFocus((s) => s.projectId)
-  useEffect(() => {
-    if (focus && projects[focus]) setProject(focus)
-  }, [focus, projects])
   useEffect(() => {
     setNewScreenProject(project)
     return () => setNewScreenProject(undefined)
   }, [project])
   useEffect(() => {
-    if ((!project || !projects[project]) && list[0]) setProject(list[0].id)
-  }, [list, project, projects])
+    if ((!project || !projects[project]) && suggested) setProject(suggested)
+  }, [suggested, project, projects])
   useEffect(() => {
     if (!choice.provider && providers.length) setChoice(initialChoice(providers, lastChoice))
   }, [providers, lastChoice, choice.provider])
@@ -222,7 +230,14 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     let text = out.message
     let extraTargets: DirectModelTarget[] = []
     if (direct) {
-      activeChoice = mentionChoice(choice, direct.targets[0], allProviders)
+      const target = direct.targets[0]
+      const targetProvider = allProviders.find((entry) => entry.id === target.provider)
+      activeChoice = mentionChoice(
+        choice,
+        target,
+        allProviders,
+        resolveDefaultMode(targetProvider, useSettings.getState().defaultPermission),
+      )
       if (!direct.prompt.trim() && out.conversations.length === 0 && out.attachments.length === 0) {
         setChoice(activeChoice)
         return true
@@ -255,10 +270,11 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
       session.upsertProject(made)
       setProject(made.id)
     }
-    rememberChoice(activeChoice)
+    if (!direct?.targets[0]?.role) rememberChoice(activeChoice)
     const ok = await createWorkspace({
       ...activeChoice,
       ...first,
+      agentRoleId: direct?.targets[0]?.role?.id,
       project: target,
       worktree: asWorktree,
       baseBranch: asWorktree ? from : undefined,
@@ -288,21 +304,21 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label={t('Project')} data-testid="project-picker" className={CHIP}>
-          <Folder className="size-[14px] shrink-0 text-muted-foreground" />
+          <Folder className="size-(--icon-sm) shrink-0 text-muted-foreground" />
           <span className="truncate">{label}</span>
-          <ChevronDown className="size-3 shrink-0 text-muted-foreground/70" />
+          <ChevronDown className="size-(--icon-xs) shrink-0 text-muted-foreground/70" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="max-h-[420px] min-w-[260px]">
-        <DropdownMenuLabel className="text-[12px] font-medium text-muted-foreground">{t('Projects')}</DropdownMenuLabel>
+        <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">{t('Projects')}</DropdownMenuLabel>
         {list.map((p) => (
           <DropdownMenuItem key={p.id} onSelect={() => pick(p.id)} className="items-start">
             {p.kind === 'git' ? <GitBranch className="mt-0.5" /> : <Folder className="mt-0.5" />}
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate">{p.name}</span>
-              <span className="truncate text-[11.5px] text-muted-foreground">{tildify(p.rootPath)}</span>
+              <span className="truncate text-xs text-muted-foreground">{tildify(p.rootPath)}</span>
             </span>
-            {p.id === project && <Check className="mt-0.5 size-4" />}
+            {p.id === project && <Check className="mt-0.5 size-(--icon-md)" />}
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />
@@ -337,7 +353,10 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   )
 
   const where = (
-    <div className="flex min-w-0 flex-1 items-center gap-0.5" data-testid="new-workspace-where">
+    <div
+      className="flex min-w-0 flex-1 items-center gap-0.5 @max-[620px]/controls:has-[+.disk-usage]:order-first @max-[620px]/controls:has-[+.disk-usage]:basis-full"
+      data-testid="new-workspace-where"
+    >
       <HostChip />
       {projectChip}
       <AgentsOfChip
@@ -356,7 +375,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
                 checked={worktree}
                 onCheckedChange={(on) => setWorktree(on === true)}
                 aria-label={t('Worktree')}
-                className="size-3.5"
+                className="size-(--icon-sm)"
               />
               <span className="truncate">{worktree && from ? tf('Worktree from {}', from) : t('Worktree')}</span>
             </label>
@@ -397,7 +416,7 @@ export function NewWorkspace({ projectId }: { projectId?: string }) {
   return (
     <div className="flex h-full flex-col" data-testid="new-workspace">
       <div className="drag flex h-10 shrink-0 items-center pr-4 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
-        <span className="text-[13px] text-muted-foreground">{t('New conversation')}</span>
+        <span className="text-sm text-muted-foreground">{t('New conversation')}</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto px-8">
         <h1 className="sr-only">{t('What should we work on?')}</h1>
@@ -483,7 +502,7 @@ function Starting({ text, messageId, controls }: { text: string; messageId: stri
     <div className="flex h-full min-w-0" data-testid="new-workspace-starting">
       <div className="flex h-full min-w-0 flex-1 flex-col">
         <header className="drag flex h-10 shrink-0 items-center gap-2 border-b pr-3 pl-[calc(var(--titlebar-inset,0px)+1rem)]">
-          <span className="min-w-0 truncate text-[14px] font-medium">{title ?? t('New conversation')}</span>
+          <span className="min-w-0 truncate text-base font-medium">{title ?? t('New conversation')}</span>
         </header>
         <div className="relative flex min-h-0 flex-1 flex-col">
           <Timeline agentId={STARTING_KEY} timeline={timeline} running={false} />
@@ -570,7 +589,7 @@ function BranchMenu({
       <DropdownMenuSubTrigger data-testid="branch-menu">
         <GitBranch />
         <span className="flex-1">{t('Branch')}</span>
-        {shown && <span className="max-w-[140px] truncate text-[12px] text-muted-foreground">{shown}</span>}
+        {shown && <span className="max-w-[140px] truncate text-xs text-muted-foreground">{shown}</span>}
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent
         className="w-72 p-0"
@@ -595,18 +614,18 @@ function BranchMenu({
           }}
           placeholder={t('Search branches…')}
           aria-label={t('Search branches…')}
-          className="h-10 w-full border-b bg-transparent px-3.5 text-[13px] outline-none placeholder:text-muted-foreground"
+          className="h-10 w-full border-b bg-transparent px-3.5 text-sm outline-none placeholder:text-muted-foreground"
         />
         <div className="scroll-thin max-h-[260px] overflow-y-auto p-1.5">
           {listed === null ? (
-            <div className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('Loading…')}</div>
+            <div className="px-2.5 py-2 text-xs text-muted-foreground">{t('Loading…')}</div>
           ) : listed.length === 0 ? (
-            <div className="px-2.5 py-2 text-[12px] text-muted-foreground">{t('No branches found')}</div>
+            <div className="px-2.5 py-2 text-xs text-muted-foreground">{t('No branches found')}</div>
           ) : (
             listed.map((b) => (
               <DropdownMenuItem key={b} onSelect={() => onPick(b)} className="items-start">
                 <span className="min-w-0 flex-1 break-all">{b}</span>
-                {b === shown && <Check className="mt-0.5 size-4" />}
+                {b === shown && <Check className="mt-0.5 size-(--icon-md)" />}
               </DropdownMenuItem>
             ))
           )}
@@ -617,7 +636,7 @@ function BranchMenu({
 }
 
 const CHIP =
-  'flex h-7 min-w-0 max-w-[220px] shrink items-center gap-1.5 rounded-full px-2 text-[13px] text-foreground/85 outline-none hover:bg-accent data-[state=open]:bg-accent'
+  'flex h-7 min-w-0 max-w-[220px] shrink items-center gap-1.5 rounded-full px-2 text-sm text-foreground/85 outline-none hover:bg-accent data-[state=open]:bg-accent'
 
 function HostChip() {
   const state = useHosts((s) => s.state)
@@ -627,7 +646,7 @@ function HostChip() {
   if (all.length <= 1) {
     return (
       <span className={cn(CHIP, 'shrink-0 hover:bg-transparent')}>
-        <Laptop className="size-[14px] shrink-0 text-muted-foreground" />
+        <Laptop className="size-(--icon-sm) shrink-0 text-muted-foreground" />
         <span className="truncate">{name}</span>
       </span>
     )
@@ -636,16 +655,16 @@ function HostChip() {
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label={t('Host')} className={cn(CHIP, 'shrink-0')}>
-          <Laptop className="size-[14px] shrink-0 text-muted-foreground" />
+          <Laptop className="size-(--icon-sm) shrink-0 text-muted-foreground" />
           <span className="truncate">{name}</span>
-          <ChevronDown className="size-3 shrink-0 text-muted-foreground/70" />
+          <ChevronDown className="size-(--icon-xs) shrink-0 text-muted-foreground/70" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="min-w-[220px]">
         {all.map((h) => (
           <DropdownMenuItem key={h.id ?? 'mac'} onSelect={() => void window.aries.hosts.switchTo(h.id)}>
             <span className="flex-1 truncate">{h.kind === 'mac' ? t('This computer') : h.name}</span>
-            {h.current && <Check className="size-4" />}
+            {h.current && <Check className="size-(--icon-md)" />}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -674,7 +693,7 @@ function StartRow({
       title={title}
       onClick={onClick}
       className={cn(
-        'flex h-11 w-full items-center gap-2.5 px-4 text-left text-[14px] hover:bg-accent/60 [&+&]:border-t [&_svg]:size-4 [&_svg]:shrink-0',
+        'flex h-11 w-full items-center gap-2.5 px-4 text-left text-base hover:bg-accent/60 [&+&]:border-t [&_svg]:size-(--icon-md) [&_svg]:shrink-0',
         muted && 'text-muted-foreground',
       )}
     >
@@ -704,10 +723,10 @@ function ImportCard() {
     <button
       type="button"
       onClick={() => showPage('import')}
-      className="flex h-11 w-full max-w-[360px] items-center gap-2.5 rounded-xl border bg-card px-4 text-left text-[14px] hover:bg-accent/60"
+      className="flex h-11 w-full max-w-[360px] items-center gap-2.5 rounded-xl border bg-card px-4 text-left text-base hover:bg-accent/60"
       data-testid="start-import"
     >
-      <SquareTerminal className="size-4 shrink-0 text-muted-foreground" />
+      <SquareTerminal className="size-(--icon-md) shrink-0 text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate">
         {count >= 200 ? t('Import sessions') : plural(count, 'Import {} session', 'Import {} sessions')}
       </span>

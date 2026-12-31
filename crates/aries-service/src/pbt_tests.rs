@@ -575,12 +575,15 @@ fn p37_push_place_prefers_live_project_name_and_worktree_branch() {
 
 #[test]
 fn p38_p39_mcp_schema_budget_and_shared_entry_name_traversal_rejection() {
-    let bytes = serde_json::to_vec(&crate::orchestration::mcp_tool_schema()).unwrap();
-    assert!(
-        bytes.len() <= 850,
-        "MCP tool schema {} bytes exceeds 850B ACP budget",
-        bytes.len()
-    );
+    for schema in crate::orchestration::mcp_tools(false) {
+        let bytes = serde_json::to_vec(&schema).unwrap();
+        assert!(
+            bytes.len() <= 850,
+            "MCP tool schema {} ({} bytes) exceeds 850B ACP budget",
+            schema["name"],
+            bytes.len()
+        );
+    }
 
     let bad_paths = [
         "",

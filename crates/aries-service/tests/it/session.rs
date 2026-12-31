@@ -106,6 +106,7 @@ while IFS= read -r line; do
         *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
         *'"method":"thread/resume"'*)
             case "$line" in *'"threadId":"session-123"'*) ;; *) exit 3 ;; esac
+            case "$line" in *'"excludeTurns":true'*) ;; *) exit 4 ;; esac
             say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"session-123\"}}}" ;;
         *'"method":"turn/start"'*)
             say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"turn-1\"}}}"
@@ -547,6 +548,93 @@ async fn a_question_no_one_answers_lets_the_agent_go_on() {
     finished(&mut socket).await;
     let told = fs::read_to_string(service.0.path().join("answer-2")).unwrap();
     assert!(told.contains(r#""behavior":"allow""#), "{told}");
+}
+
+#[tokio::test]
+async fn codex_explains_an_approval_interruption_once_and_keeps_the_turn_canceled() {
+    let service = Service(tempfile::tempdir().unwrap());
+    install(
+        service.0.path(),
+        "codex",
+        r#"#!/bin/sh
+say() { printf '%s\n' "$1"; }
+n=0
+while IFS= read -r line; do
+    id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+    case "$line" in
+        *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{}}" ;;
+        *'"method":"thread/start"'*) say "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"main\"}}}" ;;
+        *'"method":"skills/list"'*) say "{\"id\":$id,\"result\":{\"data\":[]}}" ;;
+        *'"method":"turn/start"'*)
+            n=$((n+1))
+            say "{\"id\":$id,\"result\":{\"turn\":{\"id\":\"t$n\"}}}"
+            say "{\"method\":\"turn/started\",\"params\":{\"turn\":{\"id\":\"t$n\"}}}"
+            if [ "$n" = 1 ]; then
+                say '{"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"tool","server":"github","tool":"resolve_review_thread"}}}'
+                say '{"method":"guardianWarning","params":{"threadId":"main","message":"Denied"}}'
+                say '{"method":"item/autoApprovalReview/completed","params":{"threadId":"main","turnId":"t1","review":{"status":"denied","rationale":"Only comments were authorized."}}}'
+                say '{"method":"guardianWarning","params":{"threadId":"main","message":"Stopped after repeated denials."}}'
+                say '{"method":"turn/completed","params":{"turn":{"id":"t1","status":"interrupted","error":null}}}'
+            elif [ "$n" = 2 ]; then
+                say '{"method":"guardianWarning","params":{"threadId":"child","message":"Unrelated"}}'
+                say '{"method":"item/autoApprovalReview/completed","params":{"threadId":"main","turnId":"t1","review":{"status":"denied","rationale":"Stale"}}}'
+                say '{"method":"turn/completed","params":{"turn":{"id":"t2","status":"interrupted","error":null}}}'
+            else
+                say '{"method":"guardianWarning","params":{"threadId":"main","message":"Earlier denial"}}'
+                say '{"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"pending","server":"github","tool":"get_pr_info"}}}'
+            fi ;;
+        *'"method":"turn/interrupt"'*)
+            say '{"method":"turn/completed","params":{"turn":{"id":"t3","status":"interrupted","error":{"message":"User canceled"}}}}' ;;
+    esac
+done
+"#,
+    );
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let created = ask(&mut socket, json!({"type":"workspace.create.request",
+        "source":{"kind":"directory","path":service.0.path()},"agent":{"config":{"provider":"codex"}}})).await;
+    let agent = &created["payload"]["agent"]["id"];
+    for text in ["review", "next", "stop"] {
+        ask(
+            &mut socket,
+            json!({"type":"send_agent_message_request","agentId":agent,"text":text}),
+        )
+        .await;
+        if text == "stop" {
+            loop {
+                let frame = read(&mut socket).await;
+                if frame["message"]["payload"]["event"]["item"]["callId"] == "pending" {
+                    break;
+                }
+            }
+            ask(
+                &mut socket,
+                json!({"type":"cancel_agent_request","agentId":agent}),
+            )
+            .await;
+        }
+        until(&mut socket, "turn_canceled").await;
+    }
+    let timeline = ask(
+        &mut socket,
+        json!({"type":"fetch_agent_timeline_request","agentId":agent}),
+    )
+    .await;
+    let rows = timeline["payload"]["entries"].as_array().unwrap();
+    let errors: Vec<_> = rows
+        .iter()
+        .map(|row| &row["item"])
+        .filter(|item| item["type"] == "error")
+        .collect();
+    assert_eq!(errors.len(), 1, "{rows:?}");
+    assert_eq!(
+        errors[0]["message"],
+        "Stopped after repeated denials.\nOnly comments were authorized."
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["item"]["callId"] == "tool" && row["item"]["status"] == "canceled")
+    );
 }
 
 #[tokio::test]
@@ -1631,6 +1719,97 @@ fn installed<'a>(answer: &'a Value, id: &str) -> &'a Value {
         .iter()
         .find(|plugin| plugin["id"] == id)
         .unwrap_or_else(|| panic!("No plugin {id}: {answer}"))
+}
+
+#[tokio::test]
+async fn a_reply_held_back_by_a_lost_sign_in_goes_out_once_signed_in_again() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let work = tempfile::tempdir().unwrap();
+    let work = work.path().canonicalize().unwrap();
+    install_provider(service.0.path());
+    let cli = service.0.path().join("codex");
+    let script = fs::read_to_string(&cli).unwrap().replace(
+        "*'\"method\":\"turn/start\"'*)",
+        "*'\"method\":\"turn/start\"'*)\n            printf '%s' \"$ARIES_RUN_TOKEN\" > \"$PWD/token\"",
+    );
+    fs::write(&cli, script).unwrap();
+    service.cli("start");
+    let mut socket = service.connect(true).await;
+    let author = tempfile::tempdir().unwrap();
+    let chat = author.path().canonicalize().unwrap().join("chat");
+    fs::create_dir(&chat).unwrap();
+    install(
+        &chat,
+        "login",
+        "#!/bin/sh\ntouch \"$ARIES_PLUGIN_DATA/signed-in\"\necho signed in\n",
+    );
+    install(
+        &chat,
+        "whoami",
+        "#!/bin/sh\n[ -f \"$ARIES_PLUGIN_DATA/signed-in\" ] && echo ada && exit 0\necho 'signed out' >&2\nexit 77\n",
+    );
+    install(
+        &chat,
+        "say",
+        "#!/bin/sh\n[ -f \"$ARIES_PLUGIN_DATA/signed-in\" ] || { echo 'signed out' >&2; exit 77; }\nprintf '%s\\n' \"$1\" >> \"$ARIES_PLUGIN_DATA/said\"\n",
+    );
+    fs::write(
+        manifest(&chat, "integration"),
+        r#"{"id":"chat","name":"Chat","setup":"./login","status":"./whoami","use":"./say"}"#,
+    )
+    .unwrap();
+    let added = ask(&mut socket, json!({"type":"plugin/add","source":chat})).await;
+    assert_eq!(installed(&added, "chat")["signedOut"], true, "{added}");
+    let created = ask(&mut socket,json!({"type":"schedule/create","name":"Reviews","prompt":"Review it",
+        "cadence":{"type":"every","everyMs":3600000},
+        "reply":format!("[ \"$ARIES_ACTION\" = reply ] || exit 0\nARIES_SERVICE_HOME='{0}' '{0}/bin/aries' use chat \"$ARIES_TEXT\"", service.0.path().display()),
+        "target":{"type":"new-agent","config":{"provider":"codex","cwd":work,"isolation":"local"}}})).await;
+    let id = created["payload"]["schedule"]["id"].clone();
+    let aries = |args: &[&str], token: &str| {
+        let output = Command::new(service.0.path().join("bin/aries"))
+            .args(args)
+            .env("ARIES_SERVICE_HOME", service.0.path())
+            .env("ARIES_RUN_TOKEN", token)
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned()
+                + &String::from_utf8_lossy(&output.stderr),
+        )
+    };
+    assert!(aries(&["trigger", "Reviews"], "").0);
+    finished(&mut socket).await;
+    let token = file_with(&work.join("token"), "-").await;
+    for text in ["first", "second"] {
+        assert_eq!(
+            aries(&["reply", text], &token),
+            (
+                true,
+                "Kept, and sent by itself later: do not send it again (signed out)\n".into()
+            )
+        );
+    }
+    let logs = ask(&mut socket, json!({"type":"schedule/logs","scheduleId":id})).await;
+    assert_eq!(
+        logs["payload"]["runs"][0]["replies"][0]["waiting"], "signed out",
+        "{logs}"
+    );
+    let set_up = ask(
+        &mut socket,
+        json!({"type":"plugin/setup","pluginId":"chat"}),
+    )
+    .await;
+    assert_eq!(installed(&set_up, "chat")["signedOut"], false, "{set_up}");
+    let said = service.0.path().join("plugin-data/chat/said");
+    assert_eq!(file_with(&said, "second").await, "first\nsecond\n");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let logs = ask(&mut socket, json!({"type":"schedule/logs","scheduleId":id})).await;
+    let replies = &logs["payload"]["runs"][0]["replies"];
+    assert!(
+        replies[0]["waiting"].is_null() && replies[1]["waiting"].is_null(),
+        "{logs}"
+    );
 }
 
 #[tokio::test]

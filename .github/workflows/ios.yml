@@ -66,11 +66,10 @@ jobs:
   build:
     needs: changes
     if: needs.changes.outputs.build == 'true'
-    # Xcode 27 (the image GitHub labels xcode-27): the iPhone Duo's hinge, fold
+    # Xcode 27: the iPhone Duo's hinge, fold
     # and vertical bar (modules/aries-layout) build only with the iOS 27.1 SDK
     # or later; with an older one the app runs on a Duo as a plain phone.
-    # (macos-15's newest Xcode, 26.3, could not even compile expo-modules-jsi.)
-    runs-on: xcode-27
+    runs-on: [self-hosted, macOS, mac-mini]
     timeout-minutes: 60
     env:
       HAS_SIGNING: ${{ secrets.IOS_CERT_P12 != '' && (secrets.ASC_KEY_P8 != '' || secrets.IOS_PROFILE != '') }}
@@ -203,4 +202,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" mobile/build/*.ipa --clobber
-
+      - name: Remove the signing identity
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/sign.keychain-db" || true
+          rm -rf "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc-keys"

@@ -154,7 +154,7 @@ export function McpDialog() {
       open={!!cwd}
       onOpenChange={(open) => !open && close()}
       title={t('MCP servers')}
-      about={<span className="font-mono text-[11.5px]">{cwd}</span>}
+      about={<span className="font-mono text-xs">{cwd}</span>}
       width={560}
       footer={
         <>
@@ -191,13 +191,13 @@ export function McpDialog() {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t('Server name')}
-                className="h-8 text-[13px]"
+                className="h-8 text-sm"
               />
               <Input
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
                 placeholder={t('Command or URL')}
-                className="h-8 font-mono text-[12.5px]"
+                className="h-8 font-mono text-sm"
               />
             </div>
             {!isUrl && (
@@ -205,7 +205,7 @@ export function McpDialog() {
                 value={argsText}
                 onChange={(e) => setArgsText(e.target.value)}
                 placeholder={t('Args (space-separated, optional)')}
-                className="h-8 font-mono text-[12.5px]"
+                className="h-8 font-mono text-sm"
               />
             )}
             <div className="flex justify-end gap-2">
@@ -219,14 +219,14 @@ export function McpDialog() {
           </div>
         )}
         {answer === null ? (
-          <div className="flex flex-col items-center gap-2 py-6 text-[13px] text-muted-foreground">
+          <div className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
             <Spinner className="size-5" />
             {managed ? t('Loading MCP servers…') : t('Asking Claude Code…')}
           </div>
         ) : 'error' in answer ? (
-          <div className="text-[13px] text-destructive">{answer.error}</div>
+          <div className="text-sm text-destructive">{answer.error}</div>
         ) : answer.servers.length === 0 ? (
-          <div className="text-[13px] text-muted-foreground">
+          <div className="text-sm text-muted-foreground">
             {managed
               ? t('No MCP servers configured yet')
               : t('No MCP servers: add one with claude mcp add, or a plugin')}
@@ -246,10 +246,10 @@ export function McpDialog() {
                 >
                   <span className={cn('size-2 shrink-0 rounded-full', tone.split(' ')[0])} />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] font-medium">{serverLabel(s.name)}</div>
-                    <div className="truncate text-[12px] text-muted-foreground">{meta}</div>
+                    <div className="truncate text-base font-medium">{serverLabel(s.name)}</div>
+                    <div className="truncate text-xs text-muted-foreground">{meta}</div>
                   </div>
-                  <span className={cn('text-[12px]', tone.split(' ')[1])}>{t(word)}</span>
+                  <span className={cn('text-xs', tone.split(' ')[1])}>{t(word)}</span>
                   {managed && s.editable && provider && cwd && (
                     <>
                       <Switch
@@ -268,15 +268,15 @@ export function McpDialog() {
                         onClick={() => void mutate(cwd, provider, { action: 'remove', name: s.name })}
                         className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-destructive disabled:opacity-40"
                       >
-                        <Trash2 className="size-3.5" />
+                        <Trash2 className="size-(--icon-sm)" />
                       </button>
                     </>
                   )}
                   {!managed &&
                     s.status === 'needs-auth' &&
                     (signing ? (
-                      <span className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-                        <Spinner className="size-3.5" />
+                      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                        <Spinner className="size-(--icon-sm)" />
                         {t('Waiting for the browser…')}
                       </span>
                     ) : (
@@ -289,7 +289,7 @@ export function McpDialog() {
             })}
           </div>
         )}
-        <p className="text-[13px] leading-[19px] text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {managed
             ? t('Changes apply on the next conversation or idle session.')
             : t('A server signed in to is there for conversations started after: start a new one to use it.')}

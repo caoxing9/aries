@@ -1,7 +1,6 @@
 import NetInfo from '@react-native-community/netinfo'
 import Constants from 'expo-constants'
 import * as Device from 'expo-device'
-import * as SecureStore from 'expo-secure-store'
 import { connectHost, type HostEnv } from '@aries/bridge/host'
 import { withP2p, withRelay } from '@aries/bridge/links'
 import type { WebSocketLike } from '@aries/bridge/socket'
@@ -12,6 +11,7 @@ import { settings } from '@/features/settings/store'
 import { type Host, learnHostP2p, useHosts } from './hosts'
 import { find } from './nearby'
 import { movedEarlier } from './earlier'
+import { keep, readKept } from './keychain'
 
 export const deviceName = (): string => Device.deviceName ?? Device.modelName ?? 'Phone'
 
@@ -67,8 +67,9 @@ let clientId: string | null = null
 async function ownClientId(): Promise<string> {
   if (clientId) return clientId
   await movedEarlier()
-  clientId = (await SecureStore.getItemAsync(CLIENT_ID).catch(() => null)) ?? `cid_${uuid().replaceAll('-', '')}`
-  void SecureStore.setItemAsync(CLIENT_ID, clientId)
+  const saved = await readKept(CLIENT_ID).catch(() => undefined)
+  clientId = saved || `cid_${uuid().replaceAll('-', '')}`
+  if (saved !== undefined) void keep(CLIENT_ID, clientId).catch(() => {})
   return clientId
 }
 

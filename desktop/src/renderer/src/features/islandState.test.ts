@@ -91,6 +91,18 @@ describe('the island', () => {
     expect(failed({ status: 'idle', consecutiveWorkerFailures: 3 }).detail).toBe(
       'Worker circuit breaker paused automatic wakeups after repeated failures',
     )
+    expect(failed({ status: 'idle', consecutiveWorkerFailures: 3, workerFailureLimit: 5 })).toMatchObject({
+      stage: 'done',
+      detail: '',
+    })
+    expect(failed({ status: 'idle', consecutiveWorkerFailures: 5, workerFailureLimit: 5 })).toMatchObject({
+      stage: 'failed',
+      detail: 'Worker circuit breaker paused automatic wakeups after repeated failures',
+    })
+    expect(failed({ status: 'idle', consecutiveWorkerFailures: 1, workerFailureLimit: 1 })).toMatchObject({
+      stage: 'failed',
+      detail: 'Worker circuit breaker paused automatic wakeups after repeated failures',
+    })
   })
 
   it('leaves a question to be answered in the conversation', () => {

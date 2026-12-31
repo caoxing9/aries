@@ -4,15 +4,22 @@ import type { EndpointResult } from '../../shared/bridge'
 import { dataPath } from '../bridge/files'
 import { serviceEnv } from '../service'
 import { sendToAll } from '../window'
+import { type Computer, Desk } from './desk'
 import { Lender } from './lender'
 
 interface Host {
   endpoint: (host: string) => Promise<EndpointResult>
   nameOf: (host: string) => string | null
   trusted: (host: string) => boolean
+  computers: () => Computer[]
+  homes: () => string[]
+  local: (home: string) => Promise<EndpointResult>
 }
 
+const LOOK_AGAIN_MS = 30_000
+
 let lender: Lender | null = null
+let desk: Desk | null = null
 let next = 1
 const asks = new Map<number, { ask: BorrowAsk; answer: (answer: BorrowAnswer) => void }>()
 
@@ -21,6 +28,8 @@ const changed = () => {
 }
 
 function ask(what: Omit<BorrowAsk, 'id'>, signal: AbortSignal): Promise<BorrowAnswer> {
+  const worker = lender?.workerOf(what.place)
+  if (worker) return desk?.ask(worker.home, what, signal) ?? Promise.resolve('no')
   return new Promise((resolve) => {
     if (signal.aborted) return resolve('no')
     const id = next++
@@ -66,9 +75,24 @@ export function startBorrow(host: Host): void {
     if (unasked !== true) return
     for (const { ask, answer } of [...asks.values()]) if (ask.place === id && ask.agentId === agentId) answer('once')
   })
-  app.on('before-quit', () => own.stop())
+  desk = new Desk({
+    homes: host.homes,
+    computers: host.computers,
+    local: host.local,
+    endpoint: host.endpoint,
+    lender: own,
+  })
+  const again = setInterval(computersChanged, LOOK_AGAIN_MS)
+  app.on('before-quit', () => {
+    clearInterval(again)
+    desk?.stop()
+    own.stop()
+  })
   own.start()
+  desk.refresh()
 }
+
+export const computersChanged = (): void => desk?.refresh()
 
 export const forgetComputer = (host: string): void => lender?.forget(host)
 

@@ -21,7 +21,7 @@ use super::{
 #[cfg(all(test, unix))]
 use cli::{InFlightList, MODELS_WAIT, background_sessions_with, stop_background_session_with};
 #[cfg(test)]
-use cli::{build_cli_args, effective_cli_mode, is_valid_session_id, parse_background_sessions};
+use cli::{build_cli_args, is_valid_session_id, parse_background_sessions};
 #[cfg(test)]
 use protocol::{answers, elicitation_params, granted_key};
 #[cfg(test)]

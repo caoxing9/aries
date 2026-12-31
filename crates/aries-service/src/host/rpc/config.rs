@@ -53,6 +53,22 @@ fn handle_inner(
         "set_daemon_config_request" => {
             let config = crate::config::update(&host.home, &request["config"])
                 .map_err(|error| error.to_string())?;
+            if request["config"]
+                .pointer("/orchestration/maxConsecutiveFailures")
+                .is_some()
+            {
+                let limits = crate::orchestration::Limits::from_config(&config);
+                let changed: Vec<_> = host
+                    .state
+                    .agents
+                    .iter_mut()
+                    .filter_map(|(id, agent)| limits.sync_failure_limit(agent).then(|| id.clone()))
+                    .collect();
+                if !changed.is_empty() {
+                    host.persist().map_err(|error| error.to_string())?;
+                    host.update_agents(&changed);
+                }
+            }
             if !crate::limits::enabled(&config) {
                 let waiting: Vec<String> = host
                     .state

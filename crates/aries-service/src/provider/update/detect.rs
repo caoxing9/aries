@@ -50,8 +50,31 @@ pub(super) fn is_npm_name(value: &str) -> bool {
     }
 }
 
+fn after_assignment(line: &str) -> Option<&str> {
+    let (name, value) = line.split_once('=')?;
+    let mut letters = name.chars();
+    let is_name = letters
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && letters.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !is_name {
+        return None;
+    }
+    let end = match value.chars().next()? {
+        quote @ ('"' | '\'') => value[1..].find(quote)? + 2,
+        _ => value.find(char::is_whitespace)?,
+    };
+    let rest = &value[end..];
+    rest.starts_with(char::is_whitespace)
+        .then(|| rest.trim_start())
+}
+
 fn parse_exec_target(line: &str) -> Option<&str> {
-    let after_exec = line.strip_prefix("exec")?;
+    let mut command = line;
+    while let Some(rest) = after_assignment(command) {
+        command = rest;
+    }
+    let after_exec = command.strip_prefix("exec")?;
     if !after_exec.starts_with(char::is_whitespace) {
         return None;
     }
@@ -76,18 +99,43 @@ fn parse_exec_target(line: &str) -> Option<&str> {
     (!target.is_empty()).then_some(target)
 }
 
-pub(crate) fn cask_from_wrapper(script: &str) -> Option<String> {
-    if !script.starts_with("#!") {
+fn exec_targets(script: &str) -> impl Iterator<Item = &str> {
+    script
+        .starts_with("#!")
+        .then(|| script.lines().map(str::trim).filter_map(parse_exec_target))
+        .into_iter()
+        .flatten()
+}
+
+fn read_small_script(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > 4096 {
         return None;
     }
-    for raw in script.split('\n') {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some(target) = parse_exec_target(line) else {
-            continue;
-        };
+    fs::read_to_string(path).ok()
+}
+
+pub(crate) fn launched_program(path: &Path) -> PathBuf {
+    let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    read_small_script(&real)
+        .and_then(|script| {
+            exec_targets(&script)
+                .map(PathBuf::from)
+                .find(|target| target.is_absolute())
+        })
+        .map(|target| fs::canonicalize(&target).unwrap_or(target))
+        .unwrap_or(real)
+}
+
+pub(crate) fn cask_version(program: &Path) -> Option<String> {
+    let path = program.to_str()?;
+    let (_, cask) = path.split_once("/Caskroom/")?;
+    let version = cask.split('/').nth(1)?.split(',').next()?;
+    version_of(version).map(|_| version.to_owned())
+}
+
+pub(crate) fn cask_from_wrapper(script: &str) -> Option<String> {
+    for target in exec_targets(script) {
         for (idx, _) in target.match_indices("/Caskroom/") {
             let after = &target[idx + "/Caskroom/".len()..];
             if let Some((cask, _)) = after.split_once('/')
@@ -169,11 +217,7 @@ pub(crate) fn resolve_install(path: &Path) -> Option<Install> {
     if let Some(direct) = install_of(&real.to_string_lossy()) {
         return Some(direct);
     }
-    let meta = fs::metadata(&real).ok()?;
-    if !meta.is_file() || meta.len() > 4096 {
-        return None;
-    }
-    let text = fs::read_to_string(&real).ok()?;
+    let text = read_small_script(&real)?;
     if let Some(name) = cask_from_wrapper(&text) {
         return Some(Install::BrewCask { name });
     }

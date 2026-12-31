@@ -1,4 +1,3 @@
-import * as SecureStore from 'expo-secure-store'
 import { Uniwind } from 'uniwind'
 import { create } from 'zustand'
 import { PATH_PREFERENCES, type PathPreference } from '@aries/bridge/host'
@@ -14,6 +13,7 @@ import {
 import { setDefaultBehavior } from '@/features/chat/store'
 import { type Lang, setLang } from '@/lib/i18n'
 import { movedEarlier } from '@/lib/earlier'
+import { keep, readKept } from '@/lib/keychain'
 
 export type Appearance = 'system' | 'light' | 'dark'
 export type ToolDisplay = 'quiet' | 'stream'
@@ -137,9 +137,7 @@ function apply(s: Settings): void {
 
 function save(): void {
   const { ready: _ready, ...s } = useSettings.getState()
-  SecureStore.setItemAsync(KEY, JSON.stringify(s)).catch((error: Error) =>
-    console.warn('Could not keep the settings', error.message),
-  )
+  keep(KEY, JSON.stringify(s)).catch((error: Error) => console.warn('Could not keep the settings', error.message))
 }
 
 let loading: Promise<void> | null = null
@@ -147,13 +145,18 @@ let loading: Promise<void> | null = null
 export function loadSettings(): Promise<void> {
   loading ??= (async () => {
     let saved: Settings = DEFAULTS
+    let kept = false
     try {
       await movedEarlier()
-      const text = await SecureStore.getItemAsync(KEY)
-      if (text) saved = parse(JSON.parse(text))
+      const text = await readKept(KEY)
+      if (text) {
+        saved = parse(JSON.parse(text))
+        kept = true
+      }
     } catch {}
     useSettings.setState({ ...saved, ready: true })
     apply(saved)
+    if (kept) save()
   })()
   return loading
 }

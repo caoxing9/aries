@@ -1,5 +1,5 @@
 use super::{Host, flusher::IoDiskState, now};
-use crate::{provider, timeline::Timeline};
+use crate::timeline::{StagedLog, Timeline};
 use serde_json::{Value, json};
 use std::{
     cell::Cell,
@@ -12,8 +12,11 @@ use std::{
 use tokio::sync::Notify;
 
 pub(super) const MAX_WARM_TIMELINES: usize = 48;
+const MAX_IDLE_TIMELINE_BYTES: usize = 128 * 1024 * 1024;
 
 pub(super) struct StorageEngine {
+    load_queues: HashMap<String, std::rc::Weak<tokio::sync::Mutex<()>>>,
+    pub(super) load_slots: Rc<tokio::sync::Semaphore>,
     pub(super) timelines: HashMap<String, Timeline>,
     pub(super) timeline_lru: HashMap<String, u64>,
     pub(super) timeline_tick: u64,
@@ -32,8 +35,21 @@ pub(super) struct StorageEngine {
 }
 
 impl StorageEngine {
+    pub(super) fn load_queue(&mut self, agent: &str) -> Rc<tokio::sync::Mutex<()>> {
+        if let Some(queue) = self.load_queues.get(agent).and_then(std::rc::Weak::upgrade) {
+            return queue;
+        }
+        self.load_queues.retain(|_, queue| queue.strong_count() > 0);
+        let queue = Rc::new(tokio::sync::Mutex::new(()));
+        self.load_queues
+            .insert(agent.to_owned(), Rc::downgrade(&queue));
+        queue
+    }
+
     pub(super) fn new() -> Self {
         Self {
+            load_queues: HashMap::new(),
+            load_slots: Rc::new(tokio::sync::Semaphore::new(3)),
             timelines: HashMap::new(),
             timeline_lru: HashMap::new(),
             timeline_tick: 0,
@@ -66,11 +82,11 @@ pub(super) fn save_timeline_with(
     {
         let mut disk = io_lock.lock().unwrap_or_else(|p| p.into_inner());
         if io_gen > disk.effective_timeline_gen(&batch.path) {
-            Timeline::append_log(&batch.path, &batch.bytes, false)?;
+            let offset = Timeline::append_log(&batch.path, &batch.bytes, false)?;
+            timeline.ack_saved(&batch.rows, offset);
             disk.record_timeline_gen(batch.path, io_gen);
         }
     }
-    timeline.ack_saved(&batch.rows);
     Ok(())
 }
 
@@ -174,13 +190,38 @@ impl Host {
         write_res
     }
 
-    pub(super) fn load_timeline_locked(&self, path: PathBuf) -> io::Result<Timeline> {
-        let _disk = self
+    pub(super) fn publish_staged(
+        &self,
+        staged: StagedLog,
+        generation: u64,
+    ) -> io::Result<(Timeline, usize)> {
+        let mut disk = self
             .storage
             .io_lock
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        Timeline::load(path)
+        if disk.effective_timeline_gen(staged.timeline.path()) != generation {
+            return Err(io::Error::other("The timeline changed while loading"));
+        }
+        let replaced = staged.replaces_log();
+        let result = staged.publish()?;
+        if replaced {
+            let next = self.storage.timeline_io_gen.get().wrapping_add(1);
+            self.storage.timeline_io_gen.set(next);
+            disk.record_timeline_gen(result.0.path().to_owned(), next);
+        }
+        Ok(result)
+    }
+
+    pub(super) fn load_timeline_locked(&self, path: PathBuf) -> io::Result<Timeline> {
+        let generation = self
+            .storage
+            .io_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .effective_timeline_gen(&path);
+        self.publish_staged(StagedLog::open(&path, false)?, generation)
+            .map(|(timeline, _)| timeline)
     }
 
     pub(crate) fn watch_agents(&mut self, ids: &[String]) {
@@ -198,6 +239,9 @@ impl Host {
                     *count -= 1;
                 }
             }
+        }
+        if !ids.is_empty() {
+            self.evict_idle_timelines("");
         }
     }
 
@@ -222,8 +266,21 @@ impl Host {
     }
 
     pub(super) fn evict_idle_timelines(&mut self, keep_key: &str) {
+        self.evict_over_budget(keep_key, MAX_IDLE_TIMELINE_BYTES)
+    }
+
+    pub(super) fn evict_over_budget(&mut self, keep_key: &str, byte_limit: usize) {
         let mut failed: HashSet<String> = HashSet::new();
-        while self.storage.timelines.len() > MAX_WARM_TIMELINES {
+        while self.storage.timelines.len() > MAX_WARM_TIMELINES
+            || self
+                .storage
+                .timelines
+                .iter()
+                .filter(|(key, _)| !self.is_timeline_pinned(key))
+                .map(|(_, t)| t.estimated_bytes())
+                .sum::<usize>()
+                > byte_limit
+        {
             let victim = self
                 .storage
                 .timelines
@@ -268,59 +325,7 @@ impl Host {
             return Err("Unknown conversation".into());
         }
         if !self.storage.timelines.contains_key(agent) {
-            if agent.is_empty()
-                || !agent
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-            {
-                return Err("Unknown conversation".into());
-            }
-            let path = self.home.join("timelines").join(format!("{agent}.jsonl"));
-            let mut timeline = self
-                .load_timeline_locked(path)
-                .map_err(|error| error.to_string())?;
-            let record = &self.state.agents[agent];
-            if timeline.is_empty()
-                && timeline.seq() == 0
-                && let Some(session) = record
-                    .pointer("/persistence/sessionId")
-                    .and_then(Value::as_str)
-                && let Some(provider) = record["provider"].as_str()
-            {
-                let config = crate::config::read(&self.home).map_err(|error| error.to_string())?;
-                let settings = &config["providers"][provider];
-                if let Some(family) = provider::family(provider, settings) {
-                    let (said, end) = match crate::history::record(family, settings, session) {
-                        Some(path) => crate::history::since(family, &path, 0).unwrap_or_default(),
-                        None => (crate::history::read(family, settings, session), 0),
-                    };
-                    for item in &said {
-                        timeline.push(item);
-                    }
-                    save_timeline_with(
-                        &self.storage.io_lock,
-                        &self.storage.timeline_io_gen,
-                        &mut timeline,
-                    )
-                    .map_err(|error| error.to_string())?;
-                    if end > 0 && !said.is_empty() {
-                        self.state.agents.get_mut(agent).unwrap()["readTo"] = json!(end);
-                        self.persist().map_err(|error| error.to_string())?;
-                    }
-                }
-            }
-            if !self.sessions.live.contains_key(agent) {
-                for item in timeline.unfinished("canceled") {
-                    timeline.push(&item);
-                }
-                save_timeline_with(
-                    &self.storage.io_lock,
-                    &self.storage.timeline_io_gen,
-                    &mut timeline,
-                )
-                .map_err(|error| error.to_string())?;
-            }
-            self.insert_timeline(agent.to_owned(), timeline);
+            self.load_agent_timeline(agent)?;
         } else {
             self.touch_timeline(agent);
         }
@@ -361,7 +366,9 @@ impl Host {
     pub(super) fn forget(&mut self, agents: &[String]) -> io::Result<()> {
         for agent in agents {
             let started = format!("{agent}/");
-            self.state.agents.remove(agent);
+            if let Some(record) = self.state.agents.remove(agent) {
+                crate::peers::orphaned(&record["agentHost"]);
+            }
             self.state.subagents.remove(agent);
             self.state.dismissed_subagents.remove(agent);
             self.state.inbox.remove(agent);

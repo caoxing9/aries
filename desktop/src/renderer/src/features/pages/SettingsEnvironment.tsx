@@ -149,7 +149,7 @@ function VarRow({ v, from, onEdit, onRemove }: { v: EnvVar; from?: string; onEdi
         </span>
       )
     ) : (
-      <span className="text-[11.5px] break-all">
+      <span className="text-xs break-all">
         {from && <span>{from} · </span>}
         <span className="font-mono">{describe(v)}</span>
       </span>
@@ -158,7 +158,7 @@ function VarRow({ v, from, onEdit, onRemove }: { v: EnvVar; from?: string; onEdi
     <SRow
       title={
         <span className="flex items-center gap-2">
-          <span className="font-mono text-[13px]">{v.name}</span>
+          <span className="font-mono text-sm">{v.name}</span>
           {v.source === '1password' && <Badge tone="primary">1Password</Badge>}
         </span>
       }
@@ -166,15 +166,15 @@ function VarRow({ v, from, onEdit, onRemove }: { v: EnvVar; from?: string; onEdi
     >
       {v.source === '1password' && (
         <Button size="sm" variant="ghost" onClick={runCheck} disabled={check === 'checking'}>
-          {check === 'checking' ? <Spinner className="size-3.5" /> : <Check />}
+          {check === 'checking' ? <Spinner className="size-(--icon-sm)" /> : <Check />}
           {t('Check')}
         </Button>
       )}
       <Button size="icon" variant="ghost" className="size-7" aria-label={t('Edit')} onClick={onEdit}>
-        <Pencil className="size-3.5" />
+        <Pencil className="size-(--icon-sm)" />
       </Button>
       <Button size="icon" variant="ghost" className="size-7" aria-label={t('Remove')} onClick={onRemove}>
-        <Trash2 className="size-3.5" />
+        <Trash2 className="size-(--icon-sm)" />
       </Button>
     </SRow>
   )
@@ -275,7 +275,7 @@ function VarForm({
           }}
         />
       )}
-      <div className="flex items-center gap-2 text-[12px] text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span className="flex-1">
           {!secret
             ? t('Shown here as it is')
@@ -290,7 +290,7 @@ function VarForm({
           {t('Cancel')}
         </Button>
         <Button size="sm" onClick={save} disabled={saving || !!problem || missingValue}>
-          {saving && <Spinner className="size-3.5" />}
+          {saving && <Spinner className="size-(--icon-sm)" />}
           {t('Save')}
         </Button>
       </div>
@@ -381,7 +381,7 @@ function OnePasswordReadRows({
         <SRow
           title={
             <span className="flex items-center gap-1.5">
-              <ShieldCheck className="size-3.5 text-success" />
+              <ShieldCheck className="size-(--icon-sm) text-success" />
               {t('Service account connected')}
             </span>
           }
@@ -395,7 +395,7 @@ function OnePasswordReadRows({
       {choice === 'serviceAccount' && !serviceAccount && (
         <SBlock>
           <div ref={form} className="flex flex-col gap-3">
-            <ol className="flex list-decimal flex-col gap-1 pl-4 text-[12.5px] leading-relaxed text-muted-foreground">
+            <ol className="flex list-decimal flex-col gap-1 pl-4 text-sm leading-relaxed text-muted-foreground">
               <li>
                 {t(
                   'In 1Password, make a vault for agents, such as “Aries”, and move into it only the secrets they need. A service account cannot read your Private or Employee vault.',
@@ -420,12 +420,12 @@ function OnePasswordReadRows({
                 }}
                 placeholder="ops_…"
                 aria-label={t('Service account token')}
-                className="flex-1 font-mono text-[12px]"
+                className="flex-1 font-mono text-xs"
                 autoComplete="off"
                 spellCheck={false}
               />
               <Button size="sm" disabled={busy || !token.trim()} onClick={() => send(token.trim())}>
-                {busy && <Spinner className="size-3.5" />}
+                {busy && <Spinner className="size-(--icon-sm)" />}
                 {t('Connect')}
               </Button>
             </div>
@@ -582,7 +582,7 @@ function OnePasswordCliCard({ refresh }: { refresh: number }) {
     <SCard>
       <SRow id="env-1password-cli" title={t('1Password CLI')} hint={hint}>
         <Button size="sm" variant="secondary" onClick={update} disabled={updating}>
-          {updating && <Spinner className="size-3.5" />}
+          {updating && <Spinner className="size-(--icon-sm)" />}
           {status.installed ? t('Update') : t('Install')}
         </Button>
       </SRow>
@@ -645,7 +645,7 @@ export function EnvironmentSection() {
   const tab = (k: Kind, label: string) => (
     <span className="flex items-center gap-1.5">
       {label}
-      <span className="text-[11px] tabular-nums opacity-60">{count(k)}</span>
+      <span className="text-2xs tabular-nums opacity-60">{count(k)}</span>
     </span>
   )
   const secrets = kind === 'secrets'
@@ -708,7 +708,7 @@ export function EnvironmentSection() {
           ) : null}
           {ofKind.length > 0 &&
             (shown.length === 0 ? (
-              <div className="py-8 text-center text-[12.5px] text-muted-foreground">{t('Nothing matches')}</div>
+              <div className="py-8 text-center text-sm text-muted-foreground">{t('Nothing matches')}</div>
             ) : (
               <div key={kind} ref={list} className="scroll-thin max-h-[min(480px,60vh)] overflow-y-auto">
                 {shown.map((v) =>
@@ -760,7 +760,7 @@ export function EnvironmentSection() {
             )}
           </div>
         </SCard>
-        <p className="px-1 text-[12px] leading-snug text-muted-foreground">
+        <p className="px-1 text-xs text-muted-foreground">
           {secrets
             ? t(
                 'Secrets are kept on this Mac, or in 1Password, and never shown again. Every agent, Claude, Codex, Gemini and the rest, has them set and is told their names, never their values. A change reaches a conversation at its next message.',

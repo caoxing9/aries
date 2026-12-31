@@ -186,7 +186,7 @@ pub(crate) fn enrich_tool_detail_with_raw(
     if is_err {
         detail["outputIsError"] = json!(true);
     }
-    let scope = build_orch_scope(detail, raw_output, is_mcp);
+    let scope = build_orch_scope(name, detail, raw_output, is_mcp);
     if scope.is_none() && !has_existing_actions {
         return;
     }
@@ -326,16 +326,7 @@ fn canonical_action(raw: &str, op: Option<&str>) -> Option<&'static str> {
 }
 
 fn is_orch_mcp_name(name: &str) -> bool {
-    let lower = name.trim().to_ascii_lowercase();
-    let norm = lower
-        .strip_prefix("mcp tool ")
-        .map_or(lower.as_str(), str::trim_start);
-    if norm.is_empty() || norm.bytes().any(|b| b.is_ascii_whitespace()) {
-        return false;
-    }
-    norm.strip_suffix("aries_orch")
-        .or_else(|| norm.strip_suffix("aries-orch"))
-        .is_some_and(|p| p.is_empty() || p.ends_with("__") || p.ends_with(['.', '/', ':']))
+    super::mcp::parse_orch_mcp_call(name).is_some()
 }
 
 fn is_legacy_mcp_shell_name(name: &str) -> bool {
@@ -440,12 +431,22 @@ fn infer_json_action(obj: &Value) -> Option<&'static str> {
     }
 }
 
-fn build_mcp_scope(detail: &Value, raw_output: &Value) -> OrchCallScope {
+fn build_mcp_scope(name: &str, detail: &Value, raw_output: &Value) -> OrchCallScope {
     let mut scope = OrchCallScope {
         is_mcp: true,
         ..OrchCallScope::default()
     };
     let input = extract_mcp_input(detail);
+    let named_action = match super::mcp::parse_orch_mcp_call(name) {
+        Some(parsed) => match parsed.call {
+            super::mcp::OrchMcpCall::Tool(tool) => {
+                let op = input.as_ref().and_then(|o| non_empty(&o["op"]));
+                canonical_action(tool.action_name(), op)
+            }
+            super::mcp::OrchMcpCall::LegacyMultiplex => None,
+        },
+        None => None,
+    };
     let partial = ["input", "arguments"].into_iter().find_map(|k| {
         let val = detail[k]
             .as_str()?
@@ -459,9 +460,12 @@ fn build_mcp_scope(detail: &Value, raw_output: &Value) -> OrchCallScope {
             .next()?;
         canonical_action(val, None)
     });
-    let action = input
-        .as_ref()
-        .and_then(|o| canonical_action(non_empty(&o["action"])?, non_empty(&o["op"])))
+    let action = named_action
+        .or_else(|| {
+            input
+                .as_ref()
+                .and_then(|o| canonical_action(non_empty(&o["action"])?, non_empty(&o["op"])))
+        })
         .or(partial)
         .or_else(|| {
             extract_first_json(raw_output)
@@ -638,9 +642,14 @@ fn parse_shell_segment(argv: &[String], scope: &mut OrchCallScope) {
     }
 }
 
-fn build_orch_scope(detail: &Value, raw_output: &Value, is_mcp: bool) -> Option<OrchCallScope> {
+fn build_orch_scope(
+    name: &str,
+    detail: &Value,
+    raw_output: &Value,
+    is_mcp: bool,
+) -> Option<OrchCallScope> {
     if is_mcp {
-        return Some(build_mcp_scope(detail, raw_output));
+        return Some(build_mcp_scope(name, detail, raw_output));
     }
     let stmts = (detail["type"] == "shell")
         .then(|| detail["command"].as_str())

@@ -28,15 +28,15 @@ function List({ workspace }: { workspace: Workspace }) {
       }}
     >
       <div className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
-        <FileDiff className="size-[17px] shrink-0 text-muted-foreground" />
+        <FileDiff className="size-(--icon-lg) shrink-0 text-muted-foreground" />
         <Command.Input
           autoFocus
           placeholder={t('Find a changed file…')}
-          className="h-full flex-1 bg-transparent text-[16px] outline-none placeholder:text-muted-foreground/80"
+          className="h-full flex-1 bg-transparent text-xl outline-none placeholder:text-muted-foreground/80"
         />
       </div>
       <Command.List className="scroll-thin h-[364px] overflow-y-auto py-2">
-        <Command.Empty className="p-4 text-[14px] text-muted-foreground">{t('No changed files')}</Command.Empty>
+        <Command.Empty className="p-4 text-base text-muted-foreground">{t('No changed files')}</Command.Empty>
         {(files ?? []).map((f) => {
           const { name, dir } = splitPath(f.path)
           return (
@@ -50,10 +50,10 @@ function List({ workspace }: { workspace: Workspace }) {
               }}
               className="mx-2 flex h-9 cursor-default items-center gap-2 rounded-lg px-3 data-[selected=true]:bg-accent"
             >
-              <span className="shrink-0 text-[14px]">{name}</span>
-              <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground/70">{dir}</span>
-              <span className="font-mono text-[12px] text-success">+{f.additions}</span>
-              <span className="font-mono text-[12px] text-destructive">−{f.deletions}</span>
+              <span className="shrink-0 text-base">{name}</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/70">{dir}</span>
+              <span className="font-mono text-xs text-success">+{f.additions}</span>
+              <span className="font-mono text-xs text-destructive">−{f.deletions}</span>
             </Command.Item>
           )
         })}

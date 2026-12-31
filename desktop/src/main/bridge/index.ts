@@ -44,7 +44,7 @@ import {
 import { deviceName, resolveDeviceName } from './net'
 import { readPrefs, writePrefs } from '../prefs'
 import { sendToAll, showMainWindow } from '../window'
-import { forgetComputer, lentHosts, startBorrow } from '../borrow'
+import { computersChanged, forgetComputer, lentHosts, startBorrow } from '../borrow'
 import { P2pDialer } from './p2p'
 import { PairError, type ProxyStatus, RemoteProxy, requestPair } from './remote'
 
@@ -111,6 +111,7 @@ const connNames = new Map<number, string>()
 const QUIET_MS = 600_000
 
 function send(event: HostsEvent): void {
+  if (event.type === 'hosts') computersChanged()
   sendToAll('hosts:event', event)
 }
 
@@ -493,6 +494,17 @@ export function startHosts(): void {
       return h ? hostLabel(h) : null
     },
     trusted: isTrusted,
+    computers: () =>
+      loadHosts()
+        .hosts.filter(agentsOnly)
+        .map((h) => ({ id: h.id, name: hostLabel(h), trusted: h.trusted === true })),
+    homes: () =>
+      localService()
+        ? [serviceHome(), ...spaces().flatMap((s) => spaceHomeOf(s.url) ?? [])].filter(
+            (home, i) => i === 0 || running(home),
+          )
+        : [],
+    local: endpointIn,
   })
 }
 

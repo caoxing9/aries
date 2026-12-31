@@ -65,7 +65,7 @@ function HeaderButton({ label, onClick, children }: { label: string; onClick: ()
       aria-label={label}
       title={label}
       onClick={onClick}
-      className="no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-4"
+      className="no-drag flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground [&>svg]:size-(--icon-md)"
     >
       {children}
     </button>
@@ -134,7 +134,7 @@ export function WorkspaceView({ workspaceId, agentId }: { workspaceId: string; a
                   <HeaderItems workspace={workspace} slot="branch" />
                   <div className="flex-1" />
                   {fits && showUsage && <UsageSummary agent={activeAgent} />}
-                  {agent && !drafting && <AgentTools />}
+                  {agent && !drafting && <AgentTools agentId={agent.id} />}
                   <SessionInspectorTrigger
                     agent={activeAgent}
                     open={summaryMode !== 'hidden'}

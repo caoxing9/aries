@@ -187,6 +187,7 @@ pub(crate) async fn background_sessions() -> Vec<String> {
     }
     background_sessions_with(Arc::clone(&BACKGROUND_LIST), || {
         crate::provider::on_host("claude")
+            .filter(|program| !crate::provider::system_asks_first(program))
     })
     .await
 }
@@ -353,28 +354,6 @@ pub(crate) fn with_skills_marked(mut commands: Value) -> Value {
     commands
 }
 
-pub(super) fn claude_isolated_ro_guarded(start: &Start) -> bool {
-    matches!(
-        &start.access_policy,
-        AccessPolicy::IsolatedDir {
-            run_dir,
-            workspace_dir,
-            board_shared_dir,
-            git_dir,
-            autonomous: true,
-        } if (git_dir.is_none() && !workspace_dir.is_empty() && workspace_dir != run_dir)
-            || board_shared_dir.is_some()
-    ) && matches!(start.mode.as_str(), "acceptEdits" | "auto")
-}
-
-pub(super) fn effective_cli_mode(start: &Start) -> &str {
-    if claude_isolated_ro_guarded(start) {
-        "default"
-    } else {
-        start.mode.as_str()
-    }
-}
-
 pub(super) fn build_cli_args(start: &Start) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
@@ -392,7 +371,7 @@ pub(super) fn build_cli_args(start: &Start) -> Vec<String> {
     ]
     .map(str::to_owned)
     .into();
-    args.push(effective_cli_mode(start).to_owned());
+    args.push(start.mode.clone());
     for (flag, value) in [("--model", &start.model), ("--effort", &start.thinking)] {
         if let Some(value) = value {
             args.extend([flag.to_owned(), value.clone()]);

@@ -443,12 +443,20 @@ fn codex_windows(limits: &Value) -> Vec<Value> {
 }
 
 async fn codex_usage_uncached(name: &str, settings: &Value) -> Option<Value> {
-    provider::executable("codex", settings)?;
+    let program = provider::executable("codex", settings)?;
     let label = settings["label"]
         .as_str()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or(if name == "codex" { "Codex" } else { name });
+    if provider::system_asks_first(&program) {
+        return Some(crate::agent_usage::unread(
+            name,
+            "codex",
+            label,
+            provider::NOT_OPENED_YET,
+        ));
+    }
     Some(
         match codex(settings, "account/rateLimits/read", &Value::Null).await {
             Ok(limits) => {
@@ -527,7 +535,7 @@ pub async fn handle(request: &Value, home: &Path) -> Result<Value, String> {
             let config = crate::config::read(home).map_err(|error| error.to_string())?;
             let list = codex_providers(&config);
             let tasks = list.into_iter().map(|(name, settings)| async move {
-                provider::executable("codex", &settings)?;
+                provider::unattended_executable("codex", &settings)?;
                 Some(
                     match codex(&settings, "account/rateLimits/read", &Value::Null).await {
                         Ok(limits) => credits(&name, &limits["rateLimitResetCredits"]),

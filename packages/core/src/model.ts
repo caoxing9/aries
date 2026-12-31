@@ -169,7 +169,80 @@ export interface ProviderCapabilities {
   experiments?: ProviderExperimentCapabilities
 }
 
+export type AgentRoleWorkspace = 'shared' | 'isolated'
+export type AgentRoleContext = 'clean' | 'brief' | 'diff' | 'fork'
+export type AgentRoleShortcut = 'review' | 'btw'
+
+export interface AgentRole {
+  id: string
+  name: string
+  provider: string
+  icon?: string
+  description?: string
+  instructions?: string
+  model?: string
+  modeId?: string
+  thinkingOptionId?: string
+  workspace?: AgentRoleWorkspace
+  context?: AgentRoleContext
+  notifyParent?: boolean
+  shortcut?: AgentRoleShortcut
+}
+
+function roleWorkspaceOf(v: unknown): AgentRoleWorkspace | undefined {
+  const s = str(v, 'workspace')
+  return s === 'shared' || s === 'isolated' ? s : undefined
+}
+
+function roleContextOf(v: unknown): AgentRoleContext | undefined {
+  const s = str(v, 'context')
+  return s === 'clean' || s === 'brief' || s === 'diff' || s === 'fork' ? s : undefined
+}
+
+function roleShortcutOf(v: unknown): AgentRoleShortcut | undefined {
+  const s = str(v, 'shortcut')
+  return s === 'review' || s === 'btw' ? s : undefined
+}
+
+export function agentRolesOf(value: unknown): AgentRole[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    const id = str(entry, 'id')
+    const name = str(entry, 'name')
+    const provider = str(entry, 'provider')
+    if (!id || !name || !provider) return []
+    const icon = str(entry, 'icon')
+    const description = str(entry, 'description')
+    const instructions = str(entry, 'instructions')
+    const model = str(entry, 'model')
+    const modeId = str(entry, 'modeId')
+    const thinkingOptionId = str(entry, 'thinkingOptionId')
+    const workspace = roleWorkspaceOf(entry)
+    const context = roleContextOf(entry)
+    const notifyParent = bool(entry, 'notifyParent')
+    const shortcut = roleShortcutOf(entry)
+    return [
+      {
+        id,
+        name,
+        provider,
+        ...(icon ? { icon } : {}),
+        ...(description ? { description } : {}),
+        ...(instructions ? { instructions } : {}),
+        ...(model ? { model } : {}),
+        ...(modeId ? { modeId } : {}),
+        ...(thinkingOptionId ? { thinkingOptionId } : {}),
+        ...(workspace ? { workspace } : {}),
+        ...(context ? { context } : {}),
+        ...(notifyParent !== undefined ? { notifyParent } : {}),
+        ...(shortcut ? { shortcut } : {}),
+      },
+    ]
+  })
+}
+
 export interface Provider {
+  roles?: AgentRole[]
   id: string
   family?: string
   label: string
@@ -269,6 +342,7 @@ export function providerOf(v: unknown): Provider | null {
       }
     })
     .filter((m): m is Model => !!m)
+  const roles = agentRolesOf(arr(v, 'roles'))
   const capabilities = capabilitiesOf(v)
   const defaultModel = str(v, 'defaultModel')
   const defaultThinking = str(v, 'defaultThinking')
@@ -292,6 +366,7 @@ export function providerOf(v: unknown): Provider | null {
     ...(allowAutoRoute !== undefined ? { allowAutoRoute } : {}),
     ...(orchestrationNote ? { orchestrationNote } : {}),
     ...(catalogClientVersion ? { catalogClientVersion } : {}),
+    ...(roles.length ? { roles } : {}),
     ...(capabilities ? { capabilities } : {}),
     ...(plan ? { plan } : {}),
   }
@@ -712,6 +787,7 @@ export interface Agent {
   workspaceId?: string
   title: string
   provider: string
+  agentOf?: string
   cwd: string
   model?: string
   modeId?: string
@@ -740,10 +816,12 @@ export interface Agent {
   sessionId?: string
   features?: Feature[]
   additionalDirectories?: string[]
+  agentRoleName?: string
   lineage?: AgentLineage
   segments?: AgentSegment[]
   collaborationStopped?: boolean
   consecutiveWorkerFailures?: number
+  workerFailureLimit?: number
   pendingInboxCount?: number
   waitingOnWorkers?: number
   continueAt?: string
@@ -961,10 +1039,16 @@ export function agentOf(v: unknown): Agent | null {
   const labels = obj(v, 'labels')
   const title = str(v, 'title')
   const extraDirs = arr(v, 'additionalDirectories').filter((d): d is string => typeof d === 'string' && !!d.trim())
+  const agentRoleName = str(v, 'agentRoleName')?.trim()
   const lineage = lineageOf(v)
   const segments = segmentsOf(v)
   const collaborationStopped = bool(v, 'collaborationStopped')
   const consecutiveWorkerFailures = num(v, 'consecutiveWorkerFailures')
+  const rawWorkerFailureLimit = num(v, 'workerFailureLimit')
+  const workerFailureLimit =
+    rawWorkerFailureLimit !== undefined && Number.isInteger(rawWorkerFailureLimit) && rawWorkerFailureLimit >= 1
+      ? rawWorkerFailureLimit
+      : undefined
   const pendingInboxCount = num(v, 'pendingInboxCount')
   const waitingOnWorkers = num(v, 'waitingOnWorkers')
   const orchStats = orchStatsOf(v)
@@ -990,6 +1074,7 @@ export function agentOf(v: unknown): Agent | null {
     contextMax: num(usage, 'contextWindowMaxTokens'),
     costUsd: num(usage, 'totalCostUsd'),
     status: str(v, 'status') ?? 'idle',
+    ...(str(obj(v, 'agentHost'), 'name') ? { agentOf: str(obj(v, 'agentHost'), 'name') } : {}),
     requiresAttention: bool(v, 'requiresAttention') ?? false,
     attentionReason: str(v, 'attentionReason'),
     ...(str(v, 'lastError') ? { lastError: str(v, 'lastError') } : {}),
@@ -1018,10 +1103,12 @@ export function agentOf(v: unknown): Agent | null {
     sessionId: str(obj(v, 'persistence'), 'sessionId'),
     features: featuresOf(v),
     ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}),
+    ...(agentRoleName ? { agentRoleName } : {}),
     ...(lineage ? { lineage } : {}),
     ...(segments.length ? { segments } : {}),
     ...(collaborationStopped ? { collaborationStopped } : {}),
     ...(consecutiveWorkerFailures ? { consecutiveWorkerFailures } : {}),
+    ...(workerFailureLimit !== undefined ? { workerFailureLimit } : {}),
     ...(pendingInboxCount ? { pendingInboxCount } : {}),
     ...(waitingOnWorkers ? { waitingOnWorkers } : {}),
     ...(str(v, 'continueAt') ? { continueAt: str(v, 'continueAt') } : {}),
@@ -1109,6 +1196,17 @@ export function hasCleanableWorkerWorktree(a: Agent): boolean {
 }
 
 export const MAX_CONSECUTIVE_WORKER_FAILURES = 3
+
+export function workerFailureLimitOf(a: Pick<Agent, 'workerFailureLimit'>): number {
+  const limit = a.workerFailureLimit
+  return typeof limit === 'number' && Number.isInteger(limit) && limit >= 1 ? limit : MAX_CONSECUTIVE_WORKER_FAILURES
+}
+
+export function isWorkerFailureBreakerTripped(
+  a: Pick<Agent, 'consecutiveWorkerFailures' | 'workerFailureLimit'>,
+): boolean {
+  return (a.consecutiveWorkerFailures ?? 0) >= workerFailureLimitOf(a)
+}
 
 export interface WorkerPhaseGroup {
   id: string

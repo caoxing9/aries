@@ -3,8 +3,8 @@ import type { RowStatus } from '@aries/core/sidebar'
 import { Icon } from './Icon'
 import { WorkingMark } from './WorkingMark'
 
-export function StatusGlyph({ status }: { status: RowStatus }) {
-  if (status === 'running') return <WorkingMark size={17} />
+export function StatusGlyph({ status, hostId }: { status: RowStatus; hostId?: string }) {
+  if (status === 'running') return <WorkingMark size={17} hostId={hostId} />
   if (status === 'needs-you') return <Icon sf="hand.raised.fill" md="pan-tool" size={16} color="warning" />
   if (status === 'waiting') return <Icon sf="clock" md="schedule" size={16} color="muted-foreground" />
   if (status === 'failed') return <Icon sf="exclamationmark.circle.fill" md="error" size={16} color="destructive" />

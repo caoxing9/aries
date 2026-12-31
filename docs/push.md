@@ -65,6 +65,9 @@ its reply says it.
   hear of it.
 - A plan's limit passing 80% and 95%: the app watches the plans and asks
   the service to push it (`aries.push.usage.request {label, percent, ends}`).
+- An integration whose sign-in was lost (its `status` or `use` exits 77): once,
+  when a `use` first meets it, until someone signs in again. It goes to the
+  devices that hear of failures, and has no actions on it.
 - Each kind can be turned off on the phone (Turn finished, Approvals,
   Questions and errors, Plan limits): `events` in its registration.
 - A subtask's finished turn is not pushed unless the phone turns

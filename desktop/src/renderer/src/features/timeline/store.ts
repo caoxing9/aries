@@ -15,6 +15,7 @@ import { isMainWindow } from '@/lib/window'
 import { share } from '@/store/share'
 import { shownHere } from './shown'
 import { messagePictures } from '@aries/core/conversation'
+import type { TurnFolds } from '@aries/core/fold'
 import { extOf, fileOf, isPicture, nameOf, type Note, type QuotedContext } from '@aries/core/text'
 
 export interface ComposerQuote extends QuotedContext {
@@ -56,6 +57,7 @@ export interface Artifact {
 
 interface TimelineUi {
   folds: Record<string, Record<string, boolean>>
+  turnFolds: Record<string, TurnFolds>
   openTools: Record<string, boolean>
   openThoughts: Record<string, boolean>
   notes: Record<string, Note[]>
@@ -103,6 +105,7 @@ function loadBrowsers(): Record<string, Browser> {
 
 export const useTimelineUi = create<TimelineUi>(() => ({
   folds: {},
+  turnFolds: {},
   openTools: {},
   openThoughts: {},
   notes: {},
@@ -131,6 +134,24 @@ const MAX_OPEN_FLAGS = 200
 
 export function setFold(agentId: string, id: string, open: boolean): void {
   set((s) => ({ folds: { ...s.folds, [agentId]: { ...s.folds[agentId], [id]: open } } }))
+}
+
+const DEFAULT_TURN_FOLDS: TurnFolds = { defaultOpen: false, overrides: {} }
+
+export function turnFoldsOf(state: TimelineUi, agentId: string): TurnFolds {
+  return state.turnFolds[agentId] ?? DEFAULT_TURN_FOLDS
+}
+
+export function setAllTurnsOpen(agentId: string, defaultOpen: boolean): void {
+  set((s) => ({ turnFolds: { ...s.turnFolds, [agentId]: { defaultOpen, overrides: {} } } }))
+}
+
+export function setTurnOpen(agentId: string, id: string, open: boolean): void {
+  set((s) => {
+    const current = turnFoldsOf(s, agentId)
+    const overrides = { ...current.overrides, [id]: open }
+    return { turnFolds: { ...s.turnFolds, [agentId]: { ...current, overrides } } }
+  })
 }
 
 export function toggleTool(callId: string): void {
@@ -753,6 +774,7 @@ function pruneRemovedTimelineAgents(
   }
   if (removed.size === 0) return
   const state = get()
+  let turnFolds = state.turnFolds
   let folds = state.folds
   let foldsChanged = false
   let previews = state.previews
@@ -765,6 +787,10 @@ function pruneRemovedTimelineAgents(
   let quotesChanged = false
   for (const id of removed) {
     seen.delete(id)
+    if (id in turnFolds) {
+      if (turnFolds === state.turnFolds) turnFolds = { ...turnFolds }
+      delete turnFolds[id]
+    }
     if (id in folds) {
       if (!foldsChanged) {
         folds = { ...folds }
@@ -809,6 +835,7 @@ function pruneRemovedTimelineAgents(
   const dropOpenFlags = Object.keys(agents).length === 0 && Object.keys(prevAgents).length > 0
   if (
     !foldsChanged &&
+    turnFolds === state.turnFolds &&
     !previewsChanged &&
     !artifactsChanged &&
     !notesChanged &&
@@ -819,6 +846,7 @@ function pruneRemovedTimelineAgents(
     return
   }
   set({
+    turnFolds,
     ...(foldsChanged ? { folds } : {}),
     ...(previewsChanged ? { previews } : {}),
     ...(artifactsChanged ? { artifacts } : {}),

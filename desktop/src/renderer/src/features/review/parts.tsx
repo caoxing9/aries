@@ -12,7 +12,7 @@ export function Stat({
   className?: string
 }) {
   return (
-    <span className={cn('flex shrink-0 items-center gap-1.5 font-mono text-[12px] tabular-nums', className)}>
+    <span className={cn('flex shrink-0 items-center gap-1.5 font-mono text-xs tabular-nums', className)}>
       <span className="text-success">+{additions}</span>
       <span className="text-destructive">−{deletions}</span>
     </span>
@@ -35,8 +35,8 @@ export function EmptyState({
       <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground [&>svg]:size-5">
         {icon}
       </span>
-      <p className="text-[14px] font-semibold text-foreground">{title}</p>
-      {detail && <p className="text-[12px] leading-[19px] text-muted-foreground">{detail}</p>}
+      <p className="text-base font-semibold text-foreground">{title}</p>
+      {detail && <p className="text-xs text-muted-foreground">{detail}</p>}
       {children}
     </div>
   )
@@ -65,7 +65,7 @@ export function Segmented<T extends string>({
           aria-checked={value === id}
           onClick={() => onChange(id)}
           className={cn(
-            'flex h-7 items-center rounded-md px-2.5 text-[14px] text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+            'flex h-7 items-center rounded-md px-2.5 text-base text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
             value === id && 'bg-background font-medium text-foreground shadow-xs',
           )}
         >

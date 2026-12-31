@@ -179,7 +179,10 @@ export async function messagePictures(
 
 type Tool = Extract<Item, { kind: 'tool' }>
 
-export const isCut = (tool: Tool): boolean => typeof tool.detail.outputCut === 'number'
+export const isCut = (tool: Tool): boolean =>
+  typeof tool.detail.outputCut === 'number' ||
+  typeof tool.detail.commandCut === 'number' ||
+  typeof tool.detail.inputCut === 'number'
 
 const wholes = new WeakMap<Tool['detail'], Promise<Tool>>()
 
@@ -199,7 +202,7 @@ export function wholeTool(client: Pick<ServiceClient, 'request'>, agentId: strin
 
 export function withoutMark(tool: Tool): Tool {
   if (!isCut(tool)) return tool
-  const { outputCut: _cut, ...detail } = tool.detail
+  const { outputCut: _cut, commandCut: _command, inputCut: _input, ...detail } = tool.detail
   return { ...tool, detail }
 }
 

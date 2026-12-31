@@ -12,7 +12,7 @@ function Sheet({ title, children }: { title: string; children: React.ReactNode }
   return (
     <DialogContent className="flex w-[420px] max-w-[92vw] flex-col gap-4 sm:max-w-[420px]">
       <DialogHeader>
-        <DialogTitle className="text-[18px]">{title}</DialogTitle>
+        <DialogTitle>{title}</DialogTitle>
         <DialogDescription className="sr-only">{title}</DialogDescription>
       </DialogHeader>
       {children}
@@ -40,7 +40,7 @@ function CommitDialog({ cwd }: { cwd: string }) {
           onKeyDown={onKeyDown}
           placeholder={t('Commit message (leave empty to generate one)')}
           aria-label={t('Commit message')}
-          className="selectable h-24 resize-none py-2 text-[14px]"
+          className="selectable h-24 resize-none py-2 text-base"
         />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={() => openDialog(null)}>
@@ -93,14 +93,14 @@ function BranchDialog({ cwd }: { cwd: string }) {
         }}
         placeholder={t('Search branches')}
         aria-label={t('Search branches')}
-        className="h-9 text-[14px]"
+        className="h-9 text-base"
       />
       <div className="scroll-thin flex max-h-80 flex-col gap-0.5 overflow-y-auto">
         {error ? (
-          <div className="px-2 py-2 text-[12px] text-destructive">{error}</div>
+          <div className="px-2 py-2 text-xs text-destructive">{error}</div>
         ) : !list ? (
           <div className="flex justify-center py-3">
-            <WorkingMark className="size-4" />
+            <WorkingMark className="size-(--icon-md)" />
           </div>
         ) : (
           list.map((b) => (
@@ -110,8 +110,8 @@ function BranchDialog({ cwd }: { cwd: string }) {
               onClick={() => pick(b)}
               className="flex h-8 w-full shrink-0 items-center gap-2 rounded-lg px-3 text-left outline-none hover:bg-foreground/[0.06] focus-visible:bg-foreground/[0.06]"
             >
-              <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate font-mono text-[14px]">{b}</span>
+              <GitBranch className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+              <span className="truncate font-mono text-base">{b}</span>
             </button>
           ))
         )}

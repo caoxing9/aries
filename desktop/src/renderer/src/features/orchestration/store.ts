@@ -1,13 +1,6 @@
 import { create } from 'zustand'
-import { cleanModelId, type DirectModelTarget } from '@aries/core/mentions'
-import {
-  type Agent,
-  type BoardItem,
-  isSupervisedWorker,
-  type Provider,
-  providerAvailable,
-  providerDefaultModel,
-} from '@aries/core/model'
+import { cleanModelId } from '@aries/core/mentions'
+import { type Agent, type BoardItem, isSupervisedWorker, type Provider, providerAvailable } from '@aries/core/model'
 import {
   type ApplyWorkerChangesOptions,
   type ApplyWorkerChangesResult,
@@ -16,15 +9,20 @@ import {
   createOrchestrationActions,
   defaultHandoffMode,
   defaultOtherProvider as coreDefaultOtherProvider,
+  findShortcutRole,
   type HandoffMode,
+  type RoleShortcut,
+  type ShortcutRoleResolution,
+  shortcutRoleUnavailableMessage,
 } from '@aries/core/orchestration'
 import { type ChildRef } from '@aries/core/subagents'
 import { t } from '@/i18n'
-import { loadTimeline, notify, openAgent, session, setPinnedWatchAgent, useApp } from '@/store/app'
+import { loadTimeline, notify, openAgent, session, setPinnedWatchAgent, showPage, useApp } from '@/store/app'
 import { closeExplorerTab, EXPLORER_FITS, showExplorerTab, useLayout } from '@/store/layout'
+import { useSettings } from '@/store/settings'
+import { resolveDefaultMode } from '../composer/controls'
 import { viewOf } from '../composer/editor'
 import { closeSubagent, openSubagent, useConversation } from '../conversation/store'
-import { orchestrationTargetOf } from '../pages/agentsLib'
 import { usePages } from '../pages/store'
 import { reloadChanges } from '../review/store'
 import { addQuote } from '../timeline/store'
@@ -34,24 +32,40 @@ export {
   type ApplyWorkerChangesOptions,
   type ApplyWorkerChangesResult,
   type BoardItemReadPayload,
+  buildShortcutReviewPrompt,
+  type ConfiguredAgentRole,
   type ContextAttachment,
   type ContextMode,
   defaultHandoffMode,
+  type DelegateRoleState,
   type DelegateSpawnEntry,
   type DelegateTargetChoice,
-  defaultWorktreeMode,
+  describeRolePermissions,
+  findRoleById,
+  findShortcutRole,
   type HandoffMode,
   type MentionDispatchResult,
   modeForRank,
   modeRank,
+  ORCHESTRATION_LIMITS,
+  type OrchestrationLimitKey,
+  parseOrchestrationLimitInput,
   parseRoutePreview,
   pickDefaultCompareWorkers,
   planDelegateSpawns,
+  resolveDelegateRoleState,
+  resolveOrchestrationLimit,
   resolveSelectiveApplyPaths,
+  type RoleContext,
+  type RolePermissionInfo,
+  type RoleShortcut,
+  type RoleWorkspace,
   type RouteCandidatePreview,
   type RoutePreview,
   type RouteSpec,
   type RouteStrategy,
+  type ShortcutRoleResolution,
+  shortcutRoleUnavailableMessage,
   toggleCompareWorker,
   type WorkerArtifactPreview,
   type WorkerArtifactsPayload,
@@ -98,7 +112,6 @@ export interface DelegateDialogOptions {
   includeDiff?: boolean
   notifyParent?: boolean
   defaultProviders?: string[]
-  defaultTargets?: DirectModelTarget[]
   autoRoute?: boolean
   autoRouteStrategy?: 'different_provider' | 'different_family'
 }
@@ -168,9 +181,44 @@ export function openDelegateDialog(agent: Agent, promptOrOpts?: string | Delegat
   set({ delegateDialog: { ...opts, agent, prompt: opts.prompt ?? '' } })
 }
 
+export const openRolesSettings = (): void => showPage('settings', { tab: 'roles' })
+
+export function isShortcutProviderReady(
+  provider: Provider,
+  diagnostics: ReturnType<typeof usePages.getState>['diagnostics'] = usePages.getState().diagnostics,
+): boolean {
+  if (!providerAvailable(provider)) return false
+  const diagnostic = diagnostics[provider.id]
+  if (diagnostic && diagnostic !== 'loading' && diagnostic.login) {
+    return diagnostic.login.signedIn
+  }
+  return true
+}
+
+export function resolveShortcutRole(
+  providers: readonly Provider[],
+  shortcut: RoleShortcut,
+  diagnostics: ReturnType<typeof usePages.getState>['diagnostics'] = usePages.getState().diagnostics,
+): ShortcutRoleResolution {
+  return findShortcutRole(providers, shortcut, (provider) => isShortcutProviderReady(provider, diagnostics))
+}
+
+export function notifyShortcutRoleUnavailable(
+  shortcut: RoleShortcut,
+  status: Exclude<ShortcutRoleResolution, { status: 'ready' }>,
+): void {
+  notify(shortcutRoleUnavailableMessage(shortcut, status), 'error', {
+    label: t('Open Roles'),
+    run: openRolesSettings,
+  })
+}
+
 const actions = createOrchestrationActions({
   getSession: () => session,
   notify,
+  defaultMentionMode: (provider) => resolveDefaultMode(provider, useSettings.getState().defaultPermission),
+  isShortcutProviderReady: (provider) => isShortcutProviderReady(provider),
+  onShortcutRoleUnavailable: notifyShortcutRoleUnavailable,
   onWorkerApplied: (worker, parent) => {
     const cwd = parent?.cwd ?? worker.cwd
     if (cwd) reloadChanges(cwd)
@@ -220,6 +268,7 @@ export const {
   lastAssistantReply,
   previewRoute,
   spawnDelegatedWorkers,
+  spawnShortcutReview,
   spawnReviewWorker,
 } = actions
 
@@ -238,18 +287,6 @@ export function applyWorkerChanges(
           ...(overwrite ? { overwrite } : {}),
         }
   return actions.applyWorkerChanges(worker, opts)
-}
-
-export function configuredOrchestrationTarget(
-  key: 'reviewDefault' | 'sideChatDefault',
-  config = usePages.getState().config,
-  providers = useApp.getState().providers,
-): { provider: string; model?: string } | null {
-  const chosen = orchestrationTargetOf(config, key)
-  if (!chosen) return null
-  const p = providers.find((x) => x.id === chosen.provider && providerAvailable(x))
-  if (!p) return null
-  return { provider: p.id, model: chosen.model ?? providerDefaultModel(p)?.id }
 }
 
 export function defaultOtherProvider(
@@ -459,13 +496,7 @@ export async function spawnSideChat(
     openSideChatDialog(parent, '')
     return null
   }
-  const configured = !provider ? configuredOrchestrationTarget('sideChatDefault') : null
-  const targetProvider = provider || configured?.provider || parent.provider
-  const targetModel =
-    model ??
-    (!provider && configured?.model ? configured.model : undefined) ??
-    (targetProvider === parent.provider ? parent.model : undefined)
-  return actions.spawnSideChat(parent, trimmed, targetProvider, targetModel)
+  return actions.spawnSideChat(parent, trimmed, provider, model)
 }
 
 export function sendWorkerFeedbackToParent(parentId: string, worker: Agent, words: string, closeAfter = false): void {

@@ -94,10 +94,10 @@ pub(super) fn parse_spawn_context(val: &Value) -> Result<Option<SpawnContextSpec
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        Some(m @ ("clean" | "brief" | "attach" | "diff")) => m.to_owned(),
+        Some(m @ ("clean" | "brief" | "attach" | "diff" | "fork")) => m.to_owned(),
         Some(other) => {
             return Err(format!(
-                "Unsupported context mode '{other}' (expected clean, brief, attach, or diff)"
+                "Unsupported context mode '{other}' (expected clean, brief, attach, diff, or fork)"
             ));
         }
         None => {
@@ -286,20 +286,7 @@ pub(super) fn format_review_diff_context(
     )
 }
 
-/// Normalizes isolation strings:
-/// - `reviewer` / `side` always run `shared-readonly`
-/// - `readonly` -> `shared-readonly`
-/// - `isolated` / `worktree` / default -> `worktree` in git repos, `isolated-dir` in non-git folders
-/// - `isolated-dir` -> `isolated-dir`
-/// - `shared` / `shared-rw` -> `shared-rw`
-pub(super) fn normalize_isolation(
-    raw: Option<&str>,
-    role: &str,
-    has_git_head: bool,
-) -> &'static str {
-    if matches!(role, "reviewer" | "side") {
-        return "shared-readonly";
-    }
+pub(super) fn normalize_isolation(raw: Option<&str>, has_git_head: bool) -> &'static str {
     match raw.map(str::trim).unwrap_or_default() {
         "readonly" | "read-only" | "shared-readonly" => "shared-readonly",
         "isolated-dir" => "isolated-dir",
@@ -347,6 +334,10 @@ pub(super) fn build_side_context_brief(
         .filter(|s| !s.trim().is_empty())
 }
 
+pub(crate) fn context_brief(host: &mut Host, agent_id: &str) -> Option<String> {
+    build_side_context_brief(host, agent_id, None, 8_000)
+}
+
 pub(super) fn build_context_brief_inner(
     host: &mut Host,
     agent_id: &str,
@@ -377,7 +368,7 @@ pub(super) fn build_context_brief_inner(
     let mut latest_todos: Vec<(String, String)> = Vec::new();
     let mut turn_count: usize = 0;
 
-    for item in timeline.items() {
+    for item in timeline.resident_items() {
         match item["type"].as_str() {
             Some("user_message") => {
                 if matches!(

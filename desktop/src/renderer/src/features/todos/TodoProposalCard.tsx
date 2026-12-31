@@ -37,15 +37,15 @@ export function TodoProposalCard({
         className="flex size-7 shrink-0 items-center justify-center rounded-full text-primary"
         style={{ background: 'color-mix(in srgb, var(--primary) 12%, transparent)' }}
       >
-        <Sparkles className="size-3.5" />
+        <Sparkles className="size-(--icon-sm)" />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-medium text-foreground">{title}</div>
-        {sub && <div className="truncate font-mono text-[11.5px] text-muted-foreground">{sub}</div>}
+        <div className="truncate text-sm font-medium text-foreground">{title}</div>
+        {sub && <div className="truncate font-mono text-xs text-muted-foreground">{sub}</div>}
       </div>
 
       {!enabled ? (
-        <span className="shrink-0 text-[12px] text-muted-foreground">待办已关闭</span>
+        <span className="shrink-0 text-xs text-muted-foreground">待办已关闭</span>
       ) : !item || status === 'proposed' ? (
         <div className="flex shrink-0 items-center gap-1.5">
           <button
@@ -54,9 +54,9 @@ export function TodoProposalCard({
               playTodoSound('stamp')
               void acceptTodo(todoId)
             }}
-            className="inline-flex h-7 items-center gap-1 rounded-full bg-primary px-3 text-[12px] font-medium text-primary-foreground transition-opacity hover:opacity-90"
+            className="inline-flex h-7 items-center gap-1 rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90"
           >
-            <Check className="size-3" />好
+            <Check className="size-(--icon-xs)" />好
           </button>
           <button
             type="button"
@@ -64,19 +64,19 @@ export function TodoProposalCard({
               playTodoSound('tear')
               void dismissTodo(todoId)
             }}
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-background px-2.5 text-[12px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
           >
-            <X className="size-3" />
+            <X className="size-(--icon-xs)" />
             不用
           </button>
         </div>
       ) : status === 'dismissed' ? (
-        <span className="shrink-0 text-[12px] text-muted-foreground">已忽略</span>
+        <span className="shrink-0 text-xs text-muted-foreground">已忽略</span>
       ) : (
         <button
           type="button"
           onClick={() => showPage('todos')}
-          className="shrink-0 rounded-full bg-secondary px-2.5 py-1 text-[12px] font-medium text-foreground transition-colors hover:bg-accent"
+          className="shrink-0 rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent"
         >
           {status === 'scheduled'
             ? `已记下 · ${formatShortDate(item.schedule.remindAt)}`

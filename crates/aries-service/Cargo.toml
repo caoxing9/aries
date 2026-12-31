@@ -1,6 +1,6 @@
 [package]
 name = "aries-service"
-version = "0.2.298"
+version = "0.2.309"
 edition = "2024"
 publish = false
 license = "Apache-2.0"
@@ -16,6 +16,8 @@ futures-util = { version = "0.3", features = ["sink"] }
 portable-pty = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
+rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
+zstd = "0.14.6"
 # Checks the Cua Driver release it downloads (`computer`).
 sha2 = "0.11"
 toml_edit = "0.25"
@@ -38,3 +40,9 @@ tokio-tungstenite = { version = "0.30", features = ["native-tls"] }
 # Values read from 1Password, kept in the login Keychain between restarts
 # (`vars`), written through its API so no secret is ever on a command line.
 security-framework = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }

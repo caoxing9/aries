@@ -6,11 +6,13 @@ See what is left of each plan, and keep work moving when one runs out.
 
 *Usage*, at the foot of the sidebar, shows each provider's limits and when they reset, and the tokens you used. The same numbers are at the Mac's notch and in the phone's widgets.
 
+On the computer, these numbers are read when you press *Refresh*, on that page or in the top bar's usage card, which also say when they were last read. The page also reads once by itself when it has nothing to show yet. To have Aries read them by itself, choose how often under *Settings › Appearance › Refresh usage*: every 5, 10 or 30 minutes, or hourly.
+
 The ring under the message box is something else: how full this conversation's context is.
 
 ## Before you run out
 
-Aries can notify you when a plan reaches 80% and 95%, and says so above the message box when it is close.
+Aries can notify you when a plan reaches 80% and 95%, and says so above the message box when it is close, going by the last time usage was read.
 
 ## When you do
 

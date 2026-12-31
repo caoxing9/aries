@@ -104,14 +104,14 @@ export function AgentEnvImport({
     )
   } else if (!sources) {
     body = (
-      <div className="flex items-center gap-2 py-8 text-[13px] text-muted-foreground">
-        <Spinner className="size-4" />
+      <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+        <Spinner className="size-(--icon-md)" />
         {t('Reading the agents’ settings…')}
       </div>
     )
   } else if (!source) {
     body = (
-      <p className="py-6 text-center text-[12.5px] leading-relaxed text-muted-foreground">
+      <p className="py-6 text-center text-sm leading-relaxed text-muted-foreground">
         {t(
           'No variables were found in the agents’ settings: Claude’s settings.json env, Codex’s config.toml shell_environment_policy.set or Gemini’s .env.',
         )}
@@ -134,7 +134,7 @@ export function AgentEnvImport({
             aria-label={t('All')}
             onCheckedChange={(v) => setTicked(v === true ? new Set(allowed.map((a) => a.name)) : new Set())}
           />
-          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">{source.path}</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{source.path}</span>
         </div>
         <div className="flex flex-col">
           {source.vars.map((v) => {
@@ -149,17 +149,13 @@ export function AgentEnvImport({
                   onCheckedChange={(c) => toggle(v.name, c === true)}
                 />
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <span
-                    className={
-                      v.refused ? 'truncate font-mono text-[12.5px] opacity-50' : 'truncate font-mono text-[12.5px]'
-                    }
-                  >
+                  <span className={v.refused ? 'truncate font-mono text-sm opacity-50' : 'truncate font-mono text-sm'}>
                     {v.name}
                   </span>
                   {v.refused ? (
-                    <span className="text-[11.5px] text-muted-foreground">{t(v.refused)}</span>
+                    <span className="text-xs text-muted-foreground">{t(v.refused)}</span>
                   ) : v.set ? (
-                    <span className={on ? 'text-[11.5px] text-warning' : 'text-[11.5px] text-muted-foreground'}>
+                    <span className={on ? 'text-xs text-warning' : 'text-xs text-muted-foreground'}>
                       {on ? t('Replaces the one of that name') : t('Already set')}
                     </span>
                   ) : null}
@@ -200,7 +196,7 @@ export function AgentEnvImport({
           </Button>
           {source && (
             <Button onClick={importChosen} disabled={saving || !chosen.length}>
-              {saving && <Spinner className="size-3.5" />}
+              {saving && <Spinner className="size-(--icon-sm)" />}
               {chosen.length === 0 ? t('Import') : chosen.length === 1 ? t('Import 1') : tf('Import {}', chosen.length)}
             </Button>
           )}

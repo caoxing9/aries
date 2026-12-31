@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -59,7 +60,7 @@ while IFS= read -r line; do
           fi
           say '{"type":"assistant","message":{"content":[{"type":"text","text":"Synthesized both Codex workers cleanly."}]}}'
         fi
-      elif printf '%s' "$line" | grep -qE "Side Chat|Side Question"; then
+      elif printf '%s' "$line" | grep -qE "Side Chat|Side Question|What is in README.md"; then
         say '{"type":"assistant","message":{"content":[{"type":"text","text":"README.md contains the heading # A."}]}}'
       elif printf '%s' "$line" | grep -qiE "Cross-Model Review|uncommitted changes"; then
         say '{"type":"assistant","message":{"content":[{"type":"text","text":"Review finding: worker1.txt looks clean; consider adding a doc comment."}]}}'
@@ -122,6 +123,8 @@ while IFS= read -r line; do
           say "{\\"method\\":\\"item/completed\\",\\"params\\":{\\"item\\":{\\"type\\":\\"agentMessage\\",\\"id\\":\\"m1\\",\\"text\\":\\"$reply\\"}}}"
           say '{"method":"turn/completed","params":{"turn":{"id":"turn-live","status":"completed"}}}'
           continue
+        elif printf '%s' "$line" | grep -q "What is in README.md"; then
+          reply="README.md contains the heading # A."
         elif printf '%s' "$line" | grep -qiE "Cross-Model Review|uncommitted changes"; then
           reply="Codex Review: worker1.txt looks good; no blocking issues found."
         elif printf '%s' "$line" | grep -q "Review this fix for stale cache entries"; then
@@ -143,6 +146,22 @@ done
 const t = await launch({
   width: 1360,
   serviceBin: serviceWrapper,
+  providers: {
+    codex: {
+      models: [
+        { id: 'fast', label: 'Fast', isDefault: true, thinkingOptions: [] },
+        {
+          id: 'thorough',
+          label: 'Thorough',
+          defaultThinkingOptionId: 'medium',
+          thinkingOptions: [
+            { id: 'medium', label: 'Medium' },
+            { id: 'high', label: 'High' },
+          ],
+        },
+      ],
+    },
+  },
   files: {
     '.codex/auth.json': JSON.stringify({ tokens: { access_token: 'mock-codex-token' } }),
   },
@@ -215,7 +234,7 @@ try {
     if (await page.getByTestId('delegate-dialog').count()) throw new Error('Unexpected delegation dialog')
   })
 
-  await step('@codex reviews a fix read-only and reports back to the main conversation', async () => {
+  await step('@codex uses the provider mode even when the prompt asks for a review', async () => {
     const box = composer()
     const task = 'Review this fix for stale cache entries'
     await box.fill(`@codex ${task}`)
@@ -227,9 +246,246 @@ try {
     if (mentions.length !== 1 || worker.provider !== 'codex' || worker.lineage.mentionTask !== task) {
       throw new Error('Expected one Codex worker with the original task')
     }
-    if (worker.lineage.isolation !== 'shared-readonly' || !worker.lineage.notifyParent) {
-      throw new Error('Expected a read-only mention with automatic delivery')
+    if (worker.lineage.isolation !== 'worktree' || worker.currentModeId !== 'auto' || !worker.lineage.notifyParent) {
+      throw new Error('Expected the normal Codex permission mode with automatic delivery')
     }
+  })
+
+  const roles = async () => (await t.request('get_daemon_config_request')).config.orchestration.roles
+  const bindRoles = (roles) => t.request('set_daemon_config_request', { config: { orchestration: { roles } } })
+  const openRoles = async () => {
+    await page.keyboard.press('Meta+,')
+    await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Roles', exact: true }).click()
+  }
+  const returnToChat = async () => {
+    await page
+      .locator('[data-testid="conversation-row"], [data-testid="workspace-row"]')
+      .first()
+      .locator('button.text-left')
+      .first()
+      .click({ timeout: 7000 })
+    await composer().waitFor({ timeout: 7000 })
+  }
+  await step('delete all four presets and restore missing roles without overriding a new binding', async () => {
+    await openRoles()
+    const defaults = await roles()
+    assert.deepEqual(
+      defaults.map((role) => role.name),
+      ['worker', 'reviewer', 'side', 'compare'],
+    )
+    await shot('role-presets')
+    for (const role of defaults) {
+      const card = page.getByTestId('role-card-' + role.name)
+      await card.click()
+      await page.getByTestId('role-delete-btn').click()
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click()
+      await card.waitFor({ state: 'detached' })
+    }
+    assert.deepEqual(await roles(), [])
+    await returnToChat()
+    const box = composer()
+    const agents = async () => (await t.request('fetch_agents_request', { page: { limit: 50 } })).entries
+    const before = (await agents()).length
+    await box.fill('/btw this shortcut is unassigned')
+    await box.press('Enter')
+    await page
+      .getByText(/No role is assigned to \/btw/)
+      .first()
+      .waitFor({ timeout: 5000 })
+    assert.equal((await agents()).length, before)
+    await box.fill('/delegate use the provider directly')
+    await box.press('Enter')
+    const dialog = page.getByTestId('delegate-dialog')
+    await dialog.getByRole('button', { name: /Delegate to Codex/i }).waitFor({ timeout: 5000 })
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    await openRoles()
+    const restore = async (id) => {
+      await page.getByTestId(id).click()
+      await page.getByTestId('restore-default-roles-confirm-btn').click()
+      await page.getByTestId('restore-default-roles-dialog').waitFor({ state: 'hidden' })
+    }
+    await restore('empty-restore-default-roles-btn')
+    assert.deepEqual(await roles(), defaults)
+    await page.getByTestId('role-card-compare').click()
+    await page.locator('#role-shortcut').selectOption('review')
+    await page.getByTestId('role-shortcut-transfer-hint').waitFor()
+    await page.getByTestId('role-save-btn').click()
+    await page.getByTestId('role-editor-dialog').waitFor({ state: 'hidden' })
+    await restore('restore-default-roles-btn')
+    assert.deepEqual(
+      (await roles()).filter((r) => r.shortcut === 'review').map((r) => r.name),
+      ['compare'],
+    )
+    await page.getByTestId('role-card-reviewer').click()
+    await page.locator('#role-shortcut').selectOption('review')
+    await page.getByTestId('role-save-btn').click()
+    await page.getByTestId('role-editor-dialog').waitFor({ state: 'hidden' })
+    await returnToChat()
+  })
+
+  await step('change automatic delegation limits and return to role settings', async () => {
+    await page.keyboard.press('Meta+,')
+    const nav = page.getByRole('navigation', { name: 'Settings' })
+    await nav.getByRole('button', { name: 'Multi-agent', exact: true }).click()
+    await page.getByRole('button', { name: 'Advanced', exact: true }).click()
+    const limits = [
+      ['Max delegation depth', 'maxDepth', 4, 7, '256'],
+      ['Max workers per group', 'maxWorkersPerGroup', 4, 8, '0'],
+      ['Consecutive failure limit', 'maxConsecutiveFailures', 3, 5, '2.5'],
+    ]
+    for (const [name, key, defaultValue, custom, invalid] of limits) {
+      const field = page.getByRole('spinbutton', { name })
+      await field.waitFor()
+      assert.equal(await field.inputValue(), String(defaultValue))
+      await field.fill(invalid)
+      await field.press('Enter')
+      assert.equal(await field.inputValue(), String(defaultValue))
+      await field.fill(String(custom))
+      await field.press('Enter')
+      await page.locator('input[aria-label="' + name + '"][value="' + custom + '"]').waitFor({ timeout: 5000 })
+      assert.equal((await t.request('get_daemon_config_request')).config.orchestration[key], custom)
+    }
+    await shot('advanced-delegation-limits')
+    await page.getByRole('button', { name: 'Open Roles', exact: true }).click()
+    await page.getByTestId('role-card-reviewer').waitFor()
+  })
+
+  await step('keep a read-only role read-only across provider changes and reopening', async () => {
+    const card = page.getByTestId('role-card-compare')
+    const dialog = page.getByTestId('role-editor-dialog')
+    const account = dialog.locator('#role-provider')
+    const mode = dialog.locator('#role-mode')
+    await card.click()
+    assert.equal(await account.inputValue(), 'codex')
+    assert.equal(await mode.inputValue(), 'read-only')
+    await account.selectOption('claude')
+    assert.equal(await mode.inputValue(), 'plan')
+    await dialog.getByTestId('role-save-btn').click()
+    await dialog.waitFor({ state: 'hidden' })
+    const saved = (await roles()).find((role) => role.name === 'compare')
+    assert.equal(saved.provider, 'claude')
+    assert.equal(saved.modeId, 'plan')
+    await card.click()
+    assert.equal(await mode.inputValue(), 'plan')
+    await account.selectOption('codex')
+    assert(['read-only', 'plan'].includes(await mode.inputValue()))
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+  })
+
+  await step('create and edit a role with native model, thinking and permissions', async () => {
+    await page.getByTestId('add-role-btn').click()
+    const dialog = page.getByTestId('role-editor-dialog')
+    const field = (id) => dialog.locator('#role-' + id)
+    const save = async () => {
+      await dialog.getByTestId('role-save-btn').click()
+      await dialog.waitFor({ state: 'hidden' })
+    }
+    await field('name').fill('Codex')
+    assert(await dialog.getByTestId('role-save-btn').isDisabled())
+    await field('name').fill('auditor')
+    await field('provider').selectOption('codex')
+    await field('model').selectOption('thorough')
+    await field('thinking').selectOption('high')
+    await field('mode').selectOption('read-only')
+    await field('model').selectOption('fast')
+    assert(await field('thinking').isDisabled())
+    assert.equal(await field('thinking').inputValue(), '')
+    await field('model').selectOption('thorough')
+    assert.equal(await field('thinking').inputValue(), 'medium')
+    await field('thinking').selectOption('high')
+    await field('workspace').selectOption('isolated')
+    await field('context').selectOption('clean')
+    await field('notify-parent').selectOption('true')
+    await field('description').fill('Review changes and report regressions')
+    await save()
+    const created = (await roles()).find((role) => role.name === 'auditor')
+    await page.getByTestId('role-card-auditor').click()
+    for (const [id, expected] of [
+      ['provider', 'codex'],
+      ['mode', 'read-only'],
+      ['model', 'thorough'],
+      ['thinking', 'high'],
+      ['workspace', 'isolated'],
+      ['context', 'clean'],
+      ['notify-parent', 'true'],
+    ]) {
+      assert.equal(await field(id).inputValue(), expected)
+    }
+    await field('instructions').fill('List findings by severity.')
+    await shot('role-settings')
+    await save()
+    const edited = (await roles()).find((role) => role.id === created.id)
+    assert.equal(edited.id, created.id)
+    assert.equal(edited.notifyParent, true)
+    assert.equal(edited.context, 'clean')
+    assert.equal(edited.workspace, 'isolated')
+    assert.equal(edited.instructions, 'List findings by severity.')
+    await returnToChat()
+  })
+
+  await step('a saved role selects the configured account and permission mode from @', async () => {
+    const role = (await roles()).find((item) => item.name === 'auditor')
+    const box = composer()
+    await box.fill('@aud')
+    const option = page.getByText('@auditor', { exact: true }).first()
+    await option.waitFor({ timeout: 7000 })
+    await shot('mention-saved-role')
+    await option.click()
+    if ((await box.textContent()).trim() !== '@auditor') throw new Error('Role was not inserted')
+    await box.fill('@auditor Review this fix for stale cache entries')
+    await box.press('Enter')
+    await page.getByText('I verified the Codex cache expiry finding.').nth(1).waitFor({ timeout: 30_000 })
+    const { entries } = await t.request('fetch_agents_request', { page: { limit: 50 } })
+    const worker = entries.find((agent) => agent.lineage?.userMention && agent.agentRoleId === role.id)
+    if (worker?.provider !== role.provider || worker.currentModeId !== role.modeId) {
+      throw new Error('Expected the saved Codex role and its read-only mode')
+    }
+    assert.equal(worker.model, 'thorough')
+    assert.equal(worker.thinkingOptionId, 'high')
+    await openRoles()
+    await page.getByTestId('role-card-auditor').click()
+    await page.getByTestId('role-delete-btn').click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByTestId('role-card-auditor').waitFor({ state: 'detached' })
+    assert.equal((await roles()).length, 4)
+    await returnToChat()
+  })
+
+  await step('inline role mentions stay editable and send as normal message text', async () => {
+    const saved = await roles()
+    const box = composer()
+    const agents = async () => (await t.request('fetch_agents_request', { page: { limit: 50 } })).entries
+    const count = (await agents()).length
+    const replies = page.getByText('Claude analyzed the repository')
+    const previousReplies = await replies.count()
+    const marks = box.locator('.role-mention')
+    await box.fill('请 @rev')
+    await page.getByRole('option').filter({ hasText: '@reviewer' }).click({ timeout: 7000 })
+    await marks.waitFor({ timeout: 5000 })
+    assert.equal(await box.textContent(), '请 @reviewer ')
+    await box.press('Backspace')
+    await box.press('Backspace')
+    assert.equal(await box.textContent(), '请 @reviewe')
+    assert.equal(await marks.count(), 0)
+    const text = '请 @reviewer @前端开发，检查 contact@reviewer.dev 和 @missing。'
+    await box.fill(text)
+    assert.deepEqual(await marks.allTextContents(), ['@reviewer'])
+    await bindRoles(saved.map((r) => (r.name === 'compare' ? { ...r, name: '前端开发' } : r)))
+    await marks.nth(1).waitFor({ timeout: 5000 })
+    assert.deepEqual(await marks.allTextContents(), ['@reviewer', '@前端开发'])
+    assert.equal(await box.textContent(), text)
+    await shot('inline-role-mentions')
+    await box.press('Enter')
+    const bubble = page.getByTestId('user-message').last().locator('.user-bubble')
+    const sent = bubble.locator('.role-mention')
+    await sent.nth(1).waitFor({ timeout: 7000 })
+    assert.deepEqual(await sent.allTextContents(), ['@reviewer', '@前端开发'])
+    assert.equal(await bubble.textContent(), text)
+    await replies.nth(previousReplies).waitFor({ timeout: 15_000 })
+    assert.equal((await agents()).length, count)
+    await bindRoles(saved)
   })
 
   await step('/btw side chat in right workspace + quote to main', async () => {
@@ -336,13 +592,25 @@ try {
     await page.getByText('Noted user-delegated worker 2 completion.').first().waitFor({ timeout: 30_000 })
   })
 
-  await step('Review changes starts a read-only review on the current account', async () => {
+  await step('Review changes starts the role bound to review', async () => {
     await page.getByRole('button', { name: 'Open a panel' }).click()
     await page.getByRole('menuitem', { name: /Changes/i }).click()
     const changes = page.locator('[data-panel-page="changes"]')
+    const saved = await roles()
+    await bindRoles(saved.map((r) => (r.shortcut === 'review' ? { ...r, name: 'checkAndEdit', modeId: 'auto' } : r)))
+    const writable = changes.getByRole('button', { name: /Review changes · @checkAndEdit/ })
+    await writable.waitFor({ timeout: 5000 })
+    assert.match(await writable.getAttribute('title'), /shared workspace, can edit files/)
+    await bindRoles(saved)
     await changes.getByRole('button', { name: 'Review changes', exact: true }).click()
     const panel = page.getByTestId('workers-panel')
-    await panel.getByText('Review finding: worker1.txt looks clean').first().waitFor({ timeout: 30_000 })
+    const reviewRole = (await roles()).find((role) => role.shortcut === 'review')
+    assert.equal(reviewRole.provider, 'codex')
+    await panel.getByText('Codex Review: worker1.txt looks good').first().waitFor({ timeout: 30_000 })
+    const { entries } = await t.request('fetch_agents_request', { page: { limit: 50 } })
+    assert(
+      entries.some((agent) => agent.agentRoleId === reviewRole.id && agent.lineage?.isolation === 'shared-readonly'),
+    )
     await panel.getByRole('button', { name: 'Send to fix' }).waitFor()
     if (await panel.getByRole('button', { name: /Forward|Retry with another model/ }).count()) {
       throw new Error('Unexpected worker forwarding action')

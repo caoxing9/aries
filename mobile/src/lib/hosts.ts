@@ -1,7 +1,7 @@
-import * as SecureStore from 'expo-secure-store'
 import { create } from 'zustand'
 import { parsePairingLink } from '@aries/bridge/links'
 import { earliestHostsFile, movedEarlier } from './earlier'
+import { keep, readKept } from './keychain'
 
 export interface Host {
   id: string
@@ -55,12 +55,12 @@ async function earlierApp(): Promise<Partial<HostsState> | null> {
 export async function loadHosts(): Promise<void> {
   try {
     await movedEarlier()
-    const saved = await SecureStore.getItemAsync(KEY)
+    const saved = await readKept(KEY)
     const parsed = saved ? (JSON.parse(saved) as Partial<HostsState>) : ((await earlierApp()) ?? {})
     const hosts = Array.isArray(parsed.hosts) ? parsed.hosts : []
     const current = hosts.some((h) => h.id === parsed.current) ? (parsed.current ?? null) : (hosts[0]?.id ?? null)
     useHosts.setState({ hosts, current, all: parsed.all !== false, ready: true })
-    if (!saved && hosts.length) save()
+    if (hosts.length) save()
   } catch {
     useHosts.setState({ ready: true })
   }
@@ -68,7 +68,7 @@ export async function loadHosts(): Promise<void> {
 
 function save(): void {
   const { hosts, current, all } = useHosts.getState()
-  SecureStore.setItemAsync(KEY, JSON.stringify({ hosts, current, all })).catch((error: Error) =>
+  keep(KEY, JSON.stringify({ hosts, current, all })).catch((error: Error) =>
     console.warn('Could not keep the hosts', error.message),
   )
 }

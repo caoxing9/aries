@@ -2,11 +2,12 @@ import { router, Stack } from 'expo-router'
 import { memo, useCallback, useMemo } from 'react'
 import { Alert, Pressable, SectionList, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { type AttentionDecision, isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
+import { type AttentionDecision, isCollaborationPaused } from '@aries/core/attention'
 import {
   type Agent,
   isSupervisedWorker,
   isWorkerActionableForApply,
+  isWorkerFailureBreakerTripped,
   providerFamily,
   workerExecutionReason,
   workerOutcome,
@@ -116,7 +117,7 @@ const ProblemItem = memo(function ProblemItem({ agent: a }: { agent: Agent }) {
     return p && !p.archived ? p : undefined
   })
   const paused = isCollaborationPaused(a)
-  const breakerTripped = (a.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+  const breakerTripped = isWorkerFailureBreakerTripped(a)
   const interrupted = !paused && workerOutcome(a) === 'interrupted'
   const pendingInbox = a.pendingInboxCount ?? 0
   const reason = paused

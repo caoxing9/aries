@@ -1,0 +1,43 @@
+[
+  {
+    "id": "preset-worker",
+    "name": "worker",
+    "icon": "🛠️",
+    "workspace": "isolated",
+    "context": "brief",
+    "notifyParent": true,
+    "instructions": "Carry out the requested task and verify the result. Summarize what changed and any outstanding issues."
+  },
+  {
+    "id": "preset-reviewer",
+    "name": "reviewer",
+    "icon": "🔍",
+    "workspace": "shared",
+    "context": "diff",
+    "notifyParent": false,
+    "shortcut": "review",
+    "modeId": "read-only",
+    "instructions": "Review the current uncommitted changes. Prioritize concrete bugs and regressions, with file locations, reproduction conditions and suggested fixes."
+  },
+  {
+    "id": "preset-side",
+    "name": "side",
+    "icon": "💬",
+    "workspace": "shared",
+    "context": "fork",
+    "notifyParent": false,
+    "shortcut": "btw",
+    "modeId": "read-only",
+    "instructions": "Answer the side question concisely using the parent conversation and relevant workspace context."
+  },
+  {
+    "id": "preset-compare",
+    "name": "compare",
+    "icon": "⚖️",
+    "workspace": "shared",
+    "context": "brief",
+    "notifyParent": true,
+    "modeId": "read-only",
+    "instructions": "Compare the options against the same criteria, explain tradeoffs and recommend an approach."
+  }
+]

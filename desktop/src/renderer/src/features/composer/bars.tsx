@@ -20,9 +20,10 @@ import { isZh, t, tf, useZh } from '@/i18n'
 import type { Agent } from '@aries/core/model'
 import { formatBytes } from '@aries/core/text'
 import { cn } from '@/lib/utils'
-import { client, onConnected, showPage } from '@/store/app'
+import { showPage } from '@/store/app'
 import { type SendBehavior, useSettings } from '@/store/settings'
-import { limitWindow, type ProviderUsage, usageOf } from '../pages/records'
+import { limitWindow } from '../pages/records'
+import { usePlanReading } from '../planLimits'
 import { removeAttachment, useConversation } from '../conversation/store'
 import type { Queued } from '@aries/core/conversation'
 import { ImageViewer, PictureHover } from '../conversation/Attachments'
@@ -38,14 +39,14 @@ export function SentChip({ name, thumb, onOpen }: { name: string; thumb?: string
       role={thumb && onOpen ? 'button' : undefined}
       onClick={thumb ? onOpen : undefined}
       className={cn(
-        'relative -top-px mr-1 ml-px inline-flex h-[18px] max-w-[240px] items-center gap-1 rounded-md border border-primary/20 bg-primary/[0.06] pr-[7px] pl-[3px] align-middle text-[13px] leading-4 first:ml-0',
+        'relative -top-px mr-1 ml-px inline-flex h-[18px] max-w-[240px] items-center gap-1 rounded-md border border-primary/20 bg-primary/[0.06] pr-[7px] pl-[3px] align-middle text-sm leading-4 first:ml-0',
         thumb && onOpen && 'cursor-pointer hover:border-primary/60',
       )}
     >
       {thumb ? (
         <img src={thumb} alt="" className="size-3.5 rounded-[3px] object-cover" />
       ) : (
-        <FileText className="ml-[3px] size-[13px] text-muted-foreground" />
+        <FileText className="ml-[3px] size-(--icon-sm) text-muted-foreground" />
       )}
       <span className="min-w-0 truncate">{chipName(name)}</span>
     </span>
@@ -75,7 +76,7 @@ function RowButton({
           type="button"
           aria-label={label}
           onClick={onClick}
-          className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/70 hover:text-foreground [&_svg]:size-3.5"
+          className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/70 hover:text-foreground [&_svg]:size-(--icon-sm)"
         >
           {children}
         </button>
@@ -108,16 +109,19 @@ export function QueueTrack({ agent }: { agent: Agent }) {
           aria-expanded={open}
           className="-mx-1.5 flex h-6 w-[calc(100%+0.75rem)] items-center gap-1.5 rounded-lg px-1.5 text-left outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring/40"
         >
-          <History className="size-3 shrink-0 text-muted-foreground/70" />
-          <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground/70">{state}</span>
+          <History className="size-(--icon-xs) shrink-0 text-muted-foreground/70" />
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/70">{state}</span>
           <ChevronDown
-            className={cn('size-3 shrink-0 text-muted-foreground/70 transition-transform', open && 'rotate-180')}
+            className={cn(
+              'size-(--icon-xs) shrink-0 text-muted-foreground/70 transition-transform',
+              open && 'rotate-180',
+            )}
           />
         </button>
       ) : (
         <div className="flex h-6 items-center gap-1.5">
-          <History className="size-3 shrink-0 text-muted-foreground/70" />
-          <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground/70">{state}</span>
+          <History className="size-(--icon-xs) shrink-0 text-muted-foreground/70" />
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground/70">{state}</span>
         </div>
       )}
       {shown.map((m) => {
@@ -133,7 +137,7 @@ export function QueueTrack({ agent }: { agent: Agent }) {
         })
         return (
           <div key={m.id} className="flex min-h-8 items-center gap-0.5">
-            <div className="min-w-0 flex-1 truncate text-[13px] leading-8 text-foreground">
+            <div className="min-w-0 flex-1 truncate text-sm leading-8 text-foreground">
               {line}
               {thumbs.map(([name, thumb]) => (
                 <SentChip key={name} name={name} thumb={thumb} onOpen={() => thumb && setPicture(thumb)} />
@@ -182,21 +186,21 @@ export function SendAs({ onSend }: { onSend: (behavior: SendBehavior) => void })
         <button
           type="button"
           aria-label={t('Send as')}
-          className="flex h-7 shrink-0 items-center gap-0.5 rounded-full pr-1.5 pl-2 text-[13px] text-muted-foreground outline-none hover:bg-accent/70 data-[state=open]:bg-accent/70"
+          className="flex h-7 shrink-0 items-center gap-0.5 rounded-full pr-1.5 pl-2 text-sm text-muted-foreground outline-none hover:bg-accent/70 data-[state=open]:bg-accent/70"
         >
           {t(WORDS[now][0])}
-          <ChevronUp className="size-[13px] text-muted-foreground/70" />
+          <ChevronUp className="size-(--icon-sm) text-muted-foreground/70" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end" className="min-w-52 p-1.5">
         {(Object.keys(WORDS) as SendBehavior[]).map((b) => (
           <DropdownMenuItem key={b} onSelect={() => onSend(b)} className="items-center gap-3 px-2 py-2">
             <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-[13.5px]">{t(WORDS[b][0])}</span>
-              <span className="text-[12px] text-muted-foreground">{t(WORDS[b][1])}</span>
+              <span className="text-base">{t(WORDS[b][0])}</span>
+              <span className="text-xs text-muted-foreground">{t(WORDS[b][1])}</span>
             </span>
-            <span className="text-[12px] tracking-widest text-muted-foreground/70">{sendKeys(b, now)}</span>
-            <Check className={cn('size-4', b !== now && 'invisible')} />
+            <span className="text-xs tracking-widest text-muted-foreground/70">{sendKeys(b, now)}</span>
+            <Check className={cn('size-(--icon-md)', b !== now && 'invisible')} />
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
@@ -221,7 +225,7 @@ export function Ring({ pct, className }: { pct: number; className?: string }) {
   const c = 2 * Math.PI * r
   const on = (c * Math.min(100, Math.max(0, pct))) / 100
   return (
-    <svg viewBox="0 0 16 16" className={cn('size-3.5 shrink-0', className)} aria-hidden>
+    <svg viewBox="0 0 16 16" className={cn('size-(--icon-sm) shrink-0', className)} aria-hidden>
       <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity="0.22" strokeWidth="2.5" />
       <circle
         cx="8"
@@ -252,7 +256,7 @@ export function ContextMeter({ agent }: { agent: Agent }) {
           className={cn('flex h-7 shrink-0 cursor-default items-center gap-[5px] rounded-full px-2', tone(pct))}
         >
           <Ring pct={pct} />
-          <span className="font-mono text-[12px]">{label}</span>
+          <span className="font-mono text-xs">{label}</span>
         </button>
       </TooltipTrigger>
       <TooltipContent
@@ -261,8 +265,8 @@ export function ContextMeter({ agent }: { agent: Agent }) {
       >
         <div className="flex flex-col gap-2">
           <div className="flex items-center">
-            <span className="flex-1 text-[13px] font-semibold">{t('Context')}</span>
-            <span className="text-[12px] text-muted-foreground">{tf('{}% used', pct.toFixed(0))}</span>
+            <span className="flex-1 text-sm font-semibold">{t('Context')}</span>
+            <span className="text-xs text-muted-foreground">{tf('{}% used', pct.toFixed(0))}</span>
           </div>
           <div className="h-[5px] rounded-full bg-muted">
             <div
@@ -273,60 +277,13 @@ export function ContextMeter({ agent }: { agent: Agent }) {
               style={{ width: `${pct}%` }}
             />
           </div>
-          <span className="text-[12px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             {tokens(agent.contextUsed)} / {tokens(agent.contextMax)}
           </span>
         </div>
       </TooltipContent>
     </Tooltip>
   )
-}
-
-export const useLimits = create_()
-
-function create_() {
-  let list: ProviderUsage[] = []
-  const listeners = new Set<() => void>()
-  const tell = () => listeners.forEach((l) => l())
-  let atReset: ReturnType<typeof setTimeout> | undefined
-  const untilNextReset = () => {
-    clearTimeout(atReset)
-    const now = Date.now()
-    const next = Math.min(
-      ...list.flatMap((p) => p.windows.map((w) => Date.parse(w.resetsAt ?? ''))).filter((at) => at > now),
-    )
-    if (Number.isFinite(next))
-      atReset = setTimeout(
-        () => {
-          tell()
-          void load()
-        },
-        Math.min(next - now + 2_000, 2 ** 31 - 1),
-      )
-  }
-  const load = () =>
-    client
-      .request('provider.usage.list.request', {}, 90_000)
-      .then((p) => {
-        list = usageOf(p)
-        tell()
-        untilNextReset()
-      })
-      .catch(() => {})
-  let started = false
-  return {
-    get: () => list,
-    refresh: () => void load(),
-    subscribe(l: () => void) {
-      if (!started) {
-        started = true
-        onConnected(() => void load())
-        setInterval(() => void load(), 10 * 60_000)
-      }
-      listeners.add(l)
-      return () => listeners.delete(l)
-    },
-  }
 }
 
 export { limitWindow }
@@ -336,13 +293,7 @@ const heard = new Set<string>()
 export function LimitBanner({ provider, model }: { provider: string; model?: string }) {
   const [, tick] = useState(0)
   useZh()
-  useEffect(() => {
-    const off = useLimits.subscribe(() => tick((n) => n + 1))
-    return () => {
-      off()
-    }
-  }, [])
-  const p = useLimits.get().find((x) => x.id === provider)
+  const p = usePlanReading()?.list.find((x) => x.id === provider)
   if (!p) return null
   const found = (
     [
@@ -368,9 +319,9 @@ export function LimitBanner({ provider, model }: { provider: string; model?: str
   }
   return (
     <div className="mb-2 flex h-10 items-center gap-2 rounded-xl border bg-card pr-1 pl-3" data-testid="limit-banner">
-      <Clock className={cn('size-[15px]', reached ? 'text-destructive' : 'text-muted-foreground')} />
-      <span className="shrink-0 text-[13px]">{t(reached ? found.at : found.near)}</span>
-      {when && <span className="truncate text-[13px] text-muted-foreground">{tf('Resets at {}', when)}</span>}
+      <Clock className={cn('size-(--icon-md)', reached ? 'text-destructive' : 'text-muted-foreground')} />
+      <span className="shrink-0 text-sm">{t(reached ? found.at : found.near)}</span>
+      {when && <span className="truncate text-sm text-muted-foreground">{tf('Resets at {}', when)}</span>}
       <span className="flex-1" />
       <Button size="sm" variant="secondary" onClick={() => showPage('usage')}>
         {t('View usage')}
@@ -411,7 +362,7 @@ export function ChipPreview() {
             <D.Title className="sr-only">{a.name}</D.Title>
             <D.Description className="sr-only">{a.name}</D.Description>
             <img src={a.url} alt={a.name} className="min-h-0 max-w-full flex-1 object-contain" />
-            <span className="truncate text-[13px] text-white">{a.name}</span>
+            <span className="truncate text-sm text-white">{a.name}</span>
           </D.Content>
         </D.Portal>
       </D.Root>
@@ -425,15 +376,15 @@ export function ChipPreview() {
           <div className="flex items-center gap-3">
             <span className="flex size-9 items-center justify-center rounded-lg bg-primary/[0.08]">
               {a.mime.startsWith('image/') ? (
-                <ImageIcon className="size-[18px] text-primary" />
+                <ImageIcon className="size-(--icon-lg) text-primary" />
               ) : (
-                <FileText className="size-[18px] text-primary" />
+                <FileText className="size-(--icon-lg) text-primary" />
               )}
             </span>
-            <D.Title className="line-clamp-2 flex-1 text-[16px] font-medium">{a.name}</D.Title>
+            <D.Title className="line-clamp-2 flex-1 text-xl font-medium">{a.name}</D.Title>
             <D.Description className="sr-only">{a.name}</D.Description>
           </div>
-          <div className="flex flex-col gap-2 text-[14px]">
+          <div className="flex flex-col gap-2 text-base">
             <div className="flex gap-3">
               <span className="w-16 text-muted-foreground">{t('Type')}</span>
               <span className="selectable flex-1 truncate">{a.mime || t('Unknown')}</span>

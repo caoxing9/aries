@@ -20,10 +20,10 @@ export function TitledPage({
   const header = (
     <header className="flex flex-col gap-2">
       <div className="flex items-center gap-2">
-        <h1 className="min-w-0 flex-1 text-[22px] leading-tight font-semibold">{title}</h1>
+        <h1 className="min-w-0 flex-1 text-2xl font-semibold">{title}</h1>
         {actions}
       </div>
-      {about && <p className="text-[14px] leading-[1.45] text-muted-foreground">{about}</p>}
+      {about && <p className="text-sm text-muted-foreground">{about}</p>}
     </header>
   )
   if (toolbar)
@@ -64,7 +64,7 @@ export function SectionCard({ className, ...props }: ComponentProps<'div'>) {
 }
 
 export function SectionLabel({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('text-[12px] font-medium text-muted-foreground', className)}>{children}</div>
+  return <div className={cn('text-xs font-medium text-muted-foreground', className)}>{children}</div>
 }
 
 export type Tone = 'success' | 'warning' | 'danger' | 'muted' | 'accent'
@@ -73,7 +73,7 @@ export function ToneBadge({ tone, children, className }: { tone: Tone; children:
   const variant =
     tone === 'danger' ? 'destructive' : tone === 'muted' ? 'secondary' : tone === 'warning' ? 'outline' : 'default'
   return (
-    <Badge variant={variant} className={cn('h-5 px-2 text-[11.5px]', className)}>
+    <Badge variant={variant} className={cn('h-5 px-2 text-xs', className)}>
       {children}
     </Badge>
   )

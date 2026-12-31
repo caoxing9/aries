@@ -571,6 +571,7 @@ async fn bridged_usage_access_and_monthly_space_cap_enforcement() {
             );
 
             for (req_id, kind, extra) in [
+                ("disk", "usage.disk.request", json!({})),
                 ("bu2", "usage.space_limits.request", json!({})),
                 (
                     "bu3",

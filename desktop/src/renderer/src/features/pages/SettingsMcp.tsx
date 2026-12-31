@@ -198,16 +198,14 @@ function ServerRow({
     >
       <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[13px] font-medium">{entry.name}</span>
+          <span className="truncate text-sm font-medium">{entry.name}</span>
           {entry.server.transport !== 'stdio' && <Badge>{entry.server.transport.toUpperCase()}</Badge>}
           {entry.magpie && <MagpieBadge />}
           {lacking.length > 0 && !magpies && <Badge>{t('Not shared')}</Badge>}
           {differs && <Badge tone="warning">{t('Differs')}</Badge>}
         </div>
         <Marks entry={entry} agents={agents} />
-        <p className="col-span-2 truncate font-mono text-[11.5px] leading-5 text-muted-foreground">
-          {target(entry.server)}
-        </p>
+        <p className="col-span-2 truncate font-mono text-xs text-muted-foreground">{target(entry.server)}</p>
       </div>
       <div
         className="pointer-events-none absolute top-1/2 right-3 flex -translate-y-1/2 items-center gap-1 rounded-lg border bg-popover p-0.5 opacity-0 shadow-sm transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-[[data-state=open]]:pointer-events-auto has-[[data-state=open]]:opacity-100"
@@ -223,7 +221,7 @@ function ServerRow({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button size="icon" variant="ghost" className="size-7" aria-label={tf('Actions for {}', entry.name)}>
-              <MoreHorizontal className="size-4" />
+              <MoreHorizontal className="size-(--icon-md)" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -281,14 +279,14 @@ function Pairs({
         {rows.map(([key, value], i) => (
           <div key={i} className="flex items-center gap-1.5">
             <Input
-              className="h-8 w-[38%] font-mono text-[12px]"
+              className="h-8 w-[38%] font-mono text-xs"
               placeholder={keyHint}
               value={key}
               readOnly={readOnly}
               onChange={(e) => set(i, 0, e.target.value)}
             />
             <Input
-              className="h-8 flex-1 font-mono text-[12px]"
+              className="h-8 flex-1 font-mono text-xs"
               placeholder={t('Value, or ${NAME}')}
               list="mcp-vars"
               value={value}
@@ -304,7 +302,7 @@ function Pairs({
                 aria-label={t('Remove')}
                 onClick={() => onChange(pairs.filter((_, j) => j !== i))}
               >
-                <X className="size-3.5" />
+                <X className="size-(--icon-sm)" />
               </Button>
             )}
           </div>
@@ -321,10 +319,10 @@ function Pairs({
 
 function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) {
   return (
-    <label className="flex flex-col gap-1.5 text-[12.5px]">
+    <label className="flex flex-col gap-1.5 text-sm">
       <span className="font-medium">{label}</span>
       {children}
-      {hint && <span className="text-[11.5px] leading-snug text-muted-foreground">{hint}</span>}
+      {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
     </label>
   )
 }
@@ -446,7 +444,7 @@ function ServerForm({
           <>
             <Field label={t('Command')} hint={t('Run on this Mac, e.g. npx -y @modelcontextprotocol/server-github')}>
               <Input
-                className="h-8 font-mono text-[12px]"
+                className="h-8 font-mono text-xs"
                 value={command}
                 readOnly={readOnly}
                 placeholder="npx -y @modelcontextprotocol/server-github"
@@ -466,7 +464,7 @@ function ServerForm({
           <>
             <Field label="URL">
               <Input
-                className="h-8 font-mono text-[12px]"
+                className="h-8 font-mono text-xs"
                 value={url}
                 readOnly={readOnly}
                 placeholder="https://mcp.example.com/mcp"
@@ -484,7 +482,7 @@ function ServerForm({
           </>
         )}
         {!readOnly && (
-          <p className="-mt-2 text-[11.5px] leading-snug text-muted-foreground">
+          <p className="-mt-2 text-xs text-muted-foreground">
             {t(
               'Write a secret as ${NAME} and keep its value in Settings › Environment: every agent is started with it, and it stays out of their files.',
             )}
@@ -497,10 +495,7 @@ function ServerForm({
               const magpie = magpieIn(a.id)
               const off = readOnly || !!why || magpie
               return (
-                <label
-                  key={a.id}
-                  className={cn('flex items-center gap-2 text-[12.5px]', off && 'text-muted-foreground')}
-                >
+                <label key={a.id} className={cn('flex items-center gap-2 text-sm', off && 'text-muted-foreground')}>
                   <Checkbox
                     checked={picked.has(a.id) && !why}
                     disabled={off}
@@ -513,13 +508,13 @@ function ServerForm({
                       })
                     }
                   />
-                  <ProviderMark family={a.id} size={13} />
+                  <ProviderMark family={a.id} size={14} />
                   {label(a.id)}
                   {magpie && <MagpieBadge />}
                   {entry?.agents[a.id]?.same === false && !magpie && (
                     <Badge tone="warning">{t('Has it otherwise: saving replaces it')}</Badge>
                   )}
-                  {why && <span className="truncate text-[11.5px]">{why}</span>}
+                  {why && <span className="truncate text-xs">{why}</span>}
                 </label>
               )
             })}
@@ -608,8 +603,8 @@ export function McpSection() {
         </Button>
       </div>
       {unshared.length > 0 && (
-        <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 py-1.5 pr-1.5 pl-3 text-[12.5px]">
-          <Share2 className="size-3.5 shrink-0 text-warning" />
+        <div className="flex items-center gap-2 rounded-lg border border-warning/30 bg-warning/8 py-1.5 pr-1.5 pl-3 text-sm">
+          <Share2 className="size-(--icon-sm) shrink-0 text-warning" />
           <span className="flex-1">
             {unshared.length === 1
               ? t('1 server is not shared with every agent')
@@ -628,7 +623,7 @@ export function McpSection() {
             </Empty>
           </div>
         ) : shown.length === 0 ? (
-          <div className="py-8 text-center text-[12.5px] text-muted-foreground">{t('No servers match')}</div>
+          <div className="py-8 text-center text-sm text-muted-foreground">{t('No servers match')}</div>
         ) : (
           shown.map((s) => (
             <ServerRow
@@ -642,7 +637,7 @@ export function McpSection() {
           ))
         )}
       </SCard>
-      <p className="px-1 text-[12px] leading-snug text-muted-foreground">
+      <p className="px-1 text-xs text-muted-foreground">
         {t(
           'Each agent keeps its servers in its own file: Aries writes each the way it reads them, keeps the rest of the file as it was, and copies it aside first. Agents have a change from their next conversation.',
         )}

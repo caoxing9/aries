@@ -71,7 +71,7 @@ function Shell({
       }}
       className={cn(
         'no-drag flex h-[30px] max-w-[220px] min-w-[96px] shrink items-center gap-[7px] rounded-full pr-3 pl-2.5 outline-none transition-colors',
-        'hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/40 [&>svg]:size-3.5 [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
+        'hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-ring/40 [&>svg]:size-(--icon-sm) [&>svg]:shrink-0 [&>svg]:text-muted-foreground',
         on && 'bg-primary/10 hover:bg-primary/10',
       )}
     >
@@ -82,7 +82,7 @@ function Shell({
 
 function Label({ on, children }: { on: boolean; children: ReactNode }) {
   return (
-    <span className={cn('min-w-0 shrink truncate text-[12px]', on ? 'text-foreground' : 'text-muted-foreground')}>
+    <span className={cn('min-w-0 shrink truncate text-xs', on ? 'text-foreground' : 'text-muted-foreground')}>
       {children}
     </span>
   )
@@ -100,7 +100,7 @@ function Close({ label, onClose }: { label: string; onClose: () => void }) {
       }}
       className="-mr-1.5 flex size-[18px] shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/[0.08]"
     >
-      <X className="size-3" />
+      <X className="size-(--icon-xs)" />
     </button>
   )
 }
@@ -227,7 +227,7 @@ export const TabStrip = memo(function TabStrip({
           }}
           className="no-drag flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-foreground/[0.06]"
         >
-          <Plus className="size-4" />
+          <Plus className="size-(--icon-md)" />
         </button>
       </div>
       <div className="min-w-4 flex-1" />

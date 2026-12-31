@@ -62,8 +62,8 @@ export function EmptyState({ icon, title, detail }: { icon: React.ReactNode; tit
       <span className="mb-1 flex size-11 items-center justify-center rounded-full bg-secondary text-muted-foreground [&_svg]:size-5">
         {icon}
       </span>
-      <span className="text-[14px] font-semibold text-foreground">{title}</span>
-      <span className="text-[12px] leading-[19px] text-muted-foreground">{detail}</span>
+      <span className="text-base font-semibold text-foreground">{title}</span>
+      <span className="text-xs text-muted-foreground">{detail}</span>
     </div>
   )
 }
@@ -86,7 +86,7 @@ function Nav({
       title={label}
       onClick={() => enabled && onClick()}
       className={cn(
-        'flex size-[26px] shrink-0 items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-[15px]',
+        'flex size-[26px] shrink-0 items-center justify-center rounded-md hover:bg-(--hl) [&_svg]:size-(--icon-md)',
         enabled ? 'text-muted-foreground' : 'text-(--fg-faint)',
       )}
     >
@@ -217,7 +217,7 @@ export function BrowserPanel({ tab = BROWSER_PANEL }: { tab?: string }) {
             autoFocus={!src}
             placeholder={t('Search or type a URL')}
             aria-label={t('Search or type a URL')}
-            className="w-full bg-transparent text-[12px] text-foreground outline-none placeholder:text-muted-foreground"
+            className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
           />
         </div>
         <Nav
@@ -295,18 +295,16 @@ function TextPreview({ artifact, kind }: { artifact: Artifact; kind: 'markdown' 
   return (
     <div className="relative h-[170px] overflow-hidden bg-background text-left">
       {text === null ? (
-        <div className="flex size-full items-center justify-center font-mono text-[16px] font-semibold text-muted-foreground">
+        <div className="flex size-full items-center justify-center font-mono text-xl font-semibold text-muted-foreground">
           {badge(artifact)}
         </div>
       ) : kind === 'markdown' ? (
         <Markdown
           text={withoutFrontMatter(text).slice(0, 4000)}
-          className="pointer-events-none px-4 pt-3 text-[12px] leading-[18px] [&_h1]:mt-0 [&_h1]:text-[15px] [&_h2]:mt-3 [&_h2]:text-[13.5px] [&_h3]:text-[12.5px] [&_li]:my-0.5 [&_ol]:my-1.5 [&_p]:my-1.5 [&_pre]:text-[11px] [&_ul]:my-1.5"
+          className="md-preview pointer-events-none px-4 pt-3 text-xs [&_li]:my-0.5 [&_pre]:text-2xs"
         />
       ) : (
-        <pre className="px-4 pt-3 font-mono text-[11px] leading-[16px] whitespace-pre-wrap text-foreground/85">
-          {text.slice(0, 4000)}
-        </pre>
+        <pre className="px-4 pt-3 font-mono text-2xs whitespace-pre-wrap text-foreground/85">{text.slice(0, 4000)}</pre>
       )}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-card to-transparent" />
     </div>
@@ -353,14 +351,14 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
             />
           </div>
         ) : (
-          <div className="flex h-24 items-center justify-center bg-foreground/[0.04] font-mono text-[16px] font-semibold text-muted-foreground">
+          <div className="flex h-24 items-center justify-center bg-foreground/[0.04] font-mono text-xl font-semibold text-muted-foreground">
             {badge(artifact)}
           </div>
         )}
       </button>
       <div className="flex flex-col gap-2 p-3">
         <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-[14px] font-semibold">{artifact.name}</span>
+          <span className="min-w-0 flex-1 truncate text-base font-semibold">{artifact.name}</span>
           {artifact.kind === 'page' && (
             <Button
               variant="ghost"
@@ -369,7 +367,7 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
               title={t('Open')}
               onClick={() => openPath(artifact.path)}
             >
-              <ExternalLink className="size-3.5" />
+              <ExternalLink className="size-(--icon-sm)" />
             </Button>
           )}
           <Button
@@ -379,33 +377,31 @@ function PreviewCard({ artifact, list }: { artifact: Artifact; list: Artifact[] 
             title={t('Preview large')}
             onClick={large}
           >
-            <Maximize2 className="size-3.5" />
+            <Maximize2 className="size-(--icon-sm)" />
           </Button>
         </div>
-        <span className="text-[11px] text-muted-foreground">{meta}</span>
+        <span className="text-2xs text-muted-foreground">{meta}</span>
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => void attach(artifact.path)}
-            className="flex h-8 min-w-fit flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-[12px] font-medium whitespace-nowrap text-primary-foreground hover:opacity-85"
+            className="flex h-8 min-w-fit flex-1 items-center justify-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium whitespace-nowrap text-primary-foreground hover:opacity-85"
           >
-            <Plus className="size-3.5" />
+            <Plus className="size-(--icon-sm)" />
             {t('Attach to message')}
           </button>
           <button
             type="button"
             onClick={() => openPath(artifact.path, true)}
-            className="flex h-8 min-w-fit flex-1 items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.06] px-3 text-[12px] font-medium whitespace-nowrap text-foreground hover:opacity-85"
+            className="flex h-8 min-w-fit flex-1 items-center justify-center gap-1.5 rounded-lg bg-foreground/[0.06] px-3 text-xs font-medium whitespace-nowrap text-foreground hover:opacity-85"
           >
-            <FolderOpen className="size-3.5" />
+            <FolderOpen className="size-(--icon-sm)" />
             {revealLabel()}
           </button>
         </div>
         <div className="flex items-start gap-[5px]">
-          <Info className="mt-[2px] size-3 shrink-0 text-(--fg-faint)" />
-          <span className="text-[11px] leading-[15px] text-(--fg-faint)">
-            {t('A file being there does not mean it was checked')}
-          </span>
+          <Info className="mt-[2px] size-(--icon-xs) shrink-0 text-(--fg-faint)" />
+          <span className="text-2xs text-(--fg-faint)">{t('A file being there does not mean it was checked')}</span>
         </div>
       </div>
     </div>
@@ -437,7 +433,7 @@ export function ArtifactsPanel() {
             type="button"
             onClick={() => setArtifactsScope(p)}
             className={cn(
-              'h-8 rounded-lg text-[12px] font-medium',
+              'h-8 rounded-lg text-xs font-medium',
               project === p ? 'text-foreground' : 'text-(--fg-faint)',
             )}
           >
@@ -445,9 +441,9 @@ export function ArtifactsPanel() {
           </button>
         ))}
         <span className="flex-1" />
-        {!!all?.length && <span className="font-mono text-[12px] text-(--fg-faint)">{all.length}</span>}
+        {!!all?.length && <span className="font-mono text-xs text-(--fg-faint)">{all.length}</span>}
         <Button variant="ghost" size="icon-xs" aria-label={t('Refresh')} title={t('Refresh')} onClick={loadArtifacts}>
-          <RotateCw className="size-3.5" />
+          <RotateCw className="size-(--icon-sm)" />
         </Button>
       </div>
       {kinds.length > 1 && (
@@ -462,7 +458,7 @@ export function ArtifactsPanel() {
               aria-pressed={kind === k}
               onClick={() => setArtifactsKind(k)}
               className={cn(
-                'h-7 rounded-md px-2 text-[12px] hover:bg-accent',
+                'h-7 rounded-md px-2 text-xs hover:bg-accent',
                 kind === k ? 'bg-accent text-foreground' : 'text-muted-foreground',
               )}
             >
@@ -492,11 +488,7 @@ export function ArtifactsPanel() {
             day = thisDay
             return (
               <div key={a.path} className="flex flex-col">
-                {head && (
-                  <span className="px-1 pt-3 pb-1.5 text-[11px] leading-4 font-medium text-(--fg-faint)">
-                    {thisDay}
-                  </span>
-                )}
+                {head && <span className="px-1 pt-3 pb-1.5 text-2xs font-medium text-(--fg-faint)">{thisDay}</span>}
                 <button
                   type="button"
                   aria-label={a.name}
@@ -514,15 +506,15 @@ export function ArtifactsPanel() {
                       <img src={fileUrl(a.path)} alt="" className="size-full object-cover" />
                     </span>
                   ) : (
-                    <span className="flex h-7 w-10 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-[9px] font-bold text-primary">
+                    <span className="flex h-7 w-10 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-2xs leading-none font-semibold text-primary">
                       {badge(a)}
                     </span>
                   )}
                   <span className="flex min-w-0 flex-1 flex-col gap-px">
-                    <span className="truncate text-[12px] text-foreground">{a.name}</span>
-                    {a.folder && <span className="truncate text-[11px] text-(--fg-faint)">{a.folder}</span>}
+                    <span className="truncate text-xs text-foreground">{a.name}</span>
+                    {a.folder && <span className="truncate text-2xs text-(--fg-faint)">{a.folder}</span>}
                   </span>
-                  <span className="font-mono text-[11px] text-(--fg-faint)">{clock(a.modified)}</span>
+                  <span className="font-mono text-2xs text-(--fg-faint)">{clock(a.modified)}</span>
                 </button>
               </div>
             )
@@ -555,9 +547,9 @@ function Shown({ artifact, scripts = false }: { artifact: Artifact; scripts?: bo
   else
     inner = (
       <div className="flex size-full flex-col items-center justify-center gap-3 p-6 text-center">
-        <span className="font-mono text-[28px] font-bold text-muted-foreground">{badge(artifact)}</span>
-        <span className="text-[14px] text-foreground">{artifact.name}</span>
-        <span className="text-[12px] text-muted-foreground">{t("This file can't be shown here")}</span>
+        <span className="font-mono text-3xl font-semibold text-muted-foreground">{badge(artifact)}</span>
+        <span className="text-base text-foreground">{artifact.name}</span>
+        <span className="text-xs text-muted-foreground">{t("This file can't be shown here")}</span>
         <Button variant="secondary" onClick={() => openPath(artifact.path)}>
           {t('Open in its app')}
         </Button>
@@ -579,7 +571,7 @@ function TextShown({ artifact, kind }: { artifact: Artifact; kind: 'markdown' | 
       {kind === 'markdown' ? (
         <Markdown text={withoutFrontMatter(text)} className="mx-auto max-w-[760px] px-10 py-8" />
       ) : (
-        <pre className="selectable px-6 py-5 font-mono text-[12.5px] leading-[19px] whitespace-pre-wrap">{text}</pre>
+        <pre className="selectable px-6 py-5 font-mono text-sm whitespace-pre-wrap">{text}</pre>
       )}
     </div>
   )
@@ -599,7 +591,7 @@ export function PreviewPanel() {
   return (
     <div className="flex h-full flex-col" data-testid="preview-panel">
       <div className="flex h-8 shrink-0 items-center gap-1 pr-2 pl-4">
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium" title={artifact.path}>
+        <span className="min-w-0 flex-1 truncate text-xs font-medium" title={artifact.path}>
           {artifact.name}
         </span>
         <Button
@@ -609,7 +601,7 @@ export function PreviewPanel() {
           title={t('Open in its app')}
           onClick={() => openPath(artifact.path)}
         >
-          <ExternalLink className="size-3.5" />
+          <ExternalLink className="size-(--icon-sm)" />
         </Button>
         <Button
           variant="ghost"
@@ -618,7 +610,7 @@ export function PreviewPanel() {
           title={revealLabel()}
           onClick={() => openPath(artifact.path, true)}
         >
-          <FolderOpen className="size-3.5" />
+          <FolderOpen className="size-(--icon-sm)" />
         </Button>
       </div>
       <div className={cn('min-h-0 flex-1', artifact.kind === 'image' && 'flex items-center justify-center p-3')}>
@@ -673,10 +665,8 @@ export function ArtifactsViewer() {
       <div className="pointer-events-none absolute inset-x-4 top-4 grid grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-3">
         <span />
         <div className="pointer-events-auto flex h-8 min-w-0 items-center gap-2 rounded-full bg-black/45 px-3">
-          <span className="truncate text-[12px] font-medium text-white">{artifact.name}</span>
-          {list.length > 1 && (
-            <span className="font-mono text-[11px] text-white/70">{`${at + 1} / ${list.length}`}</span>
-          )}
+          <span className="truncate text-xs font-medium text-white">{artifact.name}</span>
+          {list.length > 1 && <span className="font-mono text-2xs text-white/70">{`${at + 1} / ${list.length}`}</span>}
         </div>
         <div className="flex items-center justify-end gap-2">
           {round(
@@ -686,24 +676,29 @@ export function ArtifactsViewer() {
               void attach(artifact.path)
               closeArtifacts()
             },
-            <Plus className="size-3.5" />,
+            <Plus className="size-(--icon-sm)" />,
           )}
-          {round(t('Open in its app'), true, () => openPath(artifact.path), <ExternalLink className="size-3.5" />)}
-          {round(revealLabel(), true, () => openPath(artifact.path, true), <FolderOpen className="size-3.5" />)}
-          {round(t('Close'), true, closeArtifacts, <X className="size-3.5" />)}
+          {round(
+            t('Open in its app'),
+            true,
+            () => openPath(artifact.path),
+            <ExternalLink className="size-(--icon-sm)" />,
+          )}
+          {round(revealLabel(), true, () => openPath(artifact.path, true), <FolderOpen className="size-(--icon-sm)" />)}
+          {round(t('Close'), true, closeArtifacts, <X className="size-(--icon-sm)" />)}
         </div>
       </div>
       {list.length > 1 && (
         <>
           <div className="pointer-events-none absolute inset-y-0 left-4 flex items-center">
-            {round(t('Previous'), at > 0, () => stepArtifact(-1), <ChevronLeft className="size-[18px]" />, true)}
+            {round(t('Previous'), at > 0, () => stepArtifact(-1), <ChevronLeft className="size-(--icon-lg)" />, true)}
           </div>
           <div className="pointer-events-none absolute inset-y-0 right-4 flex items-center">
             {round(
               t('Next file'),
               at + 1 < list.length,
               () => stepArtifact(1),
-              <ChevronRight className="size-[18px]" />,
+              <ChevronRight className="size-(--icon-lg)" />,
               true,
             )}
           </div>
@@ -720,8 +715,8 @@ export function LinkDialog() {
     <Dialog open={!!url} onOpenChange={(open) => !open && closeLinkDialog()}>
       <DialogContent showCloseButton={false} className="sm:max-w-[420px]">
         <DialogHeader>
-          <DialogTitle className="text-[15px]">{t('Where should links open?')}</DialogTitle>
-          <DialogDescription className="text-[14px] leading-5">
+          <DialogTitle>{t('Where should links open?')}</DialogTitle>
+          <DialogDescription className="text-base">
             {t(
               'Links in replies can open beside the conversation, or in your default browser. You can change this in Settings.',
             )}

@@ -68,7 +68,7 @@ export function SidebarTreeLeading({
     >
       <span className="flex items-center group-has-focus-visible:opacity-0 group-hover:opacity-0">{children}</span>
       <span className="absolute top-1/2 left-[9px] hidden size-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center text-muted-foreground group-has-focus-visible:flex group-hover:flex">
-        <ChevronDown className={cn('size-3.5 transition-transform duration-150', !expanded && '-rotate-90')} />
+        <ChevronDown className={cn('size-(--icon-sm) transition-transform duration-150', !expanded && '-rotate-90')} />
       </span>
     </button>
   )
@@ -95,7 +95,7 @@ export function SidebarTreeCollapsedCount({
         onExpand()
       }}
       className={cn(
-        'mr-1.5 flex h-5 shrink-0 items-center gap-1 rounded px-1 text-[11px] font-medium tabular-nums transition-opacity',
+        'mr-1.5 flex h-5 shrink-0 items-center gap-1 rounded px-1 text-2xs font-medium tabular-nums transition-opacity',
         waitingCount > 0
           ? 'text-(--dot-warning)'
           : runningCount > 0
@@ -396,19 +396,19 @@ function SidebarWorkerRow({
     <>
       {canApply && (
         <Item onSelect={() => void applyWorkerChanges(w, false)}>
-          <Check className="size-3.5" />
+          <Check className="size-(--icon-sm)" />
           {t('Apply changes')}
         </Item>
       )}
       {running && (
         <Item onSelect={() => stopAgent(w.id)}>
-          <Square className="size-3.5" />
+          <Square className="size-(--icon-sm)" />
           {t('Stop')}
         </Item>
       )}
       {(canApply || running) && <Sep />}
       <Item variant="destructive" onSelect={() => void cleanupWorker(w.id, false)}>
-        <Archive className="size-3.5" />
+        <Archive className="size-(--icon-sm)" />
         {t('Archive worker')}
       </Item>
     </>
@@ -453,28 +453,28 @@ function SidebarWorkerRow({
                       !selected && !activeRun && 'opacity-85 group-hover:opacity-100',
                     )}
                   >
-                    <Mark provider={w.provider} size={15} />
+                    <Mark provider={w.provider} size={16} />
                   </span>
                   <ChildDisplayTitle
                     child={child}
                     className={cn(
-                      'flex-1 text-[12.5px] transition-colors',
+                      'flex-1 text-sm transition-colors',
                       activeRun || selected
                         ? 'font-medium text-foreground'
                         : 'text-foreground/75 group-hover:text-foreground',
                     )}
                   />
                   {!activeRun && canApply && diff ? (
-                    <span className="shrink-0 font-mono text-[10.5px] leading-none tabular-nums">
+                    <span className="shrink-0 font-mono text-2xs leading-none tabular-nums">
                       <span className="text-success/85">+{diff.additions}</span>
                       {diff.deletions > 0 && <span className="ml-0.5 text-destructive/80">−{diff.deletions}</span>}
                     </span>
                   ) : !activeRun && lineage?.appliedAt ? (
-                    <span className="shrink-0 text-[10.5px] text-success/80">✓</span>
+                    <span className="shrink-0 text-2xs text-success/80">✓</span>
                   ) : null}
                 </button>
               </TooltipTrigger>
-              <TooltipContent side="right" sideOffset={8} className="max-w-[260px] text-[11.5px]">
+              <TooltipContent side="right" sideOffset={8} className="max-w-[260px] text-xs">
                 <WorkerTooltipBody worker={w} label={label} activeRun={activeRun} />
               </TooltipContent>
             </Tooltip>
@@ -495,7 +495,7 @@ function SidebarWorkerRow({
                   onClick={() => void applyWorkerChanges(w, false)}
                   className="flex size-5 items-center justify-center rounded text-success hover:bg-foreground/[0.08]"
                 >
-                  <Check className="size-3" />
+                  <Check className="size-(--icon-xs)" />
                 </button>
               )}
               <DropdownMenu onOpenChange={setMenuOpen}>
@@ -505,7 +505,7 @@ function SidebarWorkerRow({
                     aria-label={t('More')}
                     className="flex size-5 items-center justify-center rounded text-muted-foreground/80 hover:bg-foreground/[0.08]"
                   >
-                    <Ellipsis className="size-3" />
+                    <Ellipsis className="size-(--icon-xs)" />
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-44">
@@ -581,13 +581,13 @@ function SidebarNativeSubagentRow({
     <>
       {activeRun && sub.stopToken && (
         <Item onSelect={() => stopBackground(parentId, sub.id, sub.stopToken!)}>
-          <Square className="size-3.5" />
+          <Square className="size-(--icon-sm)" />
           {t('Stop')}
         </Item>
       )}
       {!activeRun && (
         <Item variant="destructive" onSelect={() => void deleteSubagent(parentId, sub.id)}>
-          <Trash2 className="size-3.5" />
+          <Trash2 className="size-(--icon-sm)" />
           {t('Remove sub-agent')}
         </Item>
       )}
@@ -595,7 +595,7 @@ function SidebarNativeSubagentRow({
         <>
           {(!activeRun || !!sub.stopToken) && <Sep />}
           <Item variant="destructive" onSelect={() => void cleanupSettledSubagents(parentId)}>
-            <Archive className="size-3.5" />
+            <Archive className="size-(--icon-sm)" />
             {t('Clear completed')}
           </Item>
         </>
@@ -625,7 +625,7 @@ function SidebarNativeSubagentRow({
             <ChildDisplayTitle
               child={child}
               className={cn(
-                'flex-1 text-[12.5px] transition-colors',
+                'flex-1 text-sm transition-colors',
                 activeRun || selected
                   ? 'font-medium text-foreground'
                   : 'text-foreground/75 group-hover:text-foreground',
@@ -633,7 +633,7 @@ function SidebarNativeSubagentRow({
             />
           </button>
         </TooltipTrigger>
-        <TooltipContent side="right" sideOffset={8} className="max-w-[260px] text-[11.5px]">
+        <TooltipContent side="right" sideOffset={8} className="max-w-[260px] text-xs">
           <div className="flex flex-col gap-0.5">
             <span className="font-medium">{label}</span>
             {detail && <span className="opacity-80">{detail}</span>}
@@ -656,7 +656,7 @@ function SidebarNativeSubagentRow({
                 aria-label={t('More')}
                 className="flex size-5 items-center justify-center rounded text-muted-foreground/80 hover:bg-foreground/[0.08]"
               >
-                <Ellipsis className="size-3" />
+                <Ellipsis className="size-(--icon-xs)" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-44">

@@ -346,7 +346,7 @@ pub(super) async fn handle_async(
                         continue;
                     };
                     if settings["enabled"] == false
-                        || provider::executable(family, settings).is_none()
+                        || provider::unattended_executable(family, settings).is_none()
                         || (matches!(family, "antigravity" | "claude")
                             && !provider::local_signed_in(family, settings))
                     {

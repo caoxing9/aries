@@ -73,7 +73,7 @@ function Thumb({ artifact }: { artifact: Artifact }) {
   const Icon = KIND_ICON[artifact.kind] ?? FileText
   return (
     <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-foreground/[0.05] text-muted-foreground">
-      <Icon className="size-4" />
+      <Icon className="size-(--icon-md)" />
     </span>
   )
 }
@@ -153,7 +153,7 @@ export function ArtifactsPage() {
           title={t('Refresh')}
           onClick={loadAllArtifacts}
         >
-          <RotateCw className="size-3.5" />
+          <RotateCw className="size-(--icon-sm)" />
         </Button>
       }
       toolbar={
@@ -182,11 +182,11 @@ export function ArtifactsPage() {
                 <button
                   type="button"
                   aria-label={t('Agent')}
-                  className="flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   {provider && <ProviderMark family={provider} size={14} />}
                   {provider ? providerName(provider, providers) : t('All agents')}
-                  <ChevronDown className="size-3.5" />
+                  <ChevronDown className="size-(--icon-sm)" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-44">
@@ -196,10 +196,10 @@ export function ArtifactsPage() {
                       {id && <ProviderMark family={id} size={14} />}
                     </span>
                     <span className="flex-1">{id ? providerName(id, providers) : t('All agents')}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
+                    <span className="font-mono text-2xs text-muted-foreground">
                       {id ? (providerCounts.get(id) ?? 0) : rows.length}
                     </span>
-                    {provider === id && <Check className="size-3.5" />}
+                    {provider === id && <Check className="size-(--icon-sm)" />}
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuContent>
@@ -241,8 +241,8 @@ export function ArtifactsPage() {
                 >
                   <Thumb artifact={artifact} />
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate text-[14px] leading-tight">{artifact.name}</span>
-                    <span className="truncate text-[12px] leading-tight text-muted-foreground">
+                    <span className="truncate text-base">{artifact.name}</span>
+                    <span className="truncate text-xs text-muted-foreground">
                       {[...made, agent?.title, whenLabel(artifact.modified)].filter(Boolean).join(' · ')}
                     </span>
                   </span>
@@ -255,21 +255,21 @@ export function ArtifactsPage() {
                       title={t('More')}
                       className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                     >
-                      <MoreHorizontal className="size-4" />
+                      <MoreHorizontal className="size-(--icon-md)" />
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="min-w-52">
                     <DropdownMenuItem onSelect={() => openPath(artifact.path)}>
-                      <ExternalLink className="size-4" />
+                      <ExternalLink className="size-(--icon-md)" />
                       {t('Open in its app')}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => openPath(artifact.path, true)}>
-                      <FolderOpen className="size-4" />
+                      <FolderOpen className="size-(--icon-md)" />
                       {revealLabel()}
                     </DropdownMenuItem>
                     {agent?.workspaceId && (
                       <DropdownMenuItem onSelect={() => openAgent(agent.id)}>
-                        <MessageSquare className="size-4" />
+                        <MessageSquare className="size-(--icon-md)" />
                         {t('Go to the conversation')}
                       </DropdownMenuItem>
                     )}

@@ -173,7 +173,7 @@ export const session = createSession(
     maxCachedTimelines: MAX_CACHED_TIMELINES,
     protectRunningTimelines: true,
     autoWatchSupervisedWorkers: true,
-    extraSessionEvents: ['todo_update'],
+    extraSessionEvents: ['todo_update', 'plugin.signed_out'],
     streamScheduler: createRafVisibilityScheduler(),
   },
 )

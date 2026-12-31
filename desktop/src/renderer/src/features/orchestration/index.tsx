@@ -34,6 +34,7 @@ export {
   openWorkersCompare,
   resumeCollaboration,
   setTreeExpanded,
+  spawnShortcutReview,
   spawnSideChat,
   useOrchestration,
   WORKERS_PANEL_ID,

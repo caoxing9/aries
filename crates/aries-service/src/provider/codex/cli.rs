@@ -181,24 +181,10 @@ pub(super) fn thread_base_params(start: &Start) -> Value {
     if let Some(extra) = &start.append_system_prompt {
         params["developerInstructions"] = json!(extra);
     }
-    match &start.access_policy {
-        AccessPolicy::ReadOnly => {
-            params["approvalPolicy"] = json!("never");
-            params["sandbox"] = json!("read-only");
-            return params;
-        }
-        AccessPolicy::IsolatedDir {
-            autonomous: true, ..
-        } => {
-            params["approvalPolicy"] = json!("never");
-            params["sandbox"] = if start.mode == "full-access" {
-                json!("danger-full-access")
-            } else {
-                json!("workspace-write")
-            };
-            return params;
-        }
-        _ => {}
+    if start.access_policy == AccessPolicy::ReadOnly {
+        params["approvalPolicy"] = json!("never");
+        params["sandbox"] = json!("read-only");
+        return params;
     }
     match start.mode.as_str() {
         "read-only" => {
@@ -233,7 +219,9 @@ fn is_board_shared_dir(start: &Start, dir: &str) -> bool {
 }
 
 pub(super) fn turn_sandbox_policy(start: &Start) -> Option<Value> {
-    if start.mode == "full-access" || matches!(start.access_policy, AccessPolicy::ReadOnly) {
+    if matches!(start.mode.as_str(), "full-access" | "read-only" | "plan")
+        || start.access_policy == AccessPolicy::ReadOnly
+    {
         return None;
     }
     let mut roots: Vec<String> = Vec::new();
@@ -246,14 +234,11 @@ pub(super) fn turn_sandbox_policy(start: &Start) -> Option<Value> {
             roots.push(trimmed.to_owned());
         }
     };
-    if let AccessPolicy::IsolatedDir {
-        run_dir,
-        git_dir,
-        autonomous: true,
-        ..
-    } = &start.access_policy
-    {
-        push_abs(run_dir);
+    if let AccessPolicy::IsolatedDir { git_dir } = &start.access_policy {
+        if start.mode != "auto-review" {
+            return None;
+        }
+        push_abs(&start.cwd);
         if let Some(gd) = git_dir.as_deref() {
             push_abs(gd);
         }
@@ -266,7 +251,7 @@ pub(super) fn turn_sandbox_policy(start: &Start) -> Option<Value> {
         .map(String::as_str)
         .filter(|dir| !is_board_shared_dir(start, dir))
         .collect();
-    if !writable_extra.is_empty() && !matches!(start.mode.as_str(), "read-only" | "plan") {
+    if !writable_extra.is_empty() {
         push_abs(&start.cwd);
         for extra in writable_extra {
             push_abs(extra);

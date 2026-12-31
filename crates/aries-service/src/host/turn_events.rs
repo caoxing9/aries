@@ -280,6 +280,14 @@ impl Host {
                 }
                 record["thinkingOptionId"] = json!(thinking);
             }
+            Event::Peer(told) => {
+                let Some(host) = record["agentHost"].as_object_mut() else {
+                    return;
+                };
+                for (key, value) in told.as_object().into_iter().flatten() {
+                    host.insert(key.clone(), value.clone());
+                }
+            }
             Event::Title(title) => {
                 let segment = record["segments"].as_array().map_or(0, Vec::len) as u64;
                 if record["titleCustom"] == true

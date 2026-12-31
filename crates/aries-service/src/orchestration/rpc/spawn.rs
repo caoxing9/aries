@@ -1,8 +1,10 @@
 use super::super::{
-    MAX_CONSECUTIVE_FAILURES, MAX_DEPTH, MAX_WORKERS_PER_GROUP,
+    Limits,
     board::remove_review_diff_artifact,
-    context::parse_spawn_context,
-    execution, followup, inbox, operation,
+    context::{normalize_isolation, parse_spawn_context},
+    execution, followup,
+    hosted::{self, Hosted},
+    inbox, operation,
     router::{agent_route_or_default, resolve_target_or_route_with_quota},
     settlement::can_manage_mention,
     teardown::SpawnReservation,
@@ -69,10 +71,14 @@ fn check_failure_and_wake_group(
     parent: &Value,
     parent_id: &str,
     wake_group: Option<&str>,
+    limits: Limits,
 ) -> Result<(), String> {
-    if parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) >= MAX_CONSECUTIVE_FAILURES {
+    let Limits {
+        failures, group, ..
+    } = limits;
+    if parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) >= failures {
         return Err(format!(
-            "Circuit breaker active after {MAX_CONSECUTIVE_FAILURES} consecutive worker failures; user must resume"
+            "Circuit breaker active after {failures} consecutive worker failures; user must resume"
         ));
     }
     if let Some(g) = wake_group
@@ -85,10 +91,10 @@ fn check_failure_and_wake_group(
                     && str_at(a, "/lineage/wakeGroupId") == Some(g)
             })
             .count()
-            >= MAX_WORKERS_PER_GROUP
+            >= group
     {
         return Err(format!(
-            "Wake group '{g}' already reached limit of {MAX_WORKERS_PER_GROUP} workers"
+            "Wake group '{g}' already reached limit of {group} workers"
         ));
     }
     Ok(())
@@ -98,29 +104,25 @@ fn validate_and_reserve_step1(
     shared: &Shared,
     kind: &str,
     request: &Value,
+    hosted: Option<&Hosted>,
 ) -> Result<(SpawnPlan, SpawnReservation), String> {
     let mention = kind == "agent.worker.mention.request";
+    if mention && hosted.is_some() {
+        return Err("An @mention works only with the agents of this computer".into());
+    }
     let from_token = trimmed_opt(&request["token"]);
     let agent_initiated = from_token.is_some();
     let prompt = text(request, "prompt")?.to_owned();
-    let role = request["role"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| matches!(*s, "worker" | "reviewer" | "side" | "compare"))
-        .unwrap_or("worker")
-        .to_owned();
+    let wire_role = trimmed_opt(&request["role"]);
     let raw_isolation = request["isolation"].as_str();
     let wake_group = trimmed_opt(&request["wakeGroupId"]);
     let label = trimmed_opt(&request["label"]);
     let timeout_secs = request["timeoutSecs"].as_u64();
-    let context_spec = parse_spawn_context(&request["context"])?;
-    let notify_parent = request["notifyParent"]
-        .as_bool()
-        .unwrap_or(agent_initiated || role == "worker");
+    let requested_notify = request["notifyParent"].as_bool();
     let mention_task = if mention {
         if !request["token"].is_null()
-            || role != "worker"
-            || !notify_parent
+            || wire_role.is_some()
+            || requested_notify == Some(false)
             || !request["route"].is_null()
             || !matches!(raw_isolation, Some("shared-readonly" | "isolated"))
         {
@@ -167,6 +169,8 @@ fn validate_and_reserve_step1(
     if !parent["archivedAt"].is_null() {
         return Err("Parent conversation is archived".into());
     }
+    let config = crate::config::read(&host.home).map_err(|e| e.to_string())?;
+    let limits = Limits::from_config(&config);
     let root_id = root_of(&host.state, &parent_id);
     let automation_run_id = host
         .state
@@ -181,7 +185,7 @@ fn validate_and_reserve_step1(
     let parent_depth = depth_of(&host.state, &parent_id);
     let auto_policy =
         crate::schedule::orchestration_policy_in(Some(&host.home), &host.state, &parent_id);
-    let effective_max_depth = auto_policy.map_or(MAX_DEPTH, |p| p.max_depth.min(MAX_DEPTH));
+    let effective_max_depth = auto_policy.map_or(limits.depth, |p| p.max_depth.min(limits.depth));
     let requested_timeout = (!agent_initiated).then_some(timeout_secs).flatten();
     let effective_timeout_secs = match auto_policy {
         Some(p) if p.worker_timeout_secs != Some(0) => {
@@ -236,10 +240,15 @@ fn validate_and_reserve_step1(
         if !can_orchestrate_in(Some(&host.home), &host.state, &parent_id) {
             return Err("Orchestration is disabled or not allowed for this agent".into());
         }
-        check_failure_and_wake_group(&host.state, &parent, &parent_id, wake_group.as_deref())?;
+        check_failure_and_wake_group(
+            &host.state,
+            &parent,
+            &parent_id,
+            wake_group.as_deref(),
+            limits,
+        )?;
     }
 
-    let config = crate::config::read(&host.home).map_err(|e| e.to_string())?;
     if agent_initiated && !orchestration_enabled(&config) {
         return Err("Cross-provider orchestration is disabled in settings".into());
     }
@@ -249,39 +258,165 @@ fn validate_and_reserve_step1(
         .or_else(|| request["provider"].as_str())
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let raw_route = request.get("route").filter(|v| !v.is_null());
-    let route_for_resolve = agent_route_or_default(raw_route, raw_to, agent_initiated);
+    let agent_role = crate::roles::resolve(&config, request["agentRoleId"].as_str(), raw_to)?;
+    if let Some(shortcut) = request["roleShortcut"].as_str()
+        && agent_role.as_ref().and_then(|r| r.shortcut.as_deref()) != Some(shortcut)
+    {
+        return Err("This shortcut has changed. Select the role again".into());
+    }
+    let legacy = if agent_role.is_none()
+        && let Some(name) = wire_role.as_deref()
+    {
+        Some(
+            crate::roles::configured(&config)
+                .into_iter()
+                .find(|r| r.name.to_lowercase() == name.to_lowercase())
+                .ok_or("This role no longer exists")?,
+        )
+    } else {
+        None
+    };
+    let profile = agent_role.as_ref().or(legacy.as_ref());
+    let role = match request["origin"]
+        .as_str()
+        .or_else(|| profile.and_then(|r| r.shortcut.as_deref()))
+    {
+        Some("review") => "reviewer",
+        Some("btw" | "side") => "side",
+        Some("compare") => "compare",
+        _ => "worker",
+    }
+    .to_owned();
+    let mut context = request["context"].clone();
+    if let Some(mode) = profile.and_then(|r| r.context.as_deref())
+        && (agent_role.is_some() || context.is_null())
+    {
+        if !context.is_null() && !context.is_object() {
+            return Err("Invalid context: expected object".into());
+        }
+        context["mode"] = json!(mode);
+        context["includeDiff"] = json!(false);
+    }
+    let context_spec = parse_spawn_context(&context)?;
+    let notify_parent = agent_role
+        .as_ref()
+        .and_then(|r| r.notify_parent)
+        .or(requested_notify)
+        .unwrap_or_else(|| {
+            agent_initiated
+                || legacy
+                    .as_ref()
+                    .and_then(|r| r.notify_parent)
+                    .unwrap_or(true)
+        });
+    let raw_to = agent_role.as_ref().map(|r| r.provider.as_str()).or(raw_to);
+    let raw_route = request
+        .get("route")
+        .filter(|v| !v.is_null() && agent_role.is_none());
     let (prov, family, _label, resolved_model, route_reason, used_fallback, _candidates) =
-        resolve_target_or_route_with_quota(
-            &config,
-            Some(parent_prov),
-            raw_to,
-            route_for_resolve.as_ref(),
-            agent_initiated,
-            crate::account::cached_quota,
-        )?;
-    if mention && (used_fallback || raw_to != Some(prov.as_str())) {
+        match hosted {
+            Some(hosted) => {
+                hosted.resolve(Some(parent_prov), raw_to, raw_route, agent_initiated)?
+            }
+            None => resolve_target_or_route_with_quota(
+                &config,
+                Some(parent_prov),
+                raw_to,
+                agent_route_or_default(raw_route, raw_to, agent_initiated).as_ref(),
+                agent_initiated,
+                crate::account::cached_quota,
+            )?,
+        };
+    if (mention || agent_role.is_some()) && (used_fallback || raw_to != Some(prov.as_str())) {
         return Err("The mentioned provider is not available".into());
     }
-    let explicit_model = (!used_fallback)
-        .then(|| trimmed_opt(&request["model"]))
-        .flatten()
+    let selection = |key: &str| {
+        (!used_fallback && agent_role.is_none())
+            .then(|| trimmed_opt(&request[key]))
+            .flatten()
+    };
+    let explicit_model = agent_role
+        .as_ref()
+        .and_then(|r| r.model.clone())
+        .or_else(|| selection("model"))
         .or(resolved_model);
-    let parent_family =
-        provider::family(parent_prov, &config["providers"][parent_prov]).unwrap_or("claude");
-    let parent_mode = parent["currentModeId"].as_str().unwrap_or("default");
-    let parent_rank = provider::mode_rank(parent_family, parent_mode);
-    if mention {
-        if raw_isolation == Some("shared-readonly") {
-            if provider::capabilities(family)["enforcesReadOnly"] != true {
-                return Err("This model cannot enforce read-only access".into());
-            }
-        } else if parent["lineage"]["isolation"] == "shared-readonly"
-            || provider::mode_rank(family, &provider::mode_for_rank(family, parent_rank)) == 0
-        {
-            return Err("This model is read-only with the current permissions. Request a review or choose a compatible model".into());
-        }
+    if let Some(hosted) = &hosted {
+        hosted.has_model(&prov, explicit_model.as_deref())?;
     }
+    let target_thinking = match &agent_role {
+        Some(role) => role.thinking_option_id.clone(),
+        None => selection("thinkingOptionId").or_else(|| {
+            let model = explicit_model.as_deref()?;
+            match hosted {
+                Some(hosted) => hosted.thinking(&prov, model),
+                None => provider::configured_thinking(family, &config["providers"][&prov], model),
+            }
+        }),
+    };
+    let parent_family = provider::family(parent_prov, &config["providers"][parent_prov])
+        .ok_or("Unknown parent provider")?;
+    let parent_mode = parent["currentModeId"]
+        .as_str()
+        .unwrap_or_else(|| provider::offered_mode(parent_family));
+    let parent_rank = provider::mode_rank(parent_family, parent_mode);
+    let wanted = match profile {
+        Some(role) => role.mode_for(&config, family)?,
+        None => None,
+    }
+    .or_else(|| selection("modeId"));
+    let trusted = hosted.is_none_or(|hosted| hosted.peer.trusted);
+    let same_provider = match hosted {
+        Some(_) => parent_family == family,
+        None => parent_prov == prov,
+    };
+    let default_mode = if same_provider && trusted && agent_role.is_none() {
+        parent_mode
+    } else {
+        provider::offered_mode(family)
+    };
+    let mode = wanted.as_deref().unwrap_or(default_mode);
+    let child_mode = if agent_initiated || (mention && parent_rank == 0) {
+        provider::cap_mode(family, Some(mode), parent_rank)
+    } else if mention
+        && agent_role.is_none()
+        && provider::mode_rank(family, mode) == 4
+        && parent_rank < 4
+    {
+        default_mode.to_owned()
+    } else {
+        provider::mode(family, Some(mode))
+    };
+    let child_mode = if trusted {
+        child_mode
+    } else {
+        provider::cap_mode(family, Some(&child_mode), 3)
+    };
+    let workspace = agent_role
+        .as_ref()
+        .and_then(|r| r.workspace.as_deref())
+        .or(raw_isolation)
+        .or_else(|| legacy.as_ref().and_then(|r| r.workspace.as_deref()));
+    let use_current_dir = matches!(workspace, Some("shared" | "shared-rw"))
+        || (workspace.is_none() && profile.is_some());
+    let read_only = normalize_isolation(raw_isolation, false) == "shared-readonly"
+        || (use_current_dir && provider::mode_rank(family, &child_mode) == 0);
+    if parent["lineage"]["isolation"] == "shared-readonly" && !read_only {
+        return Err("The current conversation is read-only".into());
+    }
+    let isolation = if read_only {
+        "shared-readonly"
+    } else {
+        workspace.unwrap_or("isolated")
+    }
+    .to_owned();
+    if read_only && provider::capabilities(family)["enforcesReadOnly"] != true {
+        return Err("This model cannot enforce read-only access".into());
+    }
+    let child_mode = if read_only {
+        provider::cap_mode(family, Some(&child_mode), 0)
+    } else {
+        child_mode
+    };
     let parent_session_id = parent
         .pointer("/persistence/sessionId")
         .and_then(trimmed_opt);
@@ -310,6 +445,7 @@ fn validate_and_reserve_step1(
             agent_initiated,
             prompt,
             role,
+            isolation,
             wake_group,
             label,
             context_spec,
@@ -329,17 +465,23 @@ fn validate_and_reserve_step1(
             parent_rank,
             parent_provider: parent_prov.to_owned(),
             parent_session_id,
-            target_provider: prov,
+            agent_host: hosted.map(|hosted| {
+                let mut host = hosted.said();
+                host["provider"] = json!(prov);
+                host
+            }),
+            target_provider: if hosted.is_some() {
+                crate::peers::FAMILY.to_owned()
+            } else {
+                prov
+            },
             target_family: family,
             target_model: explicit_model,
             route_reason,
             used_fallback,
-            requested_thinking: (!used_fallback)
-                .then(|| trimmed_opt(&request["thinkingOptionId"]))
-                .flatten(),
-            requested_mode: (!used_fallback)
-                .then(|| trimmed_opt(&request["modeId"]))
-                .flatten(),
+            target_thinking,
+            child_mode,
+            agent_role,
             resolved_attachments,
         },
         spawn_reservation,
@@ -356,12 +498,25 @@ fn verify_step3_invariants(host: &Host, plan: &SpawnPlan) -> Result<(), String> 
     if !parent_now["archivedAt"].is_null() {
         return Err("Parent conversation is archived".into());
     }
-    if plan.mention {
-        let config = crate::config::read(&host.home).map_err(|err| err.to_string())?;
+    let config = crate::config::read(&host.home).map_err(|err| err.to_string())?;
+    let chosen_provider = plan
+        .agent_host
+        .as_ref()
+        .and_then(|host| host["provider"].as_str())
+        .unwrap_or(&plan.target_provider);
+    if let Some(role) = &plan.agent_role
+        && crate::roles::resolve(&config, Some(&role.id), Some(chosen_provider))?.as_ref()
+            != Some(role)
+    {
+        return Err("The role changed. Select the role again".into());
+    }
+    if plan.mention || plan.agent_initiated {
         let pp = plan.parent_provider.as_str();
         let family =
             provider::family(pp, &config["providers"][pp]).ok_or("Unknown parent provider")?;
-        let mode = parent_now["currentModeId"].as_str().unwrap_or("default");
+        let mode = parent_now["currentModeId"]
+            .as_str()
+            .unwrap_or_else(|| provider::offered_mode(family));
         if parent_now["provider"] != pp || provider::mode_rank(family, mode) < plan.parent_rank {
             return Err("Parent provider or permissions changed, please retry".into());
         }
@@ -380,6 +535,10 @@ fn verify_step3_invariants(host: &Host, plan: &SpawnPlan) -> Result<(), String> 
         return Err("Automation run is no longer running".into());
     }
     if plan.agent_initiated {
+        let limits = Limits::from_config(&config);
+        if !orchestration_enabled(&config) || plan.child_depth > limits.depth {
+            return Err("Delegation settings changed. Please retry".into());
+        }
         if let Some(policy) =
             crate::schedule::orchestration_policy_in(Some(&host.home), &host.state, parent_id)
         {
@@ -396,6 +555,7 @@ fn verify_step3_invariants(host: &Host, plan: &SpawnPlan) -> Result<(), String> 
             parent_now,
             parent_id,
             plan.wake_group.as_deref(),
+            limits,
         )?;
     }
     Ok(())
@@ -406,9 +566,11 @@ pub(super) async fn handle_spawn(
     kind: &str,
     request: &Value,
 ) -> Result<Value, String> {
-    let (plan, mut spawn_reservation) = validate_and_reserve_step1(shared, kind, request)?;
+    let hosted = hosted::asked(request).await?;
+    let (plan, mut spawn_reservation) =
+        validate_and_reserve_step1(shared, kind, request, hosted.as_ref())?;
     let from_dirty = request["fromDirty"].as_bool().unwrap_or(true);
-    let mut prepared = prepare_workspace(&plan, request["isolation"].as_str(), from_dirty).await?;
+    let mut prepared = prepare_workspace(&plan, from_dirty).await?;
     let mut allocated_run_dir: Option<String> = None;
     let spawn_result: Result<Value, String> = (|| {
         let mut host = shared.borrow_mut();
@@ -471,7 +633,7 @@ pub(super) async fn handle_spawn(
             }
         };
         let target_message_id = turn_receipt["messageId"].as_str();
-        if plan.role == "reviewer"
+        if prepared.isolation == "shared-readonly"
             && let Some(diff) = prepared.review_diff.take()
             && let Some(message) = target_message_id
         {
@@ -520,6 +682,14 @@ pub(super) async fn handle_spawn(
         }
         if plan.used_fallback {
             out["usedFallback"] = json!(true);
+        }
+        if let Some(agent_host) = &plan.agent_host {
+            out["agentHost"] = agent_host.clone();
+            if prepared.isolation == "isolated-dir" {
+                out["note"] = json!(
+                    "This folder is not a git repository, so the worker got an empty folder and cannot see the project. Use --isolation readonly or shared to let it read the project itself."
+                );
+            }
         }
         if !pending_inbox.is_empty() {
             out["pendingInbox"] = json!(pending_inbox);

@@ -30,8 +30,8 @@ export function Tick({
         on ? 'border-primary bg-primary text-primary-foreground' : 'bg-background',
       )}
     >
-      {on === true && <Check className="size-3" strokeWidth={3} />}
-      {on === 'mixed' && <Minus className="size-3" strokeWidth={3} />}
+      {on === true && <Check className="size-(--icon-xs)" strokeWidth={3} />}
+      {on === 'mixed' && <Minus className="size-(--icon-xs)" strokeWidth={3} />}
     </button>
   )
 }

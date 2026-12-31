@@ -1,4 +1,4 @@
-use super::{MAX_CONSECUTIVE_FAILURES, truncate_chars};
+use super::truncate_chars;
 use crate::state::State;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -214,7 +214,7 @@ pub(super) fn can_auto_wake_from_workers(state: &State, agent_id: &str) -> bool 
     agent["archivedAt"].is_null()
         && agent["status"] != "error"
         && !is_collaboration_stopped(state, agent_id)
-        && agent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) < MAX_CONSECUTIVE_FAILURES
+        && !super::paused_after_failures(agent)
 }
 
 pub(super) fn is_notifying_worker_busy(

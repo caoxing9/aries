@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Row } from '@aries/core/fold'
+import { splitModelMentions } from '@aries/core/mentions'
 import type { Agent, Provider } from '@aries/core/model'
 import type { Item } from '@aries/core/timeline'
 import { HtmlPreviewPool } from './Cards'
@@ -9,6 +10,7 @@ import {
   createStickScheduler,
   isRowBeforeSplit,
   resolveAgentIdByTitle,
+  sentMentionView,
   shouldDetachStick,
 } from './Timeline'
 
@@ -229,6 +231,61 @@ describe('Timeline settled prefix and title lookup helpers', () => {
     expect(resolveAgentIdByTitle(agents, 'Build Fix')).toBe('a2')
     expect(resolveAgentIdByTitle(agents, 'Other')).toBe('a3')
     expect(resolveAgentIdByTitle(agents, 'Missing')).toBeUndefined()
+  })
+
+  it('keeps the original role text, resolved tooltip and distinct model chip', () => {
+    const reviewer = {
+      id: 'r-1',
+      name: 'reviewer',
+      provider: 'codex',
+      icon: '🔍',
+      model: 'o4-mini',
+    }
+    const frontend = {
+      id: 'r-2',
+      name: '前端开发',
+      provider: 'codex',
+      icon: '🎨',
+    }
+    const providers: Provider[] = [
+      {
+        id: 'codex',
+        family: 'codex',
+        label: 'Codex',
+        status: 'ready',
+        enabled: true,
+        models: [
+          { id: 'gpt-5.4', label: 'GPT-5.4', description: '', isDefault: true, thinking: [] },
+          { id: 'o4-mini', label: 'o4-mini', description: '', isDefault: false, thinking: [] },
+        ],
+        modes: [],
+        roles: [reviewer, frontend],
+      },
+    ]
+
+    const parts = splitModelMentions('请 @Reviewer @前端开发，检查 @codex:gpt-5.4 的回复。', providers)
+    const mentions = parts.filter(
+      (part): part is Extract<(typeof parts)[number], { mention: unknown }> => 'mention' in part,
+    )
+    expect(mentions).toHaveLength(3)
+
+    expect(sentMentionView(mentions[0], providers)).toEqual({
+      kind: 'role',
+      primary: '@Reviewer',
+      full: 'Codex · o4-mini',
+    })
+    expect(sentMentionView(mentions[1], providers)).toEqual({
+      kind: 'role',
+      primary: '@前端开发',
+      full: 'Codex · GPT-5.4',
+    })
+    expect(sentMentionView(mentions[2], providers)).toEqual({
+      kind: 'model',
+      providerId: 'codex',
+      primary: 'Codex',
+      secondary: 'GPT-5.4',
+      full: 'Codex · GPT-5.4',
+    })
   })
 })
 

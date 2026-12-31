@@ -7,7 +7,7 @@ use super::super::{
         turn::SessionCore,
     },
 };
-use super::{account, cli, items};
+use super::{account, cli, interruption::Interruption, items};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -38,6 +38,7 @@ struct Codex {
     core: SessionCore,
     thread: Option<String>,
     turn: Option<String>,
+    interruption: Interruption,
     held: Vec<Value>,
     asks: HashMap<String, Ask>,
     streamed: HashSet<String>,
@@ -68,6 +69,7 @@ pub async fn run(
         core: SessionCore::new(),
         thread: None,
         turn: None,
+        interruption: Interruption::default(),
         held: Vec::new(),
         asks: HashMap::new(),
         streamed: HashSet::new(),
@@ -227,6 +229,7 @@ impl Codex {
             ) {
                 (Some(thread), _) => {
                     params["threadId"] = json!(thread);
+                    params["excludeTurns"] = json!(true);
                     let resumed = match self.call("thread/resume", params.clone()).await {
                         Ok(opened) => opened,
                         Err(_) => {
@@ -669,6 +672,7 @@ impl Codex {
         if self.turn.as_deref() == Some(id) {
             return Ok(());
         }
+        self.interruption = Interruption::default();
         self.turn = Some(id.to_owned());
         if self.core.stopping {
             return self.interrupt().await;
@@ -830,18 +834,8 @@ impl Codex {
 
     async fn elicited(&mut self, request: &Value, params: &Value) -> io::Result<()> {
         let server = params["serverName"].as_str().unwrap_or("mcp");
-        let message = params["message"].as_str().unwrap_or_default();
         let id = crate::state::id();
-        let payload = json!({
-            "id": id,
-            "provider": "codex",
-            "name": format!("mcp__{server}"),
-            "kind": "tool",
-            "title": elicitation::subject(params),
-            "input": {"message": message, "server": server},
-            "detail": {"type": "plain_text", "text": message},
-            "actions": elicitation::actions(params),
-        });
+        let payload = elicitation::card(&id, "codex", params);
         match evaluate_asked(&self.start, &payload, false) {
             crate::policy::Decision::Allow => {
                 let result = elicitation::response(params, Some(elicitation::Grant::Once));
@@ -946,6 +940,9 @@ impl Codex {
         }
         let item = &params["item"];
         let kind = item["type"].as_str();
+        if method == "item/started" {
+            self.interruption = Interruption::default();
+        }
         if kind == Some("collabAgentToolCall")
             && matches!(method, "item/started" | "item/completed")
         {
@@ -979,10 +976,27 @@ impl Codex {
                     self.running(id).await?;
                 }
             }
+            "guardianWarning" if self.turn.is_some() => {
+                self.interruption.warning(&params["message"]);
+            }
+            "item/autoApprovalReview/completed"
+                if self.turn.is_some() && params["turnId"].as_str() == self.turn.as_deref() =>
+            {
+                self.interruption.reviewed(&params["review"]);
+            }
             "turn/completed" => {
                 let turn = &params["turn"];
                 match turn["status"].as_str() {
-                    Some("interrupted") => self.core.outcome = Outcome::Canceled,
+                    Some("interrupted") => {
+                        if !self.core.stopping
+                            && self.turn.is_some()
+                            && turn["id"].as_str() == self.turn.as_deref()
+                            && let Some(message) = self.interruption.message(&turn["error"])
+                        {
+                            self.item(json!({"type":"error", "message":message}));
+                        }
+                        self.core.outcome = Outcome::Canceled;
+                    }
                     Some("failed") => {
                         if !matches!(self.core.outcome, Outcome::Failed { .. }) {
                             self.core.outcome = self.failure(

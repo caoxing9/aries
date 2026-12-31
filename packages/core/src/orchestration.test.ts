@@ -2,17 +2,23 @@ import { describe, expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import type { Agent, BoardItem, CollabBoard, Provider } from './model'
 import {
+  buildShortcutReviewPrompt,
+  type ConfiguredAgentRole,
   type ContextAttachment,
   createOrchestrationActions,
   defaultHandoffMode,
   defaultOtherProvider,
-  defaultWorktreeMode,
+  describeRolePermissions,
+  findShortcutRole,
   modeForRank,
   modeRank,
   type OrchestrationDeps,
+  parseOrchestrationLimitInput,
   parseRoutePreview,
   pickDefaultCompareWorkers,
   planDelegateSpawns,
+  resolveDelegateRoleState,
+  resolveOrchestrationLimit,
   resolveSelectiveApplyPaths,
   toggleCompareWorker,
 } from './orchestration'
@@ -238,16 +244,7 @@ describe('orchestration pure helpers', () => {
     expect(modeForRank(undefined, 2)).toBeUndefined()
   })
 
-  it('preserves permission tiers for worktree and handoff modes', () => {
-    const agyDefault = makeAgent({ provider: 'antigravity', modeId: 'default' })
-    expect(defaultWorktreeMode(agyDefault, providers[1], providers)).toBe('auto')
-    expect(defaultWorktreeMode(agyDefault, providers[0], providers)).toBe('acceptEdits')
-    expect(defaultWorktreeMode(agyDefault, providers[4], providers)).toBe('autoEdit')
-
-    const claudeBypass = makeAgent({ provider: 'claude', modeId: 'bypassPermissions' })
-    expect(defaultWorktreeMode(claudeBypass, providers[1], providers)).toBe('full-access')
-    expect(defaultWorktreeMode(claudeBypass, providers[4], providers)).toBe('yolo')
-
+  it('preserves permission tiers for handoff modes', () => {
     const claudeAuto = makeAgent({ provider: 'claude', modeId: 'auto' })
     expect(defaultHandoffMode(claudeAuto, providers[2], 'in_place', providers)).toBe('auto')
     expect(defaultHandoffMode(claudeAuto, providers[1], 'in_place', providers)).toBe('auto-review')
@@ -355,13 +352,13 @@ describe('orchestration pure helpers', () => {
     expect(single[0]).toEqual({
       parentAgentId: 'root-1',
       to: 'codex:gpt-5.4',
-      role: 'worker',
       isolation: 'shared-readonly',
       notifyParent: false,
       label: 'Analyze tradeoffs',
       prompt: 'Analyze tradeoffs',
       context: { mode: 'attach', attachments },
     })
+    expect(single[0]).not.toHaveProperty('role')
 
     const fanout = planDelegateSpawns({
       parent,
@@ -402,6 +399,249 @@ describe('orchestration pure helpers', () => {
     expect(routed).toHaveLength(1)
     expect(routed[0].to).toBeUndefined()
     expect(routed[0].route).toEqual({ strategy: 'different_family', preferQuota: true })
+    expect(routed[0]).not.toHaveProperty('role')
+  })
+
+  it('resolves and validates positive integer global orchestration limits', () => {
+    expect(resolveOrchestrationLimit(undefined, 'maxDepth')).toBe(4)
+    expect(resolveOrchestrationLimit(undefined, 'maxWorkersPerGroup')).toBe(4)
+    expect(resolveOrchestrationLimit(undefined, 'maxConsecutiveFailures')).toBe(3)
+    expect(resolveOrchestrationLimit(12, 'maxDepth')).toBe(12)
+    expect(resolveOrchestrationLimit(0, 'maxDepth')).toBe(4)
+    expect(resolveOrchestrationLimit(256, 'maxDepth')).toBe(4)
+    expect(resolveOrchestrationLimit(2_147_483_647, 'maxWorkersPerGroup')).toBe(2_147_483_647)
+    expect(resolveOrchestrationLimit(2_147_483_648, 'maxWorkersPerGroup')).toBe(4)
+    expect(resolveOrchestrationLimit(1.5, 'maxConsecutiveFailures')).toBe(3)
+
+    expect(parseOrchestrationLimitInput('1', 'maxDepth')).toBe(1)
+    expect(parseOrchestrationLimitInput(' 255 ', 'maxDepth')).toBe(255)
+    expect(parseOrchestrationLimitInput('0', 'maxDepth')).toBeNull()
+    expect(parseOrchestrationLimitInput('256', 'maxDepth')).toBeNull()
+    expect(parseOrchestrationLimitInput('-2', 'maxWorkersPerGroup')).toBeNull()
+    expect(parseOrchestrationLimitInput('3.5', 'maxConsecutiveFailures')).toBeNull()
+    expect(parseOrchestrationLimitInput('1e2', 'maxConsecutiveFailures')).toBeNull()
+    expect(parseOrchestrationLimitInput('2147483647', 'maxConsecutiveFailures')).toBe(2_147_483_647)
+    expect(parseOrchestrationLimitInput('2147483648', 'maxConsecutiveFailures')).toBeNull()
+  })
+
+  it('finds shortcut roles strictly by shortcut field and describes read-only vs writable permissions', () => {
+    const namedOnly: ConfiguredAgentRole = {
+      id: 'r-name',
+      name: 'reviewer',
+      provider: 'codex',
+      modeId: 'read-only',
+    }
+    const boundWritable: ConfiguredAgentRole = {
+      id: 'r-fix',
+      name: 'fixer',
+      provider: 'claude',
+      shortcut: 'review',
+      workspace: 'shared',
+      modeId: 'auto',
+    }
+    const boundUnavailable: ConfiguredAgentRole = {
+      id: 'r-side',
+      name: 'quick',
+      provider: 'offline',
+      shortcut: 'btw',
+      workspace: 'shared',
+      modeId: 'read-only',
+    }
+    const list: Provider[] = [
+      makeProvider('codex', 'codex', 'auto', ['auto', 'read-only'], { roles: [namedOnly] }),
+      makeProvider('claude', 'claude', 'auto', ['default', 'plan', 'auto'], { roles: [boundWritable] }),
+      makeProvider('offline', 'codex', 'auto', ['auto', 'read-only'], {
+        status: 'unavailable',
+        roles: [boundUnavailable],
+      }),
+    ]
+
+    expect(findShortcutRole([list[0]], 'review')).toEqual({ status: 'missing' })
+    const foundReview = findShortcutRole(list, 'review')
+    expect(foundReview.status).toBe('ready')
+    if (foundReview.status === 'ready') {
+      expect(foundReview.role.id).toBe('r-fix')
+      expect(describeRolePermissions(foundReview.role, foundReview.provider)).toEqual({
+        modeId: 'auto',
+        modeLabel: 'auto',
+        isReadOnly: false,
+        workspace: 'shared',
+      })
+    }
+
+    const foundBtw = findShortcutRole(list, 'btw')
+    expect(foundBtw.status).toBe('unavailable')
+    if (foundBtw.status === 'unavailable') {
+      expect(foundBtw.role.id).toBe('r-side')
+      expect(describeRolePermissions(foundBtw.role, foundBtw.provider)).toEqual({
+        modeId: 'read-only',
+        modeLabel: 'read-only',
+        isReadOnly: true,
+        workspace: 'shared',
+      })
+    }
+
+    expect(describeRolePermissions(namedOnly, list[0])).toEqual({
+      modeId: 'read-only',
+      modeLabel: 'read-only',
+      isReadOnly: true,
+      workspace: 'shared',
+    })
+    expect(describeRolePermissions({ ...namedOnly, workspace: 'isolated' }, list[0])).toEqual({
+      modeId: 'read-only',
+      modeLabel: 'read-only',
+      isReadOnly: true,
+      workspace: 'isolated',
+    })
+    expect(describeRolePermissions({ ...boundWritable, workspace: undefined }, list[1])).toEqual({
+      modeId: 'auto',
+      modeLabel: 'auto',
+      isReadOnly: false,
+      workspace: 'isolated',
+    })
+  })
+
+  it('prioritizes explicit role workspace/context/notifyParent in delegation without bypassing explicit read-only', () => {
+    const parent = makeAgent({ id: 'root-1', provider: 'claude' })
+    const sharedWritableRole: ConfiguredAgentRole = {
+      id: 'r-fix',
+      name: 'fixer',
+      provider: 'codex',
+      modeId: 'auto',
+      workspace: 'shared',
+      context: 'diff',
+      notifyParent: false,
+    }
+    const sharedReadOnlyRole: ConfiguredAgentRole = {
+      id: 'r-rev',
+      name: 'auditor',
+      provider: 'codex',
+      modeId: 'read-only',
+      workspace: 'shared',
+      context: 'diff',
+      notifyParent: false,
+    }
+    const codexWithRoles = makeProvider('codex', 'codex', 'auto', ['auto', 'read-only'], {
+      roles: [sharedWritableRole, sharedReadOnlyRole],
+    })
+    const attachments: ContextAttachment[] = [{ kind: 'file', path: 'src/auth.ts' }]
+
+    const [roleShared] = planDelegateSpawns({
+      parent,
+      prompt: 'Inspect auth',
+      isolation: 'isolated',
+      notifyParent: true,
+      context: { mode: 'attach', attachments, includeDiff: true },
+      targets: [{ provider: 'codex', model: 'codex-fast', modeId: 'full-access', agentRoleId: 'r-fix' }],
+      providers: [codexWithRoles],
+    })
+    expect(roleShared).toEqual({
+      parentAgentId: 'root-1',
+      agentRoleId: 'r-fix',
+      to: 'codex',
+      isolation: 'shared',
+      notifyParent: false,
+      label: 'Inspect auth',
+      prompt: 'Inspect auth',
+      context: { mode: 'diff', attachments },
+    })
+    expect(roleShared).not.toHaveProperty('role')
+
+    const [explicitReadonly] = planDelegateSpawns({
+      parent,
+      prompt: 'Inspect safely',
+      isolation: 'readonly',
+      notifyParent: true,
+      context: { mode: 'clean' },
+      targets: [{ provider: 'codex', agentRoleId: 'r-fix', role: sharedWritableRole }],
+      providers: [codexWithRoles],
+    })
+    expect(explicitReadonly.isolation).toBe('shared-readonly')
+    expect(explicitReadonly.context).toEqual({ mode: 'diff' })
+    expect(explicitReadonly.notifyParent).toBe(false)
+
+    expect(
+      resolveDelegateRoleState({
+        role: sharedWritableRole,
+        provider: codexWithRoles,
+        userIsolation: 'isolated',
+        userContextMode: 'clean',
+        userNotifyParent: true,
+        hasGitChanges: false,
+      }),
+    ).toMatchObject({
+      workspaceKind: 'shared-writable',
+      isolation: 'isolated',
+      contextMode: 'diff',
+      notifyParent: false,
+      roleForcesReadonly: false,
+      contextLockedByRole: true,
+      notifyLockedByRole: true,
+    })
+
+    expect(
+      resolveDelegateRoleState({
+        role: sharedWritableRole,
+        provider: codexWithRoles,
+        userIsolation: 'readonly',
+        userContextMode: 'clean',
+        userNotifyParent: true,
+        hasGitChanges: false,
+      }),
+    ).toMatchObject({
+      workspaceKind: 'readonly',
+      isolation: 'readonly',
+    })
+
+    const unsetReadOnlyRole: ConfiguredAgentRole = {
+      id: 'r-plan',
+      name: 'planner',
+      provider: 'codex',
+      modeId: 'read-only',
+    }
+    const [delegateUnsetReadOnly] = planDelegateSpawns({
+      parent,
+      prompt: 'Plan isolated work',
+      isolation: 'isolated',
+      notifyParent: true,
+      context: { mode: 'clean' },
+      targets: [{ provider: 'codex', agentRoleId: 'r-plan', role: unsetReadOnlyRole }],
+      providers: [codexWithRoles],
+    })
+    expect(delegateUnsetReadOnly.isolation).toBe('isolated')
+    expect(
+      resolveDelegateRoleState({
+        role: unsetReadOnlyRole,
+        provider: codexWithRoles,
+        userIsolation: 'isolated',
+        userContextMode: 'clean',
+        userNotifyParent: true,
+        hasGitChanges: false,
+      }),
+    ).toMatchObject({
+      workspaceKind: 'isolated',
+      isolation: 'isolated',
+      roleForcesReadonly: false,
+    })
+
+    expect(
+      resolveDelegateRoleState({
+        role: sharedReadOnlyRole,
+        provider: codexWithRoles,
+        userIsolation: 'isolated',
+        userContextMode: 'clean',
+        userNotifyParent: true,
+        hasGitChanges: false,
+      }),
+    ).toMatchObject({
+      workspaceKind: 'readonly',
+      isolation: 'readonly',
+      roleForcesReadonly: true,
+    })
+
+    expect(buildShortcutReviewPrompt('Check races', ['a.ts', 'b.ts'])).toBe(
+      'Review the current changes.\n\nFocus files:\n- a.ts\n- b.ts\n\nExtra focus: Check races',
+    )
   })
 
   it('picks default compare workers preferring latest wakeGroup cohort and toggles within bounds', () => {
@@ -469,6 +709,60 @@ describe('createOrchestrationActions', () => {
 
     const empty = await h.actions.dispatchMentionedModels(parent, [{ provider: 'codex' }], '   ')
     expect(empty).toEqual({ created: [], failedTargets: [{ provider: 'codex' }] })
+  })
+
+  it('passes resolved modeId for cross-provider mentions, preserves parent mode on same-provider, and omits modeId for roles', async () => {
+    const role = {
+      id: 'r-1',
+      name: 'reviewer',
+      provider: 'codex',
+      model: 'codex-fast',
+      modeId: 'auto-review',
+    }
+    const parent = makeAgent({ id: 'p1', provider: 'claude', modeId: 'plan' })
+    const h = createHarness({
+      providers: [
+        makeProvider('claude', 'claude', 'auto', ['default', 'acceptEdits', 'plan', 'auto'], {
+          label: 'Claude',
+          signedIn: true,
+        }),
+        makeProvider('codex', 'codex', 'auto', ['auto', 'read-only', 'plan', 'auto-review', 'full-access'], {
+          label: 'Codex',
+          signedIn: true,
+          roles: [role],
+        }),
+      ],
+      deps: {
+        defaultMentionMode: (provider) => (provider.id === 'codex' ? 'read-only' : 'default'),
+      },
+      request: async (_type, body) => ({
+        agent: rawAgent(`w-${String(body?.to)}`, { provider: String(body?.to), parentId: 'p1' }),
+      }),
+    })
+
+    await h.actions.dispatchMentionedModels(
+      parent,
+      [
+        { provider: 'claude', model: 'claude-fast' },
+        { provider: 'codex' },
+        { provider: 'codex', role, model: role.model },
+      ],
+      'Check auth flow',
+    )
+
+    expect(h.request).toHaveBeenCalledTimes(3)
+    expect(h.request.mock.calls[0][1]).toMatchObject({ to: 'claude', model: 'claude-fast', modeId: 'plan' })
+    expect(h.request.mock.calls[1][1]).toMatchObject({ to: 'codex', modeId: 'read-only' })
+    expect(h.request.mock.calls[2][1]).toMatchObject({ to: 'codex', agentRoleId: 'r-1' })
+    expect(h.request.mock.calls[2][1]).not.toHaveProperty('modeId')
+
+    const mobileHarness = createHarness({
+      request: async (_type, body) => ({
+        agent: rawAgent(`w-${String(body?.to)}`, { provider: String(body?.to), parentId: 'p1' }),
+      }),
+    })
+    await mobileHarness.actions.dispatchMentionedModels(parent, [{ provider: 'codex' }], 'Check auth flow')
+    expect(mobileHarness.request.mock.calls[0][1]).not.toHaveProperty('modeId')
   })
 
   it('sends follow-ups and stops workers with error notifications on failure', async () => {
@@ -794,7 +1088,43 @@ describe('createOrchestrationActions', () => {
 
   it('previews routes, spawns delegated/review/side-chat workers, and prepares/executes handoffs', async () => {
     const parent = makeAgent({ id: 'p1', provider: 'claude', model: 'claude-default' })
+    const boundSideRole: ConfiguredAgentRole = {
+      id: 'role-side',
+      name: 'quick-ask',
+      provider: 'claude',
+      shortcut: 'btw',
+      workspace: 'shared',
+      context: 'fork',
+      notifyParent: false,
+      modeId: 'plan',
+    }
+    const boundReviewRole: ConfiguredAgentRole = {
+      id: 'role-review',
+      name: 'code-fixer',
+      provider: 'codex',
+      shortcut: 'review',
+      workspace: 'shared',
+      context: 'diff',
+      notifyParent: false,
+      modeId: 'auto',
+    }
     const h = createHarness({
+      providers: [
+        makeProvider('claude', 'claude', 'auto', ['default', 'acceptEdits', 'plan', 'auto'], {
+          label: 'Claude',
+          signedIn: true,
+          roles: [boundSideRole],
+        }),
+        makeProvider('codex', 'codex', 'auto', ['auto', 'read-only', 'plan', 'auto-review', 'full-access'], {
+          label: 'Codex',
+          signedIn: true,
+          roles: [boundReviewRole],
+        }),
+        makeProvider('grok', 'grok', 'auto', ['default', 'acceptEdits', 'auto'], {
+          label: 'Grok',
+          signedIn: true,
+        }),
+      ],
       agents: { p1: parent },
       request: async (type, body) => {
         if (type === 'agent.orchestration.route.request') {
@@ -810,7 +1140,8 @@ describe('createOrchestrationActions', () => {
         if (type === 'agent.worker.spawn.request') {
           const to = String(body?.to ?? 'codex')
           const provider = to.split(':')[0]
-          return { agent: rawAgent(`w-${provider}-${String(body?.role)}`, { provider, parentId: 'p1' }) }
+          const tag = String(body?.roleShortcut ?? body?.origin ?? body?.role ?? 'worker')
+          return { agent: rawAgent(`w-${provider}-${tag}`, { provider, parentId: 'p1' }) }
         }
         if (type === 'agent.handoff.prepare.request') {
           return { brief: 'Prepared summary' }
@@ -842,6 +1173,15 @@ describe('createOrchestrationActions', () => {
       openView: false,
     })
     expect(singleDelegated).toHaveLength(1)
+    expect(h.request.mock.calls.at(-1)?.[1]).toEqual({
+      parentAgentId: 'p1',
+      to: 'codex',
+      isolation: 'shared-readonly',
+      notifyParent: false,
+      label: 'Check types',
+      prompt: 'Check types',
+    })
+    expect(h.request.mock.calls.at(-1)?.[1]).not.toHaveProperty('role')
     expect(h.onWorkerOpened).not.toHaveBeenCalled()
     expect(h.notices.at(-1)).toEqual({ message: 'Delegated to Codex', tone: undefined })
 
@@ -852,35 +1192,75 @@ describe('createOrchestrationActions', () => {
       targets: [{ provider: 'codex' }, { provider: 'grok' }],
     })
     expect(delegated).toHaveLength(2)
+    expect(h.request.mock.calls.at(-2)?.[1]).not.toHaveProperty('role')
+    expect(h.request.mock.calls.at(-1)?.[1]).not.toHaveProperty('role')
     expect(h.onWorkerOpened).toHaveBeenCalledWith('p1', 'w-codex-worker')
     expect(h.notices.at(-1)).toEqual({ message: 'Delegated to 2 models', tone: undefined })
 
+    const shortcutReview = await h.actions.spawnShortcutReview(parent, 'Check locks', ['a.ts'])
+    expect(shortcutReview?.id).toBe('w-codex-review')
+    const shortcutReviewBody = h.request.mock.calls.at(-1)?.[1]
+    expect(shortcutReviewBody).toEqual({
+      parentAgentId: 'p1',
+      to: 'codex',
+      agentRoleId: 'role-review',
+      roleShortcut: 'review',
+      label: 'Review · Check locks',
+      prompt: 'Review the current changes.\n\nFocus files:\n- a.ts\n\nExtra focus: Check locks',
+    })
+    expect(shortcutReviewBody).not.toHaveProperty('role')
+    expect(shortcutReviewBody).not.toHaveProperty('isolation')
+    expect(shortcutReviewBody).not.toHaveProperty('context')
+    expect(shortcutReviewBody).not.toHaveProperty('notifyParent')
+    expect(h.notices.at(-1)).toEqual({ message: 'Started @code-fixer (auto) in Codex', tone: undefined })
+
     const reviewer = await h.actions.spawnReviewWorker(parent, 'codex', 'codex-default', 'Check locks', ['a.ts'], true)
-    expect(reviewer?.id).toBe('w-codex-reviewer')
+    expect(reviewer?.id).toBe('w-codex-review')
+    const directReviewBody = h.request.mock.calls.at(-1)?.[1]
+    expect(directReviewBody).toMatchObject({
+      parentAgentId: 'p1',
+      to: 'codex:codex-default',
+      origin: 'review',
+      isolation: 'shared-readonly',
+      context: { mode: 'diff' },
+      notifyParent: true,
+    })
+    expect(directReviewBody).not.toHaveProperty('role')
+    expect(directReviewBody).not.toHaveProperty('agentRoleId')
     expect(h.notices.at(-1)).toEqual({ message: 'Review started in Codex', tone: undefined })
 
     expect(await h.actions.spawnSideChat(parent, '   ')).toBeNull()
     const side = await h.actions.spawnSideChat(parent, 'Explain mutex')
-    expect(side?.id).toBe('w-claude-side')
-    expect(h.request).toHaveBeenLastCalledWith(
-      'agent.worker.spawn.request',
-      expect.objectContaining({
-        parentAgentId: 'p1',
-        to: 'claude:claude-default',
-        role: 'side',
-        isolation: 'shared-readonly',
-        notifyParent: false,
-      }),
-      60_000,
-    )
+    expect(side?.id).toBe('w-claude-btw')
+    const boundSideBody = h.request.mock.calls.at(-1)?.[1]
+    expect(boundSideBody).toEqual({
+      parentAgentId: 'p1',
+      to: 'claude',
+      agentRoleId: 'role-side',
+      roleShortcut: 'btw',
+      label: 'Explain mutex',
+      prompt: 'Explain mutex',
+    })
+    expect(boundSideBody).not.toHaveProperty('role')
+    expect(boundSideBody).not.toHaveProperty('isolation')
+    expect(boundSideBody).not.toHaveProperty('context')
+    expect(boundSideBody).not.toHaveProperty('notifyParent')
 
     const sideOther = await h.actions.spawnSideChat(parent, 'Second opinion', 'codex')
     expect(sideOther?.id).toBe('w-codex-side')
-    expect(h.request).toHaveBeenLastCalledWith(
-      'agent.worker.spawn.request',
-      expect.objectContaining({ to: 'codex', role: 'side' }),
-      60_000,
-    )
+    const directSideBody = h.request.mock.calls.at(-1)?.[1]
+    expect(directSideBody).toEqual({
+      parentAgentId: 'p1',
+      to: 'codex',
+      origin: 'side',
+      isolation: 'shared-readonly',
+      context: { mode: 'fork' },
+      notifyParent: false,
+      label: 'Second opinion',
+      prompt: 'Second opinion',
+    })
+    expect(directSideBody).not.toHaveProperty('role')
+    expect(directSideBody).not.toHaveProperty('agentRoleId')
 
     expect(await h.actions.prepareHandoffBrief('p1')).toBe('Prepared summary')
 
@@ -913,5 +1293,77 @@ describe('createOrchestrationActions', () => {
         brief: 'Summary',
       }),
     ).rejects.toThrow('provider disabled')
+  })
+
+  it('guides users to Settings → Roles instead of falling back when review or /btw shortcut roles are missing or unavailable', async () => {
+    const parent = makeAgent({ id: 'p1', provider: 'claude', model: 'claude-default' })
+    const unavailableBtw: ConfiguredAgentRole = {
+      id: 'r-btw-off',
+      name: 'offline-btw',
+      provider: 'codex',
+      shortcut: 'btw',
+      modeId: 'read-only',
+    }
+    const onShortcutRoleUnavailable = vi.fn()
+    const h = createHarness({
+      providers: [
+        makeProvider('claude', 'claude', 'auto', ['default', 'plan', 'auto'], {
+          label: 'Claude',
+          signedIn: true,
+        }),
+        makeProvider('codex', 'codex', 'auto', ['auto', 'read-only'], {
+          label: 'Codex',
+          status: 'unavailable',
+          roles: [unavailableBtw],
+        }),
+      ],
+      deps: { onShortcutRoleUnavailable },
+    })
+
+    expect(await h.actions.spawnShortcutReview(parent, 'Check auth', ['a.ts'])).toBeNull()
+    expect(await h.actions.spawnSideChat(parent, 'Quick question')).toBeNull()
+    expect(h.request).not.toHaveBeenCalled()
+    expect(onShortcutRoleUnavailable).toHaveBeenNthCalledWith(1, 'review', { status: 'missing' })
+    expect(onShortcutRoleUnavailable).toHaveBeenNthCalledWith(
+      2,
+      'btw',
+      expect.objectContaining({ status: 'unavailable', role: unavailableBtw }),
+    )
+
+    const defaultNotifyHarness = createHarness({
+      providers: [makeProvider('claude', 'claude', 'auto', ['default', 'plan', 'auto'], { label: 'Claude' })],
+    })
+    expect(await defaultNotifyHarness.actions.spawnShortcutReview(parent)).toBeNull()
+    expect(await defaultNotifyHarness.actions.spawnSideChat(parent, 'Quick question')).toBeNull()
+    expect(defaultNotifyHarness.request).not.toHaveBeenCalled()
+    expect(defaultNotifyHarness.notices).toEqual([
+      { message: 'No role is assigned to Review changes. Assign one in Settings → Roles.', tone: 'error' },
+      { message: 'No role is assigned to /btw. Assign one in Settings → Roles.', tone: 'error' },
+    ])
+  })
+
+  it('notifies clearly when a writable /btw shortcut role runs', async () => {
+    const parent = makeAgent({ id: 'p1', provider: 'claude', model: 'claude-default' })
+    const writableBtw: ConfiguredAgentRole = {
+      id: 'r-btw-rw',
+      name: 'helper-rw',
+      provider: 'claude',
+      shortcut: 'btw',
+      workspace: 'shared',
+      modeId: 'acceptEdits',
+    }
+    const h = createHarness({
+      providers: [
+        makeProvider('claude', 'claude', 'auto', ['default', 'acceptEdits', 'plan', 'auto'], {
+          label: 'Claude',
+          signedIn: true,
+          roles: [writableBtw],
+        }),
+      ],
+      request: async () => ({ agent: rawAgent('w-btw-rw', { provider: 'claude', parentId: 'p1' }) }),
+    })
+    const worker = await h.actions.spawnSideChat(parent, 'Fix typo')
+    expect(worker?.id).toBe('w-btw-rw')
+    expect(h.notices.at(-1)).toEqual({ message: 'Started @helper-rw (acceptEdits) in Claude', tone: undefined })
   })
 })

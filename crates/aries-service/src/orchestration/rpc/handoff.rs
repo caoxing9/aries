@@ -64,6 +64,14 @@ pub(super) async fn handle_handoff(shared: &Shared, request: &Value) -> Result<V
         {
             return Err("The agent is working: stop it first".into());
         }
+        if handoff_mode == "in_place"
+            && let Some(peer) = crate::peers::of(record)
+        {
+            return Err(format!(
+                "The agent runs on '{}': hand off to a new conversation instead",
+                peer.name
+            ));
+        }
         let cwd = record["cwd"].as_str().unwrap_or_default().to_owned();
         let need = request["brief"]
             .as_str()

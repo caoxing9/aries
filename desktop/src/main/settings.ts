@@ -33,6 +33,7 @@ export const SETTINGS_KEYS = [
   'bubbleSide',
   'bubbleRadius',
   'tableZebra',
+  'showDiskUsage',
   'timestamps',
   'turnDuration',
   'radius',

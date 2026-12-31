@@ -138,8 +138,7 @@ fn mutate_agent(
             agent["requiresAttention"] = json!(false);
             if request["dismissCollaboration"] == true {
                 let was_collaboration_stopped = agent["collaborationStopped"] == true;
-                let was_breaker = agent["consecutiveWorkerFailures"].as_u64().unwrap_or(0)
-                    >= crate::orchestration::MAX_CONSECUTIVE_FAILURES;
+                let was_breaker = crate::orchestration::paused_after_failures(agent);
                 if was_collaboration_stopped {
                     agent["collaborationStopped"] = json!(false);
                 }

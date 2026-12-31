@@ -87,7 +87,7 @@ jobs:
   release:
     needs: sync
     if: needs.sync.outputs.ok == 'true'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, mac-mini]
     timeout-minutes: 60
     concurrency:
       group: openskydive-release
@@ -173,3 +173,8 @@ jobs:
       - name: No signing
         if: env.HAS_MAC_SIGNING != 'true'
         run: echo "::notice::No Developer ID secrets; OpenSkydive was not released."
+      - name: Remove the signing identity
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/sign.keychain-db" || true
+          rm -rf "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc-keys"

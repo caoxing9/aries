@@ -73,7 +73,7 @@ function QuitHint() {
   if (!hint) return null
   return (
     <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center">
-      <div className="rounded-[12px] border bg-popover/90 px-6 py-4 text-[16px] font-semibold text-foreground shadow-lg backdrop-blur-xl">
+      <div className="rounded-[12px] border bg-popover/90 px-6 py-4 text-xl font-semibold text-foreground shadow-lg backdrop-blur-xl">
         {t(hint)}
       </div>
     </div>

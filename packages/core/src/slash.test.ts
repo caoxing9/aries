@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { hidden, hint, LIMIT_RESET, native, ORCHESTRATION_SLASH_COMMANDS, terminalLine } from './slash'
+import {
+  hidden,
+  hint,
+  LIMIT_RESET,
+  native,
+  ORCHESTRATION_SLASH_COMMANDS,
+  supportsAriesReview,
+  terminalLine,
+} from './slash'
 
 describe("Claude Code's interactive commands", () => {
   it("are Aries's to do; the rest go to the agent", () => {
@@ -63,6 +71,37 @@ describe("Claude Code's interactive commands", () => {
       prompt: 'check error handling',
     })
     expect(native('/review', 'claude')).toBeNull()
+    expect(native('/review', 'claude', [])).toBeNull()
+    expect(native('/review', 'codex')).toBeNull()
+    expect(native('/review', 'codex', [])).toBeNull()
+    expect(native('/review', 'antigravity')).toBeNull()
+    expect(native('/review check edge cases', 'grok')).toBeNull()
+    expect(native('/review', 'antigravity', undefined)).toBeNull()
+    expect(hint('review', 'antigravity')).toBeNull()
+    expect(hint('review', 'grok')).toBeNull()
+    expect(supportsAriesReview('antigravity')).toBe(false)
+    expect(supportsAriesReview('antigravity', undefined)).toBe(false)
+    expect(native('/review', 'antigravity', [])).toEqual({ kind: 'review', prompt: undefined })
+    expect(native('/review check edge cases', 'antigravity', [{ name: 'compact' }])).toEqual({
+      kind: 'review',
+      prompt: 'check edge cases',
+    })
+    expect(native('/review check edge cases', 'grok', [])).toEqual({
+      kind: 'review',
+      prompt: 'check edge cases',
+    })
+    expect(native('/review', 'antigravity', [{ name: 'review' }])).toBeNull()
+    expect(native('/review', 'antigravity', ['Review'])).toBeNull()
+    expect(supportsAriesReview('claude', [])).toBe(false)
+    expect(supportsAriesReview('codex', [])).toBe(false)
+    expect(supportsAriesReview('antigravity', [])).toBe(true)
+    expect(supportsAriesReview('antigravity', [{ name: 'compact' }])).toBe(true)
+    expect(supportsAriesReview('antigravity', [{ name: 'review' }])).toBe(false)
+    expect(hint('review', 'claude', [])).toBeNull()
+    expect(hint('review', 'codex', [])).toBeNull()
+    expect(hint('review', 'antigravity', [])).toBe('Opens in Aries')
+    expect(hint('review', 'antigravity', [{ name: 'compact' }])).toBe('Opens in Aries')
+    expect(hint('review', 'antigravity', [{ name: 'review' }])).toBeNull()
     expect(ORCHESTRATION_SLASH_COMMANDS.map((c) => c.name)).toEqual(['btw'])
     for (const name of ['handoff', 'delegate', 'review-with']) expect(hidden(name)).toBe(true)
     expect(hidden('btw')).toBe(false)

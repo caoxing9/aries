@@ -213,6 +213,7 @@ pub enum Event {
     ContextMode(String),
     Busy,
     Activity,
+    Peer(Value),
     PolicyDenied {
         tool: String,
         reason: String,
@@ -295,12 +296,6 @@ pub struct Start {
 impl Start {
     pub(crate) fn sync_mode(&mut self, mode: &str) {
         self.mode = mode.to_owned();
-        if let AccessPolicy::IsolatedDir {
-            ref mut autonomous, ..
-        } = self.access_policy
-        {
-            *autonomous = super::registry::mode_rank(self.family, mode) >= 2;
-        }
     }
 }
 

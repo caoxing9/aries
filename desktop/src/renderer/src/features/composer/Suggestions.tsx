@@ -1,4 +1,4 @@
-import type { EditorState } from '@codemirror/state'
+import { EditorSelection, type EditorState } from '@codemirror/state'
 import { ArrowLeft, Bot, Check, ChevronRight, FileText, Folder } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { t } from '@/i18n'
@@ -7,13 +7,15 @@ import { useApp } from '@/store/app'
 import { filterCommands, relativeTo, type SlashCommand, uniqueBy } from '@aries/core/conversation'
 import {
   filterMentionableProviders,
+  mentionableRoles,
   mentionableConversations,
   modelMentionPath,
   modelShortLabel,
   orderedModelsOf,
   parseModelMentionPath,
 } from '@aries/core/mentions'
-import { type Model, providerFamily } from '@aries/core/model'
+import { type Model, type Provider, providerFamily } from '@aries/core/model'
+import { describeRolePermissions, findShortcutRole } from '@aries/core/orchestration'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
 import {
   beforeCaret,
@@ -28,7 +30,13 @@ import {
 import { onComposerSelectionChange, triggerKeyOf } from './editor'
 import { Mark } from './marks'
 import { recalling } from './recall'
-import { hidden, hint, ORCHESTRATION_SLASH_COMMANDS } from '@aries/core/slash'
+import {
+  hidden,
+  hint,
+  ORCHESTRATION_SLASH_COMMANDS,
+  REVIEW_SLASH_COMMAND,
+  supportsAriesReview,
+} from '@aries/core/slash'
 
 export interface SuggestContext {
   key: string
@@ -39,7 +47,8 @@ export interface SuggestContext {
 
 interface Row {
   id: string
-  group?: 'model' | 'context'
+  group?: 'role' | 'model' | 'context'
+  emoji?: string
   section?: string
   prefix?: string
   folder?: boolean
@@ -50,7 +59,7 @@ interface Row {
   argHint?: string
   detail: string
   code: boolean
-  pick: { kind: 'slash'; insert: string } | { kind: 'mention'; path: string; dir: boolean }
+  pick: { kind: 'role' | 'slash'; insert: string } | { kind: 'mention'; path: string; dir: boolean }
 }
 
 const ROWS = 8
@@ -67,16 +76,38 @@ function pluginName(space: string, commands: SlashCommand[]): string {
 }
 
 export function slashRows(
-  commands: SlashCommand[],
+  commands: SlashCommand[] | undefined,
   query: string,
   provider?: string,
   includeOrchestration = false,
+  providers?: readonly Provider[],
 ): Row[] {
+  const list = commands ?? []
+  const shortcutDetail = (shortcut: 'btw' | 'review', fallback: string): string => {
+    if (!providers) return t(fallback)
+    const found = findShortcutRole(providers, shortcut)
+    if (found.status !== 'ready') return t(fallback)
+    const perm = describeRolePermissions(found.role, found.provider)
+    return `@${found.role.name} · ${found.provider.label} · ${t(perm.modeLabel)}`
+  }
   const builtin: SlashCommand[] = includeOrchestration
-    ? ORCHESTRATION_SLASH_COMMANDS.map((c) => ({ ...c, description: t(c.description) }))
+    ? [
+        ...ORCHESTRATION_SLASH_COMMANDS.map((c) => ({
+          ...c,
+          description: c.name === 'btw' ? shortcutDetail('btw', c.description) : t(c.description),
+        })),
+        ...(supportsAriesReview(provider, commands)
+          ? [
+              {
+                ...REVIEW_SLASH_COMMAND,
+                description: shortcutDetail('review', REVIEW_SLASH_COMMAND.description),
+              },
+            ]
+          : []),
+      ]
     : []
   const seen = new Set<string>()
-  const all = [...builtin, ...commands].filter((c) => !hidden(c.name) && !seen.has(c.name) && !!seen.add(c.name))
+  const all = [...builtin, ...list].filter((c) => !hidden(c.name) && !seen.has(c.name) && !!seen.add(c.name))
   const space = (c: SlashCommand): string | null => (c.name.includes(':') ? c.name.slice(0, c.name.indexOf(':')) : null)
   const plugins = new Map<string, SlashCommand[]>()
   for (const c of all) {
@@ -88,7 +119,7 @@ export function slashRows(
   }
   const row = (c: SlashCommand, section: string): Row => {
     const ns = space(c)
-    const h = hint(c.name, provider)
+    const h = hint(c.name, provider, commands)
     const about = ns ? c.description.replace(/^\([^)]+\)\s*/, '') : c.description
     const detail = h ? (about ? `${about} · ${t(h)}` : t(h)) : about
     return {
@@ -136,6 +167,22 @@ export function slashRows(
     .map((c, i) => ({ c, i, at: order.get(sectionOf(c)) ?? 0 }))
     .sort((a, b) => a.at - b.at || a.i - b.i)
     .map(({ c }) => row(c, sectionOf(c)))
+}
+
+export function pickInsertSpec(state: EditorState, pick: { kind: 'role' | 'slash'; insert: string }) {
+  const at = beforeCaret(state)
+  const tr = at ? triggerOf(at.before) : null
+  if (pick.kind === 'role') {
+    if (!at || tr?.kind !== 'mention') return {}
+    const from = at.head - tr.query.length - 1
+    return {
+      changes: { from, to: at.head, insert: pick.insert },
+      selection: EditorSelection.cursor(from + pick.insert.length),
+      scrollIntoView: true,
+    }
+  }
+  if (!at || tr?.kind !== 'slash') return {}
+  return slashSpec(at.head, tr.query, pick.insert)
 }
 
 type MenuKey = 'down' | 'up' | 'left' | 'right' | 'pick' | 'close'
@@ -292,15 +339,26 @@ function ActiveSuggestions({
     if (!triggerKind) return []
     if (triggerKind === 'slash') {
       const live = !!ctx.agentId
-      if (!Array.isArray(commands) && !live) return []
-      const list = Array.isArray(commands) ? commands : []
+      const loaded = Array.isArray(commands) ? commands : undefined
+      if (!loaded && !live) return []
       return slashRows(
-        triggerStart ? list : list.filter((c) => c.skill),
+        loaded ? (triggerStart ? loaded : loaded.filter((c) => c.skill)) : undefined,
         triggerQuery,
         ctx.provider ? providerFamily(ctx.provider, providers) : undefined,
         live && triggerStart,
+        providers,
       )
     }
+    const roles = mentionableRoles(providers, triggerQuery).map(({ role, provider }): Row => ({
+      id: 'role:' + role.id,
+      group: 'role',
+      emoji: role.icon,
+      icon: 'bot',
+      label: '@' + role.name,
+      detail: role.description || provider.label,
+      code: false,
+      pick: { kind: 'role', insert: '@' + role.name + ' ' },
+    }))
     const providerRows: Row[] = filterMentionableProviders(providers, ctx.provider, triggerQuery).map((mp): Row => {
       const firstModel = mp.models[0]
       return {
@@ -332,7 +390,7 @@ function ActiveSuggestions({
         pick: { kind: 'mention', path: `${CONVERSATION}${a.id}`, dir: false },
       }
     })
-    const out = [...providerRows, ...found]
+    const out = [...roles, ...providerRows, ...found]
     if (ctx.cwd && files && files.cwd === ctx.cwd) {
       for (const e of files.entries.slice(0, Math.max(0, 10 - out.length))) {
         const rel = relativeTo(e.path, ctx.cwd)
@@ -379,7 +437,7 @@ function ActiveSuggestions({
     apply((s: EditorState) => {
       const at = beforeCaret(s)
       const tr = at ? triggerOf(at.before) : null
-      if (!at || !tr) return {}
+      if (!at || tr?.kind !== 'mention') return {}
       const from = at.head - tr.query.length - 1
       return insertMentionSpec(from, at.head, path, dir)
     })
@@ -388,14 +446,9 @@ function ActiveSuggestions({
   const choose = (i: number) => {
     const row = rows[i]
     if (!row) return
-    if (row.pick.kind === 'slash') {
-      const insert = row.pick.insert
-      apply((s: EditorState) => {
-        const at = beforeCaret(s)
-        const tr = at ? triggerOf(at.before) : null
-        if (!at || tr?.kind !== 'slash') return {}
-        return slashSpec(at.head, tr.query, insert)
-      })
+    if ('insert' in row.pick) {
+      const pick = row.pick
+      apply((s: EditorState) => pickInsertSpec(s, pick))
       return
     }
     insertPath(row.pick.path, row.pick.dir)
@@ -604,19 +657,17 @@ function Panel({
                 <button
                   type="button"
                   onClick={onBack}
-                  className="flex h-6 items-center gap-1 rounded-lg px-1.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  className="flex h-6 items-center gap-1 rounded-lg px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
-                  <ArrowLeft className="size-3.5" />
+                  <ArrowLeft className="size-(--icon-sm)" />
                   <span>{t('Back')}</span>
                 </button>
                 <div className="h-3.5 w-px bg-border" />
               </>
             )}
             <Mark provider={drilled.providerId} size={16} />
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
-              {drilled.providerLabel}
-            </span>
-            <span className="shrink-0 pr-1 text-[11px] text-muted-foreground/80">{t('↑↓ select · Enter confirm')}</span>
+            <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{drilled.providerLabel}</span>
+            <span className="shrink-0 pr-1 text-2xs text-muted-foreground/80">{t('↑↓ select · Enter confirm')}</span>
           </div>
           <div ref={subList} className="scroll-thin mt-1 overflow-y-auto" style={{ maxHeight: (ROWS - 1) * ROW_H }}>
             {drilled.models.map((m, j) => {
@@ -634,18 +685,18 @@ function Panel({
                     j === drilled.selected ? 'bg-accent/80 text-foreground' : 'text-foreground/90 hover:bg-accent/60',
                   )}
                 >
-                  <span className="shrink-0 text-[13.5px] font-medium">{m.label}</span>
+                  <span className="shrink-0 text-base font-medium">{m.label}</span>
                   {m.isDefault && (
-                    <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                    <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-2xs font-medium text-primary">
                       {t('Default')}
                     </span>
                   )}
                   {(m.description || m.id !== m.label) && (
-                    <span className="min-w-0 flex-1 truncate text-right text-[12px] text-muted-foreground">
+                    <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">
                       {m.description || m.id}
                     </span>
                   )}
-                  {isCurrent && <Check className="size-3.5 shrink-0 text-primary" />}
+                  {isCurrent && <Check className="size-(--icon-sm) shrink-0 text-primary" />}
                 </div>
               )
             })}
@@ -665,10 +716,7 @@ function Panel({
                 {showDivider && <div className="mx-2 my-1 border-t border-border/55" role="separator" />}
                 {showSection && (
                   <div
-                    className={cn(
-                      'px-2 pb-1 text-[11.5px] font-medium text-muted-foreground/80',
-                      i > 0 ? 'pt-2.5' : 'pt-1',
-                    )}
+                    className={cn('px-2 pb-1 text-xs font-medium text-muted-foreground/80', i > 0 ? 'pt-2.5' : 'pt-1')}
                   >
                     {row.section}
                   </div>
@@ -684,33 +732,39 @@ function Panel({
                     isSelected ? 'bg-accent/70' : 'hover:bg-accent/70',
                   )}
                 >
-                  {row.providerMark ? (
+                  {row.emoji ? (
+                    <span className="shrink-0 text-base" aria-hidden>
+                      {row.emoji}
+                    </span>
+                  ) : row.providerMark ? (
                     <Mark provider={row.providerMark} size={18} />
                   ) : row.icon === 'bot' ? (
-                    <Bot className="size-[15px] shrink-0 text-muted-foreground" />
+                    <Bot className="size-(--icon-md) shrink-0 text-muted-foreground" />
                   ) : row.icon === 'folder' ? (
-                    <Folder className="size-[15px] shrink-0 text-muted-foreground" />
+                    <Folder className="size-(--icon-md) shrink-0 text-muted-foreground" />
                   ) : row.icon === 'file' ? (
-                    <FileText className="size-[15px] shrink-0 text-muted-foreground" />
+                    <FileText className="size-(--icon-md) shrink-0 text-muted-foreground" />
                   ) : null}
-                  <span className={cn('text-[14px]', row.code ? 'shrink-0 font-mono' : 'min-w-0 shrink truncate')}>
+                  <span className={cn('text-base', row.code ? 'shrink-0 font-mono' : 'min-w-0 shrink truncate')}>
                     {row.prefix && <span className="text-muted-foreground/60">{row.prefix}</span>}
                     {row.label}
                   </span>
                   {row.argHint && (
-                    <span className="shrink-0 font-mono text-[12px] text-muted-foreground/75">{row.argHint}</span>
+                    <span className="shrink-0 font-mono text-xs text-muted-foreground/75">{row.argHint}</span>
                   )}
                   {row.detail && (
                     <span
                       className={cn(
-                        'truncate text-[13px] text-muted-foreground',
-                        row.code ? 'min-w-0 flex-1' : 'ml-2 shrink-0',
+                        'truncate text-sm text-muted-foreground',
+                        row.code ? 'min-w-0 flex-1' : row.group === 'role' ? 'ml-2 min-w-0' : 'ml-2 shrink-0',
                       )}
                     >
                       {row.detail}
                     </span>
                   )}
-                  {row.folder && <ChevronRight className="ml-auto size-3.5 shrink-0 text-muted-foreground/75" />}
+                  {row.folder && (
+                    <ChevronRight className="ml-auto size-(--icon-sm) shrink-0 text-muted-foreground/75" />
+                  )}
                   {canDrill && (
                     <button
                       type="button"
@@ -720,14 +774,14 @@ function Panel({
                         onDrill(i)
                       }}
                       className={cn(
-                        'ml-auto flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11.5px] transition-colors',
+                        'ml-auto flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs transition-colors',
                         isSelected
                           ? 'text-primary hover:bg-background/80'
                           : 'text-muted-foreground/75 hover:bg-background/70 hover:text-foreground',
                       )}
                     >
-                      {isSelected && <span className="text-[11px]">{t('→ Choose model')}</span>}
-                      <ChevronRight className="size-3.5" />
+                      {isSelected && <span className="text-2xs">{t('→ Choose model')}</span>}
+                      <ChevronRight className="size-(--icon-sm)" />
                     </button>
                   )}
                 </div>

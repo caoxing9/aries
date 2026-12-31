@@ -14,9 +14,7 @@ function Header({ file, open, onToggle }: { file: DiffFile; open: boolean; onTog
       title={file.path}
       className="flex h-[22px] w-full items-center gap-2 bg-muted pr-3.5 pl-3 text-left outline-none hover:bg-accent focus-visible:bg-accent"
     >
-      <span
-        className={cn('w-2.5 shrink-0 text-[9px] text-muted-foreground transition-transform', !open && '-rotate-90')}
-      >
+      <span className={cn('w-2.5 shrink-0 text-2xs text-muted-foreground transition-transform', !open && '-rotate-90')}>
         ▼
       </span>
       <span className="min-w-0 flex-1 truncate">{file.path}</span>

@@ -1,4 +1,3 @@
-import * as SecureStore from 'expo-secure-store'
 import { router } from 'expo-router'
 import { create } from 'zustand'
 import { defaultsFor } from '@aries/core/models'
@@ -16,6 +15,7 @@ import { agentInput, type NewAgent, type NewAgentChoice, type SessionState, uuid
 import { session } from '@/lib/app'
 import { notify } from '@/lib/notice'
 import { movedEarlier } from '@/lib/earlier'
+import { keep, readKept } from '@/lib/keychain'
 
 type Json = Record<string, unknown>
 
@@ -29,7 +29,7 @@ export function loadFolded(): void {
   if (foldedRead) return
   foldedRead = true
   movedEarlier()
-    .then(() => SecureStore.getItemAsync(FOLDED_KEY))
+    .then(() => readKept(FOLDED_KEY))
     .then((saved) => {
       const list = saved ? (JSON.parse(saved) as unknown) : []
       if (Array.isArray(list)) useFolded.setState({ folded: list.filter((x): x is string => typeof x === 'string') })
@@ -41,7 +41,7 @@ export function toggleFolded(projectId: string): void {
   const { folded } = useFolded.getState()
   const next = folded.includes(projectId) ? folded.filter((id) => id !== projectId) : [...folded, projectId]
   useFolded.setState({ folded: next })
-  SecureStore.setItemAsync(FOLDED_KEY, JSON.stringify(next)).catch(() => {})
+  keep(FOLDED_KEY, JSON.stringify(next)).catch(() => {})
 }
 
 const CHOICE_KEY = 'aries.lastChoice'
@@ -63,7 +63,7 @@ export function loadLastChoice(): void {
   if (choiceRead) return
   choiceRead = true
   movedEarlier()
-    .then(() => SecureStore.getItemAsync(CHOICE_KEY))
+    .then(() => readKept(CHOICE_KEY))
     .then((saved) => {
       const choice = saved ? (JSON.parse(saved) as NewAgentChoice) : null
       if (choice && typeof choice.provider === 'string') useLastChoice.setState({ choice })
@@ -73,7 +73,7 @@ export function loadLastChoice(): void {
 
 export function rememberChoice(choice: NewAgentChoice): void {
   useLastChoice.setState({ choice })
-  SecureStore.setItemAsync(CHOICE_KEY, JSON.stringify(choice)).catch(() => {})
+  keep(CHOICE_KEY, JSON.stringify(choice)).catch(() => {})
 }
 
 export function initialChoice(providers: Provider[], last: NewAgentChoice | null): NewAgentChoice {
@@ -95,7 +95,7 @@ let placeRead = false
 export function loadLastPlace(): void {
   if (placeRead) return
   placeRead = true
-  SecureStore.getItemAsync(PLACE_KEY)
+  readKept(PLACE_KEY)
     .then((saved) => {
       if (saved && !useLastPlace.getState().workspaceId) useLastPlace.setState({ workspaceId: saved })
     })
@@ -105,7 +105,7 @@ export function loadLastPlace(): void {
 export function rememberPlace(workspaceId: string | undefined): void {
   if (!workspaceId || useLastPlace.getState().workspaceId === workspaceId) return
   useLastPlace.setState({ workspaceId })
-  SecureStore.setItemAsync(PLACE_KEY, workspaceId).catch(() => {})
+  keep(PLACE_KEY, workspaceId).catch(() => {})
 }
 
 export interface ProjectGroup {

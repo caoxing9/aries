@@ -498,13 +498,6 @@ pub fn cap_mode(family: &str, wanted: Option<&str>, max_rank: u8) -> String {
     mode_for_rank(family, max_rank)
 }
 
-pub fn worktree_mode_for_parent(family: &str, parent_rank: u8, human_initiated: bool) -> String {
-    if !human_initiated && parent_rank == 0 {
-        return read_only_mode(family).to_owned();
-    }
-    mode_for_rank(family, parent_rank.max(2))
-}
-
 pub fn inherit_handoff_mode(
     target_family: &str,
     source_rank: u8,
@@ -689,7 +682,76 @@ pub(crate) fn names(config: &Value) -> BTreeSet<&str> {
     providers
 }
 
+pub(crate) fn snapshot_label<'a>(provider: &str, settings: &'a Value) -> Option<&'a str> {
+    settings["label"]
+        .as_str()
+        .or_else(|| spec_by_name(provider).and_then(|spec| spec.snapshot_label))
+}
+
+fn preference<'a>(settings: &'a Value, key: &str) -> Option<&'a str> {
+    settings[key]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+pub(crate) fn default_model<'a>(models: &'a Value, settings: &'a Value) -> Option<&'a str> {
+    models
+        .as_array()
+        .and_then(|list| {
+            list.iter()
+                .find(|m| m["isDefault"] == true)
+                .or_else(|| list.first())
+        })
+        .and_then(|model| model["id"].as_str())
+        .or_else(|| preference(settings, "defaultModel"))
+}
+
+pub(crate) fn model_thinking(models: &Value, model_id: &str) -> Option<String> {
+    let model = models.as_array()?.iter().find(|m| m["id"] == model_id)?;
+    preference(model, "defaultThinkingOptionId").map(str::to_owned)
+}
+
+pub(crate) fn configured_thinking(
+    family: &str,
+    settings: &Value,
+    model_id: &str,
+) -> Option<String> {
+    preference(settings, "defaultThinking")?;
+    model_thinking(&model_catalog(Some(family), settings), model_id)
+}
+
+pub(crate) fn model_catalog(family: Option<&str>, settings: &Value) -> Value {
+    let mut models = match (settings["models"].as_array(), family) {
+        (Some(named), _) if !named.is_empty() => settings["models"].clone(),
+        (_, Some(family)) => json!(crate::models::list(family, settings)),
+        _ => json!([]),
+    };
+    let default_thinking = preference(settings, "defaultThinking");
+    let selected = preference(settings, "defaultModel")
+        .or_else(|| default_thinking.and_then(|_| default_model(&models, settings)))
+        .map(str::to_owned);
+    if let (Some(wanted), Some(list)) = (selected.as_deref(), models.as_array_mut())
+        && list.iter().any(|m| m["id"].as_str() == Some(wanted))
+    {
+        for m in list.iter_mut() {
+            let is_wanted = m["id"].as_str() == Some(wanted);
+            m["isDefault"] = json!(is_wanted);
+            if is_wanted && let Some(think) = default_thinking {
+                let ok = m["thinkingOptions"]
+                    .as_array()
+                    .is_none_or(|opts| opts.iter().any(|o| o["id"].as_str() == Some(think)));
+                if ok {
+                    m["defaultThinkingOptionId"] = json!(think);
+                }
+            }
+        }
+    }
+    models
+}
+
 pub fn snapshot(config: &Value) -> Value {
+    let roles = crate::roles::configured(config);
     let entries: Vec<_> = names(config)
         .into_iter()
         .map(|provider| {
@@ -700,43 +762,15 @@ pub fn snapshot(config: &Value) -> Value {
             });
             let signed_in = ready && family.is_some_and(|family| local_signed_in(family, settings));
             let modes = family.map(modes).unwrap_or_else(|| json!([]));
-            let mut models = match (settings["models"].as_array(), family) {
-                (Some(named), _) if !named.is_empty() => settings["models"].clone(),
-                (_, Some(family)) => json!(crate::models::list(family, settings)),
-                _ => json!([]),
-            };
-            let default_model = settings["defaultModel"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let default_thinking = settings["defaultThinking"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            if let (Some(wanted), Some(list)) = (default_model, models.as_array_mut())
-                && list.iter().any(|m| m["id"].as_str() == Some(wanted))
-            {
-                for m in list.iter_mut() {
-                    let is_wanted = m["id"].as_str() == Some(wanted);
-                    m["isDefault"] = json!(is_wanted);
-                    if is_wanted && let Some(think) = default_thinking {
-                        let ok = m["thinkingOptions"].as_array().is_none_or(|opts| {
-                            opts.is_empty() || opts.iter().any(|o| o["id"].as_str() == Some(think))
-                        });
-                        if ok {
-                            m["defaultThinkingOptionId"] = json!(think);
-                        }
-                    }
-                }
-            }
+            let models = model_catalog(family, settings);
+            let default_model = preference(settings, "defaultModel");
+            let default_thinking = preference(settings, "defaultThinking");
             let allow_auto_route = settings["allowAutoRoute"].as_bool().unwrap_or(true);
             let orchestration_note = settings["orchestrationNote"]
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let label = settings["label"]
-                .as_str()
-                .or_else(|| spec_by_name(provider).and_then(|spec| spec.snapshot_label));
+            let label = snapshot_label(provider, settings);
             let caps = family.map(capabilities);
             let mut entry = json!({
                 "provider": provider,
@@ -751,6 +785,10 @@ pub fn snapshot(config: &Value) -> Value {
                 "allowAutoRoute": allow_auto_route,
                 "status": if ready { "ready" } else { "unavailable" },
             });
+            let assigned: Vec<_> = roles.iter().filter(|r| r.provider == provider).collect();
+            if !assigned.is_empty() {
+                entry["roles"] = json!(assigned);
+            }
             if let Some(dm) = default_model {
                 entry["defaultModel"] = json!(dm);
             }
@@ -776,19 +814,10 @@ pub fn snapshot(config: &Value) -> Value {
     json!({"entries": entries})
 }
 
-pub async fn diagnostic(provider: &str, settings: &Value) -> String {
-    let Some(provider_family) = ProviderFamily::from_settings(provider, settings) else {
-        return format!("{provider}\n  Not a provider this host runs");
-    };
-    let spec = spec(provider_family);
-    let family = spec.family.as_str();
-    let name = spec.display_name;
-    let Some(program) = super::runtime::discovery::executable(family, settings) else {
-        return format!("{name}\n  Not installed on this host");
-    };
-    let version = tokio::time::timeout(
+async fn version_said_by(program: &Path) -> Option<String> {
+    tokio::time::timeout(
         Duration::from_secs(10),
-        tokio::process::Command::new(&program)
+        tokio::process::Command::new(program)
             .arg("--version")
             .stdin(Stdio::null())
             .kill_on_drop(true)
@@ -799,6 +828,24 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
     .and_then(Result::ok)
     .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
     .filter(|version| !version.is_empty())
+}
+
+pub async fn diagnostic(provider: &str, settings: &Value) -> String {
+    let Some(provider_family) = ProviderFamily::from_settings(provider, settings) else {
+        return format!("{provider}\n  Not a provider this host runs");
+    };
+    let spec = spec(provider_family);
+    let family = spec.family.as_str();
+    let name = spec.display_name;
+    let Some(program) = super::runtime::discovery::executable(family, settings) else {
+        return format!("{name}\n  Not installed on this host");
+    };
+    let opens_unattended = !super::system_asks_first(&program);
+    let version = if opens_unattended {
+        version_said_by(&program).await
+    } else {
+        super::version_without_opening(&program)
+    }
     .unwrap_or_else(|| "did not answer".to_owned());
     let models = crate::models::list(family, settings);
     let starts = models
@@ -825,6 +872,7 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
         ProviderFamily::Antigravity => {
             format!("\n  Auth: {}", super::antigravity::auth_status(settings))
         }
+        _ if !opens_unattended => String::new(),
         ProviderFamily::Codex if settings["env"]["OPENAI_BASE_URL"].is_null() => {
             super::codex::account(settings)
                 .await

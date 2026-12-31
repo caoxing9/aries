@@ -178,7 +178,7 @@ function LabelsDialog({ workspaceId }: { workspaceId: string }) {
     >
       <div className="flex flex-col gap-3">
         {names.length === 0 ? (
-          <p className="text-[12px] text-muted-foreground">{t('No labels yet; create one below')}</p>
+          <p className="text-xs text-muted-foreground">{t('No labels yet; create one below')}</p>
         ) : (
           <div className="flex flex-wrap gap-2">
             {names.map((n) => {
@@ -190,7 +190,7 @@ function LabelsDialog({ workspaceId }: { workspaceId: string }) {
                   aria-pressed={on}
                   onClick={() => setLabel(workspaceId, n, catalog[n], !on)}
                   className={cn(
-                    'flex h-7 items-center gap-1.5 rounded-full border px-3 text-[12px]',
+                    'flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs',
                     on ? 'border-primary/40 bg-primary/10 text-foreground' : 'text-muted-foreground hover:bg-accent',
                   )}
                 >
@@ -201,7 +201,7 @@ function LabelsDialog({ workspaceId }: { workspaceId: string }) {
             })}
           </div>
         )}
-        <div className="text-[12px] font-medium text-muted-foreground">{t('New label')}</div>
+        <div className="text-xs font-medium text-muted-foreground">{t('New label')}</div>
         <Input
           value={name}
           placeholder={t('Label name')}

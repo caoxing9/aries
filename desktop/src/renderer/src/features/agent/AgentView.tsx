@@ -5,7 +5,7 @@ import {
   type DirectModelTarget,
   mentionChoice,
   mentionIssue,
-  MODEL_MENTION_PREFIX,
+  mentionToken,
   parseLeadingModelMentions,
 } from '@aries/core/mentions'
 import {
@@ -15,6 +15,7 @@ import {
   isWaitingOnWorkers,
   providerFamily,
   supervisedWorkersOf,
+  workerOutcome,
 } from '@aries/core/model'
 import { resolvePanelSelectedChild } from '@aries/core/subagents'
 import {
@@ -37,11 +38,12 @@ import { TimelineActionsContext } from '../conversation/MessageActions'
 import { TurnRail } from '../conversation/Outline'
 import { ComposerNotes } from '../timeline/Notes'
 import { ComposerQuotes } from '../timeline/Quotes'
-import { consumeQuotes, notesOf, quotesOf, takeNotes } from '../timeline/store'
+import { consumeQuotes, notesOf, quotesOf, takeNotes, turnFoldsOf, useTimelineUi } from '../timeline/store'
 import { withNotes, withQuotes } from '@aries/core/text'
 import {
   attachmentsOf,
   clearAttachments,
+  commandsKey,
   firstMessage,
   holdQueue,
   imagesJson,
@@ -70,6 +72,7 @@ import {
 } from '../orchestration'
 import { conversationContext, escapeComposer, invertedBehavior, runNative, steerFirstQueued } from '../composer/actions'
 import { ChipPreview, ContextMeter, LimitBanner, QueueTrack } from '../composer/bars'
+import { resolveDefaultMode } from '../composer/controls'
 import type { Outgoing } from '../composer/doc'
 import { viewOf } from '../composer/editor'
 import { McpDialog } from '../composer/Mcp'
@@ -130,6 +133,8 @@ export function AgentView({ agent }: { agent: Agent }) {
   }, [agent.id])
   const [far, setFar] = useState(false)
   const [finding, setFinding] = useState(false)
+  const turnFolds = useTimelineUi((s) => turnFoldsOf(s, agent.id))
+  useEffect(() => setFinding(false), [turnFolds])
   const [dispatching, setDispatching] = useState(false)
   useZh()
 
@@ -165,7 +170,14 @@ export function AgentView({ agent }: { agent: Agent }) {
   const submit = async (out: Outgoing): Promise<boolean> => {
     const allProviders = useApp.getState().providers
     const pendingQuotes = quotesOf(agent.id).filter((q) => q.text.trim())
-    const rawCommand = out.attachments.length ? null : native(out.message, providerFamily(agent.provider, allProviders))
+    const loadedCommands = useConversation.getState().commands[commandsKey(agent.id, agent.provider, cwd)]
+    const rawCommand = out.attachments.length
+      ? null
+      : native(
+          out.message,
+          providerFamily(agent.provider, allProviders),
+          Array.isArray(loadedCommands) ? loadedCommands : undefined,
+        )
     const command = rawCommand?.kind === 'clear' && pendingQuotes.length ? null : rawCommand
     if (command) {
       setSendNextAs(null)
@@ -219,9 +231,7 @@ export function AgentView({ agent }: { agent: Agent }) {
           return true
         }
         if (created.length > 0 && failedTargets.length > 0) {
-          const retryTokens = failedTargets
-            .map((x) => `@${MODEL_MENTION_PREFIX}${x.provider}${x.model ? `:${x.model}` : ''}`)
-            .join(' ')
+          const retryTokens = failedTargets.map(mentionToken).join(' ')
           const suffix = parseLeadingModelMentions(out.text, allProviders)?.prompt ?? direct.prompt
           setDraft(agent.id, `${retryTokens} ${suffix}`.trim())
         }
@@ -264,6 +274,8 @@ export function AgentView({ agent }: { agent: Agent }) {
             agentId={agent.id}
             running={running}
             scrollRef={scroller}
+            turnFolds={finding ? undefined : turnFolds}
+            keepLastTurnOpen={waiting || bubbled.length > 0 || workerOutcome(agent) !== 'completed'}
             onFarFromEnd={setFar}
             dockedTodos
             dockedSubagents
@@ -411,7 +423,14 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const submit = async (out: Outgoing): Promise<boolean> => {
     if (!choice.provider || busy) return false
     const allProviders = useApp.getState().providers
-    const command = out.attachments.length ? null : native(out.message, providerFamily(choice.provider, allProviders))
+    const loadedCommands = useConversation.getState().commands[commandsKey(undefined, choice.provider, cwd)]
+    const command = out.attachments.length
+      ? null
+      : native(
+          out.message,
+          providerFamily(choice.provider, allProviders),
+          Array.isArray(loadedCommands) ? loadedCommands : undefined,
+        )
     if (command) {
       void runNative(command, undefined, cwd, choice)
       return true
@@ -429,7 +448,16 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     let text = out.message
     let extraTargets: DirectModelTarget[] = []
     if (direct) {
-      activeChoice = mentionChoice(choice, direct.targets[0], allProviders)
+      const target = direct.targets[0]
+      const targetProvider =
+        providers.find((entry) => entry.id === target.provider) ??
+        allProviders.find((entry) => entry.id === target.provider)
+      activeChoice = mentionChoice(
+        choice,
+        target,
+        allProviders,
+        resolveDefaultMode(targetProvider, useSettings.getState().defaultPermission),
+      )
       if (!direct.prompt.trim() && out.conversations.length === 0 && out.attachments.length === 0) {
         setChoice(activeChoice)
         return true
@@ -445,8 +473,8 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
     if (!first) return false
     setBusy(true)
     setError(null)
-    if (!lent) rememberChoice(activeChoice)
-    const ok = await createAgent(workspaceId, { ...activeChoice, ...first })
+    if (!lent && !direct?.targets[0]?.role) rememberChoice(activeChoice)
+    const ok = await createAgent(workspaceId, { ...activeChoice, ...first, agentRoleId: direct?.targets[0]?.role?.id })
     setBusy(false)
     if (ok) {
       markSentPersisted(first.messageId, first.prompt)
@@ -466,7 +494,7 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-center gap-3 px-6 pb-8">
       <div className="mx-auto w-full max-w-[calc(var(--content-width,868px)-48px)] px-2">
-        <h2 className="text-[22px] font-semibold">{t('New agent')}</h2>
+        <h2 className="text-2xl font-semibold">{t('New agent')}</h2>
       </div>
       <div className="mx-auto w-full max-w-[calc(var(--content-width,868px)-48px)]">
         <Composer

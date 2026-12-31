@@ -60,10 +60,10 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
       >
         <DialogHeader className="shrink-0 gap-1.5 px-6 pt-5 pb-3">
           <div className="flex items-center justify-between gap-3">
-            <DialogTitle className="flex min-w-0 items-center gap-2 text-[16px] leading-snug">
+            <DialogTitle className="flex min-w-0 items-center gap-2">
               <Mark provider={handoff.agent.provider} size={18} />
               <span className="truncate">{fromLabel}</span>
-              <ArrowRight className="size-4 shrink-0 text-muted-foreground" />
+              <ArrowRight className="size-(--icon-md) shrink-0 text-muted-foreground" />
               <Mark provider={handoff.provider} size={18} />
               <span className="truncate">{targetProvider?.label ?? handoff.provider}</span>
             </DialogTitle>
@@ -84,11 +84,11 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
                 handoff.mode === 'in_place' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
               )}
             >
-              <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-                <RefreshCw className="size-4 text-primary" />
+              <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                <RefreshCw className="size-(--icon-md) text-primary" />
                 {t('Continue here')}
               </span>
-              <span className="text-[11.5px] leading-snug text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {t('Keep this timeline and switch provider in place')}
               </span>
             </button>
@@ -102,11 +102,11 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
                   : 'border-border hover:bg-(--hl)',
               )}
             >
-              <span className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
-                <GitFork className="size-4 text-primary" />
+              <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                <GitFork className="size-(--icon-md) text-primary" />
                 {t('Clean conversation')}
               </span>
-              <span className="text-[11.5px] leading-snug text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {t('Start fresh with only this brief (best for Plan → Implement)')}
               </span>
             </button>
@@ -120,7 +120,7 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
                   type="button"
                   onClick={() => selectProvider(p.id)}
                   className={cn(
-                    'flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12.5px] transition-colors',
+                    'flex h-8 items-center gap-1.5 rounded-full border px-3 text-sm transition-colors',
                     handoff.provider === p.id
                       ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                       : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
@@ -140,7 +140,7 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
                     const m = models.find((x) => x.id === e.target.value)
                     patchHandoff({ model: e.target.value, thinkingId: m?.defaultThinking })
                   }}
-                  className="h-8 max-w-[230px] rounded-lg border bg-background px-2.5 text-[12.5px] text-foreground outline-none focus:border-primary/60"
+                  className="h-8 max-w-[230px] rounded-lg border bg-background px-2.5 text-sm text-foreground outline-none focus:border-primary/60"
                 >
                   {models.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -154,7 +154,7 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
                   aria-label={t('Permissions')}
                   value={handoff.modeId ?? ''}
                   onChange={(e) => patchHandoff({ modeId: e.target.value || undefined })}
-                  className="h-8 max-w-[180px] rounded-lg border bg-background px-2.5 text-[12.5px] text-foreground outline-none focus:border-primary/60"
+                  className="h-8 max-w-[180px] rounded-lg border bg-background px-2.5 text-sm text-foreground outline-none focus:border-primary/60"
                 >
                   {modes.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -167,7 +167,7 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label htmlFor="handoff-prompt" className="text-[12.5px] font-medium text-muted-foreground">
+            <label htmlFor="handoff-prompt" className="text-sm font-medium text-muted-foreground">
               {t('Next instruction (optional)')}
             </label>
             <input
@@ -186,7 +186,7 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
                   ? t('Leave empty to switch now and type your next message later')
                   : t('What should the new agent do first?')
               }
-              className="h-10 rounded-xl border bg-background px-3.5 text-[13.5px] text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+              className="h-10 rounded-xl border bg-background px-3.5 text-base text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
             />
           </div>
 
@@ -195,12 +195,12 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
               type="button"
               onClick={() => setShowBrief((v) => !v)}
               data-testid="handoff-brief-toggle"
-              className="flex items-center gap-2 px-3.5 py-2.5 text-left text-[12px] text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+              className="flex items-center gap-2 px-3.5 py-2.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
             >
               {handoff.loading ? (
-                <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" />
+                <Loader2 className="size-(--icon-sm) shrink-0 animate-spin text-primary" />
               ) : (
-                <FileText className="size-3.5 shrink-0 text-primary/80" />
+                <FileText className="size-(--icon-sm) shrink-0 text-primary/80" />
               )}
               <span className="min-w-0 flex-1 truncate">
                 {handoff.loading
@@ -211,7 +211,7 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
               </span>
               <span className="flex shrink-0 items-center gap-1 font-medium text-foreground">
                 {t('View / edit')}
-                <ChevronDown className={cn('size-3.5 transition-transform', showBrief && 'rotate-180')} />
+                <ChevronDown className={cn('size-(--icon-sm) transition-transform', showBrief && 'rotate-180')} />
               </span>
             </button>
 
@@ -229,26 +229,26 @@ function HandoffDialogBody({ handoff }: { handoff: HandoffDraft }) {
                     }
                   }}
                   placeholder={t('Goal, key decisions, constraints, and next steps…')}
-                  className="scroll-thin min-h-[190px] w-full resize-y rounded-lg border bg-background px-3 py-2 font-mono text-[12.5px] leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
+                  className="scroll-thin min-h-[190px] w-full resize-y rounded-lg border bg-background px-3 py-2 font-mono text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground focus:border-primary/60"
                 />
               </div>
             )}
           </div>
 
-          {handoff.error && <p className="text-[12.5px] text-(--danger)">{handoff.error}</p>}
+          {handoff.error && <p className="text-sm text-(--danger)">{handoff.error}</p>}
         </div>
 
         <div className="flex shrink-0 items-center justify-end gap-2.5 px-6 pt-3 pb-5">
-          <Button variant="secondary" size="sm" className="h-8 px-3.5 text-[12.5px]" onClick={closeHandoffDialog}>
+          <Button variant="secondary" size="sm" className="h-8 px-3.5 text-sm" onClick={closeHandoffDialog}>
             {t('Cancel')}
           </Button>
           <Button
             size="sm"
-            className="h-8 px-4 text-[12.5px]"
+            className="h-8 px-4 text-sm"
             disabled={handoff.submitting || handoff.loading}
             onClick={() => void submitHandoff()}
           >
-            {handoff.submitting && <Loader2 className="size-3.5 animate-spin" />}
+            {handoff.submitting && <Loader2 className="size-(--icon-sm) animate-spin" />}
             {handoff.mode === 'in_place'
               ? tf('Switch to {}', targetProvider?.label ?? handoff.provider)
               : tf('Start in {}', targetProvider?.label ?? handoff.provider)}

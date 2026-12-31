@@ -17,24 +17,39 @@ import { useEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
 
 const look = HighlightStyle.define([
-  { tag: tags.heading1, fontSize: '22px', lineHeight: '32px', fontWeight: '600' },
-  { tag: tags.heading2, fontSize: '18px', lineHeight: '28px', fontWeight: '600' },
-  { tag: tags.heading3, fontSize: '16px', lineHeight: '26px', fontWeight: '600' },
-  { tag: [tags.heading4, tags.heading5, tags.heading6], fontWeight: '600' },
-  { tag: tags.strong, fontWeight: '600' },
+  {
+    tag: tags.heading1,
+    fontSize: 'var(--text-2xl)',
+    lineHeight: 'var(--text-2xl--line-height)',
+    fontWeight: 'var(--font-weight-semibold)',
+  },
+  {
+    tag: tags.heading2,
+    fontSize: 'var(--text-xl)',
+    lineHeight: 'var(--text-xl--line-height)',
+    fontWeight: 'var(--font-weight-semibold)',
+  },
+  {
+    tag: tags.heading3,
+    fontSize: 'var(--text-lg)',
+    lineHeight: 'var(--text-lg--line-height)',
+    fontWeight: 'var(--font-weight-semibold)',
+  },
+  { tag: [tags.heading4, tags.heading5, tags.heading6], fontWeight: 'var(--font-weight-semibold)' },
+  { tag: tags.strong, fontWeight: 'var(--font-weight-semibold)' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strikethrough, textDecoration: 'line-through' },
   { tag: tags.link, color: 'var(--primary)', textDecoration: 'underline' },
   { tag: tags.url, color: 'var(--muted-foreground)' },
-  { tag: tags.monospace, fontFamily: 'var(--font-mono)', fontSize: '12px' },
+  { tag: tags.monospace, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' },
   { tag: [tags.processingInstruction, tags.contentSeparator], color: 'var(--muted-foreground)' },
   { tag: tags.quote, color: 'var(--muted-foreground)' },
 ])
 
 const theme = EditorView.theme({
-  '&': { fontSize: '14px', color: 'var(--foreground)', backgroundColor: 'transparent' },
+  '&': { fontSize: 'var(--text-base)', color: 'var(--foreground)', backgroundColor: 'transparent' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: 'inherit', lineHeight: '24px', overflow: 'auto' },
+  '.cm-scroller': { fontFamily: 'inherit', lineHeight: 'var(--leading-relaxed)', overflow: 'auto' },
   '.cm-content': { padding: '12px 16px', caretColor: 'var(--primary)' },
   '.cm-line': { padding: '0' },
   '.cm-cursor': { borderLeftColor: 'var(--primary)', borderLeftWidth: '2px' },
@@ -47,8 +62,8 @@ const theme = EditorView.theme({
   '.md-h3': { paddingTop: '8px' },
   '.md-code-line': {
     fontFamily: 'var(--font-mono)',
-    fontSize: '12px',
-    lineHeight: '20px',
+    fontSize: 'var(--text-xs)',
+    lineHeight: 'var(--leading-relaxed)',
     backgroundColor: 'var(--muted)',
     paddingLeft: '12px !important',
     paddingRight: '12px !important',

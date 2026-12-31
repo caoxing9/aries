@@ -78,7 +78,7 @@ export function Actions({ children, onCancel = closeDialog }: { children?: React
 }
 
 const Hint = ({ children, className }: { children: ReactNode; className?: string }) => (
-  <p className={cn('text-[13px] leading-[18px] text-muted-foreground', className)}>{children}</p>
+  <p className={cn('text-sm text-muted-foreground', className)}>{children}</p>
 )
 
 export function onThisMac(): boolean {
@@ -123,12 +123,12 @@ function ReleaseSection({ release, zh }: { release: ReleaseNotes; zh: boolean })
   return (
     <section className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2.5">
-        <span className="text-[13px] font-semibold">v{release.version}</span>
-        <span className="text-[12px] text-muted-foreground">{releaseDate(release.date, zh)}</span>
+        <span className="text-sm font-semibold">v{release.version}</span>
+        <span className="text-xs text-muted-foreground">{releaseDate(release.date, zh)}</span>
         <span className="h-px flex-1 bg-border/70" />
       </div>
       {release.changes.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">{t('No notes for this release')}</p>
+        <p className="text-sm text-muted-foreground">{t('No notes for this release')}</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {release.changes.map((c, i) => {
@@ -137,18 +137,18 @@ function ReleaseSection({ release, zh }: { release: ReleaseNotes; zh: boolean })
               <li key={i} className="flex items-start gap-2.5">
                 <span
                   className={cn(
-                    'mt-px flex h-5 min-w-[46px] shrink-0 items-center justify-center rounded-md px-1.5 text-[11px] font-medium',
+                    'mt-px flex h-5 min-w-[46px] shrink-0 items-center justify-center rounded-md px-1.5 text-2xs font-medium',
                     kind.className,
                   )}
                 >
                   {t(kind.label)}
                 </span>
-                <span className="selectable min-w-0 flex-1 text-[13.5px] leading-[21px]">
+                <span className="selectable min-w-0 flex-1 text-base">
                   {text}
                   {c.pr && (
                     <button
                       type="button"
-                      className="ml-1.5 text-[12px] text-muted-foreground/80 hover:text-foreground hover:underline"
+                      className="ml-1.5 text-xs text-muted-foreground/80 hover:text-foreground hover:underline"
                       onClick={() => void window.aries.openExternal(`https://github.com/caoxing9/aries/pull/${c.pr}`)}
                     >
                       #{c.pr}
@@ -221,10 +221,8 @@ function UpdateDialog() {
         <div className="flex items-center gap-4 px-6 pt-6 pb-5">
           <Mark size={48} />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <DialogTitle className="text-[17px] leading-6 font-semibold">
-              {tf('Aries {} is ready', version)}
-            </DialogTitle>
-            <DialogDescription className="text-[13px] text-muted-foreground">
+            <DialogTitle>{tf('Aries {} is ready', version)}</DialogTitle>
+            <DialogDescription className="text-sm text-muted-foreground">
               {[
                 tf('You have {}', current),
                 releases ? plural(releases.length, '1 release', '{} releases') : null,
@@ -253,22 +251,22 @@ function UpdateDialog() {
               ))}
             </div>
           ) : notes.trim() ? (
-            <Markdown text={notes} className="selectable text-[14px] leading-[22px]" />
+            <Markdown text={notes} className="selectable text-base" />
           ) : (
-            <p className="text-[13px] text-muted-foreground">{t('No notes for this release')}</p>
+            <p className="text-sm text-muted-foreground">{t('No notes for this release')}</p>
           )}
         </div>
         <div className="flex items-center gap-2 border-t bg-muted/30 px-6 py-3.5">
           {failed ? (
-            <span className="mr-auto line-clamp-2 min-w-0 flex-1 text-[13px] text-destructive">{failed}</span>
+            <span className="mr-auto line-clamp-2 min-w-0 flex-1 text-sm text-destructive">{failed}</span>
           ) : (
             <button
               type="button"
-              className="mr-auto flex items-center gap-1 rounded-sm text-[13px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="mr-auto flex items-center gap-1 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
               onClick={() => void window.aries.openExternal(RELEASES_PAGE)}
             >
               {t('All releases')}
-              <ArrowUpRight className="size-3.5" />
+              <ArrowUpRight className="size-(--icon-sm)" />
             </button>
           )}
           <Button variant="ghost" onClick={closeDialog}>
@@ -289,7 +287,7 @@ function SourceMark({ source }: { source: string }) {
     <span
       title={source}
       className={cn(
-        'flex size-[15px] shrink-0 items-center justify-center rounded-[4px] text-[9px] font-semibold',
+        'flex size-[15px] shrink-0 items-center justify-center rounded-[4px] text-2xs leading-none font-semibold',
         source === 'codex' ? 'bg-foreground/85 text-background' : 'bg-primary/15 text-primary',
       )}
     >
@@ -323,17 +321,17 @@ function ImportRow({
     >
       <Checkbox checked={on} onCheckedChange={(c) => onChange(c === true)} onClick={(e) => e.stopPropagation()} />
       <div className="flex min-w-0 flex-1 items-baseline gap-2">
-        {label && <span className="max-w-[220px] shrink-0 truncate text-[13px] font-medium">{label}</span>}
-        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-muted-foreground">{p.path}</span>
+        {label && <span className="max-w-[220px] shrink-0 truncate text-sm font-medium">{label}</span>}
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{p.path}</span>
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {p.sources.map((s) => (
           <SourceMark key={s} source={s} />
         ))}
-        <span className="text-[11.5px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {plural(p.sessions.length, '1 conversation', '{} conversations')}
         </span>
-        <span className="text-[11.5px] text-muted-foreground/70">{agoLong(p.lastActivity)}</span>
+        <span className="text-xs text-muted-foreground/70">{agoLong(p.lastActivity)}</span>
       </div>
     </div>
   )
@@ -365,12 +363,10 @@ function ImportGroup({
           className="flex min-w-0 flex-1 items-center gap-1 text-left"
         >
           <ChevronRight
-            className={cn('size-[13px] shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
+            className={cn('size-(--icon-sm) shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
           />
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{label}</span>
-          <span className="text-[11.5px] text-muted-foreground">
-            {plural(members.length, '1 folder', '{} folders')}
-          </span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
+          <span className="text-xs text-muted-foreground">{plural(members.length, '1 folder', '{} folders')}</span>
         </button>
       </div>
       {open &&
@@ -424,7 +420,7 @@ function ImportProjectsDialog() {
   if (error)
     body = (
       <div className="flex items-center gap-2">
-        <span className="flex-1 text-[13px] text-muted-foreground">{tf('Could not look for projects: {}', error)}</span>
+        <span className="flex-1 text-sm text-muted-foreground">{tf('Could not look for projects: {}', error)}</span>
         <Button variant="ghost" size="sm" onClick={scan}>
           {t('Try again')}
         </Button>
@@ -432,8 +428,8 @@ function ImportProjectsDialog() {
     )
   else if (!found)
     body = (
-      <div className="flex items-center gap-2 py-2 text-[13px] text-muted-foreground">
-        <Spinner className="size-3.5" />
+      <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
+        <Spinner className="size-(--icon-sm)" />
         {t('Looking for projects in your Claude Code and Codex history…')}
       </div>
     )
@@ -456,12 +452,12 @@ function ImportProjectsDialog() {
             }
           />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="text-[13px] font-medium">
+            <span className="text-sm font-medium">
               {count === 0
                 ? t('Import projects and their conversations')
                 : tf('Import {} projects and their conversations', count)}
             </span>
-            <span className="text-[11.5px] text-muted-foreground">{t('From your Claude Code and Codex history')}</span>
+            <span className="text-xs text-muted-foreground">{t('From your Claude Code and Codex history')}</span>
           </div>
           <Button variant="outline" size="sm" onClick={() => setReviewing(!reviewing)}>
             <ChevronDown />
@@ -471,9 +467,7 @@ function ImportProjectsDialog() {
         {reviewing && (
           <div className="flex min-h-0 flex-col gap-1">
             <div className="flex items-center gap-2 px-2">
-              <span className="flex-1 text-[11.5px] text-muted-foreground">
-                {tf('{} of {} selected', count, total)}
-              </span>
+              <span className="flex-1 text-xs text-muted-foreground">{tf('{} of {} selected', count, total)}</span>
               <Button
                 variant="ghost"
                 size="sm"
@@ -614,17 +608,17 @@ export function HostFolders({ confirm, onPick }: { confirm: string; onPick: (pat
         <Button variant="ghost" size="icon-sm" aria-label={t('Up')} title={t('Up')} onClick={up}>
           <ArrowUp />
         </Button>
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted-foreground">{cwd}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{cwd}</span>
       </div>
       <div className="scroll-thin h-[280px] overflow-y-auto rounded-lg border border-border/60">
         {error ? (
-          <p className="p-4 text-[13px] text-destructive">{error}</p>
+          <p className="p-4 text-sm text-destructive">{error}</p>
         ) : !folders ? (
           <div className="flex justify-center pt-8">
             <Spinner />
           </div>
         ) : folders.length === 0 ? (
-          <p className="p-4 text-[13px] text-muted-foreground">{t('No folders here')}</p>
+          <p className="p-4 text-sm text-muted-foreground">{t('No folders here')}</p>
         ) : (
           <div className="p-1">
             {folders.map((path) => (
@@ -632,11 +626,11 @@ export function HostFolders({ confirm, onPick }: { confirm: string; onPick: (pat
                 key={path}
                 type="button"
                 onClick={() => setCwd(path)}
-                className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-accent"
+                className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
               >
-                <Folder className="size-[15px] text-muted-foreground/70" />
+                <Folder className="size-(--icon-md) text-muted-foreground/70" />
                 <span className="min-w-0 flex-1 truncate">{folderName(path)}</span>
-                <ChevronRight className="size-3.5 text-muted-foreground/70" />
+                <ChevronRight className="size-(--icon-sm) text-muted-foreground/70" />
               </button>
             ))}
           </div>

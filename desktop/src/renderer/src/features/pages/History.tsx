@@ -81,11 +81,11 @@ function Viewing({ agentId }: { agentId: string }) {
             <ChevronLeft />
           </Button>
         </Tip>
-        <ProviderMark family={providerFamily(agent.provider, providers)} size={15} />
-        <span className="truncate text-[13.5px] font-medium">{agent.title}</span>
+        <ProviderMark family={providerFamily(agent.provider, providers)} size={16} />
+        <span className="truncate text-base font-medium">{agent.title}</span>
         <Tip label={t('Archived · a message brings it back')}>
           <span className="no-drag flex size-5 shrink-0 items-center justify-center rounded-md bg-accent text-muted-foreground">
-            <Archive className="size-3.5" />
+            <Archive className="size-(--icon-sm)" />
           </span>
         </Tip>
       </header>
@@ -178,9 +178,9 @@ function ArchiveList() {
       <div className="drag h-10 shrink-0" />
       <div className="mx-auto flex w-full max-w-[820px] flex-col gap-4 px-6 pt-4 pb-2">
         <div className="flex items-baseline gap-2.5">
-          <h1 className="text-[22px] leading-tight font-semibold">{t('Archive')}</h1>
+          <h1 className="text-2xl font-semibold">{t('Archive')}</h1>
           {agents && (
-            <span className="text-[13px] text-muted-foreground/80">
+            <span className="text-sm text-muted-foreground/80">
               {plural(archived.length, '1 conversation', '{} conversations')}
             </span>
           )}
@@ -195,7 +195,7 @@ function ArchiveList() {
             }}
             onKeyDown={onKeyDown}
             placeholder={t('Search titles, projects and branches')}
-            className="h-9 min-w-0 flex-1 text-[14px]"
+            className="h-9 min-w-0 flex-1 text-base"
           />
           {families.length > 1 && (
             <div
@@ -231,8 +231,8 @@ function ArchiveList() {
           <Segmented
             value={group}
             options={[
-              { id: 'time', label: <Clock className="size-[15px]" />, title: t('Group by time') },
-              { id: 'project', label: <Folder className="size-[15px]" />, title: t('Group by project') },
+              { id: 'time', label: <Clock className="size-(--icon-md)" />, title: t('Group by time') },
+              { id: 'project', label: <Folder className="size-(--icon-md)" />, title: t('Group by project') },
             ]}
             onChange={(next: HistoryGroup) => {
               useHistory.setState({ group: next })
@@ -243,7 +243,7 @@ function ArchiveList() {
         {ticking && (
           <div className="-mb-1 flex h-8 items-center gap-3 px-1" data-testid="history-bar">
             <Tick on={state(ids)} onChange={(on) => tick(ids, on)} label={t('Select all')} />
-            <span className="text-[12.5px] text-muted-foreground">
+            <span className="text-sm text-muted-foreground">
               {plural(chosen.length, '1 conversation selected', '{} conversations selected')}
             </span>
             <div className="flex-1" />
@@ -258,14 +258,14 @@ function ArchiveList() {
         )}
       </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto pb-8">
-        {error && !agents && <p className="p-8 text-center text-[14px] text-destructive">{error}</p>}
+        {error && !agents && <p className="p-8 text-center text-base text-destructive">{error}</p>}
         {!agents && !error && (
           <div className="flex justify-center p-8">
             <Spinner />
           </div>
         )}
         {agents && ordered.length === 0 && (
-          <div className="flex flex-col items-center gap-2 p-10 text-center text-[14px] text-muted-foreground">
+          <div className="flex flex-col items-center gap-2 p-10 text-center text-base text-muted-foreground">
             <ArchiveRestore className="size-5 opacity-60" />
             {query.trim() || only.size ? t('No matching archived conversations') : t('No archived conversations')}
           </div>
@@ -273,8 +273,8 @@ function ArchiveList() {
         <div ref={listRef} role="listbox" aria-label={t('Archive')} className="mx-auto w-full max-w-[820px] px-4">
           {groups.map(([key, rows]) => (
             <div key={key} className="mt-5 first:mt-2">
-              <div className="flex items-center gap-1.5 px-3 pb-1 text-[12.5px] font-medium text-muted-foreground">
-                {group === 'project' && <Folder className="size-3.5" />}
+              <div className="flex items-center gap-1.5 px-3 pb-1 text-sm font-medium text-muted-foreground">
+                {group === 'project' && <Folder className="size-(--icon-sm)" />}
                 <span className="truncate">{group === 'time' ? t(key) : key}</span>
                 <span className="font-normal text-muted-foreground/70">{rows.length}</span>
               </div>
@@ -314,22 +314,22 @@ function ArchiveList() {
                       onClick={() => pick(a)}
                       className="flex h-full min-w-0 flex-1 items-center gap-3 pr-1 pl-3 text-left outline-none"
                     >
-                      <span className="min-w-0 flex-1 truncate text-[14px]">{a.title}</span>
+                      <span className="min-w-0 flex-1 truncate text-base">{a.title}</span>
                       {branch && (
-                        <span className="flex shrink-0 items-center gap-1 font-mono text-[11.5px] text-muted-foreground">
-                          <GitBranch className="size-3" />
+                        <span className="flex shrink-0 items-center gap-1 font-mono text-xs text-muted-foreground">
+                          <GitBranch className="size-(--icon-xs)" />
                           <span className="max-w-[180px] truncate">{branch}</span>
                         </span>
                       )}
                       {group === 'time' && (
-                        <span className="flex max-w-[160px] shrink-0 items-center gap-1 text-[12px] text-muted-foreground">
-                          <Folder className="size-3 shrink-0" />
+                        <span className="flex max-w-[160px] shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                          <Folder className="size-(--icon-xs) shrink-0" />
                           <span className="truncate">{projectOf(a)}</span>
                         </span>
                       )}
                     </button>
                     <span className="flex w-16 shrink-0 justify-end pr-2">
-                      <span className="text-[12px] text-muted-foreground/80 tabular-nums group-hover:hidden">
+                      <span className="text-xs text-muted-foreground/80 tabular-nums group-hover:hidden">
                         {when(lastAt(a))}
                       </span>
                       <Tip label={t('Delete permanently')}>
@@ -340,7 +340,7 @@ function ArchiveList() {
                           aria-label={t('Delete permanently')}
                           onClick={() => ask([a])}
                         >
-                          <Trash2 className="size-4" />
+                          <Trash2 className="size-(--icon-md)" />
                         </Button>
                       </Tip>
                     </span>

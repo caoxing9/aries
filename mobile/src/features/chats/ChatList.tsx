@@ -308,7 +308,7 @@ function ChatListEmpty({ searching }: { searching: boolean }) {
     <View className="items-center gap-3 px-8 pt-20">
       {link.conn.status !== 'open' || !loaded ? (
         <>
-          {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} />}
+          {link.phase !== 'offline' && link.phase !== 'failed' && <WorkingMark size={24} still />}
           <Text className="text-center text-sm text-muted-foreground">
             {link.phase === 'open' ? t('Connecting…') : link.label}
           </Text>
@@ -470,7 +470,7 @@ const Row = memo(function Row({
                 <AgoText at={timestamp} className="text-[13px] text-faint" />
               ) : (
                 <RowMarkVisibility tracker={tracker} rowKey={rowKey} active={status === 'running'}>
-                  <StatusGlyph status={status} />
+                  <StatusGlyph status={status} hostId={hostId} />
                 </RowMarkVisibility>
               )}
             </View>

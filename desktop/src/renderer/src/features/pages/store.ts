@@ -58,11 +58,21 @@ export const openPalette = (open = true): void => set({ paletteOpen: open })
 export const openAddProject = (tab: 'open' | 'create' = 'open'): void => set({ addProject: tab })
 export const openProjectSettings = (project: Project | null): void => set({ projectSettings: project })
 
+let configGen = 0
+
+function resetHostState(): void {
+  configGen += 1
+  set({ config: null, configError: undefined, diagnostics: {}, signIns: {} })
+}
+
 export async function loadConfig(): Promise<void> {
+  const gen = configGen
   try {
     const payload = await client.request('get_daemon_config_request')
+    if (gen !== configGen) return
     set({ config: (payload.config as Json | undefined) ?? {}, configError: undefined })
   } catch (error) {
+    if (gen !== configGen) return
     set({ configError: (error as Error).message })
   }
 }
@@ -105,14 +115,16 @@ function merge(target: Json, patch: Json): Json {
 }
 
 export async function patchConfig(patch: Json, what = 'Could not save the setting'): Promise<boolean> {
+  const gen = configGen
   const before = usePages.getState().config
   if (before && !('removeProviders' in patch)) set({ config: merge(before, patch) })
   try {
     const payload = await client.request('set_daemon_config_request', { config: patch })
+    if (gen !== configGen) return false
     if (payload.config && typeof payload.config === 'object') set({ config: payload.config as Json })
     return true
   } catch (error) {
-    set({ config: before })
+    if (gen === configGen) set({ config: before })
     failed(what)(error)
     return false
   }
@@ -245,6 +257,7 @@ function clearAgentUpdates(): void {
 
 useHosts.subscribe((s, before) => {
   if (onAnotherComputer(s.state) && !onAnotherComputer(before.state)) clearAgentUpdates()
+  if (before.state && s.state && s.state.current !== before.state.current) resetHostState()
 })
 
 export async function loadAgentUpdate(path: string, force = false): Promise<void> {
@@ -345,7 +358,13 @@ onConnected(() => {
   )
 })
 
+let connectedHost: string | null = null
+
 onConnected(() => {
+  const conn = useApp.getState().conn
+  const nextHost = conn.status === 'open' ? conn.hostname : null
+  if (connectedHost !== null && nextHost !== null && connectedHost !== nextHost) resetHostState()
+  if (nextHost !== null) connectedHost = nextHost
   void loadConfig()
 })
 onServiceEvent('providers_snapshot_update', () => {

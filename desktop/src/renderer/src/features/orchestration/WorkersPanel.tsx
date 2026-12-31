@@ -97,14 +97,14 @@ function CompactSiblingSwitcher({
         aria-label={t('Previous sub-agent')}
         className="flex size-6 items-center justify-center rounded-l-md text-muted-foreground hover:bg-accent hover:text-foreground"
       >
-        <ChevronLeft className="size-3.5" />
+        <ChevronLeft className="size-(--icon-sm)" />
       </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
             title={t('Sub-agents')}
-            className="flex h-6 items-center px-1.5 text-[11px] font-medium text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
+            className="flex h-6 items-center px-1.5 text-2xs font-medium text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
           >
             {activeIdx + 1}/{siblings.length}
           </button>
@@ -119,16 +119,16 @@ function CompactSiblingSwitcher({
               <DropdownMenuItem
                 key={childKey(c)}
                 onSelect={() => openChildView({ kind: c.kind, parentId: c.parentId, id: c.id })}
-                className={cn('flex items-center gap-2 px-2 py-1.5 text-[12.5px]', active && 'bg-accent font-medium')}
+                className={cn('flex items-center gap-2 px-2 py-1.5 text-sm', active && 'bg-accent font-medium')}
               >
                 <span className="flex size-3.5 shrink-0 items-center justify-center">
                   <CalmDot tone={childCalmTone(c)} />
                 </span>
-                <ChildOriginMark origin={origin} provider={c.provider} size={13} />
+                <ChildOriginMark origin={origin} provider={c.provider} size={14} />
                 <ChildDisplayTitle child={c} className="flex-1" />
                 <ChildOriginBadge badge={badge} />
                 {diff && (diff.additions > 0 || diff.deletions > 0) && (
-                  <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
+                  <span className="shrink-0 font-mono text-2xs tabular-nums">
                     <span className="text-(--ok)">+{diff.additions}</span>
                     {diff.deletions > 0 && <span className="ml-0.5 text-(--danger)">−{diff.deletions}</span>}
                   </span>
@@ -142,9 +142,9 @@ function CompactSiblingSwitcher({
               <DropdownMenuItem
                 onSelect={() => openWorkersCompare(parentId)}
                 data-testid="workers-panel-compare-btn"
-                className="flex items-center gap-2 px-2 py-1.5 text-[12.5px]"
+                className="flex items-center gap-2 px-2 py-1.5 text-sm"
               >
-                <Columns2 className="size-3.5 text-muted-foreground" />
+                <Columns2 className="size-(--icon-sm) text-muted-foreground" />
                 <span>{t('Compare workers')}</span>
               </DropdownMenuItem>
             </>
@@ -158,7 +158,7 @@ function CompactSiblingSwitcher({
         aria-label={t('Next sub-agent')}
         className="flex size-6 items-center justify-center rounded-r-md text-muted-foreground hover:bg-accent hover:text-foreground"
       >
-        <ChevronRight className="size-3.5" />
+        <ChevronRight className="size-(--icon-sm)" />
       </button>
     </div>
   )
@@ -225,7 +225,7 @@ function WorkersPanel({ workspace }: { workspace: Workspace }) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-1.5 px-6 text-center text-muted-foreground">
         <Users className="size-6 opacity-45" />
-        <p className="text-[13px]">{t('Sub-agent no longer exists')}</p>
+        <p className="text-sm">{t('Sub-agent no longer exists')}</p>
       </div>
     )
   }

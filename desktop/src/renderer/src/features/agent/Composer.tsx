@@ -9,10 +9,11 @@ import type { SendBehavior } from '@/store/settings'
 import { attachFiles, syncFromDoc, useComposerUi } from '../composer/attach'
 import { SendAs } from '../composer/bars'
 import { draftChangeSpec, isEmpty, MODEL, type Outgoing, outgoing, setTextSpec } from '../composer/doc'
-import { bindView, configure, conversationLabel, session, setHandlers } from '../composer/editor'
+import { bindView, configure, configureRoleMentions, conversationLabel, session, setHandlers } from '../composer/editor'
 import { toLog } from '../composer/recall'
 import { type SuggestContext, useSuggestions } from '../composer/Suggestions'
 import { dictate } from '../composer/dictation'
+import { DiskUsage } from '../composer/DiskUsage'
 import { DictationStatus } from '../composer/DictationStatus'
 import { cancelDictation } from '../composer/speech'
 import { hasQuotesFor, useTimelineUi } from '../timeline/store'
@@ -60,6 +61,7 @@ export function Composer({
   const dictating = useComposerUi((s) => s.dictating)
   const transcribing = useComposerUi((s) => s.transcribing)
   const draft = useApp((s) => s.drafts[key] ?? '')
+  const providers = useApp((s) => s.providers)
   const file = useRef<HTMLInputElement>(null)
   useZh()
 
@@ -212,6 +214,11 @@ export function Composer({
     if (view && change) view.dispatch(change)
   }, [draft, key])
 
+  useLayoutEffect(() => {
+    const view = viewRef.current
+    if (view) configureRoleMentions(view, providers)
+  }, [providers, key])
+
   useEffect(() => {
     const view = viewRef.current
     if (view) configure(view, shownPlaceholder, t('Message'))
@@ -256,7 +263,7 @@ export function Composer({
               onClick={() => file.current?.click()}
               className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent/70"
             >
-              <Plus className="size-[18px]" strokeWidth={1.8} />
+              <Plus className="size-(--icon-md)" strokeWidth={1.8} />
             </button>
             <input
               ref={file}
@@ -278,14 +285,14 @@ export function Composer({
             >
               <div
                 ref={host}
-                className={cn('composer-editor selectable text-[14px] text-foreground', offered && 'pr-11')}
+                className={cn('composer-editor selectable text-lg text-foreground', offered && 'pr-11')}
               />
               {offered && (
                 <button
                   type="button"
                   aria-label={t('Use the suggestion')}
                   onClick={() => latest.current.take() && viewRef.current?.focus()}
-                  className="absolute top-[3px] right-0 flex h-[22px] items-center rounded-sm bg-foreground/[0.06] px-1.5 text-[11px] font-medium text-muted-foreground hover:bg-foreground/10"
+                  className="absolute top-[3px] right-0 flex h-[22px] items-center rounded-sm bg-foreground/[0.06] px-1.5 text-2xs font-medium text-muted-foreground hover:bg-foreground/10"
                 >
                   Tab
                 </button>
@@ -307,7 +314,7 @@ export function Composer({
                   : 'text-muted-foreground hover:bg-accent/70',
               )}
             >
-              <Mic className={cn('size-4', dictating && '[&>rect]:fill-current')} />
+              <Mic className={cn('size-(--icon-md)', dictating && '[&>rect]:fill-current')} />
             </button>
             {running && !empty && onSubmitAs && (
               <SendAs
@@ -326,7 +333,7 @@ export function Composer({
                 onClick={onStop}
                 className="flex size-7 shrink-0 items-center justify-center rounded-lg hover:bg-accent/70"
               >
-                <span className="size-[13px] rounded-[3px] bg-foreground" />
+                <span className="size-(--icon-sm) rounded-[3px] bg-foreground" />
               </button>
             )}
           </div>
@@ -334,10 +341,11 @@ export function Composer({
       </div>
       {(left || controls) && (
         <div
-          className="@container/controls flex items-center justify-end gap-0.5 px-2 pt-1"
+          className="@container/controls flex items-center justify-end gap-0.5 px-2 pt-1 has-[.disk-usage]:flex-wrap"
           data-testid="composer-controls"
         >
           {left}
+          <DiskUsage />
           {controls}
         </div>
       )}
@@ -350,13 +358,11 @@ export function ComposerHint({ message, error = false }: { message?: string | nu
   return (
     <div className="flex items-center gap-1.5 px-2 pt-1" data-testid="composer-hint">
       {error ? (
-        <CircleAlert className="size-3.5 shrink-0 text-destructive" />
+        <CircleAlert className="size-(--icon-sm) shrink-0 text-destructive" />
       ) : (
-        <Info className="size-3.5 shrink-0 text-muted-foreground/70" />
+        <Info className="size-(--icon-sm) shrink-0 text-muted-foreground/70" />
       )}
-      <span
-        className={cn('selectable min-w-0 shrink text-[13px]', error ? 'text-destructive' : 'text-muted-foreground')}
-      >
+      <span className={cn('selectable min-w-0 shrink text-sm', error ? 'text-destructive' : 'text-muted-foreground')}>
         {message}
       </span>
     </div>

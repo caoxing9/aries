@@ -205,34 +205,16 @@ fn cli_args_use_native_fork_and_strip_write_and_shell_tools_when_readonly() {
     assert!(fallback_args[sys_idx + 1].contains("worker hint"));
     assert!(fallback_args[sys_idx + 1].contains("portable brief"));
 
-    // Non-git IsolatedDir attaches workspace_dir & board_shared_dir via --add-dir
-    // while keeping CLI permission-mode at `default` so can_use_tool enforces run_dir writes.
     let mut iso = test_start();
     iso.cwd = "/home/boards/root/runs/w1".into();
-    iso.mode = "acceptEdits".into();
-    iso.access_policy = super::super::AccessPolicy::IsolatedDir {
-        run_dir: "/home/boards/root/runs/w1".into(),
-        workspace_dir: "/docs/notes".into(),
-        board_shared_dir: Some("/home/boards/root/shared".into()),
-        git_dir: None,
-        autonomous: true,
-    };
-    let iso_args = build_cli_args(&iso);
-    assert!(
-        iso_args
-            .windows(2)
-            .any(|w| w == ["--permission-mode", "default"])
-    );
-    assert!(
-        iso_args
-            .windows(2)
-            .any(|w| w == ["--add-dir", "/docs/notes"])
-    );
-    assert!(
-        iso_args
-            .windows(2)
-            .any(|w| w == ["--add-dir", "/home/boards/root/shared"])
-    );
+    iso.additional_directories = vec!["/docs/notes".into(), "/home/boards/root/shared".into()];
+    iso.access_policy = super::super::AccessPolicy::IsolatedDir { git_dir: None };
+    for mode in ["default", "acceptEdits", "auto", "plan"] {
+        iso.sync_mode(mode);
+        let args = build_cli_args(&iso);
+        assert!(args.windows(2).any(|w| w == ["--permission-mode", mode]));
+        assert!(!args.iter().any(|flag| flag == "--add-dir"));
+    }
 }
 
 #[test]
@@ -532,66 +514,6 @@ fn claude_sub_agent_tool_stamps_canonical_subagent_ids() {
         None,
     );
     assert!(shell_call["detail"].get("subagentIds").is_none());
-}
-
-#[test]
-fn live_mode_switch_keeps_isolated_ro_guarded_claude_in_default_cli_mode() {
-    let mut isolated = Start {
-        family: "claude",
-        cwd: "/tmp/boards/root/runs/w1".into(),
-        settings: json!({}),
-        session: None,
-        model: None,
-        thinking: None,
-        mode: "default".into(),
-        cost: 0.0,
-        env: Vec::new(),
-        plugins: Vec::new(),
-        record: None,
-        append_system_prompt: None,
-        additional_directories: vec!["/tmp/workspace".into(), "/tmp/boards/root/shared".into()],
-        features: Value::Null,
-        fork_from: None,
-        fork_fallback_context: None,
-        access_policy: crate::provider::AccessPolicy::IsolatedDir {
-            run_dir: "/tmp/boards/root/runs/w1".into(),
-            workspace_dir: "/tmp/workspace".into(),
-            board_shared_dir: Some("/tmp/boards/root/shared".into()),
-            git_dir: None,
-            autonomous: false,
-        },
-        orchestration: crate::provider::OrchestrationPolicy::default(),
-        computer: None,
-        skydive: None,
-    };
-    assert_eq!(effective_cli_mode(&isolated), "default");
-
-    // Simulating live `Command::Mode("acceptEdits")` must keep CLI mode in `default`
-    // so edits route through `can_use_tool` instead of writing into `--add-dir`.
-    isolated.sync_mode("acceptEdits");
-    assert_eq!(isolated.mode, "acceptEdits");
-    assert!(matches!(
-        isolated.access_policy,
-        crate::provider::AccessPolicy::IsolatedDir {
-            autonomous: true,
-            ..
-        }
-    ));
-    assert_eq!(effective_cli_mode(&isolated), "default");
-
-    // Live switch to `auto` also stays guarded in `default`.
-    isolated.sync_mode("auto");
-    assert_eq!(effective_cli_mode(&isolated), "default");
-
-    // Live switch to `plan` passes `plan` through cleanly.
-    isolated.sync_mode("plan");
-    assert_eq!(effective_cli_mode(&isolated), "plan");
-
-    // Non-isolated Standard sessions still forward `acceptEdits` directly.
-    let mut standard = isolated;
-    standard.access_policy = crate::provider::AccessPolicy::Standard;
-    standard.sync_mode("acceptEdits");
-    assert_eq!(effective_cli_mode(&standard), "acceptEdits");
 }
 
 #[test]

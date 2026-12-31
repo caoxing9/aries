@@ -65,6 +65,7 @@ mac:
   # the service in Resources too, with the hardened runtime.
   hardenedRuntime: true
   gatekeeperAssess: false
+  signIgnore: '\.lproj/locale\.pak$'
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
   # Notarization runs when APPLE_API_KEY (path to the .p8), APPLE_API_KEY_ID

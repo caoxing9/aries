@@ -146,6 +146,53 @@ const mkBoard = (id: string): CollabBoard => ({
 const clientFor = (fake: ReturnType<typeof fakeLink>) =>
   new ServiceClient(async (): Promise<Opened> => ({ link: fake.link, hello: { type: 'hello' }, url: 'x' }))
 
+describe('the first load after connecting', () => {
+  it('on a link that went silent, reconnects and loads again without a load-failure notice', async () => {
+    vi.useFakeTimers()
+    try {
+      const silent = fakeLink()
+      const silentSend = silent.link.send.bind(silent.link)
+      silent.link.send = (frame) => {
+        const parsed = JSON.parse(frame as string) as { type: string }
+        if (parsed.type === 'hello') setTimeout(() => silentSend(frame), 6000)
+      }
+      const healthy = fakeLink()
+      const links = [silent, healthy]
+      const client = new ServiceClient(
+        async (): Promise<Opened> => ({ link: (links.shift() ?? healthy).link, hello: { type: 'hello' }, url: 'x' }),
+        { pingMs: 10_000, deadMs: 25_000, graceMs: Infinity },
+      )
+      const notify = vi.fn()
+      const session = createSession(client, { notify, watching: () => false })
+      session.start()
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(client.state.status).toBe('open')
+      expect(session.store.getState().loaded).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(client.state.status).toBe('open')
+      expect(healthy.requests.map((r) => r.type)).toContain('project.list.request')
+      expect(session.store.getState().loaded).toBe(true)
+      expect(notify).not.toHaveBeenCalled()
+      client.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still says so when the service refuses a load over a link that answers', async () => {
+    const fake = fakeLink({ failRequestTypes: { 'project.list.request': 'boom' } })
+    const client = clientFor(fake)
+    const notify = vi.fn()
+    const session = createSession(client, { notify, watching: () => false })
+    session.start()
+    await settle()
+    expect(notify).toHaveBeenCalledWith('Could not load: boom', 'error')
+    client.stop()
+  })
+})
+
 describe('a conversation opened', () => {
   it('with rows kept from before says it is refreshing until the latest ones come', async () => {
     const fake = fakeLink()
@@ -158,6 +205,7 @@ describe('a conversation opened', () => {
     session.openAgent('a')
     await settle()
     expect(fake.timelineAsks).toHaveLength(1)
+    expect(fake.timelineAsks[0]).toMatchObject({ brief: true, briefToolInputs: true })
     expect(session.store.getState().timelines.a).toMatchObject({ loading: false, refreshing: true })
 
     fake.answerTimelines()
@@ -912,6 +960,57 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
     client.stop()
   })
 
+  it('refreshes a partial turn when a tool from an earlier page finishes over the live stream', async () => {
+    const fake = fakeLink()
+    const client = clientFor(fake)
+    const session = createSession(client, { notify: () => {}, watching: (id) => id === 'a' })
+    session.start()
+    await settle()
+    const load = session.loadTimeline('a')
+    await settle()
+    const page = {
+      epoch: 'ep',
+      hasOlder: true,
+      leadingTurnKey: 'u:one',
+      entries: [{ seqStart: 4, seqEnd: 4, item: { type: 'assistant_message', text: 'Checking' } }],
+    }
+    const prefix = { steps: 2, dockedSteps: 0, blocked: false, lastToolFailed: false }
+    fake.answerTimeline(0, { ...page, leadingTurnPrefix: { ...prefix, blocked: true, runningCallIds: ['early'] } })
+    await load
+    fake.emitEvent('agent_stream', {
+      agentId: 'a',
+      epoch: 'ep',
+      seq: 5,
+      event: { type: 'timeline', item: { type: 'tool_call', callId: 'early', status: 'completed' } },
+    })
+    fake.emitEvent('agent_stream', {
+      agentId: 'a',
+      epoch: 'ep',
+      seq: 6,
+      event: { type: 'timeline', item: { type: 'assistant_message', text: 'Done' } },
+    })
+    fake.emitEvent('agent_stream', { agentId: 'a', event: { type: 'turn_completed' } })
+    await settle()
+    expect(fake.timelineAsks[0]).toMatchObject({
+      direction: 'after',
+      cursor: { epoch: 'ep', seq: 6 },
+      leadingTurnCursor: { epoch: 'ep', seq: 4 },
+    })
+    fake.answerTimeline(0, {
+      epoch: 'ep',
+      reset: false,
+      endCursor: { epoch: 'ep', seq: 6 },
+      refreshedTurnPrefix: prefix,
+      entries: [],
+    })
+    await settle()
+    const current = session.store.getState().timelines.a
+    expect(current.leadingTurnPrefix?.blocked).toBe(false)
+    expect(current.items.map((item) => item.kind)).toEqual(['assistant', 'assistant'])
+    expect(current.endCursor?.seq).toBe(6)
+    client.stop()
+  })
+
   it('reloads watched agent on turn_completed but clears attention only when hooks.watching is true', async () => {
     const fake = fakeLink()
     const client = clientFor(fake)
@@ -1200,6 +1299,7 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
       epoch: 'e1',
       hasOlder: true,
       leadingTurnKey: 'u:m2',
+      leadingTurnPrefix: { steps: 1, dockedSteps: 0, blocked: true, lastToolFailed: false },
       turnSubagents: makeSnapshot('p1', 'e1', 4, 'settled', { 'u:m2': makeGroup('u:m2', 10, 15, 'w-stale') }),
       entries: [{ seqStart: 12, seqEnd: 12, item: { type: 'assistant_message', text: 'tail' } }],
     })
@@ -1207,6 +1307,7 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
 
     const afterLoad = session.store.getState().timelines.p1
     expect(afterLoad.leadingTurnKey).toBe('u:m2')
+    expect(afterLoad.leadingTurnPrefix?.blocked).toBe(true)
     expect(afterLoad.turnSubagents?.revision).toBe(5)
     expect(afterLoad.turnSubagents?.live.phase).toBe('active')
     expect(afterLoad.turnSubagents?.turns['u:m2']?.entries[0]?.childId).toBe('w2')
@@ -1231,6 +1332,7 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
 
     const afterOlder = session.store.getState().timelines.p1
     expect(afterOlder.leadingTurnKey).toBeUndefined()
+    expect(afterOlder.leadingTurnPrefix).toBeUndefined()
     expect(afterOlder.turnSubagents?.revision).toBe(5)
     expect(afterOlder.turnSubagents?.live.phase).toBe('active')
     expect(Object.keys(afterOlder.turnSubagents?.turns ?? {}).sort()).toEqual(['u:m1', 'u:m2'])

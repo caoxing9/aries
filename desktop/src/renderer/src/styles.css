@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+@import './typography.css';
 
 @font-face {
   font-family: 'Symbols Nerd Font Mono';
@@ -15,10 +16,10 @@
   --content-width: 868px;
   --link: var(--primary);
   --link-blue: #1a73e8;
-  --message-size: 15px;
-  --message-leading: 1.6;
+  --message-size: var(--text-lg);
+  --message-leading: var(--leading-relaxed);
   --para: 1;
-  --code-size: 13px;
+  --code-size: var(--text-sm);
   --read-font: var(--font-sans);
   --bubble-radius: 18px;
   --composer-radius: 16px;
@@ -108,9 +109,6 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
-  --font-serif: ui-serif, 'New York', Georgia, 'Songti SC', serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
 }
 
 @layer base {
@@ -123,8 +121,7 @@
     height: 100%;
   }
   body {
-    @apply bg-background text-foreground font-sans antialiased;
-    font-size: 14px;
+    @apply bg-background text-foreground;
     overflow: hidden;
     user-select: none;
     -webkit-user-select: none;
@@ -638,10 +635,26 @@ html[data-hidden] ::after {
 }
 :root {
   --code-solarized: #fdf6e3;
+  --role-mention-fg: color-mix(in oklab, var(--primary) 64%, var(--foreground));
+  --role-mention-bg: color-mix(in oklab, var(--primary) 8%, transparent);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --link-blue: #6cb2ff;
     --code-solarized: #002b36;
+    --role-mention-fg: color-mix(in oklab, var(--primary) 76%, var(--foreground));
+    --role-mention-bg: color-mix(in oklab, var(--primary) 12%, transparent);
   }
+}
+.role-mention {
+  display: inline;
+  color: var(--role-mention-fg);
+  background: var(--role-mention-bg);
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: var(--font-weight-medium);
+  border-radius: 4px;
+  padding: 0 0.16em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }

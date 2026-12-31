@@ -64,7 +64,16 @@ html[data-bubble-style='plain'] .user-bubble {
   background: transparent;
   color: var(--foreground);
   padding: 0;
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
+}
+html[data-bubble-style='plain'] .user-bubble .role-mention {
+  font-weight: inherit;
+}
+html[data-bubble-custom='true']:not([data-bubble-style='line']):not([data-bubble-style='plain'])
+  .user-bubble
+  .role-mention {
+  color: inherit;
+  background: color-mix(in oklab, currentColor 14%, transparent);
 }
 /* Each message's time, always: the one among the actions under the pointer then goes. */
 .msg-time {
@@ -79,4 +88,47 @@ html[data-timestamps='true'] .hover-time {
 
 .timeline-row-settled {
   contain: layout style;
+}
+
+.md-content,
+.user-bubble {
+  text-autospace: normal;
+}
+:is(.md-content, .user-bubble) :is(code, pre, kbd, .font-mono) {
+  text-autospace: no-autospace;
+}
+.md-content {
+  --md-paragraph: calc(var(--spacing) * 3 * var(--para));
+  --md-section: calc(var(--md-paragraph) + var(--spacing) * 2.5);
+}
+.md-content.md-preview {
+  --md-paragraph: calc(var(--spacing) * 1.5);
+  --md-section: calc(var(--spacing) * 3);
+}
+.md-content :is(p, ol, ul) {
+  margin-block: var(--md-paragraph);
+}
+.md-content :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: var(--md-section) 0;
+  font-weight: var(--font-weight-semibold);
+  text-wrap: balance;
+  line-height: var(--text-xl--line-height);
+}
+.md-content h1 {
+  font-size: calc(1em + var(--text-2xl) - var(--text-lg));
+  line-height: var(--text-2xl--line-height);
+}
+.md-content h2 {
+  font-size: calc(1em + var(--text-xl) - var(--text-lg));
+}
+.md-content :is(h1, h2, h3, h4, h5, h6) + :is(p, ol, ul) {
+  margin-block-start: calc(var(--md-paragraph) / 2);
+}
+.md-content > :first-child,
+.md-content :is(li, li > p):first-child {
+  margin-block-start: 0;
+}
+.md-content > :last-child,
+.md-content :is(li, li > *):last-child {
+  margin-block-end: 0;
 }

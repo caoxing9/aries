@@ -750,7 +750,7 @@ export function TodosPage() {
         <button
           type="button"
           onClick={() => void setTodoEnabled(true)}
-          className="h-9 rounded-full bg-primary px-5 text-[13px] font-medium text-primary-foreground shadow-sm transition-opacity hover:opacity-90"
+          className="h-9 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground shadow-sm transition-opacity hover:opacity-90"
         >
           开启待办
         </button>
@@ -832,14 +832,14 @@ export function TodosPage() {
                 setDoneFilter('auto')
                 setShelf('done')
               }}
-              className="inline-flex h-[29px] items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-opacity hover:opacity-85"
+              className="inline-flex h-[29px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-opacity hover:opacity-85"
               style={{
                 borderColor: 'color-mix(in srgb, var(--success) 26%, transparent)',
                 background: 'var(--td-success-soft)',
                 color: 'var(--success)',
               }}
             >
-              <Check className="size-3.5" />
+              <Check className="size-(--icon-sm)" />
               <span>已自动消掉 {autoResolvedCount} 件</span>
             </button>
           )}
@@ -849,14 +849,14 @@ export function TodosPage() {
               type="button"
               disabled={batchChecking}
               onClick={() => void handleBatchCheck()}
-              className="inline-flex h-[29px] items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-colors hover:bg-primary hover:text-primary-foreground disabled:opacity-60"
+              className="inline-flex h-[29px] items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors hover:bg-primary hover:text-primary-foreground disabled:opacity-60"
               style={{
                 borderColor: 'color-mix(in srgb, var(--primary) 28%, transparent)',
                 background: batchChecking ? 'var(--primary)' : 'var(--td-primary-soft)',
                 color: batchChecking ? 'var(--primary-foreground)' : 'var(--primary)',
               }}
             >
-              <RefreshCw className={cn('size-3', batchChecking && 'animate-spin')} />
+              <RefreshCw className={cn('size-(--icon-xs)', batchChecking && 'animate-spin')} />
               <span>{batchChecking ? '核实中…' : `核实 ${checkableDueItems.length} 项`}</span>
             </button>
           )}
@@ -875,7 +875,7 @@ export function TodosPage() {
                 peekGrid && 'border-primary/40 bg-secondary text-foreground',
               )}
             >
-              <LayoutGrid className="size-3.5" />
+              <LayoutGrid className="size-(--icon-sm)" />
             </button>
           )}
 
@@ -886,7 +886,7 @@ export function TodosPage() {
             onClick={handleToggleSound}
             className="inline-flex size-[30px] items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
           >
-            {soundOn ? <Volume2 className="size-3.5" /> : <VolumeX className="size-3.5" />}
+            {soundOn ? <Volume2 className="size-(--icon-sm)" /> : <VolumeX className="size-(--icon-sm)" />}
           </button>
         </div>
       </header>
@@ -916,28 +916,26 @@ export function TodosPage() {
                       setFlipped(false)
                     }}
                     className={cn(
-                      'h-[25px] rounded-full border border-transparent px-2.5 text-[12px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
+                      'h-[25px] rounded-full border border-transparent px-2.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
                       nowFilter === key && 'border-border bg-card font-medium text-foreground',
                     )}
                   >
-                    {label} <span className="ml-0.5 text-[11px] opacity-65">{count}</span>
+                    {label} <span className="ml-0.5 text-2xs opacity-65">{count}</span>
                   </button>
                 ))}
             </div>
           )}
 
           {!loaded && items.length === 0 ? (
-            <div className="flex h-[220px] items-center justify-center text-[13px] text-muted-foreground">
-              正在读取…
-            </div>
+            <div className="flex h-[220px] items-center justify-center text-sm text-muted-foreground">正在读取…</div>
           ) : nowFiltered.length === 0 ? (
             <div className="flex h-[188px] w-[340px] flex-col items-center justify-center gap-1.5 rounded-[20px] border border-dashed border-border text-muted-foreground">
-              <span className="text-[14px] font-medium text-foreground/80">全部清完</span>
+              <span className="text-base font-medium text-foreground/80">全部清完</span>
               {laterItems.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setShelf('later')}
-                  className="mt-1 rounded-full bg-secondary px-3 py-1 text-[12px] text-muted-foreground transition-colors hover:text-foreground"
+                  className="mt-1 rounded-full bg-secondary px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
                 >
                   还有 {laterItems.length} 件在稍后提醒
                 </button>
@@ -963,22 +961,20 @@ export function TodosPage() {
                         idx === safeIndex && 'border-primary/50',
                       )}
                     >
-                      <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span
-                            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold text-primary"
+                            className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-2xs font-semibold text-primary"
                             style={{ background: 'var(--td-primary-soft)' }}
                           >
                             {avatarChar(it)}
                           </span>
                           <span className="truncate">{it.who?.name || it.origin.label}</span>
                         </span>
-                        <span className="shrink-0 font-mono text-[10.5px] opacity-80">{badge.text}</span>
+                        <span className="shrink-0 font-mono text-2xs opacity-80">{badge.text}</span>
                       </div>
-                      <div className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-foreground">
-                        {it.title}
-                      </div>
-                      <div className="truncate font-mono text-[11px] text-muted-foreground">{codeLocOf(it)}</div>
+                      <div className="line-clamp-2 text-base font-semibold text-foreground">{it.title}</div>
+                      <div className="truncate font-mono text-2xs text-muted-foreground">{codeLocOf(it)}</div>
                     </button>
                   )
                 })}
@@ -1060,7 +1056,7 @@ export function TodosPage() {
                                 <div
                                   ref={leftHintRef}
                                   className={cn(
-                                    'pointer-events-none absolute top-[18px] right-[18px] z-20 rotate-[6deg] rounded-lg border-[1.5px] px-2.5 py-1 text-[12px] font-semibold opacity-0 transition-colors',
+                                    'pointer-events-none absolute top-[18px] right-[18px] z-20 rotate-[6deg] rounded-lg border-[1.5px] px-2.5 py-1 text-xs font-semibold opacity-0 transition-colors',
                                     leftArmed
                                       ? 'border-solid border-foreground bg-foreground text-background shadow-sm'
                                       : 'border-dashed border-muted-foreground bg-card/85 text-muted-foreground',
@@ -1071,7 +1067,7 @@ export function TodosPage() {
                                 <div
                                   ref={rightHintRef}
                                   className={cn(
-                                    'pointer-events-none absolute top-[18px] left-[18px] z-20 -rotate-[6deg] rounded-lg border-[1.5px] px-2.5 py-1 text-[12px] font-semibold opacity-0 transition-colors',
+                                    'pointer-events-none absolute top-[18px] left-[18px] z-20 -rotate-[6deg] rounded-lg border-[1.5px] px-2.5 py-1 text-xs font-semibold opacity-0 transition-colors',
                                     rightArmed
                                       ? 'border-solid border-primary bg-primary text-primary-foreground shadow-sm'
                                       : 'border-dashed border-primary/70 bg-card/85 text-primary',
@@ -1089,22 +1085,22 @@ export function TodosPage() {
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex min-w-0 items-center gap-2">
                                 <span
-                                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[12.5px] font-semibold text-primary"
+                                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold text-primary"
                                   style={{ background: 'var(--td-primary-soft)' }}
                                 >
                                   {avatarChar(item)}
                                 </span>
-                                <div className="flex min-w-0 flex-col leading-tight">
-                                  <span className="truncate text-[13.5px] font-medium text-foreground">
+                                <div className="flex min-w-0 flex-col">
+                                  <span className="truncate text-base font-medium text-foreground">
                                     {item.who?.name || '自己'}
                                   </span>
-                                  <span className="truncate text-[11px] text-muted-foreground/80">
+                                  <span className="truncate text-2xs text-muted-foreground/80">
                                     {item.origin.label || '来自对话'}
                                   </span>
                                 </div>
                               </div>
                               <span
-                                className="shrink-0 rounded-full px-2.5 py-0.5 font-mono text-[11px]"
+                                className="shrink-0 rounded-full px-2.5 py-0.5 font-mono text-2xs"
                                 style={
                                   badge.tone === 'live'
                                     ? { background: 'var(--td-primary-soft)', color: 'var(--primary)' }
@@ -1119,7 +1115,7 @@ export function TodosPage() {
 
                             {confirmKind === 'primary' ? (
                               <div
-                                className="my-1 flex flex-col gap-1 rounded-[11px] border border-primary/25 px-3 py-2 text-[12px]"
+                                className="my-1 flex flex-col gap-1 rounded-[11px] border border-primary/25 px-3 py-2 text-xs"
                                 style={{ background: 'var(--td-code-bg)' }}
                               >
                                 {activeConfirm?.loading ? (
@@ -1128,23 +1124,23 @@ export function TodosPage() {
                                   <div className="py-1 text-destructive">{activeConfirm.error}</div>
                                 ) : preparedPreview ? (
                                   <>
-                                    <div className="break-all text-[11px] font-medium leading-[1.35] text-primary">
+                                    <div className="break-all text-2xs font-medium text-primary">
                                       发往 {preparedPreview.channel} · {preparedPreview.destination}
                                     </div>
-                                    <div className="scroll-thin max-h-[76px] overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-[1.42] text-foreground">
+                                    <div className="scroll-thin max-h-[76px] overflow-y-auto whitespace-pre-wrap break-words text-xs text-foreground">
                                       {preparedPreview.text}
                                     </div>
                                   </>
                                 ) : null}
                               </div>
                             ) : (
-                              <div className="my-1 line-clamp-2 text-[19.5px] font-semibold leading-[1.32] tracking-[-0.02em] text-foreground">
+                              <div className="my-1 line-clamp-2 text-2xl font-semibold tracking-[-0.02em] text-foreground">
                                 {item.title}
                               </div>
                             )}
 
-                            <div className="flex items-center justify-between gap-2 text-[12px] text-muted-foreground">
-                              <code className="min-w-0 truncate font-mono text-[11.5px]">{codeLocOf(item)}</code>
+                            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                              <code className="min-w-0 truncate font-mono text-xs">{codeLocOf(item)}</code>
                               {isCenter && (
                                 <button
                                   type="button"
@@ -1153,7 +1149,7 @@ export function TodosPage() {
                                     playTodoSound('flip')
                                     setFlipped(true)
                                   }}
-                                  className="shrink-0 rounded-full px-2 py-0.5 text-[11.5px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                                  className="shrink-0 rounded-full px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                                 >
                                   翻面 ↻
                                 </button>
@@ -1179,9 +1175,9 @@ export function TodosPage() {
                                     clearConfirm()
                                     void executePrimary(item, ready)
                                   }}
-                                  className="inline-flex h-[38px] flex-1 items-center justify-center gap-1.5 rounded-full bg-primary px-4 text-[13px] font-semibold text-primary-foreground shadow-sm transition-all hover:opacity-95 disabled:opacity-50"
+                                  className="inline-flex h-[38px] flex-1 items-center justify-center gap-1.5 rounded-full bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm transition-all hover:opacity-95 disabled:opacity-50"
                                 >
-                                  <Check className="size-3.5" />
+                                  <Check className="size-(--icon-sm)" />
                                   <span>
                                     {busy
                                       ? '处理中…'
@@ -1201,7 +1197,7 @@ export function TodosPage() {
                                       playTodoSound('flip')
                                       setFlipped(true)
                                     }}
-                                    className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                                    className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                                   >
                                     看草稿
                                   </button>
@@ -1212,7 +1208,7 @@ export function TodosPage() {
                                     e.stopPropagation()
                                     clearConfirm()
                                   }}
-                                  className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3 text-[12px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                                  className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                                 >
                                   取消
                                 </button>
@@ -1227,7 +1223,7 @@ export function TodosPage() {
                                     clearConfirm()
                                     void executeDismiss(item)
                                   }}
-                                  className="inline-flex h-[38px] flex-1 items-center justify-center rounded-full bg-destructive px-4 text-[13px] font-medium text-white transition-opacity hover:opacity-90"
+                                  className="inline-flex h-[38px] flex-1 items-center justify-center rounded-full bg-destructive px-4 text-sm font-medium text-white transition-opacity hover:opacity-90"
                                 >
                                   确认撕掉（以后不再提醒）
                                 </button>
@@ -1237,7 +1233,7 @@ export function TodosPage() {
                                     e.stopPropagation()
                                     clearConfirm()
                                   }}
-                                  className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3.5 text-[12.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                                  className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3.5 text-sm text-muted-foreground hover:bg-accent hover:text-foreground"
                                 >
                                   取消
                                 </button>
@@ -1255,7 +1251,7 @@ export function TodosPage() {
                                       void executePrimary(item)
                                     }
                                   }}
-                                  className="inline-flex h-[38px] flex-1 items-center justify-center gap-1.5 rounded-full bg-primary px-4 text-[13.5px] font-medium text-primary-foreground shadow-sm transition-all hover:-translate-y-px hover:opacity-95 disabled:opacity-60"
+                                  className="inline-flex h-[38px] flex-1 items-center justify-center gap-1.5 rounded-full bg-primary px-4 text-base font-medium text-primary-foreground shadow-sm transition-all hover:-translate-y-px hover:opacity-95 disabled:opacity-60"
                                 >
                                   <span>{primaryLabel}</span>
                                 </button>
@@ -1272,9 +1268,9 @@ export function TodosPage() {
                                         e.stopPropagation()
                                         void executeSingleCheck(item)
                                       }}
-                                      className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3 text-[12.5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                      className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                                     >
-                                      <RefreshCw className={cn('size-3.5', isScanning && 'animate-spin')} />
+                                      <RefreshCw className={cn('size-(--icon-sm)', isScanning && 'animate-spin')} />
                                     </button>
                                   )}
 
@@ -1289,7 +1285,7 @@ export function TodosPage() {
                                       armDismissConfirm(item.id)
                                     }
                                   }}
-                                  className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3.5 text-[12.5px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                  className="inline-flex h-[38px] items-center justify-center rounded-full border border-border bg-card px-3.5 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                                 >
                                   {item.status === 'proposed' ? '不用' : '撕掉'}
                                 </button>
@@ -1300,7 +1296,7 @@ export function TodosPage() {
 
                         <div className="td-ticket-face td-ticket-back">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-[12.5px] font-semibold text-foreground">{item.title}</span>
+                            <span className="truncate text-sm font-semibold text-foreground">{item.title}</span>
                             <div className="flex items-center gap-1.5">
                               {item.ref?.url && (
                                 <a
@@ -1310,7 +1306,7 @@ export function TodosPage() {
                                   title="打开链接"
                                   className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"
                                 >
-                                  <ExternalLink className="size-3" />
+                                  <ExternalLink className="size-(--icon-xs)" />
                                 </a>
                               )}
                               <button
@@ -1319,7 +1315,7 @@ export function TodosPage() {
                                   playTodoSound('flip')
                                   setFlipped(false)
                                 }}
-                                className="rounded-full px-2 py-0.5 text-[11.5px] text-muted-foreground hover:bg-secondary hover:text-foreground"
+                                className="rounded-full px-2 py-0.5 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
                               >
                                 翻回
                               </button>
@@ -1328,7 +1324,7 @@ export function TodosPage() {
 
                           {item.ref?.codeSnippet && (
                             <pre
-                              className="scroll-thin m-0 max-h-[62px] overflow-auto rounded-[9px] px-2.5 py-2 font-mono text-[11px] leading-[1.48] text-muted-foreground"
+                              className="scroll-thin m-0 max-h-[62px] overflow-auto rounded-[9px] px-2.5 py-2 font-mono text-2xs text-muted-foreground"
                               style={{ background: 'var(--td-code-bg)' }}
                             >
                               {item.ref.codeSnippet}
@@ -1345,13 +1341,13 @@ export function TodosPage() {
                                 }
                               }}
                               placeholder="编辑要发送的提醒内容…"
-                              className="min-h-0 flex-1 resize-none rounded-[9px] border border-border bg-card px-2.5 py-2 text-[12px] leading-[1.5] text-foreground outline-none focus:border-primary"
+                              className="min-h-0 flex-1 resize-none rounded-[9px] border border-border bg-card px-2.5 py-2 text-xs text-foreground outline-none focus:border-primary"
                             />
                           ) : (
-                            <div className="flex flex-1 flex-col justify-center rounded-[9px] border border-dashed border-border px-3 py-2 text-[12px] text-muted-foreground">
+                            <div className="flex flex-1 flex-col justify-center rounded-[9px] border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">
                               <div>{item.summary || codeLocOf(item)}</div>
                               {item.check.kind !== 'none' && item.check.lastMessage && (
-                                <div className="mt-1 text-[11.5px] text-foreground/80">
+                                <div className="mt-1 text-xs text-foreground/80">
                                   最近核实：{item.check.lastMessage}
                                 </div>
                               )}
@@ -1362,28 +1358,28 @@ export function TodosPage() {
                             <button
                               type="button"
                               onClick={() => void executeSnooze(item, { days: 7 }, '挪到下周再看')}
-                              className="h-6 rounded-full border border-border bg-card px-2.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                              className="h-6 rounded-full border border-border bg-card px-2.5 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
                             >
                               下周
                             </button>
                             <button
                               type="button"
                               onClick={() => void executeSnooze(item, { days: 30 }, '挪到下个月再看')}
-                              className="h-6 rounded-full border border-border bg-card px-2.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                              className="h-6 rounded-full border border-border bg-card px-2.5 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
                             >
                               下月
                             </button>
                             <button
                               type="button"
                               onClick={() => void executeSnooze(item, { days: 90 }, '挪到下季度再看')}
-                              className="h-6 rounded-full border border-border bg-card px-2.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                              className="h-6 rounded-full border border-border bg-card px-2.5 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
                             >
                               下季
                             </button>
                             <button
                               type="button"
                               onClick={() => openDatePicker(item)}
-                              className="h-6 rounded-full border border-border bg-card px-2.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                              className="h-6 rounded-full border border-border bg-card px-2.5 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
                             >
                               选日期…
                             </button>
@@ -1396,7 +1392,7 @@ export function TodosPage() {
                                   pulseTab('done', true)
                                   void completeTodo(item.id, '已完成')
                                 }}
-                                className="ml-auto h-6 rounded-full bg-secondary px-2.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                                className="ml-auto h-6 rounded-full bg-secondary px-2.5 text-2xs font-medium text-foreground hover:bg-accent"
                               >
                                 直接完成
                               </button>
@@ -1409,7 +1405,7 @@ export function TodosPage() {
                 })}
               </div>
 
-              <div className="flex items-center justify-center gap-2 text-[12px] text-muted-foreground/75 select-none">
+              <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground/75 select-none">
                 {nowFiltered.length > 1 && (
                   <button
                     type="button"
@@ -1417,10 +1413,10 @@ export function TodosPage() {
                     onClick={() => stepCard(-1)}
                     className="inline-flex size-[26px] items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:border-primary hover:text-primary"
                   >
-                    <ChevronLeft className="size-3.5" />
+                    <ChevronLeft className="size-(--icon-sm)" />
                   </button>
                 )}
-                <span className="min-w-[44px] text-center text-[12px] tabular-nums text-muted-foreground">
+                <span className="min-w-[44px] text-center text-xs tabular-nums text-muted-foreground">
                   {safeIndex + 1} / {nowFiltered.length}
                 </span>
                 {nowFiltered.length > 1 && (
@@ -1430,7 +1426,7 @@ export function TodosPage() {
                     onClick={() => stepCard(1)}
                     className="inline-flex size-[26px] items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:border-primary hover:text-primary"
                   >
-                    <ChevronRight className="size-3.5" />
+                    <ChevronRight className="size-(--icon-sm)" />
                   </button>
                 )}
               </div>
@@ -1448,19 +1444,17 @@ export function TodosPage() {
                   key={b.key}
                   type="button"
                   onClick={() => bucketRefs.current[b.key]?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                  className="inline-flex h-[26px] items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-[12px] text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
+                  className="inline-flex h-[26px] items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs text-muted-foreground transition-colors hover:border-primary hover:text-foreground"
                 >
                   <span>{b.name}</span>
-                  <span className="text-[11px] opacity-65 tabular-nums">{bucketMap[b.key].length}</span>
+                  <span className="text-2xs opacity-65 tabular-nums">{bucketMap[b.key].length}</span>
                 </button>
               ))}
             </div>
           )}
 
           {laterItems.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">
-              暂无稍后提醒
-            </div>
+            <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">暂无稍后提醒</div>
           ) : (
             <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-0.5 pt-0.5 pb-8">
               {HORIZON_BUCKETS.map((b) => {
@@ -1503,14 +1497,14 @@ export function TodosPage() {
                     )}
                   >
                     <div className="flex flex-col gap-0.5 border-r border-dashed border-border pr-2.5">
-                      <div className="flex items-center gap-2 text-[14px] font-semibold text-foreground">
+                      <div className="flex items-center gap-2 text-base font-semibold text-foreground">
                         <span
                           className="size-[7px] rounded-full"
                           style={{ background: b.far ? 'var(--td-subtle)' : 'var(--primary)' }}
                         />
                         <span>{b.name}</span>
                       </div>
-                      <div className="pl-3.5 text-[11px] text-muted-foreground/75">{bucketSubtitle(b.key)}</div>
+                      <div className="pl-3.5 text-2xs text-muted-foreground/75">{bucketSubtitle(b.key)}</div>
                     </div>
 
                     <div className="grid grid-cols-[repeat(auto-fill,minmax(215px,1fr))] content-start gap-2.5">
@@ -1530,10 +1524,10 @@ export function TodosPage() {
                           }}
                           className="group flex cursor-grab flex-col gap-2 rounded-[12px] border border-border bg-background px-3 py-2.5 transition-all select-none hover:-translate-y-0.5 hover:border-primary/45 hover:shadow-sm active:cursor-grabbing"
                         >
-                          <div className="flex items-center justify-between gap-1.5 text-[11.5px] text-muted-foreground">
+                          <div className="flex items-center justify-between gap-1.5 text-xs text-muted-foreground">
                             <span className="flex min-w-0 items-center gap-1.5">
                               <span
-                                className="inline-flex size-[19px] shrink-0 items-center justify-center rounded-full text-[10px] font-semibold text-primary"
+                                className="inline-flex size-[19px] shrink-0 items-center justify-center rounded-full text-2xs font-semibold text-primary"
                                 style={{ background: 'var(--td-primary-soft)' }}
                               >
                                 {avatarChar(it)}
@@ -1544,16 +1538,14 @@ export function TodosPage() {
                               type="button"
                               title="修改提醒日期"
                               onClick={() => openDatePicker(it)}
-                              className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:bg-primary/15 hover:text-primary"
+                              className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 font-mono text-2xs text-foreground transition-colors hover:bg-primary/15 hover:text-primary"
                             >
                               {formatShortDate(it.schedule.remindAt)}
                             </button>
                           </div>
 
                           <div className="flex items-end justify-between gap-2">
-                            <div className="line-clamp-2 text-[13px] font-medium leading-[1.38] text-foreground">
-                              {it.title}
-                            </div>
+                            <div className="line-clamp-2 text-sm font-medium text-foreground">{it.title}</div>
                             <button
                               type="button"
                               onClick={() => {
@@ -1561,7 +1553,7 @@ export function TodosPage() {
                                 pulseTab('now')
                                 void pullTodoNow(it.id)
                               }}
-                              className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium text-primary opacity-0 transition-opacity group-hover:opacity-100"
+                              className="shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium text-primary opacity-0 transition-opacity group-hover:opacity-100"
                               style={{ background: 'var(--td-primary-soft)' }}
                             >
                               提前
@@ -1594,7 +1586,7 @@ export function TodosPage() {
                   type="button"
                   onClick={() => setDoneFilter(key)}
                   className={cn(
-                    'h-[26px] rounded-full border border-transparent px-2.5 text-[12px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
+                    'h-[26px] rounded-full border border-transparent px-2.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground',
                     doneFilter === key && 'border-border bg-card font-medium text-foreground',
                   )}
                 >
@@ -1603,7 +1595,7 @@ export function TodosPage() {
               ))}
               {autoResolvedCount > 0 && (
                 <span
-                  className="ml-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium"
+                  className="ml-1 rounded-full px-2.5 py-1 text-xs font-medium"
                   style={{ background: 'var(--td-success-soft)', color: 'var(--success)' }}
                 >
                   自动消掉 {autoResolvedCount}
@@ -1612,21 +1604,19 @@ export function TodosPage() {
             </div>
 
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-(--icon-sm) -translate-y-1/2 text-muted-foreground/70" />
               <input
                 type="search"
                 value={doneSearch}
                 onChange={(e) => setDoneSearch(e.target.value)}
                 placeholder="搜索已完成…"
-                className="h-7 w-[184px] rounded-full border border-border bg-card pr-3 pl-7 text-[12px] text-foreground outline-none focus:border-primary"
+                className="h-7 w-[184px] rounded-full border border-border bg-card pr-3 pl-7 text-xs text-foreground outline-none focus:border-primary"
               />
             </div>
           </div>
 
           {doneChapters.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-muted-foreground">
-              暂无已完成记录
-            </div>
+            <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">暂无已完成记录</div>
           ) : (
             <div className="scroll-thin flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-0.5 pt-0.5 pb-10">
               {doneChapters.map((chapter) => {
@@ -1646,16 +1636,16 @@ export function TodosPage() {
                     >
                       <div className="flex items-center gap-2">
                         {isOpen ? (
-                          <ChevronDown className="size-3.5 text-muted-foreground" />
+                          <ChevronDown className="size-(--icon-sm) text-muted-foreground" />
                         ) : (
-                          <ChevronRight className="size-3.5 text-muted-foreground" />
+                          <ChevronRight className="size-(--icon-sm) text-muted-foreground" />
                         )}
-                        <span className="text-[13.5px] font-semibold text-foreground">{chapter.heading}</span>
-                        <span className="text-[12px] tabular-nums text-muted-foreground">{chapter.items.length}</span>
+                        <span className="text-base font-semibold text-foreground">{chapter.heading}</span>
+                        <span className="text-xs tabular-nums text-muted-foreground">{chapter.items.length}</span>
                       </div>
                       <div className="flex items-center gap-2.5">
                         {chapter.autoCount > 0 && (
-                          <span className="text-[11.5px]" style={{ color: 'var(--success)' }}>
+                          <span className="text-xs" style={{ color: 'var(--success)' }}>
                             自动 {chapter.autoCount}
                           </span>
                         )}
@@ -1686,9 +1676,9 @@ export function TodosPage() {
                                   <span>{seal}</span>
                                 </div>
 
-                                <div className="flex items-center gap-1.5 pr-[52px] text-[11.5px] text-muted-foreground">
+                                <div className="flex items-center gap-1.5 pr-[52px] text-xs text-muted-foreground">
                                   <span
-                                    className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-[10px] font-semibold text-primary"
+                                    className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full text-2xs font-semibold text-primary"
                                     style={{ background: 'var(--td-primary-soft)' }}
                                   >
                                     {avatarChar(it)}
@@ -1696,17 +1686,13 @@ export function TodosPage() {
                                   <span className="truncate">{it.who?.name || it.origin.label}</span>
                                 </div>
 
-                                <div className="pr-[50px] text-[13.5px] font-semibold leading-[1.35] text-foreground">
-                                  {it.title}
-                                </div>
+                                <div className="pr-[50px] text-base font-semibold text-foreground">{it.title}</div>
 
                                 {it.resolution?.note && (
-                                  <div className="line-clamp-1 text-[11.5px] text-muted-foreground">
-                                    {it.resolution.note}
-                                  </div>
+                                  <div className="line-clamp-1 text-xs text-muted-foreground">{it.resolution.note}</div>
                                 )}
 
-                                <div className="flex items-center justify-between border-t border-dashed border-border pt-1.5 text-[11.5px] text-muted-foreground/75">
+                                <div className="flex items-center justify-between border-t border-dashed border-border pt-1.5 text-xs text-muted-foreground/75">
                                   <span className="font-mono">{formatShortDate(it.completedAt ?? it.updatedAt)}</span>
                                   <button
                                     type="button"
@@ -1719,7 +1705,7 @@ export function TodosPage() {
                                     }}
                                     className="inline-flex size-[22px] items-center justify-center rounded-full text-muted-foreground opacity-0 transition-all group-hover:opacity-100 hover:bg-secondary hover:text-foreground"
                                   >
-                                    <RotateCcw className="size-3" />
+                                    <RotateCcw className="size-(--icon-xs)" />
                                   </button>
                                 </div>
                               </div>
@@ -1736,7 +1722,7 @@ export function TodosPage() {
                                 [chapter.monthKey]: limit + CHAPTER_PAGE_SIZE,
                               }))
                             }
-                            className="self-center rounded-full border border-border bg-card px-3.5 py-1 text-[12px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                            className="self-center rounded-full border border-border bg-card px-3.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
                           >
                             展开其余 {remaining}
                           </button>
@@ -1762,14 +1748,14 @@ export function TodosPage() {
           style={{ background: 'color-mix(in srgb, var(--background) 74%, transparent)' }}
         >
           <div className="flex w-[320px] flex-col gap-3 rounded-2xl border border-border bg-card p-4 shadow-xl">
-            <strong className="text-[14px] text-foreground">提醒时间</strong>
+            <strong className="text-base text-foreground">提醒时间</strong>
             <div className="flex flex-wrap gap-1.5">
               {HORIZON_BUCKETS.map((b) => (
                 <button
                   key={b.key}
                   type="button"
                   onClick={() => void applyPresetBucket(b.key)}
-                  className="h-6 rounded-full border border-border bg-background px-2.5 text-[11.5px] text-muted-foreground hover:border-primary hover:text-foreground"
+                  className="h-6 rounded-full border border-border bg-background px-2.5 text-xs text-muted-foreground hover:border-primary hover:text-foreground"
                 >
                   {b.name}
                 </button>
@@ -1779,20 +1765,20 @@ export function TodosPage() {
               type="date"
               value={dateInput}
               onChange={(e) => setDateInput(e.target.value)}
-              className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-[13px] text-foreground outline-none focus:border-primary"
+              className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus:border-primary"
             />
             <div className="flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setDateModalId(null)}
-                className="h-7 rounded-full border border-border bg-card px-3 text-[12px] text-muted-foreground hover:bg-secondary hover:text-foreground"
+                className="h-7 rounded-full border border-border bg-card px-3 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={() => void applyExactDate()}
-                className="h-7 rounded-full bg-primary px-3.5 text-[12px] font-medium text-primary-foreground hover:opacity-90"
+                className="h-7 rounded-full bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:opacity-90"
               >
                 确定
               </button>
@@ -1802,7 +1788,7 @@ export function TodosPage() {
       )}
 
       {undoEntry && (
-        <div className="td-fade-in fixed bottom-5 left-1/2 z-50 inline-flex h-[34px] -translate-x-1/2 items-center gap-2.5 rounded-full bg-foreground px-3.5 text-[12.5px] text-background shadow-lg">
+        <div className="td-fade-in fixed bottom-5 left-1/2 z-50 inline-flex h-[34px] -translate-x-1/2 items-center gap-2.5 rounded-full bg-foreground px-3.5 text-sm text-background shadow-lg">
           <span>{undoEntry.label}</span>
           <button
             type="button"

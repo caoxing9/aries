@@ -159,7 +159,7 @@ function Band({
       />
       {told && (
         <div
-          className="pointer-events-none absolute inset-x-0 z-10 bg-background px-[18px] py-1 text-[13px] leading-5 text-muted-foreground"
+          className="pointer-events-none absolute inset-x-0 z-10 bg-background px-[18px] py-1 text-sm text-muted-foreground"
           style={{ bottom: `calc(${REST}px + var(--sea, 0) * ${SEA}px)` }}
           data-testid="habit-suggestion-prompt"
         >
@@ -179,7 +179,7 @@ function Band({
             {items.length > 1 && (
               <span
                 aria-hidden
-                className="mr-[5px] shrink-0 -translate-y-1 font-mono text-[10px] leading-none font-medium text-muted-foreground"
+                className="mr-[5px] shrink-0 -translate-y-1 font-mono text-2xs leading-none font-medium text-muted-foreground"
               >
                 {i + 1}
               </span>
@@ -190,7 +190,7 @@ function Band({
               aria-description={item.prompt}
               onClick={(e) => onApply(item, e.metaKey || e.ctrlKey)}
               className={cn(
-                "min-w-0 text-[14px] leading-6 font-medium text-foreground decoration-1 underline-offset-[5px] outline-none after:absolute after:-inset-x-1.5 after:-top-1 after:bottom-0 after:content-[''] group-hover:underline focus-visible:underline",
+                "min-w-0 text-base leading-6 font-medium text-foreground decoration-1 underline-offset-[5px] outline-none after:absolute after:-inset-x-1.5 after:-top-1 after:bottom-0 after:content-[''] group-hover:underline focus-visible:underline",
                 rolling && 'after:-bottom-[26px]',
                 told && over !== item.id && 'text-muted-foreground',
               )}
@@ -206,7 +206,7 @@ function Band({
               onClick={() => onDismiss(item.id)}
               className="absolute left-full z-10 flex h-6 w-[26px] items-center justify-center text-muted-foreground opacity-0 group-hover:opacity-100 hover:text-foreground focus-visible:opacity-100"
             >
-              <X className="size-3" strokeWidth={2} />
+              <X className="size-(--icon-xs)" strokeWidth={2} />
             </button>
           </div>
         ))}

@@ -1,5 +1,6 @@
 mod account;
 mod cli;
+mod interruption;
 mod items;
 mod session;
 

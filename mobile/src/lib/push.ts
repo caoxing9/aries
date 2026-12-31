@@ -1,7 +1,6 @@
 import * as Application from 'expo-application'
 import * as Notifications from 'expo-notifications'
 import { router } from 'expo-router'
-import * as SecureStore from 'expo-secure-store'
 import { Platform } from 'react-native'
 import { b64, unb64, utf8 } from '@aries/bridge/bytes'
 import { parsePairingLink } from '@aries/bridge/links'
@@ -13,6 +12,7 @@ import { useAppIcon } from './appIcon'
 import { type Host, useHosts } from './hosts'
 import { isZh, t } from './i18n'
 import { movedEarlier } from './earlier'
+import { keep, readKept } from './keychain'
 import {
   answeredLive,
   endActivities,
@@ -62,13 +62,15 @@ let forgotten: { gateway: Gateway; key: string; token: string; device: string }[
 async function readJson<T>(key: string, fallback: T): Promise<T> {
   try {
     await movedEarlier()
-    const s = await SecureStore.getItemAsync(key)
-    return s ? (JSON.parse(s) as T) : fallback
+    const s = await readKept(key)
+    if (!s) return fallback
+    void keep(key, s).catch(() => {})
+    return JSON.parse(s) as T
   } catch {
     return fallback
   }
 }
-const writeJson = (key: string, value: unknown) => SecureStore.setItemAsync(key, JSON.stringify(value)).catch(() => {})
+const writeJson = (key: string, value: unknown) => keep(key, JSON.stringify(value)).catch(() => {})
 
 async function categories(): Promise<void> {
   await Notifications.setNotificationCategoryAsync('PERMISSION', [
@@ -336,11 +338,9 @@ export async function startPush(): Promise<void> {
   })
   gateways = await readJson(GATEWAYS, {})
   forgotten = await readJson(FORGOTTEN, [])
-  device = (await SecureStore.getItemAsync(DEVICE).catch(() => null)) ?? ''
-  if (!device) {
-    device = uuid().replaceAll('-', '')
-    void SecureStore.setItemAsync(DEVICE, device)
-  }
+  const savedDevice = await readKept(DEVICE).catch(() => undefined)
+  device = savedDevice || uuid().replaceAll('-', '')
+  if (savedDevice !== undefined) void keep(DEVICE, device).catch(() => {})
   Notifications.setNotificationHandler({
     handleNotification: async (n) => {
       const { agent } = fieldsOf(n.request)

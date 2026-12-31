@@ -9,7 +9,7 @@ use std::{
 const IO_COALESCE_DELAY: Duration = Duration::from_millis(250);
 
 pub(super) type TimelineBatch = (String, u64, crate::timeline::UnsavedLog);
-pub(super) type TimelineFlushResults = Vec<(String, Vec<(u64, u64)>, TimelineFlushOutcome)>;
+pub(super) type TimelineFlushResults = Vec<(String, Vec<(u64, u64, u64)>, TimelineFlushOutcome)>;
 
 #[derive(Default)]
 pub(super) struct IoDiskState {
@@ -53,7 +53,7 @@ pub(super) enum StateFlushOutcome {
 }
 
 pub(super) enum TimelineFlushOutcome {
-    Written,
+    Written(u64),
     Superseded,
     Failed,
 }
@@ -116,9 +116,9 @@ pub(super) fn flush_disk_batch(
             TimelineFlushOutcome::Superseded
         } else {
             match Timeline::append_log(&batch.path, &batch.bytes, true) {
-                Ok(()) => {
+                Ok(offset) => {
                     disk.record_timeline_gen(batch.path, io_gen);
-                    TimelineFlushOutcome::Written
+                    TimelineFlushOutcome::Written(offset)
                 }
                 Err(error) => {
                     eprintln!("Flushing timeline {}: {error}", batch.path.display());
@@ -256,9 +256,9 @@ async fn flush_pending_io(shared: &Shared) -> bool {
             for (key, rows, outcome) in tl_outcomes {
                 host.storage.in_flight_timelines.remove(&key);
                 match outcome {
-                    TimelineFlushOutcome::Written => {
+                    TimelineFlushOutcome::Written(offset) => {
                         if let Some(tl) = host.storage.timelines.get_mut(&key) {
-                            tl.ack_saved(&rows);
+                            tl.ack_saved(&rows, offset);
                         }
                     }
                     TimelineFlushOutcome::Superseded => {}
@@ -377,10 +377,10 @@ pub async fn flush_all_on_shutdown(shared: &Shared) {
         Ok((tl_outcomes, state_outcome)) => {
             for (key, rows, outcome) in tl_outcomes {
                 host.storage.in_flight_timelines.remove(&key);
-                if matches!(outcome, TimelineFlushOutcome::Written)
+                if let TimelineFlushOutcome::Written(offset) = outcome
                     && let Some(tl) = host.storage.timelines.get_mut(&key)
                 {
-                    tl.ack_saved(&rows);
+                    tl.ack_saved(&rows, offset);
                 }
             }
             match state_outcome {

@@ -77,9 +77,18 @@ pub(super) fn codex_record(settings: &Value, session: &str) -> Option<PathBuf> {
     let exact = format!("{lower_session}.jsonl");
     let rollout_tail = format!("-{lower_session}.jsonl");
     for root in codex_roots(settings) {
+        let matches = |name: &str| {
+            name == exact || (name.starts_with("rollout-") && name.ends_with(&rollout_tail))
+        };
         if let Some(found) = super::find(&root, CODEX_SEARCH_DEPTH, &|name| {
-            let lower = name.to_ascii_lowercase();
-            lower == exact || (lower.starts_with("rollout-") && lower.ends_with(&rollout_tail))
+            matches(&name.to_ascii_lowercase())
+        })
+        .or_else(|| {
+            super::find(&root, CODEX_SEARCH_DEPTH, &|name| {
+                name.to_ascii_lowercase()
+                    .strip_suffix(".zst")
+                    .is_some_and(matches)
+            })
         }) {
             return Some(found);
         }
@@ -204,7 +213,7 @@ pub fn codex_pictures(settings: &Value, session: &str, message: &str, text: &str
     let Some(path) = codex_record(settings, session) else {
         return Vec::new();
     };
-    let Ok(file) = fs::File::open(path) else {
+    let Ok(mut reader) = super::stream::reader(&path) else {
         return Vec::new();
     };
     let normalized_target = if trimmed.is_empty() {
@@ -212,7 +221,6 @@ pub fn codex_pictures(settings: &Value, session: &str, message: &str, text: &str
     } else {
         normalized_words(trimmed)
     };
-    let mut reader = BufReader::with_capacity(64 * 1024, file);
     let mut buf = Vec::new();
     let mut matched = Vec::new();
     while let Ok(Some(oversized)) = read_bounded_line(&mut reader, &mut buf, MAX_LINE_BYTES) {

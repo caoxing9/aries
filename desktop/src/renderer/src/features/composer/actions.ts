@@ -19,6 +19,7 @@ import {
   openHandoffDialog,
   openReviewDialog,
   openSideChatDialog,
+  spawnShortcutReview,
   spawnSideChat,
 } from '../orchestration'
 import { openMcp } from './Mcp'
@@ -96,6 +97,13 @@ export async function runNative(
       }
       if (n.prompt) void spawnSideChat(agent, n.prompt)
       else openSideChatDialog(agent, '')
+      return
+    case 'review':
+      if (!agent) {
+        notify(t('Start a conversation first to review changes'))
+        return
+      }
+      void spawnShortcutReview(agent, n.prompt)
       return
     case 'handoff':
       if (!agent) {

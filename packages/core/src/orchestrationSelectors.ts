@@ -3,7 +3,6 @@ import {
   globalAttentionCount,
   globalAttentionSummary,
   isCollaborationPaused,
-  MAX_CONSECUTIVE_WORKER_FAILURES,
 } from './attention'
 import {
   type Agent,
@@ -13,6 +12,7 @@ import {
   isRunning,
   isSupervisedWorker,
   isWorkerActionableForApply,
+  isWorkerFailureBreakerTripped,
   type Permission,
   supervisedWorkersOf,
 } from './model'
@@ -285,7 +285,7 @@ export function summarizeSquadFromWorkers(agent: Agent, rawWorkers: readonly Age
     }
   }
 
-  const breakerTripped = (agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+  const breakerTripped = isWorkerFailureBreakerTripped(agent)
   const paused = isCollaborationPaused(agent)
 
   return {

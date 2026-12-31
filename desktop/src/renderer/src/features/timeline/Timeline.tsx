@@ -13,8 +13,8 @@ import {
   RotateCw,
 } from 'lucide-react'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { isZh, t, tf } from '@/i18n'
-import { type Agent, isRunning } from '@aries/core/model'
+import { isZh, t, tf, useZh } from '@/i18n'
+import { type Agent, isRunning, type Provider } from '@aries/core/model'
 import { type Compaction, type Item } from '@aries/core/timeline'
 import { cn } from '@/lib/utils'
 import {
@@ -39,6 +39,7 @@ import {
   MadeCards,
   ThinkingLine,
   TodoCard,
+  TurnDetailsButton,
   TurnMetaButton,
   TurnMetaRow,
   WorkLine,
@@ -55,16 +56,22 @@ import {
   sameTurnMeta,
   turnArtifacts,
   type TurnDurationPlacement,
+  type TurnFolds,
   turnMade,
   type TurnMeta,
 } from '@aries/core/fold'
 import { splitPullRequestLinks } from '@aries/core/github'
-import { type DirectModelTarget, formatModelDisplay, modelDisplayParts, splitModelMentions } from '@aries/core/mentions'
+import {
+  type MentionTextPart,
+  formatModelDisplay,
+  mentionTargetDisplayParts,
+  splitModelMentions,
+} from '@aries/core/mentions'
 import { LiveRow } from './Live'
 import { Markdown, PullRequestChip } from './Markdown'
 import { NoteLayer, SentNotes } from './Notes'
 import { SentQuotes } from './Quotes'
-import { findPictures, picturesKey, toggleThought, useTimelineUi } from './store'
+import { findPictures, picturesKey, setTurnOpen, toggleThought, useTimelineUi } from './store'
 import {
   chatTime,
   compactionLabels,
@@ -77,8 +84,10 @@ import {
   sentAt,
   splitNotes,
   splitQuotes,
+  workedLabel,
 } from '@aries/core/text'
 import { ToolGlyph, ToolRow } from './ToolRow'
+import { TurnScrollAnchor } from './TurnScrollAnchor'
 import './timeline.css'
 import { WorkingMark } from '@/features/shell/Mark'
 import {
@@ -129,11 +138,11 @@ function SentChip({ name, thumb, big, onOpen }: { name: string; thumb?: string; 
           {thumb ? (
             <img src={thumb} alt="" className="size-4 rounded-[3px] object-cover" />
           ) : isImageName(name) ? (
-            <ImageIcon className="size-[13px] text-muted-foreground" />
+            <ImageIcon className="size-(--icon-sm) text-muted-foreground" />
           ) : (
-            <File className="size-[13px] text-muted-foreground" />
+            <File className="size-(--icon-sm) text-muted-foreground" />
           )}
-          <span className="truncate text-[12px] text-foreground">{chipName(name)}</span>
+          <span className="truncate text-xs text-foreground">{chipName(name)}</span>
         </span>
       </span>
     </PictureHover>
@@ -172,8 +181,8 @@ const SentConversationChip = memo(function SentConversationChip({ name }: { name
         agentId && 'cursor-pointer hover:bg-current/[0.15]',
       )}
     >
-      <Bot className="size-3 shrink-0 opacity-75" />
-      <span className="self-baseline truncate text-[13px] leading-[18px] font-medium">{name}</span>
+      <Bot className="size-(--icon-xs) shrink-0 opacity-75" />
+      <span className="self-baseline truncate text-sm font-medium">{name}</span>
     </span>
   )
 })
@@ -186,29 +195,42 @@ function SentFrom({ from }: { from: { agentId: string; title: string } }) {
       data-testid="sent-from"
       disabled={!here}
       onClick={() => openAgent(from.agentId)}
-      className="inline-flex max-w-full items-center gap-1 text-[12px] text-(--fg-faint) enabled:cursor-pointer enabled:hover:text-(--fg)"
+      className="inline-flex max-w-full items-center gap-1 text-xs text-(--fg-faint) enabled:cursor-pointer enabled:hover:text-(--fg)"
     >
-      <Bot className="size-3 shrink-0" />
+      <Bot className="size-(--icon-xs) shrink-0" />
       <span className="truncate">{tf('From 《{}》', from.title || t('another conversation'))}</span>
     </button>
   )
 }
 
-function SentModelChip({ mention }: { mention: DirectModelTarget }) {
-  const providers = useApp((s) => s.providers)
-  const parts = modelDisplayParts(mention.provider, mention.model, providers)
+type InlineMention = Extract<MentionTextPart, { raw: string }>
+
+export function sentMentionView({ mention, raw }: InlineMention, providers: readonly Provider[]) {
+  const parts = mentionTargetDisplayParts(mention, providers)
+  return mention.role ? { kind: 'role' as const, primary: raw, full: parts.full } : { kind: 'model' as const, ...parts }
+}
+
+function SentMention({ part, providers }: { part: InlineMention; providers: readonly Provider[] }) {
+  const chip = sentMentionView(part, providers)
+  if (chip.kind === 'role') {
+    return (
+      <span title={chip.full} data-testid="sent-role-mention" className="role-mention">
+        {chip.primary}
+      </span>
+    )
+  }
   return (
     <span
-      title={parts.full}
+      title={chip.full}
       data-testid="sent-model-chip"
-      className="mx-0.5 inline-flex h-[21px] -translate-y-px items-center gap-[5px] rounded-full border border-current/15 bg-current/[0.07] pr-2 pl-1.5 align-middle text-[12.5px] leading-none text-inherit"
+      className="mx-0.5 inline-flex h-[21px] -translate-y-px items-center gap-[5px] rounded-full border border-current/15 bg-current/[0.07] pr-2 pl-1.5 align-middle text-sm leading-none text-inherit"
     >
-      <Mark provider={parts.providerId} size={14} />
-      <span className="font-medium tracking-[-0.005em]">{parts.primary}</span>
-      {parts.secondary && (
+      <Mark provider={chip.providerId} size={14} />
+      <span className="font-medium tracking-[-0.005em]">{chip.primary}</span>
+      {chip.secondary && (
         <>
           <span className="opacity-45">·</span>
-          <span className="opacity-75">{parts.secondary}</span>
+          <span className="opacity-75">{chip.secondary}</span>
         </>
       )}
     </span>
@@ -218,7 +240,7 @@ function SentModelChip({ mention }: { mention: DirectModelTarget }) {
 function MessageTime({ at }: { at?: string }) {
   const time = sentAt(at)
   return time ? (
-    <span className="msg-time pt-0.5 text-[11px] text-(--fg-faint) tabular-nums select-none">{time}</span>
+    <span className="msg-time pt-0.5 text-2xs text-(--fg-faint) tabular-nums select-none">{time}</span>
   ) : null
 }
 
@@ -239,8 +261,8 @@ function TurnSubagentsBatchRow({ agentId, row }: { agentId: string; row: Extract
       status,
       title: entry.title,
       titleNode: <ChildDisplayTitle ctx={nameCtx} />,
-      originNode: <ChildOriginMark origin={origin} provider={entry.provider} size={13} />,
-      avatarNode: <ChildOriginMark origin={origin} provider={entry.provider} size={11.5} />,
+      originNode: <ChildOriginMark origin={origin} provider={entry.provider} size={14} />,
+      avatarNode: <ChildOriginMark origin={origin} provider={entry.provider} size={12} />,
       detail: entry.detail,
       additions: entry.additions,
       deletions: entry.deletions,
@@ -280,29 +302,33 @@ function PeerMessageRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
     <div className="flex flex-col items-start py-0.5" data-testid="peer-message">
       <div className="group/peer w-full max-w-[88%] overflow-hidden rounded-2xl border border-border/75 bg-card/80 shadow-xs backdrop-blur-md">
         <div className="flex items-center gap-2 border-b border-border/50 bg-muted/30 px-3.5 py-2 select-none">
-          {provider ? <Mark provider={provider} size={14} /> : <Bot className="size-3.5 shrink-0 text-primary/80" />}
+          {provider ? (
+            <Mark provider={provider} size={14} />
+          ) : (
+            <Bot className="size-(--icon-sm) shrink-0 text-primary/80" />
+          )}
           {canOpen ? (
             <button
               type="button"
               data-testid="sent-from"
               onClick={() => openAgent(fromId)}
-              className="flex min-w-0 items-center gap-1.5 text-left text-[12px] font-medium text-foreground/90 transition-colors hover:text-primary"
+              className="flex min-w-0 items-center gap-1.5 text-left text-xs font-medium text-foreground/90 transition-colors hover:text-primary"
             >
               <span className="truncate">{tf('Message from {}', senderTitle)}</span>
-              <ChevronRight className="size-3 shrink-0 opacity-60" />
+              <ChevronRight className="size-(--icon-xs) shrink-0 opacity-60" />
             </button>
           ) : (
-            <span data-testid="sent-from" className="min-w-0 truncate text-[12px] font-medium text-foreground/90">
+            <span data-testid="sent-from" className="min-w-0 truncate text-xs font-medium text-foreground/90">
               {tf('Message from {}', senderTitle)}
             </span>
           )}
           {providerLabel && (
-            <span className="shrink-0 rounded-full border border-border/65 bg-background/70 px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">
+            <span className="shrink-0 rounded-full border border-border/65 bg-background/70 px-1.5 py-px text-2xs font-medium text-muted-foreground">
               {providerLabel}
             </span>
           )}
           <span className="flex-1" />
-          {time && <span className="text-[11px] text-(--fg-faint) tabular-nums">{time}</span>}
+          {time && <span className="text-2xs text-(--fg-faint) tabular-nums">{time}</span>}
           {body && (
             <button
               type="button"
@@ -315,7 +341,7 @@ function PeerMessageRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/peer:opacity-100 hover:bg-(--hl) hover:text-foreground focus-visible:opacity-100"
               data-find-skip=""
             >
-              <Copy className="size-3" />
+              <Copy className="size-(--icon-xs)" />
             </button>
           )}
         </div>
@@ -326,6 +352,37 @@ function PeerMessageRow({ item }: { item: Extract<Item, { kind: 'user' }> }) {
         )}
       </div>
     </div>
+  )
+}
+
+function TurnToggle({
+  agentId,
+  meta,
+  placement,
+}: {
+  agentId: string
+  meta: TurnMeta
+  placement: TurnDurationPlacement
+}) {
+  const zh = useZh()
+  const fold = meta.fold
+  if (!fold) return null
+  const action = fold.open ? t('Collapse turn') : t('Expand turn')
+  const label = workedLabel(placement === 'off' ? undefined : meta.took, zh)
+  return (
+    <button
+      type="button"
+      data-find-skip=""
+      data-turn-toggle={meta.id}
+      aria-expanded={fold.open}
+      aria-label={`${label}${t(', ')}${action}`}
+      title={action}
+      onClick={() => setTurnOpen(agentId, meta.id, !fold.open)}
+      className="flex h-7 min-w-0 items-center gap-1 rounded-sm text-[length:max(12px,calc(var(--message-size)-2px))] text-muted-foreground tabular-nums transition-colors select-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+    >
+      <span className="truncate">{label}</span>
+      <ChevronRight className={cn('size-[1em] shrink-0 transition-transform', fold.open && 'rotate-90')} />
+    </button>
   )
 }
 
@@ -393,7 +450,7 @@ function UserRow({ item, agentId }: { item: Extract<Item, { kind: 'user' }>; age
                             'text' in seg ? (
                               <span key={`${i}-${j}-${l}-${k}`}>{seg.text}</span>
                             ) : (
-                              <SentModelChip key={`${i}-${j}-${l}-${k}`} mention={seg.mention} />
+                              <SentMention key={`${i}-${j}-${l}-${k}`} part={seg} providers={providers} />
                             ),
                           )
                         ) : (
@@ -461,7 +518,7 @@ function QuoteWithCopy({ markdown, words }: { markdown: string; words: string })
         className="absolute -top-0.5 right-0 flex size-7 items-center justify-center rounded-md bg-background text-muted-foreground opacity-0 group-hover/quote:opacity-100 hover:bg-(--hl)"
         data-find-skip=""
       >
-        <Copy className="size-3.5" />
+        <Copy className="size-(--icon-sm)" />
       </button>
     </div>
   )
@@ -495,10 +552,12 @@ function AssistantRow({
   const settledMeta = !turnLive && turnMeta && !turnMeta.live ? turnMeta : undefined
   const trivial = !settledMeta || isTrivialTurn(settledMeta)
   const hasSummary = !!settledMeta && !!formatTurnMeta(settledMeta, isZh())
-  const leftPersistent = turnDuration === 'bottom-left' && !trivial && hasSummary
-  const rightPersistent = turnDuration === 'bottom-right' && !trivial && hasSummary
-  const hoverCompact = bottomClock && !!settledMeta && trivial && settledMeta.took !== undefined
-  const hoverTrace = turnDuration === 'off' && !!settledMeta && settledMeta.hasWork
+  const fold = settledMeta?.fold
+  const persistent = !fold && !trivial && hasSummary
+  const leftPersistent = turnDuration === 'bottom-left' && persistent
+  const rightPersistent = turnDuration === 'bottom-right' && persistent
+  const hoverCompact = !fold && bottomClock && !!settledMeta && trivial && settledMeta.took !== undefined
+  const hoverTrace = !fold && turnDuration === 'off' && !!settledMeta && settledMeta.hasWork
   return (
     <div ref={me} className="group/reply relative font-(family-name:--read-font)" data-testid="assistant-message">
       {quoted ? (
@@ -531,6 +590,7 @@ function AssistantRow({
                 root={me}
                 inline
                 flushLeft={!leftPersistent}
+                details={fold && <TurnDetailsButton items={items} meta={settledMeta} />}
                 extra={
                   turnDuration === 'bottom-left' && hoverCompact && settledMeta ? (
                     <TurnMetaButton items={items} meta={settledMeta} align="start" compact />
@@ -544,7 +604,7 @@ function AssistantRow({
                   <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight />
                 </div>
               )}
-              {turnDuration === 'bottom-right' && hoverCompact && settledMeta && (
+              {turnDuration === 'bottom-right' && settledMeta && hoverCompact && (
                 <div className="ml-auto flex items-center">
                   <TurnMetaButton items={items} meta={settledMeta} align="end" flushRight compact hoverOnly />
                 </div>
@@ -572,17 +632,17 @@ function ReasoningRow({ item, live }: { item: Extract<Item, { kind: 'reasoning' 
         className="-mx-2 flex min-h-[30px] w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 text-left select-none hover:bg-(--hl)"
       >
         <ToolGlyph kind="thinking" />
-        <span className={cn('shrink-0 text-[12px] text-muted-foreground', live && 'light-sweep-text')}>
+        <span className={cn('shrink-0 text-xs text-muted-foreground', live && 'light-sweep-text')}>
           {live ? t('Thinking…') : t('Thinking')}
         </span>
         <span className="size-[3px] shrink-0 rounded-full bg-(--fg-faint)" />
-        <span className="min-w-0 flex-1 truncate text-[12px] text-(--fg-faint)">{gist(item.text, live)}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-(--fg-faint)">{gist(item.text, live)}</span>
         <ChevronDown
-          className={cn('size-[13px] shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')}
+          className={cn('size-(--icon-sm) shrink-0 text-(--fg-faint) transition-transform', open && 'rotate-180')}
         />
       </button>
       {open && (
-        <div className="selectable pt-0.5 pb-1 pl-[30px] text-[13px] leading-[19px] whitespace-pre-wrap text-muted-foreground">
+        <div className="selectable pt-0.5 pb-1 pl-[30px] text-sm whitespace-pre-wrap text-muted-foreground">
           {item.text.trim()}
         </div>
       )}
@@ -598,17 +658,17 @@ function CompactionRow({ item }: { item: Compaction }) {
   const content = (
     <>
       {item.status === 'loading' ? (
-        <LoaderCircle className="size-3.5 motion-safe:animate-spin text-primary" />
+        <LoaderCircle className="size-(--icon-sm) motion-safe:animate-spin text-primary" />
       ) : failed ? (
-        <CircleAlert className="size-3.5 text-destructive" />
+        <CircleAlert className="size-(--icon-sm) text-destructive" />
       ) : (
-        <Layers className={cn('size-3.5', item.status === 'completed' && 'text-(--ok)')} />
+        <Layers className={cn('size-(--icon-sm)', item.status === 'completed' && 'text-(--ok)')} />
       )}
       <span className={cn('font-medium', failed && 'text-destructive')}>{title}</span>
       {change && <span className="text-(--fg-faint)">·</span>}
       {change && <span className="font-mono text-foreground/85 tabular-nums">{change}</span>}
       {trigger && <span className="text-(--fg-faint)">· {trigger}</span>}
-      {detail && <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} />}
+      {detail && <ChevronDown className={cn('size-(--icon-xs) transition-transform', open && 'rotate-180')} />}
     </>
   )
   const style = 'flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 rounded-md px-1.5 py-1'
@@ -616,7 +676,7 @@ function CompactionRow({ item }: { item: Compaction }) {
     <div
       data-testid="compaction"
       data-status={item.status}
-      className="my-1 flex flex-col items-center text-[12px] text-muted-foreground"
+      className="my-1 flex flex-col items-center text-xs text-muted-foreground"
       aria-live="polite"
     >
       <div className="flex w-full items-center gap-2">
@@ -654,23 +714,25 @@ function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
           type="button"
           onClick={() => item.summary && setOpen(!open)}
           className={cn(
-            'flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-1 text-[11.5px] text-muted-foreground',
+            'flex items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 py-1 text-xs text-muted-foreground',
             item.summary && 'hover:border-primary/40 hover:text-foreground',
           )}
         >
-          {item.fromProvider && <Mark provider={item.fromProvider} size={15} />}
+          {item.fromProvider && <Mark provider={item.fromProvider} size={16} />}
           <span className="max-w-44 truncate">{labelOf(item.fromProvider, item.fromModel)}</span>
-          <ArrowRight className="size-3 shrink-0 text-primary" />
-          <Mark provider={item.toProvider} size={15} />
+          <ArrowRight className="size-(--icon-xs) shrink-0 text-primary" />
+          <Mark provider={item.toProvider} size={16} />
           <span className="max-w-44 truncate font-medium text-foreground">
             {labelOf(item.toProvider, item.toModel)}
           </span>
-          {item.summary && <ChevronDown className={cn('size-3 shrink-0 transition-transform', open && 'rotate-180')} />}
+          {item.summary && (
+            <ChevronDown className={cn('size-(--icon-xs) shrink-0 transition-transform', open && 'rotate-180')} />
+          )}
         </button>
         <span className="h-px flex-1 bg-border/70" />
       </div>
       {open && item.summary && (
-        <div className="selectable w-full rounded-lg border border-border/60 bg-muted/30 px-3 py-2 font-mono text-[11.5px] leading-[17px] whitespace-pre-wrap text-muted-foreground">
+        <div className="selectable w-full rounded-lg border border-border/60 bg-muted/30 px-3 py-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground">
           {item.summary}
         </div>
       )}
@@ -712,8 +774,8 @@ function RetryButton({ tone, label = t('Retry'), onClick }: { tone: string; labe
       className="flex h-6 shrink-0 items-center gap-1 rounded-full px-2 active:opacity-60"
       style={{ background: `color-mix(in oklab, ${tone} 12%, transparent)`, color: tone }}
     >
-      <RotateCw className="size-3" />
-      <span className="text-[12px] font-semibold">{label}</span>
+      <RotateCw className="size-(--icon-xs)" />
+      <span className="text-xs font-semibold">{label}</span>
     </button>
   )
 }
@@ -723,14 +785,14 @@ function ContinuesAt({ agentId }: { agentId: string }) {
   if (!at) return null
   return (
     <div className="flex min-h-[26px] items-center gap-2" data-testid="continues-at">
-      <Clock className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="text-[12px] text-muted-foreground">
+      <Clock className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+      <span className="text-xs text-muted-foreground">
         {tf('Continues by itself at {}', chatTime(at, undefined, isZh()))}
       </span>
       <button
         type="button"
         onClick={() => cancelContinue(agentId)}
-        className="flex h-6 shrink-0 items-center rounded-full px-2 text-[12px] font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
+        className="flex h-6 shrink-0 items-center rounded-full px-2 text-xs font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
       >
         {t("Don't continue")}
       </button>
@@ -897,7 +959,7 @@ const RowView = memo(function RowView({
       if (!label) return null
       return (
         <div
-          className="py-1 text-center text-[12px] text-(--fg-faint) tabular-nums select-none"
+          className="py-1 text-center text-xs text-(--fg-faint) tabular-nums select-none"
           data-find-skip=""
           data-testid="time-divider"
         >
@@ -912,6 +974,13 @@ const RowView = memo(function RowView({
     case 'thought':
       return <ThinkingLine agentId={agentId} id={row.id} open={row.open} live={row.live} />
     case 'turn-meta':
+      if (row.meta.fold) {
+        return (
+          <div className="flex">
+            <TurnToggle agentId={agentId} meta={row.meta} placement={turnDuration} />
+          </div>
+        )
+      }
       return (
         <TurnMetaRow
           agentId={agentId}
@@ -941,7 +1010,7 @@ const RowView = memo(function RowView({
   switch (item.kind) {
     case 'user':
       return item.source === 'orchestration' ? null : item.source === 'limit' ? (
-        <p className="text-center text-[12px] text-(--fg-faint) select-none">
+        <p className="text-center text-xs text-(--fg-faint) select-none">
           {t('Usage limit lifted · continued by itself')}
         </p>
       ) : item.source === 'peer' ? (
@@ -975,8 +1044,8 @@ const RowView = memo(function RowView({
       return (
         <>
           <div className="flex min-h-[26px] items-center gap-2">
-            <CircleAlert className="size-3.5 shrink-0 text-(--danger)" />
-            <span className="selectable flex-1 text-[12px] leading-[19px] whitespace-pre-wrap break-words text-muted-foreground">
+            <CircleAlert className="size-(--icon-sm) shrink-0 text-(--danger)" />
+            <span className="selectable flex-1 text-xs whitespace-pre-wrap break-words text-muted-foreground">
               {item.message}
             </span>
             {last && !running && !readOnly && (
@@ -995,8 +1064,8 @@ const RowView = memo(function RowView({
       const hostWaiting = hostActive && !item.resuming
       return (
         <div className="flex min-h-[34px] items-center gap-2 rounded-lg bg-(--warn)/8 px-3 py-1 select-none">
-          <RotateCw className={cn('size-3.5 shrink-0 text-(--warn)', running && last && 'animate-spin')} />
-          <span className="flex-1 text-[12px] text-(--warn)">{retryWords(item, running && last)}</span>
+          <RotateCw className={cn('size-(--icon-sm) shrink-0 text-(--warn)', running && last && 'animate-spin')} />
+          <span className="flex-1 text-xs text-(--warn)">{retryWords(item, running && last)}</span>
           {last && !readOnly && hostActive && (
             <>
               {hostWaiting && (
@@ -1011,7 +1080,7 @@ const RowView = memo(function RowView({
               <button
                 type="button"
                 onClick={() => stopAgent(agentId)}
-                className="flex h-6 shrink-0 items-center rounded-full px-2 text-[12px] font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
+                className="flex h-6 shrink-0 items-center rounded-full px-2 text-xs font-medium text-muted-foreground hover:bg-(--hl) hover:text-foreground"
               >
                 {t('Stop')}
               </button>
@@ -1024,7 +1093,7 @@ const RowView = memo(function RowView({
       )
     }
     case 'notice':
-      return <p className="text-center text-[12px] text-(--fg-faint) select-none">{t(item.message)}</p>
+      return <p className="text-center text-xs text-(--fg-faint) select-none">{t(item.message)}</p>
     case 'compaction':
       return <CompactionRow item={item} />
     case 'handoff':
@@ -1102,6 +1171,8 @@ export function Timeline(props: {
   running: boolean
   footer?: React.ReactNode
   scrollRef?: React.RefObject<HTMLDivElement | null>
+  turnFolds?: TurnFolds
+  keepLastTurnOpen?: boolean
   onFarFromEnd?: (far: boolean) => void
   readOnly?: boolean
   dockedTodos?: boolean
@@ -1113,6 +1184,8 @@ export function Timeline(props: {
     running,
     footer,
     scrollRef,
+    turnFolds,
+    keepLastTurnOpen,
     onFarFromEnd,
     readOnly = false,
     dockedTodos = false,
@@ -1192,14 +1265,18 @@ export function Timeline(props: {
 
   const turnSubagents = timeline?.turnSubagents
   const leadingTurnKey = timeline?.leadingTurnKey
+  const leadingTurnPrefix = timeline?.leadingTurnPrefix
 
   const { rows, inlineLiveIndex } = useMemo(() => {
     const list = foldAs(items, running, folds, display, {
+      turnFolds,
+      keepLastTurnOpen,
       dockedTodos,
       dockedSubagents,
       liveSubagents,
       turnSubagents,
       leadingTurnKey,
+      leadingTurnPrefix,
       turnDuration,
       settling,
     })
@@ -1215,6 +1292,8 @@ export function Timeline(props: {
     running,
     settling,
     folds,
+    turnFolds,
+    keepLastTurnOpen,
     display,
     turnDuration,
     readOnly,
@@ -1223,6 +1302,7 @@ export function Timeline(props: {
     liveSubagents,
     turnSubagents,
     leadingTurnKey,
+    leadingTurnPrefix,
   ])
 
   useEffect(() => () => stick.current?.cancel(), [])
@@ -1339,6 +1419,16 @@ export function Timeline(props: {
       className="timeline scroll-thin relative flex-1 overflow-y-auto"
       data-testid="timeline"
     >
+      <TurnScrollAnchor
+        scroller={scroller}
+        folds={turnFolds}
+        settling={settling}
+        atEnd={atEnd}
+        onRestore={() => {
+          stick.current?.cancel()
+          onScroll()
+        }}
+      />
       {timeline?.loadingOlder && (
         <div className="sticky top-2 z-10 flex h-0 justify-center">
           <WorkingMark className="size-5" />
@@ -1350,7 +1440,7 @@ export function Timeline(props: {
         </div>
       )}
       {timeline?.error && items.length === 0 && (
-        <p className="py-16 text-center text-[12px] text-(--danger)">{timeline.error}</p>
+        <p className="py-16 text-center text-xs text-(--danger)">{timeline.error}</p>
       )}
       <div ref={body} className="rail-gutter relative mx-auto w-full max-w-(--content-width) pt-4 pb-4">
         {rows.map((row, i) => {
@@ -1376,6 +1466,9 @@ export function Timeline(props: {
             <div
               key={rowKey(row)}
               data-row={row.kind === 'item' ? row.index : undefined}
+              data-turn-anchor={
+                isHumanUser || (row.kind === 'item' && row.turnEnd && kind === 'assistant') ? '' : undefined
+              }
               className={cn(
                 'relative px-6',
                 containRow && 'timeline-row-settled',
