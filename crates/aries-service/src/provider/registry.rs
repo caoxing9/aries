@@ -776,19 +776,10 @@ pub fn snapshot(config: &Value) -> Value {
     json!({"entries": entries})
 }
 
-pub async fn diagnostic(provider: &str, settings: &Value) -> String {
-    let Some(provider_family) = ProviderFamily::from_settings(provider, settings) else {
-        return format!("{provider}\n  Not a provider this host runs");
-    };
-    let spec = spec(provider_family);
-    let family = spec.family.as_str();
-    let name = spec.display_name;
-    let Some(program) = super::runtime::discovery::executable(family, settings) else {
-        return format!("{name}\n  Not installed on this host");
-    };
-    let version = tokio::time::timeout(
+async fn version_said_by(program: &Path) -> Option<String> {
+    tokio::time::timeout(
         Duration::from_secs(10),
-        tokio::process::Command::new(&program)
+        tokio::process::Command::new(program)
             .arg("--version")
             .stdin(Stdio::null())
             .kill_on_drop(true)
@@ -799,6 +790,24 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
     .and_then(Result::ok)
     .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
     .filter(|version| !version.is_empty())
+}
+
+pub async fn diagnostic(provider: &str, settings: &Value) -> String {
+    let Some(provider_family) = ProviderFamily::from_settings(provider, settings) else {
+        return format!("{provider}\n  Not a provider this host runs");
+    };
+    let spec = spec(provider_family);
+    let family = spec.family.as_str();
+    let name = spec.display_name;
+    let Some(program) = super::runtime::discovery::executable(family, settings) else {
+        return format!("{name}\n  Not installed on this host");
+    };
+    let opens_unattended = !super::system_asks_first(&program);
+    let version = if opens_unattended {
+        version_said_by(&program).await
+    } else {
+        super::version_without_opening(&program)
+    }
     .unwrap_or_else(|| "did not answer".to_owned());
     let models = crate::models::list(family, settings);
     let starts = models
@@ -825,6 +834,7 @@ pub async fn diagnostic(provider: &str, settings: &Value) -> String {
         ProviderFamily::Antigravity => {
             format!("\n  Auth: {}", super::antigravity::auth_status(settings))
         }
+        _ if !opens_unattended => String::new(),
         ProviderFamily::Codex if settings["env"]["OPENAI_BASE_URL"].is_null() => {
             super::codex::account(settings)
                 .await

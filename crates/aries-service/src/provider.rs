@@ -30,6 +30,7 @@ pub(crate) use claude::{
 
 pub(crate) use runtime::{
     discovery::*,
+    first_open::*,
     input::*,
     mcp::*,
     process::{Process, line, send},

@@ -2,6 +2,8 @@
 //! where a POSIX shell, `HOME` and bare program names are a given, and
 //! Windows, where none of them is.
 
+pub(crate) mod gatekeeper;
+
 use std::{
     env,
     ffi::OsString,
