@@ -1690,7 +1690,7 @@ fn fetch_timeline_emits_turn_subagents_and_leading_turn_key_across_pagination() 
     .unwrap();
     host.append(
         "parent",
-        json!({"type": "user_message", "messageId": "m2", "text": "Run patch"}),
+        json!({"type": "user_message", "messageId": "m2", "text": "Run patch", "at": "2026-12-01T10:00:00Z"}),
     )
     .unwrap();
     host.append(
@@ -1738,6 +1738,11 @@ fn fetch_timeline_emits_turn_subagents_and_leading_turn_key_across_pagination() 
     let tail = &tail_resp["message"]["payload"];
     assert_eq!(tail["hasOlder"], true);
     assert_eq!(tail["leadingTurnKey"], "u:m2");
+    assert_eq!(
+        tail["leadingTurnPrefix"]["startedAt"],
+        "2026-12-01T10:00:00Z"
+    );
+    assert_eq!(tail["leadingTurnPrefix"]["steps"], 0);
     assert_eq!(tail["turnSubagents"]["parentAgentId"], "parent");
     assert_eq!(tail["turnSubagents"]["epoch"], "parent");
     assert!(tail["turnSubagents"]["turns"]["u:m2"].is_object());
@@ -1761,6 +1766,8 @@ fn fetch_timeline_emits_turn_subagents_and_leading_turn_key_across_pagination() 
     let older = &older_resp["message"]["payload"];
     assert_eq!(older["hasOlder"], true);
     assert_eq!(older["leadingTurnKey"], "u:m1");
+    assert_eq!(older["leadingTurnPrefix"]["steps"], 1);
+    assert_eq!(older["leadingTurnPrefix"]["dockedSteps"], 1);
     assert!(older["turnSubagents"]["turns"]["u:m1"].is_object());
     assert_eq!(older["turnSubagents"]["revision"], tail_rev);
 
@@ -1780,6 +1787,7 @@ fn fetch_timeline_emits_turn_subagents_and_leading_turn_key_across_pagination() 
     let head = &head_resp["message"]["payload"];
     assert_eq!(head["hasOlder"], false);
     assert!(head.get("leadingTurnKey").is_none());
+    assert!(head.get("leadingTurnPrefix").is_none());
     assert!(head["turnSubagents"]["turns"]["u:m1"].is_object());
 
     let get1 = dispatch(

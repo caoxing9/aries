@@ -769,7 +769,8 @@ export function TodoCard({ lines, running }: { lines: TodoLine[]; running: boole
 const TRACE_SHOWN = 60
 
 function TurnTrace({ items, meta }: { items: Item[]; meta: TurnMeta }) {
-  const began = turnStartedAt(items, meta.start, meta.end) ?? NaN
+  const partial = meta.start === meta.body && !!meta.fold
+  const began = (partial ? meta.startedAt : turnStartedAt(items, meta.start, meta.end)) ?? NaN
   const [tl] = workTally(items, meta.body, meta.end)
   let written = 0
   const kinds: [string, string, number][] = []
@@ -817,8 +818,11 @@ function TurnTrace({ items, meta }: { items: Item[]; meta: TurnMeta }) {
         <span className="text-xs font-semibold text-foreground">{t('This turn')}</span>
         <span className="flex-1" />
         {summary && <span className="text-2xs text-muted-foreground tabular-nums">{summary}</span>}
-        {written > 0 && <span className="font-mono text-2xs text-(--fg-faint)">↓{shortCount(written)}</span>}
+        {!partial && written > 0 && (
+          <span className="font-mono text-2xs text-(--fg-faint)">↓{shortCount(written)}</span>
+        )}
       </div>
+      {partial && <div className="text-2xs text-muted-foreground">{t('Only loaded steps are listed below.')}</div>}
       {(kinds.length > 0 || tl.failed > 0) && (
         <div className="flex flex-wrap gap-1.5">
           {kinds.map(([kind, verb, n]) => (

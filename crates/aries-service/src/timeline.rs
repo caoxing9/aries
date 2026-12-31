@@ -14,6 +14,8 @@
 //! be the whole reply again each time), only once something follows it
 //! or its turn ends.
 
+mod leading_turn;
+
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
@@ -309,26 +311,6 @@ impl Timeline {
         }
         Some(
             self.rows
-                .iter()
-                .rev()
-                .find(|row| is_human_user_message(&row.item))
-                .map_or_else(
-                    || "head".to_owned(),
-                    |row| turn_key_for_human_row(row, epoch),
-                ),
-        )
-    }
-
-    pub fn leading_turn_key(&self, epoch: &str, first_row_start: u64) -> Option<String> {
-        let idx = self
-            .rows
-            .binary_search_by_key(&first_row_start, |row| row.start)
-            .ok()?;
-        if is_human_user_message(&self.rows[idx].item) {
-            return None;
-        }
-        Some(
-            self.rows[..idx]
                 .iter()
                 .rev()
                 .find(|row| is_human_user_message(&row.item))

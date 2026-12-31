@@ -1,7 +1,7 @@
 import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
 import { tookLabel } from './text'
-import { type Earlier, type Item, stableItemId, visibleInlineTodos } from './timeline'
+import { type Item, type LeadingTurnPrefix, stableItemId, visibleInlineTodos } from './timeline'
 import {
   isCompletedOrchSettleTool,
   isDockedSubagentToolItem,
@@ -33,6 +33,7 @@ export interface TurnMeta {
   reply?: number
   live: boolean
   took?: number
+  startedAt?: number
   steps: number
   hasWork: boolean
   fold?: { open: boolean }
@@ -126,7 +127,7 @@ export interface FoldOptions {
   liveSubagents?: boolean
   turnSubagents?: TurnSubagentsSnapshot
   leadingTurnKey?: string
-  earlier?: Earlier
+  leadingTurnPrefix?: LeadingTurnPrefix
   turnDuration?: TurnDurationPlacement
   settling?: boolean
 }
@@ -159,6 +160,7 @@ interface CachedTurn {
   settling: boolean
   liveSubagents: boolean
   turnKey?: string
+  prefix?: LeadingTurnPrefix
   subagentsGroup?: TurnSubagentsGroup
   items: Item[]
   todoSig: string
@@ -190,14 +192,17 @@ function cloneRow(r: Row): Row {
   return { ...r }
 }
 
-function collapsedTurn(items: Item[], turn: CachedTurn, meta: TurnMeta): CachedTurn['collapsed'] {
-  const { rows, turnKey } = turn
+function collapsedTurn(
+  items: Item[],
+  turn: CachedTurn,
+  meta: TurnMeta,
+  dockedSubagents: boolean,
+): CachedTurn['collapsed'] {
+  const { rows, turnKey, prefix } = turn
   if (meta.reply === undefined) return
   const partial = meta.start === meta.body
-  if (partial) {
-    if (!turnKey || turnKey === 'head') return
-    if (!turn.isLast && items.some((item) => isHumanTurnStart(item) && stableItemId(item) === turnKey)) return
-  }
+  if (partial && (!turnKey || turnKey === 'head' || !prefix || prefix.blocked)) return
+  let unresolved = prefix?.lastToolFailed
   const reply = items[meta.reply]
   if (reply.kind !== 'assistant' || !reply.text.trim()) return
   for (let i = meta.end - 1; i >= meta.body; i--) {
@@ -205,8 +210,12 @@ function collapsedTurn(items: Item[], turn: CachedTurn, meta: TurnMeta): CachedT
     if (item.kind === 'retry' && i > meta.reply) return
     if (item.kind !== 'tool') continue
     if (isOrchToolFailed(item) || item.error !== undefined) return
-    if (i < meta.reply && item.status === 'completed') break
+    if (i < meta.reply && item.status === 'completed') {
+      unresolved = false
+      break
+    }
   }
+  if (unresolved) return
   const shown = rows.filter((row) => {
     if (row.kind !== 'item')
       return (
@@ -221,10 +230,24 @@ function collapsedTurn(items: Item[], turn: CachedTurn, meta: TurnMeta): CachedT
     return kind !== 'assistant' && kind !== 'tool' && kind !== 'reasoning' && kind !== 'todo'
   })
   if (shown.length === rows.length) return
-  return { meta: partial ? { ...meta, id: `tm:${turnKey}` } : meta, rows: shown }
+  if (!prefix) return { meta, rows: shown }
+  const startedAt = msOf(prefix.startedAt)
+  const latestMs = prefix.latestMs === undefined ? turn.maxMs : Math.max(prefix.latestMs, turn.maxMs ?? prefix.latestMs)
+  const steps = meta.steps + prefix.steps - (dockedSubagents ? prefix.dockedSteps : 0)
+  return {
+    meta: {
+      ...meta,
+      id: `tm:${turnKey}`,
+      startedAt,
+      took: elapsedSeconds(startedAt, latestMs),
+      steps,
+      hasWork: meta.hasWork || steps > 0,
+    },
+    rows: shown,
+  }
 }
 
-function appendTurn(rows: Row[], turn: CachedTurn, folds?: TurnFolds, earlier?: Earlier): void {
+function appendTurn(rows: Row[], turn: CachedTurn, folds?: TurnFolds): void {
   if (!folds || !turn.collapsed) {
     for (const row of turn.rows) rows.push(cloneRow(row))
     return
@@ -234,16 +257,7 @@ function appendTurn(rows: Row[], turn: CachedTurn, folds?: TurnFolds, earlier?: 
   const turnMeta = { ...meta, fold: { open } }
   const shown = open ? turn.rows : turn.collapsed.rows
   const hasPrompt = meta.start < meta.body
-  if (hasPrompt) {
-    rows.push(cloneRow(shown[0]))
-  } else if (
-    turn.isLast &&
-    isHumanTurnStart(earlier?.user) &&
-    earlier.user.messageId &&
-    turn.turnKey === `u:${earlier.user.messageId}`
-  ) {
-    turnMeta.took = elapsedSeconds(msOf(earlier.user.at), turn.maxMs)
-  }
+  if (hasPrompt) rows.push(cloneRow(shown[0]))
   rows.push({ kind: 'turn-meta', position: 'top', meta: turnMeta })
   for (let i = hasPrompt ? 1 : 0; i < shown.length; i++) {
     const source = shown[i]
@@ -309,11 +323,13 @@ export function foldAs(
     let end = start + 1
     while (end < items.length && !isHumanTurnStart(items[end])) end++
     const isLast = end === items.length
-    const turnFolds = isLast && options?.keepLastTurnOpen ? undefined : options?.turnFolds
     const turnSettling = isLast && settling
     const turnLiveSubagents = isLast && liveSubagents
     const leadItem = items[start]
     const turnKey = resolveTurnKey(items, start, leadingTurnKey)
+    const prefix = start === 0 && !isHumanTurnStart(leadItem) ? options?.leadingTurnPrefix : undefined
+    const conflict = prefix && !isLast && items.some((item) => isHumanTurnStart(item) && stableItemId(item) === turnKey)
+    const turnFolds = conflict || (isLast && options?.keepLastTurnOpen) ? undefined : options?.turnFolds
     const subagentsGroup = dockedSubagents && turnKey ? turnSubagents?.turns[turnKey] : undefined
     let todoSig = ''
     if (inlineTodos) {
@@ -331,6 +347,7 @@ export function foldAs(
       cached.settling === turnSettling &&
       cached.liveSubagents === turnLiveSubagents &&
       cached.turnKey === turnKey &&
+      cached.prefix === prefix &&
       cached.subagentsGroup === subagentsGroup &&
       cached.todoSig === todoSig &&
       (cached.hasRunningTool || isLast ? cached.running === running : true) &&
@@ -346,7 +363,7 @@ export function foldAs(
           rows.push({ kind: 'time', at: cached.leadAt, id: timeRowId(leadItem, start, cached.leadAt) })
         }
       }
-      appendTurn(rows, cached, turnFolds, options?.earlier)
+      appendTurn(rows, cached, turnFolds)
       if (cached.maxMs !== undefined && (prevActivityMs === undefined || cached.maxMs > prevActivityMs)) {
         prevActivityMs = cached.maxMs
       }
@@ -416,6 +433,7 @@ export function foldAs(
         settling: turnSettling,
         liveSubagents: turnLiveSubagents,
         turnKey,
+        prefix,
         subagentsGroup,
         items: items.slice(start, end),
         todoSig,
@@ -435,10 +453,10 @@ export function foldAs(
         !subagentsGroup?.hasRunningTool &&
         !subagentsGroup?.entries.some((entry) => entry.status !== 'completed')
       ) {
-        entry.collapsed = collapsedTurn(items, entry, meta)
+        entry.collapsed = collapsedTurn(items, entry, meta, dockedSubagents)
       }
       modeMap.set(modeKey, entry)
-      appendTurn(rows, entry, turnFolds, options?.earlier)
+      appendTurn(rows, entry, turnFolds)
     } else {
       const readChoice = (id: string): boolean | undefined => choice[id]
       turn(
@@ -967,6 +985,7 @@ export function sameTurnMeta(a?: TurnMeta, b?: TurnMeta): boolean {
     a.reply === b.reply &&
     a.live === b.live &&
     a.took === b.took &&
+    a.startedAt === b.startedAt &&
     a.steps === b.steps &&
     a.hasWork === b.hasWork &&
     a.fold?.open === b.fold?.open

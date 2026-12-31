@@ -1304,7 +1304,9 @@ fn mid_turn_paginated_tail_preserves_full_turn_group_via_leading_turn_key_and_fi
     let page_start = tl.rows()[7].start;
     let page_end = tl.rows().last().unwrap().end;
     assert_eq!(
-        tl.leading_turn_key("e1", page_start).as_deref(),
+        tl.leading_turn("e1", page_start)
+            .map(|turn| turn.key)
+            .as_deref(),
         Some("u:t2")
     );
 

@@ -1265,7 +1265,7 @@ export function Timeline(props: {
 
   const turnSubagents = timeline?.turnSubagents
   const leadingTurnKey = timeline?.leadingTurnKey
-  const earlier = timeline?.earlier
+  const leadingTurnPrefix = timeline?.leadingTurnPrefix
 
   const { rows, inlineLiveIndex } = useMemo(() => {
     const list = foldAs(items, running, folds, display, {
@@ -1276,7 +1276,7 @@ export function Timeline(props: {
       liveSubagents,
       turnSubagents,
       leadingTurnKey,
-      earlier,
+      leadingTurnPrefix,
       turnDuration,
       settling,
     })
@@ -1302,7 +1302,7 @@ export function Timeline(props: {
     liveSubagents,
     turnSubagents,
     leadingTurnKey,
-    earlier,
+    leadingTurnPrefix,
   ])
 
   useEffect(() => () => stick.current?.cancel(), [])

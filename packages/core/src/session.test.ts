@@ -1247,6 +1247,7 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
       epoch: 'e1',
       hasOlder: true,
       leadingTurnKey: 'u:m2',
+      leadingTurnPrefix: { steps: 1, dockedSteps: 0, blocked: true, lastToolFailed: false },
       turnSubagents: makeSnapshot('p1', 'e1', 4, 'settled', { 'u:m2': makeGroup('u:m2', 10, 15, 'w-stale') }),
       entries: [{ seqStart: 12, seqEnd: 12, item: { type: 'assistant_message', text: 'tail' } }],
     })
@@ -1254,6 +1255,7 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
 
     const afterLoad = session.store.getState().timelines.p1
     expect(afterLoad.leadingTurnKey).toBe('u:m2')
+    expect(afterLoad.leadingTurnPrefix?.blocked).toBe(true)
     expect(afterLoad.turnSubagents?.revision).toBe(5)
     expect(afterLoad.turnSubagents?.live.phase).toBe('active')
     expect(afterLoad.turnSubagents?.turns['u:m2']?.entries[0]?.childId).toBe('w2')
@@ -1278,6 +1280,7 @@ describe('Session lifecycle, auto-watching, resetState, and adapter composition'
 
     const afterOlder = session.store.getState().timelines.p1
     expect(afterOlder.leadingTurnKey).toBeUndefined()
+    expect(afterOlder.leadingTurnPrefix).toBeUndefined()
     expect(afterOlder.turnSubagents?.revision).toBe(5)
     expect(afterOlder.turnSubagents?.live.phase).toBe('active')
     expect(Object.keys(afterOlder.turnSubagents?.turns ?? {}).sort()).toEqual(['u:m1', 'u:m2'])

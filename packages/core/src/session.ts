@@ -21,6 +21,7 @@ import {
   type Cursor,
   cutBefore,
   type Earlier,
+  type LeadingTurnPrefix,
   type Item,
   itemOf,
   olderAsk,
@@ -57,6 +58,7 @@ export interface Timeline {
   earlier?: Earlier
   turnSubagents?: TurnSubagentsSnapshot
   leadingTurnKey?: string
+  leadingTurnPrefix?: LeadingTurnPrefix
   gap?: boolean
   loading: boolean
   loadingOlder: boolean
@@ -946,6 +948,7 @@ export function createSession(
       items: cutBefore(t.items, messageId),
       turnSubagents: undefined,
       leadingTurnKey: undefined,
+      leadingTurnPrefix: undefined,
     }))
   }
 
@@ -994,6 +997,7 @@ export function createSession(
           ...fresh.timeline,
           turnSubagents,
           leadingTurnKey: fresh.timeline.leadingTurnKey,
+          leadingTurnPrefix: fresh.timeline.leadingTurnPrefix,
           hasOlder: fresh.timeline.hasOlder === true,
           loading: false,
           refreshing: false,
