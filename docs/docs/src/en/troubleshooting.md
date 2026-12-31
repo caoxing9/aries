@@ -25,6 +25,10 @@ The list belongs to the computer you are connected to. Check which one that is, 
 
 Run `brew update` and try again.
 
+## macOS asks whether to open `claude`, `codex` or `antigravity`
+
+macOS asks this the first time a command installed with Homebrew runs. Choose *Open*. Aries then marks later versions as approved, so an update does not bring the question back. It does so only for versions from the same developer that Apple has notarized. To be asked each time, turn off *Settings › Providers › Keep macOS's approval after an update*.
+
 ## Dictation or computer use does nothing
 
 Both need permission from macOS. Look under *System Settings › Privacy & Security* for *Microphone*, *Accessibility* and *Screen Recording*, and restart Aries after a change.

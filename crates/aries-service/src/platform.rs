@@ -3,6 +3,7 @@
 //! Windows, where none of them is.
 
 pub(crate) mod gatekeeper;
+pub(crate) mod signature;
 
 use std::{
     env,

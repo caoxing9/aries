@@ -1,12 +1,13 @@
 use super::*;
 
 #[test]
-fn approval_is_read_from_the_quarantine_flags() {
-    assert!(awaits_user_approval("0181;6b34f145;;DBAB33E0"));
-    assert!(awaits_user_approval("0381;6b34f145;Homebrew Cask;DBAB33E0"));
-    assert!(!awaits_user_approval("01c1;6b34f145;;DBAB33E0"));
-    assert!(!awaits_user_approval(""));
-    assert!(!awaits_user_approval("not flags"));
+fn approving_changes_the_flags_alone() {
+    assert_eq!(
+        with_user_approval("0181;6b34f145;Homebrew Cask;DBAB33E0").as_deref(),
+        Some("01c1;6b34f145;Homebrew Cask;DBAB33E0")
+    );
+    assert_eq!(with_user_approval("not flags;6b34f145"), None);
+    assert_eq!(with_user_approval(""), None);
 }
 
 #[cfg(target_os = "macos")]
@@ -22,13 +23,17 @@ fn only_a_quarantined_unapproved_program_is_asked_about() {
         }
         path
     };
-    assert!(asks_before_opening(&put("new", MACH_O, Some("0181"))));
-    assert!(!asks_before_opening(&put("approved", MACH_O, Some("01c1"))));
-    assert!(!asks_before_opening(&put("local", MACH_O, None)));
-    assert!(!asks_before_opening(&put(
-        "script",
-        b"#!/bin/sh\n",
-        Some("0181")
-    )));
-    assert!(!asks_before_opening(&dir.path().join("missing")));
+    let new = put("new", MACH_O, Some("0181"));
+    assert_eq!(opening(&new), Opening::AwaitsApproval);
+    approve(&new).unwrap();
+    assert_eq!(opening(&new), Opening::Approved);
+
+    let local = put("local", MACH_O, None);
+    assert_eq!(opening(&local), Opening::Unrestricted);
+    assert!(approve(&local).is_err());
+    assert_eq!(quarantine(&local), None);
+
+    let script = put("script", b"#!/bin/sh\n", Some("0181"));
+    assert_eq!(opening(&script), Opening::Unrestricted);
+    assert_eq!(opening(&dir.path().join("missing")), Opening::Unrestricted);
 }

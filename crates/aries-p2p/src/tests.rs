@@ -216,6 +216,40 @@ async fn a_dead_port_is_made_again() {
     assert_eq!(say(again, "again").await, "echo again");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dial_stuck_on_the_old_paths_does_not_hold_up_the_new_one() {
+    let (_computer, dialer, id, port) = reached().await;
+    let old = dialer
+        .forwards
+        .lock()
+        .await
+        .get(&(id.clone(), None))
+        .unwrap()
+        .clone();
+    let _dialing = old.connection.lock().await;
+    dialer.paths_changed();
+    let again = dialer.forward(&id, None, 3000).await.unwrap();
+    assert_ne!(again, port);
+    assert_eq!(say(again, "again").await, "echo again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_forward_ends_within_its_time() {
+    let (_computer, dialer, id, _port) = reached().await;
+    let held = dialer
+        .forwards
+        .lock()
+        .await
+        .get(&(id.clone(), None))
+        .unwrap()
+        .clone();
+    let _dialing = held.connection.lock().await;
+    let asked = tokio::time::timeout(Duration::from_secs(5), dialer.forward(&id, None, 300))
+        .await
+        .expect("an answer in time");
+    assert!(asked.is_err());
+}
+
 /// Another endpoint at the computer's address is not the computer paired:
 /// it is not reached.
 #[tokio::test(flavor = "multi_thread")]

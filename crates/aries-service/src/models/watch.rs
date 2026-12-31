@@ -134,6 +134,13 @@ impl Watch {
         }
     }
 
+    pub(crate) fn tracked_programs(&self) -> Vec<PathBuf> {
+        self.programs
+            .values()
+            .map(|tracked| tracked.source.program.path.clone())
+            .collect()
+    }
+
     fn persist(&self, home: &Path) {
         if let Ok(bytes) = serde_json::to_vec(&self.checked) {
             let _ = crate::state::write(home, CHECKED, &bytes);

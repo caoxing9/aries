@@ -99,6 +99,7 @@ pub struct Host {
     pub state: State,
     pub events: broadcast::Sender<Arc<EventFrame>>,
     pub(crate) models: crate::models::watch::Watch,
+    pub(crate) approvals: crate::provider::approvals::Approvals,
     pub restart: bool,
     pub terminals: crate::terminal::Terminals,
     pub probing: HashSet<String>,

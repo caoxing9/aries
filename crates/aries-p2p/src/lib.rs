@@ -161,6 +161,16 @@ impl Forward {
         self.listening.store(false, Ordering::SeqCst);
         self.retired.notify_one();
     }
+
+    fn release(self: &Arc<Self>) {
+        self.retire();
+        if let Ok(mut held) = self.connection.try_lock() {
+            *held = None;
+            return;
+        }
+        let forward = self.clone();
+        tokio::spawn(async move { *forward.connection.lock().await = None });
+    }
 }
 
 impl Dialer {
@@ -224,6 +234,12 @@ impl Dialer {
     }
 
     pub async fn forward(&self, id: &str, relay: Option<&str>, ms: u64) -> Result<u16, String> {
+        tokio::time::timeout(Duration::from_millis(ms), self.reach(id, relay, ms))
+            .await
+            .map_err(|_| "The computer did not answer peer to peer".to_owned())?
+    }
+
+    async fn reach(&self, id: &str, relay: Option<&str>, ms: u64) -> Result<u16, String> {
         let key = (id.to_owned(), relay.map(str::to_owned));
         let existing = self.forwards.lock().await.get(&key).cloned();
         if let Some(f) = existing {
@@ -231,8 +247,7 @@ impl Dialer {
                 f.connection(ms).await?;
                 return Ok(f.port);
             }
-            f.retire();
-            *f.connection.lock().await = None;
+            f.release();
             let mut forwards = self.forwards.lock().await;
             if forwards.get(&key).is_some_and(|g| Arc::ptr_eq(g, &f)) {
                 forwards.remove(&key);
@@ -353,8 +368,7 @@ impl Dialer {
         };
         let mut preserved_addrs = Vec::new();
         for (key, f) in retired {
-            f.retire();
-            *f.connection.lock().await = None;
+            f.release();
             if f.to.ip_addrs().next().is_some() {
                 preserved_addrs.push((key, f.to.clone()));
             }

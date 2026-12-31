@@ -235,4 +235,90 @@ describe('ServiceClient', () => {
     expect(client.state).toMatchObject({ status: 'closed', error: 'too old' })
     client.stop()
   })
+
+  describe('back from a suspension', () => {
+    function suspendable(answers: () => boolean) {
+      let listener: (frame: string | Uint8Array) => void = () => {}
+      let end: () => void = () => {}
+      const link: Link = {
+        send(frame) {
+          const { type } = JSON.parse(frame as string) as { type: string }
+          const reply =
+            type === 'hello'
+              ? { type: 'session', message: { type: 'status', payload: { status: 'server_info' } } }
+              : { type: 'pong' }
+          if (type === 'hello' || answers()) setTimeout(() => listener(JSON.stringify(reply)), 20)
+        },
+        onFrame: (l) => (listener = l),
+        close: vi.fn(() => end()),
+        closed: new Promise<void>((resolve) => (end = resolve)),
+      }
+      return link
+    }
+
+    async function resumed(answers: boolean) {
+      let suspended = false
+      const links: Link[] = []
+      const client = new ServiceClient(
+        async () => {
+          const link = suspendable(() => !suspended || answers)
+          links.push(link)
+          return opened(link)
+        },
+        { pingMs: 10_000, deadMs: 25_000, graceMs: Infinity },
+      )
+      client.start()
+      await vi.advanceTimersByTimeAsync(100)
+      suspended = true
+      vi.setSystemTime(Date.now() + 120_000)
+      await vi.advanceTimersByTimeAsync(10_000)
+      return { client, links }
+    }
+
+    it('keeps a connection that still answers', async () => {
+      const { client, links } = await resumed(true)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(links).toHaveLength(1)
+      expect(links[0].close).not.toHaveBeenCalled()
+      expect(client.state.status).toBe('open')
+      client.stop()
+    })
+
+    it('replaces one that does not, within seconds', async () => {
+      const { client, links } = await resumed(false)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(links[0].close).toHaveBeenCalled()
+      expect(links).toHaveLength(2)
+      client.stop()
+    })
+  })
+
+  it('a check leaves an attempt under way alone, and a changed path starts it over', async () => {
+    let calls = 0
+    const client = new ServiceClient(() => {
+      calls += 1
+      return new Promise<Opened>(() => {})
+    })
+    client.start()
+    await vi.advanceTimersByTimeAsync(0)
+    client.check()
+    expect(calls).toBe(1)
+    client.pathChanged()
+    expect(calls).toBe(2)
+    client.stop()
+  })
+
+  it('a check does not wait out the backoff', async () => {
+    let calls = 0
+    const client = new ServiceClient(async () => {
+      calls += 1
+      throw new Error('no route')
+    })
+    client.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toBe(1)
+    client.check()
+    expect(calls).toBe(2)
+    client.stop()
+  })
 })

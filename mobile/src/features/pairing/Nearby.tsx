@@ -107,7 +107,7 @@ export function Nearby() {
       <View className="flex-row items-center px-2">
         <Text className="flex-1 text-xs font-medium text-muted-foreground uppercase">{t('On this network')}</Text>
         {scanning ? (
-          <WorkingMark size={16} />
+          <WorkingMark size={16} still={false} />
         ) : (
           <Pressable hitSlop={8} onPress={() => setRound((r) => r + 1)}>
             <Icon sf="arrow.clockwise" md="refresh" size={14} color="muted-foreground" />
