@@ -40,6 +40,7 @@
   "Trace": "轨迹",
   "Turn duration": "单轮用时",
   "Where a turn's duration and trace appear": "每轮耗时与本轮轨迹的显示位置",
+  "Position for replies without a fold button. Fold buttons always stay above the work.": "设置不可折叠回复的用时位置。折叠按钮始终位于本轮回复顶部。",
   "Bottom left": "左下",
   "Bottom right": "右下",
   "Top left": "左上",

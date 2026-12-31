@@ -19,7 +19,7 @@ export function AgentTools({ agentId }: { agentId: string }) {
         onClick={() => setAllTurnsOpen(agentId, collapsed)}
         className={cn(
           'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-(--hl) focus-visible:ring-2 focus-visible:ring-ring/40',
-          collapsed && 'bg-(--hl) text-foreground',
+          !collapsed && 'bg-(--hl) text-foreground',
         )}
       >
         <Icon className="size-4" />

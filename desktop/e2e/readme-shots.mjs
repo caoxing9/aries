@@ -1000,6 +1000,8 @@ try {
   for (const mode of ['light', 'dark']) {
     await appearance(mode)
     await open('Add rate limiting to the public API')
+    const showFull = page.getByRole('button', { name: 'Show full conversation', exact: true })
+    if (await showFull.isVisible()) await showFull.click()
     await page
       .getByText(/^Ran 1 command, edited 3 files/)
       .first()

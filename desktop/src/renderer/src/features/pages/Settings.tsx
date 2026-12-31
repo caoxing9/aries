@@ -786,7 +786,7 @@ function Chat() {
           <SRow
             id="turn-duration"
             title={t('Turn duration')}
-            hint={t("Where a turn's duration and trace appear")}
+            hint={t('Position for replies without a fold button. Fold buttons always stay above the work.')}
             reset={
               s.turnDuration !== defaultSettings.turnDuration ? (
                 <SResetButton
@@ -2323,6 +2323,7 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                         ['top-right', 'Top right'],
                         ['off', 'Hidden'],
                       ]),
+                      t('Position for replies without a fold button. Fold buttons always stay above the work.'),
                     )}
                   </>,
                 )}
@@ -2427,23 +2428,17 @@ function CustomizeDialog({ onClose }: { onClose: () => void }) {
                       s.turnDuration === 'top-right' ? 'justify-end' : 'justify-start',
                     )}
                   >
-                    <span>
-                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
-                    </span>
+                    <span>{tookLabel(14, isZh())}</span>
                   </div>
                 )}
                 <Markdown text={t(PREVIEW_REPLY)} />
                 <div className="mt-0.5 flex min-h-[22px] items-center gap-2">
                   {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-left' && (
-                    <span className="text-2xs text-(--fg-faint) tabular-nums">
-                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
-                    </span>
+                    <span className="text-2xs text-(--fg-faint) tabular-nums">{tookLabel(14, isZh())}</span>
                   )}
                   <span className="msg-time pt-0.5 text-2xs text-(--fg-faint) tabular-nums">11:03</span>
                   {isBottomTurnDuration(s.turnDuration) && s.turnDuration === 'bottom-right' && (
-                    <span className="ml-auto text-2xs text-(--fg-faint) tabular-nums">
-                      {tookLabel(14, isZh())} · {isZh() ? '3 步' : '3 steps'} ▾
-                    </span>
+                    <span className="ml-auto text-2xs text-(--fg-faint) tabular-nums">{tookLabel(14, isZh())}</span>
                   )}
                 </div>
               </div>

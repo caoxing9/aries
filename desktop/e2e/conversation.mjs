@@ -105,7 +105,6 @@ try {
     await page.waitForTimeout(300)
     await shot('sub-agent-running')
     await idle()
-    await page.getByRole('button', { name: 'Show full conversation', exact: true }).click()
     await page.locator('[data-testid=orchestration-run-row] button[data-testid=settled-child-row]').first().click()
     await page
       .locator('[data-testid=subagent-view]')

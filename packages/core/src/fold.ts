@@ -201,8 +201,14 @@ function collapsedTurn(items: Item[], rows: Row[], meta: TurnMeta): CachedTurn['
     if (i < meta.reply && item.status === 'completed') break
   }
   const shown = rows.filter((row) => {
-    if (row.kind === 'turn-meta') return true
-    if (row.kind !== 'item') return false
+    if (row.kind !== 'item')
+      return (
+        row.kind === 'turn-meta' ||
+        row.kind === 'changes' ||
+        row.kind === 'made' ||
+        row.kind === 'artifacts' ||
+        row.kind === 'subagents'
+      )
     if (row.index === meta.reply) return true
     const kind = items[row.index].kind
     return kind !== 'assistant' && kind !== 'tool' && kind !== 'reasoning' && kind !== 'todo'

@@ -208,6 +208,24 @@ try {
   await timeline.getByText('MIDDLE').first().waitFor({ timeout: 10_000 })
   assert.equal(await page.getByTestId('tool-whole').count(), 0)
   await t.shot('long-conversation-call')
+  await open('The other one')
+  await collapse.click()
+  await t.request('send_agent_message_request', { agentId: other.agentId, text: 'Check the reading position' })
+  const section = timeline.getByText('Section 16', { exact: true })
+  await timeline.getByText('Section 40', { exact: true }).waitFor()
+  await timeline.getByTestId('live-row').waitFor({ state: 'detached' })
+  const work = timeline.getByText('Let me look at the folder.', { exact: true }).last()
+  await work.waitFor({ timeout: 500 })
+  await timeline.evaluate((el) => (el.style.overflowAnchor = 'none'))
+  await section.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+  const reading = await section.boundingBox()
+  assert.ok(reading.y > frame.y && reading.y < frame.y + frame.height)
+  await work.waitFor({ state: 'detached', timeout: 3000 })
+  await page.waitForTimeout(150)
+  assert.ok(
+    Math.abs((await section.boundingBox()).y - reading.y) < 2,
+    'automatic folding preserves the reading position',
+  )
   assert.deepEqual(t.errors, [])
   console.log('ok')
 } finally {

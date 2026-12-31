@@ -505,7 +505,6 @@ try {
   )
 
   await step('cross-provider cohort delegation + settled citation + agent worker apply + side-pane view', async () => {
-    await page.getByRole('button', { name: 'Show full conversation', exact: true }).click()
     const box = composer()
     await box.fill('DELEGATE_COHORT')
     await box.press('Enter')

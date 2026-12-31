@@ -122,7 +122,7 @@ describe('fold', () => {
       const choices = { a: true, 'w:a': true }
       const original = foldAs(items, false, choices, display)
       const folded = foldAs(items, false, choices, display, { turnFolds })
-      expect(folded.map(rowKey)).toEqual(['0', 'top:tm:one', '4', '5', 'top:tm:two', '7'])
+      expect(folded.map(rowKey)).toEqual(['0', 'top:tm:one', '4', 'c:w:a', '5', 'top:tm:two', '7'])
       expect(folded[1]).toMatchObject({ meta: { id: 'tm:one', fold: { open: false } } })
       expect(folded[2]).toMatchObject({ turnEnd: true, turnMeta: { reply: 4, steps: 1 } })
       const opened = foldAs(items, false, choices, display, {
@@ -280,6 +280,10 @@ describe('fold', () => {
     expect(workChanges(items).map((c) => c.path)).toEqual(['/w/make_chart.py', '/w/notes.md'])
     expect(keys(items, false)).toEqual(['0', 'w:a', '5', 'c:w:a', 'm:w:a'])
     expect(keys(items, true).some((k) => k.startsWith('m:'))).toBe(false)
+    for (const display of ['quiet', 'stream'] as const) {
+      const folded = foldAs(items, false, {}, display, { turnFolds: { defaultOpen: false, overrides: {} } })
+      expect(folded.map(rowKey)).toEqual(['0', 'top:tm:#0', '5', 'c:w:a', 'm:w:a'])
+    }
   })
 
   it('keeps historical cards aligned as the tail streams, display options change and older turns load', () => {
@@ -781,6 +785,8 @@ describe('fold', () => {
     ])
     const rows = foldAs(items, false, {}, 'quiet')
     expect(rows.some((r) => r.kind === 'artifacts')).toBe(true)
+    const folded = foldAs(items, false, {}, 'quiet', { turnFolds: { defaultOpen: false, overrides: {} } })
+    expect(folded.find((r) => r.kind === 'artifacts')).toEqual(rows.find((r) => r.kind === 'artifacts'))
   })
 
   it('omits docked incomplete todos without fracturing quiet/stream tool groups and keeps completed milestones', () => {
@@ -1786,7 +1792,8 @@ describe('fold', () => {
       turnSubagents: nativeSnapshot,
       turnFolds: { defaultOpen: false, overrides: {} },
     })
-    expect(focused.map((r) => r.kind)).toEqual(['time', 'item', 'turn-meta', 'item'])
+    expect(focused.map((r) => r.kind)).toEqual(['time', 'item', 'turn-meta', 'item', 'subagents'])
+    expect(focused.at(-1)).toEqual(settledNative.at(-1))
     const subRow = settledNative.find((r) => r.kind === 'subagents')
     expect(subRow?.kind === 'subagents' && subRow.entries.map((e) => e.key)).toEqual(['n:s3', 'n:s4'])
 

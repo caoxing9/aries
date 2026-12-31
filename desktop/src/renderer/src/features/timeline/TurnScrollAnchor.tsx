@@ -4,6 +4,7 @@ import type { TurnFolds } from '@aries/core/fold'
 interface Props {
   scroller: RefObject<HTMLDivElement | null>
   folds?: TurnFolds
+  settling: boolean
   atEnd: RefObject<boolean>
   onRestore: () => void
 }
@@ -14,8 +15,10 @@ export class TurnScrollAnchor extends Component<Props, unknown, Anchor> {
   getSnapshotBeforeUpdate(prev: Props): Anchor {
     const { scroller, folds, atEnd } = this.props
     const el = scroller.current
-    if (!el || prev.folds === folds) return null
-    const toggle = el.querySelector<HTMLElement>('[data-turn-toggle]:focus')
+    const foldsChanged = prev.folds !== folds
+    const settled = !!folds && prev.settling && !this.props.settling
+    if (!el || (!foldsChanged && !settled)) return null
+    const toggle = foldsChanged && el.querySelector<HTMLElement>('[data-turn-toggle]:focus')
     if (toggle && prev.folds && folds) {
       const beforeExpansion = toggle.getAttribute('aria-expanded') === 'false' ? el.scrollHeight : undefined
       return { row: toggle, top: toggle.getBoundingClientRect().top, beforeExpansion }

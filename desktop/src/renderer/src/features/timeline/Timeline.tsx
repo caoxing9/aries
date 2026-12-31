@@ -1430,6 +1430,7 @@ export function Timeline(props: {
       <TurnScrollAnchor
         scroller={scroller}
         folds={turnFolds}
+        settling={settling}
         atEnd={atEnd}
         onRestore={() => {
           stick.current?.cancel()
