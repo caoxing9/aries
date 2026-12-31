@@ -1211,6 +1211,7 @@ fn origin_turn_key_matches_live_wave_and_isolates_prior_turns() {
             json!({
                 "parentAgentId": "p1",
                 "status": "idle",
+                "agentRoleName": "前端开发",
                 "updatedAt": "2026-12-28T08:10:02.000Z",
                 "lineage": {"parentAgentId": "p1", "role": "worker", "visibility": "supervised", "label": "Fresh", "originTurnKey": "u:t2"}
             }),
@@ -1236,6 +1237,11 @@ fn origin_turn_key_matches_live_wave_and_isolates_prior_turns() {
     assert_eq!(snap.live.done_in_active_count, 2);
     let active_keys: Vec<&str> = snap.live.active.iter().map(|e| e.key.as_str()).collect();
     assert_eq!(active_keys, vec!["w:w-t2", "n:sub-t2"]);
+    assert_eq!(
+        snap.live.active[0].agent_role_name.as_deref(),
+        Some("前端开发")
+    );
+    assert!(snap.live.active[1].agent_role_name.is_none());
     assert_eq!(snap.live.completed_keys, vec!["w:w-t1"]);
 }
 
@@ -1339,6 +1345,7 @@ fn verifies_wire_json_contract_origins_roles_detail_orch_worker_id_and_fast_sign
             ),
         );
     }
+    state.agents.get_mut("w-same").unwrap()["agentRoleName"] = json!("前端开发");
     assert!(has_turn_subagents_signal(&state, "p1", &plain_rows));
 
     let rows = vec![
@@ -1414,6 +1421,16 @@ fn verifies_wire_json_contract_origins_roles_detail_orch_worker_id_and_fast_sign
     assert_eq!(by_key("w:w-cmp").role.as_deref(), Some("Compare"));
     assert_eq!(by_key("w:w-same").origin, TurnSubagentOrigin::Standalone);
     assert_eq!(by_key("w:w-same").role.as_deref(), Some("Task"));
+    assert_eq!(
+        serde_json::to_value(by_key("w:w-same")).unwrap()["agentRoleName"],
+        "前端开发"
+    );
+    assert!(
+        serde_json::to_value(by_key("w:w-other"))
+            .unwrap()
+            .get("agentRoleName")
+            .is_none()
+    );
     assert_eq!(by_key("w:w-other").origin, TurnSubagentOrigin::Worker);
     assert_eq!(by_key("w:w-other").status, TurnSubagentStatus::Interrupted);
     assert_eq!(by_key("w:w-other").detail.as_deref(), Some("policy denied"));
@@ -1449,6 +1466,7 @@ fn handles_archived_workers_codex_tier4_tier5_and_notifying_worker_index_waiting
             json!({
                 "parentAgentId": "p1",
                 "archivedAt": "2026-12-28T09:00:00.000Z",
+                "agentRoleName": "历史审查员",
                 "lineage": {"parentAgentId": "p1", "role": "reviewer", "visibility": "supervised", "label": "Old Review"}
             }),
         ),
@@ -1564,6 +1582,14 @@ fn handles_archived_workers_codex_tier4_tier5_and_notifying_worker_index_waiting
     assert!(!entries[2].clickable);
     assert_eq!(entries[2].child_id, None);
     assert_eq!(entries[2].status, TurnSubagentStatus::Completed);
+    assert_eq!(entries[2].role.as_deref(), Some("Review"));
+    assert_eq!(entries[2].agent_role_name.as_deref(), Some("历史审查员"));
     assert!(!entries[3].clickable);
     assert_eq!(entries[3].child_id, None);
+
+    let archived = state.agents.get_mut("w-archived").unwrap();
+    archived["parentAgentId"] = json!("another-parent");
+    archived["lineage"]["parentAgentId"] = json!("another-parent");
+    let unrelated = project(&state, "p1", &rows);
+    assert!(unrelated.turns["u:u1"].entries[2].agent_role_name.is_none());
 }

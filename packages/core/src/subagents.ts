@@ -88,6 +88,7 @@ export function normalizeSubtaskNameFormat(value: unknown): SubtaskNameFormat {
 export interface ChildNameFormatContext {
   seq?: number
   roleKey: ChildRoleKey
+  agentRoleName?: string
   rawTitle: string
   providerLabel?: string
   modelLabel?: string
@@ -103,6 +104,7 @@ export interface ChildNameSegment {
 export interface ChildDisplayName {
   seq?: number
   roleKey: ChildRoleKey
+  agentRoleName?: string
   title: string
 }
 
@@ -162,6 +164,7 @@ export function childNameContext(
   return {
     ...(child.seq !== undefined ? { seq: child.seq } : {}),
     roleKey: childRoleKey(child),
+    agentRoleName: child.kind === 'worker' ? child.worker.agentRoleName : undefined,
     rawTitle: childTitle(child),
     providerLabel: extra?.providerLabel,
     modelLabel: extra?.modelLabel,
@@ -173,6 +176,22 @@ const TOKEN_EXPR_RE =
   /(\[|\(|【)\{(n|nn|role|provider|model|title)\}(\]|\)|】)|(#)?\{(n|nn)\}|\{(role|provider|model|title)\}/gi
 const ONLY_SEP_RE = /^[\s·•:：\-—/|]+$/
 
+function displayChildTitle(ctx: ChildNameFormatContext, hasRole: boolean): string {
+  const title = normalizeChildTitle(ctx.rawTitle, ctx.roleKey, hasRole)
+  const name = ctx.agentRoleName?.trim()
+  if (!hasRole || !name) return title
+  if (title === name) return ''
+  const prefix = name + ' · '
+  return title.startsWith(prefix) ? title.slice(prefix.length) : title
+}
+
+function displayRole(
+  ctx: Pick<ChildNameFormatContext, 'roleKey' | 'agentRoleName'>,
+  translate: (key: string) => string,
+): string {
+  return ctx.agentRoleName?.trim() || translate(ctx.roleKey)
+}
+
 export function formatChildNameSegments(
   ctx: ChildNameFormatContext,
   template: string = DEFAULT_SUBTASK_NAME_FORMAT,
@@ -180,7 +199,7 @@ export function formatChildNameSegments(
 ): ChildNameSegment[] {
   const tpl = template?.trim() ? template : DEFAULT_SUBTASK_NAME_FORMAT
   const hasRole = /\{role\}/i.test(tpl)
-  const cleanTitle = normalizeChildTitle(ctx.rawTitle, ctx.roleKey, hasRole)
+  const cleanTitle = displayChildTitle(ctx, hasRole)
 
   const resolveToken = (name: string): { kind: ChildNameSegmentKind; value: string } => {
     switch (name.toLowerCase()) {
@@ -189,7 +208,7 @@ export function formatChildNameSegments(
       case 'nn':
         return { kind: 'index', value: ctx.seq !== undefined ? String(ctx.seq).padStart(2, '0') : '' }
       case 'role':
-        return { kind: 'meta', value: translate(ctx.roleKey) }
+        return { kind: 'meta', value: displayRole(ctx, translate) }
       case 'provider':
         return { kind: 'meta', value: ctx.providerLabel?.trim() ?? '' }
       case 'model':
@@ -274,16 +293,18 @@ export function formatChildName(
 }
 
 export function childDisplayParts(child: UnifiedChild): ChildDisplayName {
-  const roleKey = childRoleKey(child)
+  const ctx = childNameContext(child)
+  const { seq, roleKey, agentRoleName } = ctx
   return {
-    ...(child.seq !== undefined ? { seq: child.seq } : {}),
+    ...(seq !== undefined ? { seq } : {}),
     roleKey,
-    title: normalizeChildTitle(childTitle(child), roleKey),
+    agentRoleName,
+    title: displayChildTitle(ctx, true),
   }
 }
 
 export function formatChildDisplayName(parts: ChildDisplayName, translate: (key: string) => string = (k) => k): string {
-  const role = translate(parts.roleKey)
+  const role = displayRole(parts, translate)
   const lead = parts.seq !== undefined ? `#${parts.seq} ${role}` : role
   return parts.title ? `${lead} · ${parts.title}` : lead
 }

@@ -815,6 +815,7 @@ export interface Agent {
   sessionId?: string
   features?: Feature[]
   additionalDirectories?: string[]
+  agentRoleName?: string
   lineage?: AgentLineage
   segments?: AgentSegment[]
   collaborationStopped?: boolean
@@ -1037,6 +1038,7 @@ export function agentOf(v: unknown): Agent | null {
   const labels = obj(v, 'labels')
   const title = str(v, 'title')
   const extraDirs = arr(v, 'additionalDirectories').filter((d): d is string => typeof d === 'string' && !!d.trim())
+  const agentRoleName = str(v, 'agentRoleName')?.trim()
   const lineage = lineageOf(v)
   const segments = segmentsOf(v)
   const collaborationStopped = bool(v, 'collaborationStopped')
@@ -1099,6 +1101,7 @@ export function agentOf(v: unknown): Agent | null {
     sessionId: str(obj(v, 'persistence'), 'sessionId'),
     features: featuresOf(v),
     ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}),
+    ...(agentRoleName ? { agentRoleName } : {}),
     ...(lineage ? { lineage } : {}),
     ...(segments.length ? { segments } : {}),
     ...(collaborationStopped ? { collaborationStopped } : {}),
