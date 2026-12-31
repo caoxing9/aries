@@ -165,31 +165,110 @@ pub(super) fn provider_display_label(entry: &Value, prov: &str) -> String {
     }
 }
 
+const NO_SUBSTITUTION_GUIDANCE: &str =
+    "Do not substitute another target or fall back to automatic routing.";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TargetRefusal {
+    Empty,
+    Disabled {
+        provider: String,
+    },
+    ManualOnly {
+        provider: String,
+    },
+    Unresolved {
+        spec: String,
+        ready: Vec<String>,
+    },
+    FallbacksExhausted {
+        spec: String,
+        fallbacks: Vec<String>,
+    },
+}
+
+impl TargetRefusal {
+    fn into_message(self) -> String {
+        match self {
+            Self::Empty => "Target provider or model is required".to_owned(),
+            Self::Disabled { provider } => {
+                format!("Provider '{provider}' is disabled. {NO_SUBSTITUTION_GUIDANCE}")
+            }
+            Self::ManualOnly { provider } => format!(
+                "'{provider}' is reserved for the user's manual use (allowAutoRoute=false) and cannot be chosen by an agent. {NO_SUBSTITUTION_GUIDANCE} If the user asked for it, ask them to start their message with @{provider} to address it directly."
+            ),
+            Self::Unresolved { spec, ready } => {
+                let available = if ready.is_empty() {
+                    "none".to_owned()
+                } else {
+                    ready.join("; ")
+                };
+                format!(
+                    "'{spec}' is not a configured Aries target. Ready providers: {available}. Run `aries delegate --list` for all configured targets. {NO_SUBSTITUTION_GUIDANCE}"
+                )
+            }
+            Self::FallbacksExhausted { spec, fallbacks } => format!(
+                "Primary target '{spec}' is unavailable and all explicit fallbacks ({}) failed. {NO_SUBSTITUTION_GUIDANCE}",
+                fallbacks.join(", ")
+            ),
+        }
+    }
+}
+
+fn ready_provider_summaries(entries: &[Value]) -> Vec<String> {
+    entries
+        .iter()
+        .filter(|e| e["enabled"] != false && e["status"] == "ready" && e["allowAutoRoute"] != false)
+        .filter_map(|e| {
+            let prov = e["provider"].as_str()?;
+            let sample: Vec<&str> = e["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m["id"].as_str())
+                .take(3)
+                .collect();
+            Some(if sample.is_empty() {
+                prov.to_owned()
+            } else {
+                format!("{prov} ({})", sample.join(", "))
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn resolve_target(
     config: &Value,
     spec: &str,
 ) -> Result<(String, &'static str, Option<String>), String> {
     resolve_target_with_entries(config, &snapshot_entries(config), spec)
+        .map_err(TargetRefusal::into_message)
 }
 
 fn resolve_target_with_entries(
     config: &Value,
     entries: &[Value],
     spec: &str,
-) -> Result<(String, &'static str, Option<String>), String> {
+) -> Result<(String, &'static str, Option<String>), TargetRefusal> {
     let spec = spec.trim();
     if spec.is_empty() {
-        return Err("Target provider or model is required".into());
+        return Err(TargetRefusal::Empty);
     }
 
     if let Some((prov_raw, model_raw)) = spec.split_once(':') {
         let prov = prov_raw.trim();
         let settings = &config["providers"][prov];
         if settings["enabled"] == false {
-            return Err(format!("Provider '{prov}' is disabled"));
+            return Err(TargetRefusal::Disabled {
+                provider: prov.to_owned(),
+            });
         }
-        let family =
-            provider::family(prov, settings).ok_or_else(|| format!("Unknown provider '{prov}'"))?;
+        let Some(family) = provider::family(prov, settings) else {
+            return Err(TargetRefusal::Unresolved {
+                spec: spec.to_owned(),
+                ready: ready_provider_summaries(entries),
+            });
+        };
         let entry = entries
             .iter()
             .find(|e| e["provider"].as_str() == Some(prov))
@@ -202,7 +281,9 @@ fn resolve_target_with_entries(
     let settings = &config["providers"][spec];
     if let Some(family) = provider::family(spec, settings) {
         if settings["enabled"] == false {
-            return Err(format!("Provider '{spec}' is disabled"));
+            return Err(TargetRefusal::Disabled {
+                provider: spec.to_owned(),
+            });
         }
         let entry = entries
             .iter()
@@ -213,10 +294,8 @@ fn resolve_target_with_entries(
     }
 
     let mut label_hit: Option<(u8, String, &'static str, Option<String>)> = None;
+    let mut disabled_label_hit: Option<String> = None;
     for entry in entries {
-        if entry["enabled"] == false {
-            continue;
-        }
         let Some(prov) = entry["provider"].as_str() else {
             continue;
         };
@@ -227,6 +306,12 @@ fn resolve_target_with_entries(
             .as_str()
             .is_some_and(|l| l.eq_ignore_ascii_case(spec))
         {
+            if entry["enabled"] == false {
+                if disabled_label_hit.is_none() {
+                    disabled_label_hit = Some(prov.to_owned());
+                }
+                continue;
+            }
             let ready = u8::from(entry["status"] == "ready");
             if label_hit.as_ref().is_none_or(|(r, ..)| ready > *r) {
                 label_hit = Some((
@@ -270,34 +355,14 @@ fn resolve_target_with_entries(
     if let Some((_, prov, family, model)) = best_model {
         return Ok((prov, family, Some(model)));
     }
+    if let Some(provider) = disabled_label_hit {
+        return Err(TargetRefusal::Disabled { provider });
+    }
 
-    let available: Vec<String> = entries
-        .iter()
-        .filter(|e| e["enabled"] != false && e["status"] == "ready")
-        .filter_map(|e| {
-            let prov = e["provider"].as_str()?;
-            let sample: Vec<&str> = e["models"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|m| m["id"].as_str())
-                .take(3)
-                .collect();
-            Some(if sample.is_empty() {
-                prov.to_owned()
-            } else {
-                format!("{prov} ({})", sample.join(", "))
-            })
-        })
-        .collect();
-    Err(format!(
-        "Could not resolve target '{spec}'. Ready providers: {}. Run `aries delegate --list` for all available targets.",
-        if available.is_empty() {
-            "none".to_owned()
-        } else {
-            available.join("; ")
-        }
-    ))
+    Err(TargetRefusal::Unresolved {
+        spec: spec.to_owned(),
+        ready: ready_provider_summaries(entries),
+    })
 }
 
 /// Declarative Meta-Router specification (zero vendor hardcoding).
@@ -846,10 +911,10 @@ where
     let resolved =
         resolve_target_or_route_any(config, &entries, caller_provider, to, route_val, quota_of)?;
     if agent_initiated && config["providers"][&resolved.0]["allowAutoRoute"] == false {
-        return Err(format!(
-            "'{}' is reserved for the user's manual use (allowAutoRoute=false) and cannot be chosen by an agent. If the user asked for it, do not substitute another target: ask them to start their message with @{} to address it directly. Otherwise pick an auto-routable target.",
-            resolved.0, resolved.0
-        ));
+        return Err(TargetRefusal::ManualOnly {
+            provider: resolved.0,
+        }
+        .into_message());
     }
     Ok(resolved)
 }
@@ -925,7 +990,8 @@ where
         None => Vec::new(),
     };
     if fallbacks.is_empty() {
-        let (prov, family, model) = resolve_target_with_entries(config, entries, explicit_spec)?;
+        let (prov, family, model) = resolve_target_with_entries(config, entries, explicit_spec)
+            .map_err(TargetRefusal::into_message)?;
         let entry = entries
             .iter()
             .find(|e| e["provider"].as_str() == Some(prov.as_str()))
@@ -973,8 +1039,9 @@ where
         ));
     }
 
-    Err(format!(
-        "Primary target '{explicit_spec}' is unavailable and all explicit fallbacks ({}) failed",
-        fallbacks.join(", ")
-    ))
+    Err(TargetRefusal::FallbacksExhausted {
+        spec: explicit_spec.to_owned(),
+        fallbacks,
+    }
+    .into_message())
 }

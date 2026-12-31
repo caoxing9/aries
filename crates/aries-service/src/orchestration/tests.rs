@@ -221,6 +221,120 @@ fn orchestration_skill_discovery_guards_readonly_and_generates_claude_plugin() {
 }
 
 #[test]
+fn orchestration_contract_enforces_closed_namespace_and_fail_closed_target_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = State::default();
+    state.agents.insert("root".into(), json!({"id": "root"}));
+    let hint = system_prompt_hint(dir.path(), &json!({}), &state, "root").expect("hint");
+    let hint_low = hint.to_ascii_lowercase();
+    assert!(
+        hint_low
+            .contains("configured ai providers, models, saved `@roles`, and paired `agenthosts`")
+    );
+    assert!(hint_low.contains("fail closed"));
+    assert!(hint_low.contains("never substitute another target"));
+    assert!(!hint_low.contains("pr reviewer"));
+    assert!(!hint_low.contains("human teammate"));
+
+    let skill_low = SKILL_CONTENT.to_ascii_lowercase();
+    assert!(skill_low.contains("closed target namespace"));
+    assert!(skill_low.contains("addressed delegation"));
+    assert!(skill_low.contains("unaddressed delegation"));
+    assert!(skill_low.contains("never fall back from an addressed request"));
+    assert!(!skill_low.contains("pr reviewer"));
+    assert!(!skill_low.contains("human teammate"));
+
+    let cfg = json!({
+        "providers": {
+            "codex": {
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"OPENAI_API_KEY": "k1"},
+                "models": [{"id": "gpt-main", "label": "GPT Main", "isDefault": true}]
+            },
+            "disabled-codex": {
+                "extends": "codex",
+                "enabled": false,
+                "label": "Disabled Codex"
+            },
+            "backup-codex": {
+                "extends": "codex",
+                "enabled": true,
+                "command": ["/bin/sh"],
+                "env": {"OPENAI_API_KEY": "k2"},
+                "allowAutoRoute": false,
+                "models": [{"id": "gpt-backup", "label": "GPT Backup", "isDefault": true}]
+            }
+        }
+    });
+
+    let empty = resolve_target(&cfg, "   ").expect_err("empty spec must fail");
+    assert!(empty.contains("required"), "{empty}");
+
+    for unknown in ["unknown-entity", "unknown-entity:v1"] {
+        let err = resolve_target(&cfg, unknown).expect_err(unknown);
+        assert!(
+            err.contains(&format!("'{unknown}' is not a configured Aries target")),
+            "{err}"
+        );
+        assert!(
+            err.contains("Do not substitute another target or fall back to automatic routing."),
+            "{err}"
+        );
+        assert!(!err.contains("backup-codex"), "{err}");
+    }
+
+    for disabled in [
+        "disabled-codex",
+        "disabled-codex:gpt-main",
+        "Disabled Codex",
+    ] {
+        let err = resolve_target(&cfg, disabled).expect_err(disabled);
+        assert!(
+            err.contains("Provider 'disabled-codex' is disabled"),
+            "{err}"
+        );
+        assert!(
+            err.contains("Do not substitute another target or fall back to automatic routing."),
+            "{err}"
+        );
+    }
+
+    let manual = resolve_target_or_route_with_quota(
+        &cfg,
+        Some("claude"),
+        Some("backup-codex"),
+        None,
+        true,
+        |_| None,
+    )
+    .expect_err("manual-only target must refuse agent");
+    assert!(manual.contains("@backup-codex"), "{manual}");
+    assert!(
+        manual.contains("Do not substitute another target or fall back to automatic routing."),
+        "{manual}"
+    );
+
+    let exhausted = resolve_target_or_route_with_quota(
+        &cfg,
+        Some("claude"),
+        Some("unknown-entity"),
+        Some(&json!({"fallback": ["disabled-codex"]})),
+        true,
+        |_| None,
+    )
+    .expect_err("exhausted explicit fallbacks must fail closed");
+    assert!(
+        exhausted.contains("all explicit fallbacks (disabled-codex) failed"),
+        "{exhausted}"
+    );
+    assert!(
+        exhausted.contains("Do not substitute another target or fall back to automatic routing."),
+        "{exhausted}"
+    );
+}
+
+#[test]
 fn aries_cli_classifier_allows_safe_orchestration_and_rejects_injections() {
     use crate::policy::is_safe_aries_orch_cli;
     // Safe `aries delegate` / `aries worker` CLI calls

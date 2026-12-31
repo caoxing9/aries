@@ -12,21 +12,25 @@ use std::{
 
 pub(super) const SKILL_CONTENT: &str = r#"---
 name: aries-orchestration
-description: Cross-provider collaboration via Aries (`aries_orch` MCP `orch_*` tools or local `aries` CLI). Use only when the user asks for another provider, model, or account, or when an independent cross-provider review or clearly separable parallel track is worth it; same-provider parallel work uses your provider's native subagent, swarm, or workflow tools.
+description: Cross-provider AI delegation via Aries (`aries_orch` MCP `orch_*` tools or local `aries` CLI). Addresses only configured AI providers, models, saved `@roles`, and paired `agentHosts` in Aries; use provider-native subagent, swarm, or workflow tools for same-provider parallel work.
 ---
 
-When to delegate:
-- The user asks for another collaborator (`@codex`, "ask Gemini to review", "use gpt-x at high"): do it with the provider, model, effort, and role/isolation they asked for. If the user says not to delegate, don't.
-- Ordinary chat, merely mentioning or discussing a model, and small or simple changes: handle them yourself.
-- Delegate on your own only when the gain is clear: an independent review or cross-check, or well-separated work that can run in parallel. One focused delegation beats many.
+Target boundary and delegation modes:
+- Closed target namespace: Aries only addresses configured AI providers, models, saved `@roles`, and paired `agentHosts` listed in `orch_targets`. Never treat an unrecognized name, role, account, or external entity as an Aries target.
+- Addressed delegation (the user explicitly names a target, e.g. `@codex`, "ask Gemini to review", "use gpt-x at high", or another computer such as "use the agent on mini" / "用 studio 上的 Claude" via `agentHost`):
+  - If it matches a ready, agent-routable Aries target: delegate only to that target with the requested model, effort, isolation, and `agentHost` (also when the paired computer's provider is your own).
+  - If it matches a configured Aries target that cannot be agent-routed (`allowAutoRoute: false`, disabled, offline, or unavailable): fail closed and explain why (for `allowAutoRoute: false`, tell the user to start their message with `@<account>` to address it directly). Never substitute another target or run elsewhere instead.
+  - If it does not match any Aries target: it is outside Aries—do not delegate through Aries and never substitute another provider or model.
+- Unaddressed delegation (the user did not name a target, assignee, or computer):
+  - Handle ordinary chat, mere mentions of a model, and small or simple changes yourself; respect any request not to delegate.
+  - Delegate on your own only when the gain is clear (an independent cross-provider check or a well-separated parallel track). One focused delegation beats many.
+  - Never fall back from an addressed request into unaddressed or automatic delegation, and never send work to another computer without being asked.
 - Same-provider parallel work: use your provider's native tools, not Aries.
-- The user names another computer ("use the agent on mini", "用 studio 上的 Claude"): pass it as `agentHost`, also when its provider is your own. Without being asked, do not send work to another computer.
 
 How to delegate well:
-- The service already owns provider and model discovery. Never write Python, shell, or config-parsing code to discover them. Call `orch_targets` when you need the current list, or omit `to` on `orch_delegate` and let the service choose a ready provider from another family.
+- The service already owns provider and model discovery. Never write Python, shell, or config-parsing code to discover them. Call `orch_targets` when you need the current list, or omit `to` on `orch_delegate` (for unaddressed delegation only) to let the service choose a ready provider from another family.
 - Write a self-contained prompt. Use `orch_targets` to see saved @roles, then pass the exact `@name` as `to`. Roles choose their account, model, permissions, workspace, context and result delivery. Roles can be edited, renamed or deleted. Never infer permissions from a name.
 - For a read-only request use `isolation: "readonly"`. To include uncommitted changes add `context: "diff"`. For an independent opinion choose a provider directly with `context: "clean"`. Other choices include `brief` (parent summary), `fork` (continue a conversation or use its summary), and `attach` (with `path`). Never widen permissions beyond what the user allowed.
-- Accounts marked `allowAutoRoute: false` in `targets` are reserved for the user: you cannot pick them (by id, label, `provider:model`, model name, or fallback). If the user asks for one, do not hand the task to another provider or account instead; tell them to start their message with `@<account>` to address it directly.
 - `agentHost` (a name or id from `agentHosts` in `orch_targets`) uses the agent of a paired computer on this computer's folder: that computer's account does the thinking, while files are read and changed and commands run here. Only Claude Code can do this. Isolation, `diff`, `apply`, `send` and the other worker tools work as usual, but outside Git an isolated worker sees only its empty folder: use `readonly` or `shared` there. If the computer is offline or lacks the model, the call fails: tell the user, and never run the task here or elsewhere instead unless they agree.
 - You own the outcome: check worker results, summarize them, and close worktree deliverables cleanly.
   - For agent-managed workers with unapplied worktree or isolated-dir changes: inspect via `diff`/`artifacts`/`read` and call `apply` before telling the user changes are done.
@@ -248,7 +252,7 @@ pub(crate) fn system_prompt_hint(
         format!(" Ready providers: {}.", providers.join(", "))
     };
     Some(format!(
-        "Aries cross-provider collaboration (`{}`): when the user asks for another provider, model, or account (e.g. `@codex`), or an independent cross-provider review or clearly separable parallel track is worth it, read that file and use the `aries_orch` MCP tools (`orch_targets`, `orch_delegate`, `orch_wait`, `orch_send`, `orch_read`, `orch_apply`, etc.) or `aries delegate` / `aries worker`. `orch_delegate` and `orch_send` are async: finish your turn so results arrive automatically or use blocking `orch_wait` when you need results in-turn; follow each tool response's `next` field, apply verified agent-managed worktree changes before reporting done, and never poll or sleep. The service already knows the providers and models, so never write a discovery script. Use `orch_targets` for a list, or call `orch_delegate` without `to` for an automatic different-family route. Handle ordinary chat, mere mentions of a model, and simple changes yourself; respect a request not to delegate; use native subagent/swarm/workflow tools for same-provider work.{}",
+        "Aries cross-provider AI delegation (`{}`): Aries only addresses configured AI providers, models, saved `@roles`, and paired `agentHosts`. Use `aries_orch` MCP tools (`orch_targets`, `orch_delegate`, `orch_wait`, `orch_send`, `orch_read`, `orch_apply`, etc.) or `aries delegate` / `aries worker` when the user explicitly requests a configured AI target (e.g. `@codex`), or for unaddressed work where an independent cross-provider check or clearly separable parallel track is worth it. Treat any named target not matching a configured AI target as outside Aries; if a user-named target is absent, disabled, manual-only, offline, or unavailable, fail closed and never substitute another target or fall back to automatic routing. `orch_delegate` and `orch_send` are async: finish your turn so results arrive automatically or use blocking `orch_wait` when you need results in-turn; follow each tool response's `next` field, apply verified agent-managed worktree changes before reporting done, and never poll or sleep. The service already knows the providers and models, so never write a discovery script. Use `orch_targets` for the configured list, or omit `to` on `orch_delegate` (for unaddressed work only) for an automatic different-family route. Handle ordinary chat, mere mentions of a model, and simple changes yourself; respect a request not to delegate; use native subagent/swarm/workflow tools for same-provider work.{}",
         skill_path.display(),
         targets
     ))
