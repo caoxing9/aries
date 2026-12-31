@@ -43,6 +43,7 @@ import { withNotes, withQuotes } from '@aries/core/text'
 import {
   attachmentsOf,
   clearAttachments,
+  commandsKey,
   firstMessage,
   holdQueue,
   imagesJson,
@@ -169,7 +170,14 @@ export function AgentView({ agent }: { agent: Agent }) {
   const submit = async (out: Outgoing): Promise<boolean> => {
     const allProviders = useApp.getState().providers
     const pendingQuotes = quotesOf(agent.id).filter((q) => q.text.trim())
-    const rawCommand = out.attachments.length ? null : native(out.message, providerFamily(agent.provider, allProviders))
+    const loadedCommands = useConversation.getState().commands[commandsKey(agent.id, agent.provider, cwd)]
+    const rawCommand = out.attachments.length
+      ? null
+      : native(
+          out.message,
+          providerFamily(agent.provider, allProviders),
+          Array.isArray(loadedCommands) ? loadedCommands : undefined,
+        )
     const command = rawCommand?.kind === 'clear' && pendingQuotes.length ? null : rawCommand
     if (command) {
       setSendNextAs(null)
@@ -415,7 +423,14 @@ export function DraftAgentView({ workspaceId }: { workspaceId: string }) {
   const submit = async (out: Outgoing): Promise<boolean> => {
     if (!choice.provider || busy) return false
     const allProviders = useApp.getState().providers
-    const command = out.attachments.length ? null : native(out.message, providerFamily(choice.provider, allProviders))
+    const loadedCommands = useConversation.getState().commands[commandsKey(undefined, choice.provider, cwd)]
+    const command = out.attachments.length
+      ? null
+      : native(
+          out.message,
+          providerFamily(choice.provider, allProviders),
+          Array.isArray(loadedCommands) ? loadedCommands : undefined,
+        )
     if (command) {
       void runNative(command, undefined, cwd, choice)
       return true

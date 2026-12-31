@@ -30,8 +30,6 @@ import {
   newId,
   orchestrationNoteOf,
   orchestrationNotePatch,
-  orchestrationTargetOf,
-  orchestrationTargetPatch,
   parseModels,
   sameFolder,
   throughGateway,
@@ -240,7 +238,7 @@ describe('agents', () => {
     expect(newer('0.2.9', '0.3.0-rc.3')).toBe(true)
   })
 
-  it('reads and patches per-provider defaults, auto-routing, notes, and orchestration targets', () => {
+  it('reads and patches per-provider defaults, auto-routing, and notes', () => {
     const cfg = {
       providers: {
         codex: {
@@ -249,10 +247,6 @@ describe('agents', () => {
           allowAutoRoute: false,
           orchestrationNote: 'Strict review only',
         },
-      },
-      orchestration: {
-        reviewDefault: { provider: 'codex', model: 'gpt-5.4' },
-        sideChatDefault: { provider: 'claude', model: null },
       },
     }
     expect(defaultModelOf(cfg, 'codex')).toEqual({ model: 'gpt-5.4', thinking: 'high' })
@@ -270,15 +264,6 @@ describe('agents', () => {
 
     expect(orchestrationNoteOf(cfg, 'codex')).toBe('Strict review only')
     expect(orchestrationNotePatch('codex', '  ')).toEqual({ providers: { codex: { orchestrationNote: null } } })
-
-    expect(orchestrationTargetOf(cfg, 'reviewDefault')).toEqual({ provider: 'codex', model: 'gpt-5.4' })
-    expect(orchestrationTargetOf(cfg, 'sideChatDefault')).toEqual({ provider: 'claude' })
-    expect(orchestrationTargetPatch('reviewDefault', { provider: 'claude' })).toEqual({
-      orchestration: { reviewDefault: { provider: 'claude', model: null } },
-    })
-    expect(orchestrationTargetPatch('reviewDefault', null)).toEqual({
-      orchestration: { reviewDefault: null },
-    })
   })
 })
 

@@ -4,6 +4,7 @@ import { type DirectModelTarget, type MentionInput, mentionModeId, sendDirectMen
 import {
   type Agent,
   agentOf,
+  type AgentRole,
   type BoardItem,
   boardItemOf,
   boardOf,
@@ -50,7 +51,56 @@ export interface RoutePreview {
   candidates: RouteCandidatePreview[]
 }
 
-export type ContextMode = 'clean' | 'brief' | 'attach' | 'diff'
+export type ContextMode = 'clean' | 'brief' | 'attach' | 'diff' | 'fork'
+
+export type RoleShortcut = 'review' | 'btw'
+
+export type RoleWorkspace = 'shared' | 'isolated'
+
+export type RoleContext = 'clean' | 'brief' | 'diff' | 'fork'
+
+export type ConfiguredAgentRole = AgentRole & {
+  shortcut?: RoleShortcut
+  workspace?: RoleWorkspace
+  context?: RoleContext
+  notifyParent?: boolean
+}
+
+export type ShortcutRoleResolution =
+  | { status: 'ready'; role: ConfiguredAgentRole; provider: Provider }
+  | { status: 'unavailable'; role: ConfiguredAgentRole; provider: Provider }
+  | { status: 'missing' }
+
+export interface RolePermissionInfo {
+  modeId?: string
+  modeLabel: string
+  isReadOnly: boolean
+  workspace: RoleWorkspace
+}
+
+export const ORCHESTRATION_LIMITS = {
+  maxDepth: { path: '/orchestration/maxDepth', defaultValue: 4, min: 1, max: 255 },
+  maxWorkersPerGroup: { path: '/orchestration/maxWorkersPerGroup', defaultValue: 4, min: 1, max: 2_147_483_647 },
+  maxConsecutiveFailures: {
+    path: '/orchestration/maxConsecutiveFailures',
+    defaultValue: 3,
+    min: 1,
+    max: 2_147_483_647,
+  },
+} as const
+
+export type OrchestrationLimitKey = keyof typeof ORCHESTRATION_LIMITS
+
+export interface DelegateRoleState {
+  workspaceKind: 'readonly' | 'shared-writable' | 'isolated'
+  isolation: 'isolated' | 'readonly'
+  contextMode: ContextMode
+  notifyParent: boolean
+  roleForcesReadonly: boolean
+  contextLockedByRole: boolean
+  notifyLockedByRole: boolean
+  rolePerm?: RolePermissionInfo
+}
 
 export type ContextAttachment =
   | { kind: 'message'; text: string; label?: string }
@@ -65,6 +115,7 @@ export interface WorkerContextSpec {
 
 export interface DelegateTargetChoice {
   agentRoleId?: string
+  role?: ConfiguredAgentRole
   provider: string
   model?: string
   modeId?: string
@@ -75,8 +126,7 @@ export type DelegateSpawnEntry = {
   parentAgentId: string
   to?: string
   route?: RouteSpec
-  role: 'worker'
-  isolation: 'isolated' | 'shared-readonly'
+  isolation: 'isolated' | 'shared-readonly' | 'shared'
   modeId?: string
   wakeGroupId?: string
   notifyParent: boolean
@@ -183,6 +233,8 @@ export interface OrchestrationDeps {
   getSession(): Session | null
   notify(message: string, tone?: 'info' | 'error'): void
   defaultMentionMode?(provider: Provider): string | undefined
+  isShortcutProviderReady?(provider: Provider): boolean
+  onShortcutRoleUnavailable?(shortcut: RoleShortcut, status: Exclude<ShortcutRoleResolution, { status: 'ready' }>): void
   onWorkerApplied?(worker: Agent, parent?: Agent): void
   onWorkerOpened?(parentId: string, workerId: string): void
   onWorkerCleanedUp?(workerId: string): void
@@ -301,16 +353,133 @@ export function parseRoutePreview(payload: Record<string, unknown>): RoutePrevie
   }
 }
 
+export function resolveOrchestrationLimit(raw: unknown, key: OrchestrationLimitKey): number {
+  const { defaultValue, min, max } = ORCHESTRATION_LIMITS[key]
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= min && raw <= max ? raw : defaultValue
+}
+
+export function parseOrchestrationLimitInput(raw: string, key: OrchestrationLimitKey): number | null {
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const value = Number(trimmed)
+  const { min, max } = ORCHESTRATION_LIMITS[key]
+  return Number.isSafeInteger(value) && value >= min && value <= max ? value : null
+}
+
+export function findRoleById(
+  providers: readonly Provider[] | undefined,
+  roleId: string,
+): { role: ConfiguredAgentRole; provider: Provider } | undefined {
+  if (!providers || !roleId) return undefined
+  for (const provider of providers) {
+    const roles = provider.roles as readonly ConfiguredAgentRole[] | undefined
+    const role = roles?.find((entry) => entry.id === roleId)
+    if (role) return { role, provider }
+  }
+  return undefined
+}
+
+export function findShortcutRole(
+  providers: readonly Provider[],
+  shortcut: RoleShortcut,
+  isProviderReady: (provider: Provider) => boolean = providerAvailable,
+): ShortcutRoleResolution {
+  for (const provider of providers) {
+    const roles = provider.roles as readonly ConfiguredAgentRole[] | undefined
+    const role = roles?.find((entry) => entry.shortcut === shortcut)
+    if (!role) continue
+    return isProviderReady(provider) ? { status: 'ready', role, provider } : { status: 'unavailable', role, provider }
+  }
+  return { status: 'missing' }
+}
+
+export function describeRolePermissions(role: ConfiguredAgentRole, provider?: Provider): RolePermissionInfo {
+  const modeId = role.modeId || provider?.defaultMode || provider?.modes[0]?.id
+  const matchedMode = modeId ? provider?.modes.find((m) => m.id === modeId) : undefined
+  const modeLabel = matchedMode?.label || modeId || 'Provider default'
+  const fam = provider ? providerFamily(provider.id, [provider]) : providerFamily(role.provider)
+  const readOnlyMode = provider?.capabilities?.readOnlyMode
+  const isReadOnly =
+    (!!modeId && !!readOnlyMode && modeId === readOnlyMode) || (!!modeId && modeRank(fam, modeId, provider) === 0)
+  const workspace: RoleWorkspace = role.workspace === 'shared' ? 'shared' : 'isolated'
+  return { modeId, modeLabel, isReadOnly, workspace }
+}
+
+export function shortcutRoleUnavailableMessage(
+  shortcut: RoleShortcut,
+  status: Exclude<ShortcutRoleResolution, { status: 'ready' }>,
+): string {
+  if (shortcut === 'review') {
+    return status.status === 'unavailable'
+      ? tf(
+          'The role assigned to Review changes (@{}) uses an unavailable provider. Reassign it in Settings → Roles.',
+          status.role.name,
+        )
+      : t('No role is assigned to Review changes. Assign one in Settings → Roles.')
+  }
+  return status.status === 'unavailable'
+    ? tf(
+        'The role assigned to /btw (@{}) uses an unavailable provider. Reassign it in Settings → Roles.',
+        status.role.name,
+      )
+    : t('No role is assigned to /btw. Assign one in Settings → Roles.')
+}
+
+export function buildShortcutReviewPrompt(focus?: string, paths?: readonly string[]): string {
+  const scopeNote =
+    paths && paths.length > 0
+      ? `Focus files:\n${paths
+          .slice(0, 30)
+          .map((p) => `- ${p}`)
+          .join('\n')}`
+      : ''
+  const focusNote = focus?.trim() ? `Extra focus: ${focus.trim()}` : ''
+  return ['Review the current changes.', scopeNote, focusNote].filter(Boolean).join('\n\n')
+}
+
+export function resolveDelegateRoleState(opts: {
+  role?: ConfiguredAgentRole
+  provider?: Provider
+  userIsolation: 'isolated' | 'readonly'
+  userContextMode: ContextMode
+  userNotifyParent: boolean
+  hasGitChanges: boolean
+}): DelegateRoleState {
+  const rolePerm = opts.role ? describeRolePermissions(opts.role, opts.provider) : undefined
+  const roleForcesReadonly = opts.role?.workspace === 'shared' && rolePerm?.isReadOnly === true
+  const isolation: 'isolated' | 'readonly' = roleForcesReadonly ? 'readonly' : opts.userIsolation
+  const workspaceKind: DelegateRoleState['workspaceKind'] =
+    isolation === 'readonly' ? 'readonly' : opts.role?.workspace === 'shared' ? 'shared-writable' : 'isolated'
+  const contextLockedByRole = !!opts.role?.context
+  const contextMode: ContextMode = opts.role?.context
+    ? opts.role.context
+    : opts.userContextMode === 'diff' && !opts.hasGitChanges
+      ? 'clean'
+      : opts.userContextMode
+  const notifyLockedByRole = opts.role?.notifyParent !== undefined
+  const notifyParent = notifyLockedByRole ? opts.role!.notifyParent! : opts.userNotifyParent
+  return {
+    workspaceKind,
+    isolation,
+    contextMode,
+    notifyParent,
+    roleForcesReadonly,
+    contextLockedByRole,
+    notifyLockedByRole,
+    ...(rolePerm ? { rolePerm } : {}),
+  }
+}
+
 export function planDelegateSpawns(opts: PlanDelegateSpawnsOptions): DelegateSpawnEntry[] {
   const trimmed = opts.prompt.trim()
   if (!trimmed) return []
   const isolation = opts.isolation === 'readonly' ? 'shared-readonly' : 'isolated'
+  const attachments =
+    opts.context?.attachments && opts.context.attachments.length > 0 ? opts.context.attachments : undefined
   const contextPayload: WorkerContextSpec | undefined = opts.context
     ? {
         mode: opts.context.mode,
-        ...(opts.context.attachments && opts.context.attachments.length > 0
-          ? { attachments: opts.context.attachments }
-          : {}),
+        ...(attachments ? { attachments } : {}),
         ...(opts.context.includeDiff ? { includeDiff: true } : {}),
       }
     : undefined
@@ -320,7 +489,6 @@ export function planDelegateSpawns(opts: PlanDelegateSpawnsOptions): DelegateSpa
       {
         parentAgentId: opts.parent.id,
         route: opts.route,
-        role: 'worker',
         isolation,
         notifyParent: opts.notifyParent,
         label: opts.label?.trim() || trimmed.slice(0, 42),
@@ -341,19 +509,32 @@ export function planDelegateSpawns(opts: PlanDelegateSpawnsOptions): DelegateSpa
     return baseLabel ? `${baseLabel} · ${pLabel}` : `${pLabel} · ${trimmed.slice(0, 28)}`
   }
 
-  return targets.map((target) => ({
-    parentAgentId: opts.parent.id,
-    ...(target.agentRoleId ? { agentRoleId: target.agentRoleId } : {}),
-    to: !target.agentRoleId && target.model ? `${target.provider}:${target.model}` : target.provider,
-    role: 'worker',
-    isolation,
-    ...(opts.isolation === 'isolated' && target.modeId ? { modeId: target.modeId } : {}),
-    ...(wakeGroupId ? { wakeGroupId } : {}),
-    notifyParent: opts.notifyParent,
-    label: labelFor(target.provider),
-    prompt: trimmed,
-    ...(contextPayload ? { context: contextPayload } : {}),
-  }))
+  return targets.map((target) => {
+    const role =
+      target.role ?? (target.agentRoleId ? findRoleById(opts.providers, target.agentRoleId)?.role : undefined)
+    const agentRoleId = target.agentRoleId ?? role?.id
+    const entryIsolation: 'isolated' | 'shared-readonly' | 'shared' =
+      opts.isolation === 'readonly' ? 'shared-readonly' : role?.workspace === 'shared' ? 'shared' : 'isolated'
+    const entryContext: WorkerContextSpec | undefined = role?.context
+      ? {
+          mode: role.context,
+          ...(attachments ? { attachments } : {}),
+        }
+      : contextPayload
+    const entryNotifyParent = role?.notifyParent !== undefined ? role.notifyParent : opts.notifyParent
+    return {
+      parentAgentId: opts.parent.id,
+      ...(agentRoleId ? { agentRoleId } : {}),
+      to: !agentRoleId && target.model ? `${target.provider}:${target.model}` : target.provider,
+      isolation: entryIsolation,
+      ...(!agentRoleId && opts.isolation === 'isolated' && target.modeId ? { modeId: target.modeId } : {}),
+      ...(wakeGroupId ? { wakeGroupId } : {}),
+      notifyParent: entryNotifyParent,
+      label: labelFor(target.provider),
+      prompt: trimmed,
+      ...(entryContext ? { context: entryContext } : {}),
+    }
+  })
 }
 
 export function pickDefaultCompareWorkers(workers: readonly Agent[], maxCols = 3): string[] {
@@ -826,6 +1007,52 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
     return created
   }
 
+  const notifyShortcutUnavailable = (
+    shortcut: RoleShortcut,
+    status: Exclude<ShortcutRoleResolution, { status: 'ready' }>,
+  ) => {
+    if (deps.onShortcutRoleUnavailable) deps.onShortcutRoleUnavailable(shortcut, status)
+    else deps.notify(shortcutRoleUnavailableMessage(shortcut, status), 'error')
+  }
+
+  async function spawnShortcutReview(parent: Agent, focus?: string, paths?: string[]): Promise<Agent | null> {
+    const s = deps.getSession()
+    if (!s) return null
+    const providers = s.store.getState().providers
+    const resolved = findShortcutRole(providers, 'review', deps.isShortcutProviderReady)
+    if (resolved.status !== 'ready') {
+      notifyShortcutUnavailable('review', resolved)
+      return null
+    }
+    const { role, provider } = resolved
+    const trimmedFocus = focus?.trim()
+    const perm = describeRolePermissions(role, provider)
+    try {
+      const payload = await s.client.request(
+        'agent.worker.spawn.request',
+        {
+          parentAgentId: parent.id,
+          to: role.provider,
+          agentRoleId: role.id,
+          roleShortcut: 'review',
+          label: trimmedFocus ? `Review · ${trimmedFocus.slice(0, 42)}` : `Review · ${role.name}`,
+          prompt: buildShortcutReviewPrompt(trimmedFocus, paths),
+        },
+        60_000,
+      )
+      const worker = agentOf(payload.agent)
+      if (worker) {
+        s.upsertAgent(worker)
+        deps.onWorkerOpened?.(parent.id, worker.id)
+        deps.notify(tf('Started @{} ({}) in {}', role.name, t(perm.modeLabel), provider.label))
+      }
+      return worker
+    } catch (error) {
+      failed(t('Could not start review'))(error)
+      return null
+    }
+  }
+
   async function spawnReviewWorker(
     parent: Agent,
     provider: string,
@@ -860,8 +1087,9 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
         {
           parentAgentId: parent.id,
           to: model ? `${provider}:${model}` : provider,
-          role: 'reviewer',
+          origin: 'review',
           isolation: 'shared-readonly',
+          context: { mode: 'diff' },
           notifyParent,
           label: `Review · ${pLabel}`,
           prompt,
@@ -890,16 +1118,52 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
     const s = deps.getSession()
     const trimmed = prompt.trim()
     if (!s || !trimmed) return null
-    const targetProvider = provider || parent.provider
-    const targetModel = model ?? (targetProvider === parent.provider ? parent.model : undefined)
+    if (!provider) {
+      const providers = s.store.getState().providers
+      const resolved = findShortcutRole(providers, 'btw', deps.isShortcutProviderReady)
+      if (resolved.status !== 'ready') {
+        notifyShortcutUnavailable('btw', resolved)
+        return null
+      }
+      const { role, provider: boundProvider } = resolved
+      const perm = describeRolePermissions(role, boundProvider)
+      try {
+        const payload = await s.client.request(
+          'agent.worker.spawn.request',
+          {
+            parentAgentId: parent.id,
+            to: role.provider,
+            agentRoleId: role.id,
+            roleShortcut: 'btw',
+            label: trimmed.slice(0, 48),
+            prompt: trimmed,
+          },
+          60_000,
+        )
+        const worker = agentOf(payload.agent)
+        if (worker) {
+          s.upsertAgent(worker)
+          deps.onWorkerOpened?.(parent.id, worker.id)
+          if (!perm.isReadOnly) {
+            deps.notify(tf('Started @{} ({}) in {}', role.name, t(perm.modeLabel), boundProvider.label))
+          }
+        }
+        return worker
+      } catch (error) {
+        failed(t('Could not start side chat'))(error)
+        return null
+      }
+    }
+    const targetModel = model ?? (provider === parent.provider ? parent.model : undefined)
     try {
       const payload = await s.client.request(
         'agent.worker.spawn.request',
         {
           parentAgentId: parent.id,
-          to: targetModel ? `${targetProvider}:${targetModel}` : targetProvider,
-          role: 'side',
+          to: targetModel ? `${provider}:${targetModel}` : provider,
+          origin: 'side',
           isolation: 'shared-readonly',
+          context: { mode: 'fork' },
           notifyParent: false,
           label: trimmed.slice(0, 48),
           prompt: trimmed,
@@ -974,6 +1238,7 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
     lastAssistantReply,
     previewRoute,
     spawnDelegatedWorkers,
+    spawnShortcutReview,
     spawnReviewWorker,
     spawnSideChat,
     prepareHandoffBrief,

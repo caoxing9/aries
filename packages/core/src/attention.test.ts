@@ -578,4 +578,43 @@ describe('globalAttentionSummary', () => {
       'w-cb-unread',
     ])
   })
+
+  it('honors per-agent workerFailureLimit while preserving legacy default 3 when unset', () => {
+    const raisedNotTripped = agent({
+      id: 'raised-ok',
+      status: 'idle',
+      consecutiveWorkerFailures: 3,
+      workerFailureLimit: 5,
+    })
+    const raisedTripped = agent({
+      id: 'raised-tripped',
+      status: 'idle',
+      consecutiveWorkerFailures: 5,
+      workerFailureLimit: 5,
+    })
+    const loweredTripped = agent({
+      id: 'lowered-tripped',
+      status: 'idle',
+      consecutiveWorkerFailures: 1,
+      workerFailureLimit: 1,
+    })
+    const legacyTripped = agent({
+      id: 'legacy-tripped',
+      status: 'idle',
+      consecutiveWorkerFailures: 3,
+    })
+
+    expect(isCollaborationPaused(raisedNotTripped)).toBe(false)
+    expect(isCollaborationPaused(raisedTripped)).toBe(true)
+    expect(isCollaborationPaused(loweredTripped)).toBe(true)
+    expect(isCollaborationPaused(legacyTripped)).toBe(true)
+
+    const summary = globalAttentionSummary({
+      'raised-ok': raisedNotTripped,
+      'raised-tripped': raisedTripped,
+      'lowered-tripped': loweredTripped,
+      'legacy-tripped': legacyTripped,
+    })
+    expect(summary.problems.map((a) => a.id).sort()).toEqual(['legacy-tripped', 'lowered-tripped', 'raised-tripped'])
+  })
 })

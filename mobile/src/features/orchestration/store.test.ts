@@ -135,6 +135,25 @@ describe('mobile orchestration attention integration', () => {
     expect(globalAttentionCount(agents)).toBe(3)
     expect(rowStatus(parent, agents)).toBe('needs-you')
   })
+
+  it('respects custom workerFailureLimit in globalAttentionSummary while keeping legacy default 3', () => {
+    const raised = makeAgent({
+      id: 'raised',
+      consecutiveWorkerFailures: 3,
+      workerFailureLimit: 5,
+    })
+    const lowered = makeAgent({
+      id: 'lowered',
+      consecutiveWorkerFailures: 1,
+      workerFailureLimit: 1,
+    })
+    const legacy = makeAgent({
+      id: 'legacy',
+      consecutiveWorkerFailures: 3,
+    })
+    const summary = globalAttentionSummary({ raised, lowered, legacy })
+    expect(summary.problems.map((a) => a.id).sort()).toEqual(['legacy', 'lowered'])
+  })
 })
 
 describe('mobile display-first squad summary, priority ordering, and primary CTA', () => {

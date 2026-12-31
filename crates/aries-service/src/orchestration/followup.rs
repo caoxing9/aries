@@ -484,8 +484,7 @@ pub(super) async fn send(shared: &Shared, request: &Value) -> Result<Value, Stri
     };
 
     let mut review = None;
-    if record["lineage"]["role"] == "reviewer"
-        && record["lineage"]["isolation"] == "shared-readonly"
+    if record["lineage"]["isolation"] == "shared-readonly"
         && record["lineage"]["visibility"] == "supervised"
         && record["pendingHandoff"].is_null()
         && record["archivedAt"].is_null()

@@ -12,7 +12,6 @@ import {
   FolderOpen,
   FolderTree,
   KeyRound,
-  MessageSquareDashed,
   MessageSquareText,
   Monitor,
   Minus,
@@ -34,7 +33,12 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { APP_ICONS, type AppIconId } from '@aries/core/appIcons'
 import { experimentsAbout } from '@aries/core/experiments'
 import { isBottomTurnDuration, isTopTurnDuration, type TurnDurationPlacement } from '@aries/core/fold'
-import { providerAvailable } from '@aries/core/model'
+import {
+  ORCHESTRATION_LIMITS,
+  type OrchestrationLimitKey,
+  parseOrchestrationLimitInput,
+  resolveOrchestrationLimit,
+} from '@aries/core/orchestration'
 import { tookLabel } from '@aries/core/text'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -102,13 +106,6 @@ import { MemorySection } from './SettingsMemory'
 import { RolesSection } from './SettingsRoles'
 import { SkillsSection } from './SettingsSkills'
 import {
-  offeredModels,
-  type OrchestrationTarget,
-  orchestrationTargetOf,
-  orchestrationTargetPatch,
-  sortProviderModels,
-} from './agentsLib'
-import {
   SAdvanced,
   SBlock,
   SCard,
@@ -121,7 +118,7 @@ import {
   Seg,
   SettingsHighlightProvider,
 } from './settingsKit'
-import { configAt, isThisMac, loadConfig, patchConfig, setConfig, usePages } from './store'
+import { configAt, isThisMac, loadConfig, setConfig, usePages } from './store'
 import { setTodoEnabled } from '../todos/store'
 import { chordLabel } from './keys'
 import { setRecordingKey } from './shortcuts'
@@ -308,7 +305,7 @@ const SEARCH_ITEMS: SearchItem[] = [
     tab: 'roles',
     label: 'Agent roles',
     keywords:
-      'roles agent role @ mention model thinking safety mode permissions instructions 角色 智能体 提及 模型 思考等级 安全等级 权限 指令',
+      'roles agent role @ mention model thinking safety mode permissions instructions btw side chat review shortcut 角色 智能体 提及 模型 思考等级 安全等级 权限 指令 快捷 侧边聊 旁聊 审查',
   },
   {
     id: 'orchestration-enabled',
@@ -346,13 +343,30 @@ const SEARCH_ITEMS: SearchItem[] = [
     label: 'Sub-agent naming',
     keywords: 'name format template prefix number sequence role provider model 命名 格式 规则 序号 角色',
   },
-  { id: 'default-side-chat', tab: 'orchestration', label: 'Default side chat', keywords: 'btw quick question 侧边聊' },
   { id: 'worker-timeout', tab: 'orchestration', label: 'Worker timeout', keywords: 'stalled advanced 超时 高级' },
   {
     id: 'peer-message-limit',
     tab: 'orchestration',
     label: 'Cross-conversation message limit',
     keywords: 'peer_limit peerMessageLimit mentions unlimited advanced 跨对话 消息 次数 提及 不限 高级',
+  },
+  {
+    id: 'max-depth',
+    tab: 'orchestration',
+    label: 'Max delegation depth',
+    keywords: 'maxDepth depth nested auto delegate advanced 最大 委派 深度 嵌套 自动 高级',
+  },
+  {
+    id: 'max-workers-per-group',
+    tab: 'orchestration',
+    label: 'Max workers per group',
+    keywords: 'maxWorkersPerGroup group parallel wave workers advanced 每组 并行 子智能体 上限 自动 高级',
+  },
+  {
+    id: 'max-consecutive-failures',
+    tab: 'orchestration',
+    label: 'Consecutive failure limit',
+    keywords: 'maxConsecutiveFailures circuit breaker failures pause advanced 连续 失败 熔断 暂停 自动 高级',
   },
   {
     id: 'env-vars',
@@ -610,7 +624,9 @@ export function SettingsPage({ params }: { params?: Record<string, string> }) {
                   </SSection>
                 )}
                 {tab === 'roles' && <RolesSection />}
-                {tab === 'orchestration' && <OrchestrationSettingsCard />}
+                {tab === 'orchestration' && (
+                  <OrchestrationSettingsCard onOpenRoles={() => jumpTo('roles', 'agent-roles')} />
+                )}
                 {tab === 'environment' && <EnvironmentSection />}
                 {tab === 'skills' && <SkillsSection />}
                 {tab === 'memory' && <MemorySection />}
@@ -683,55 +699,6 @@ function LidRow() {
       )}
     </>
   )
-}
-
-function SideChatTargetSelect() {
-  const autoLabel = t('Current conversation')
-  const providers = useApp((s) => s.providers)
-  const config = usePages((s) => s.config)
-  const s = useSettings()
-  const current = orchestrationTargetOf(config, 'sideChatDefault')
-  const available = providers.filter(providerAvailable)
-  const p = current ? providers.find((x) => x.id === current.provider) : undefined
-  const m = p && current?.model ? offeredModels(p).find((mm) => mm.id === current.model) : undefined
-  const label = !current
-    ? autoLabel
-    : m && p
-      ? `${m.name} · ${p.label}`
-      : p
-        ? p.label
-        : current.model || current.provider
-  const pick = (choice: OrchestrationTarget | null) =>
-    void patchConfig(orchestrationTargetPatch('sideChatDefault', choice), t('Could not save the setting'))
-  const groups = [
-    {
-      items: [
-        {
-          id: 'auto',
-          label: autoLabel,
-          hint: t("Use the current conversation's provider and model"),
-          checked: !current,
-          onSelect: () => pick(null),
-        },
-      ],
-    },
-    ...available
-      .map((x) => {
-        const isFav = (id: string) => s.favoriteModels.includes(`${x.id}:${id}`)
-        const list = sortProviderModels(offeredModels(x), (mm) => mm.id, isFav, s.modelOrder[x.id] ?? [], true)
-        return {
-          heading: x.label,
-          items: list.map((mm) => ({
-            id: `${x.id}:${mm.id}`,
-            label: mm.name,
-            checked: !!current && current.provider === x.id && current.model === mm.id,
-            onSelect: () => pick({ provider: x.id, model: mm.id }),
-          })),
-        }
-      })
-      .filter((g) => g.items.length > 0),
-  ]
-  return <Select icon={<MessageSquareDashed />} label={label} groups={groups} ariaLabel={t('Default side chat')} />
 }
 
 function SystemPromptCard() {
@@ -937,151 +904,236 @@ function ContinueAfterLimitRow() {
   )
 }
 
-function OrchestrationSettingsCard() {
+function OrchestrationSettingsCard({ onOpenRoles }: { onOpenRoles: () => void }) {
   const s = useSettings()
   const config = usePages((s) => s.config)
   const rawEnabled = config ? configAt(config, '/orchestration/enabled') : undefined
   const enabled = typeof rawEnabled === 'boolean' ? rawEnabled : true
-  const sideChat = orchestrationTargetOf(config, 'sideChatDefault')
   const rawTimeout = config ? configAt(config, '/orchestration/workerTimeoutSecs') : undefined
   const timeoutSecs = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) ? rawTimeout : 1800
   const timeoutChoice = timeoutSecs === 0 ? '0' : timeoutSecs <= 900 ? '900' : timeoutSecs <= 1800 ? '1800' : '3600'
   return (
-    <SCard>
-      <SRow
-        id="orchestration-enabled"
-        title={t('Cross-provider collaboration')}
-        hint={t('Allow agents to share tasks with other available providers')}
-        reset={
-          !enabled ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() => void setConfig('/orchestration/enabled', true)}
-            />
-          ) : null
-        }
-      >
-        <Switch
-          checked={enabled}
-          onCheckedChange={(on) => void setConfig('/orchestration/enabled', on)}
-          aria-label={t('Cross-provider collaboration')}
-        />
-      </SRow>
-      <SRow
-        id="subtasks-display"
-        title={t('Subtasks display')}
-        hint={t('Where delegated workers, reviews, and side chats appear')}
-        reset={
-          s.orchestrationDisplay !== defaultSettings.orchestrationDisplay ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() => updateSettings({ orchestrationDisplay: defaultSettings.orchestrationDisplay })}
-            />
-          ) : null
-        }
-      >
-        <Seg<OrchestrationDisplay>
-          label={t('Subtasks display')}
-          value={s.orchestrationDisplay}
-          onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
-          options={[
-            { id: 'inline', label: t('In conversation') },
-            { id: 'sidebar-tree', label: t('Sidebar tree') },
-          ]}
-        />
-      </SRow>
-      <SRow
-        id="show-completed-subtasks"
-        title={t('Show completed sub-agents')}
-        hint={t(
-          'Keep completed sub-agents visible in the conversation bar and sidebar tree. Turn off to auto-hide them once finished',
-        )}
-        reset={
-          s.showCompletedSubtasks !== defaultSettings.showCompletedSubtasks ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() => updateSettings({ showCompletedSubtasks: defaultSettings.showCompletedSubtasks })}
-            />
-          ) : null
-        }
-      >
-        <Switch
-          checked={s.showCompletedSubtasks}
-          onCheckedChange={(showCompletedSubtasks) => updateSettings({ showCompletedSubtasks })}
-          aria-label={t('Show completed sub-agents')}
-        />
-      </SRow>
-      <SidebarTreeMaxVisibleRow />
-      <SRow
-        id="subtask-sort-order"
-        title={t('Sub-agent order')}
-        hint={t('Order sub-agents from newest to oldest or oldest to newest')}
-        reset={
-          s.subtaskSortOrder !== defaultSettings.subtaskSortOrder ? (
-            <SResetButton
-              label={t('Reset to default')}
-              onClick={() => updateSettings({ subtaskSortOrder: defaultSettings.subtaskSortOrder })}
-            />
-          ) : null
-        }
-      >
-        <Seg<SubtaskSortOrder>
-          label={t('Sub-agent order')}
-          value={s.subtaskSortOrder}
-          onChange={(subtaskSortOrder) => updateSettings({ subtaskSortOrder })}
-          options={[
-            { id: 'asc', label: t('Ascending') },
-            { id: 'desc', label: t('Descending') },
-          ]}
-        />
-      </SRow>
-      <SubtaskNameFormatRow />
-      <SAdvanced label={t('Advanced')} targetIds={['default-side-chat', 'worker-timeout', 'peer-message-limit']}>
+    <div className="flex flex-col gap-3">
+      <SCard>
         <SRow
-          id="default-side-chat"
-          title={t('Default side chat')}
-          hint={t('Model used by default for /btw quick questions')}
+          id="orchestration-enabled"
+          title={t('Cross-provider collaboration')}
+          hint={t('Allow agents to share tasks with other available providers')}
           reset={
-            sideChat ? (
+            !enabled ? (
               <SResetButton
                 label={t('Reset to default')}
-                onClick={() =>
-                  void patchConfig(orchestrationTargetPatch('sideChatDefault', null), t('Could not save the setting'))
-                }
+                onClick={() => void setConfig('/orchestration/enabled', true)}
               />
             ) : null
           }
         >
-          {config ? <SideChatTargetSelect /> : <Spinner />}
+          <Switch
+            checked={enabled}
+            onCheckedChange={(on) => void setConfig('/orchestration/enabled', on)}
+            aria-label={t('Cross-provider collaboration')}
+          />
         </SRow>
         <SRow
-          id="worker-timeout"
-          title={t('Worker timeout')}
-          hint={t('Stop stalled delegated workers after this long so the main thread never hangs')}
+          id="subtasks-display"
+          title={t('Subtasks display')}
+          hint={t('Where delegated workers, reviews, and side chats appear')}
           reset={
-            timeoutChoice !== '1800' ? (
+            s.orchestrationDisplay !== defaultSettings.orchestrationDisplay ? (
               <SResetButton
                 label={t('Reset to default')}
-                onClick={() => void setConfig('/orchestration/workerTimeoutSecs', 1800)}
+                onClick={() => updateSettings({ orchestrationDisplay: defaultSettings.orchestrationDisplay })}
               />
             ) : null
           }
         >
-          <Seg<'900' | '1800' | '3600' | '0'>
-            label={t('Worker timeout')}
-            value={timeoutChoice}
-            onChange={(v) => void setConfig('/orchestration/workerTimeoutSecs', Number(v))}
+          <Seg<OrchestrationDisplay>
+            label={t('Subtasks display')}
+            value={s.orchestrationDisplay}
+            onChange={(orchestrationDisplay) => updateSettings({ orchestrationDisplay })}
             options={[
-              { id: '900', label: t('15 min') },
-              { id: '1800', label: t('30 min') },
-              { id: '3600', label: t('60 min') },
-              { id: '0', label: t('Off') },
+              { id: 'inline', label: t('In conversation') },
+              { id: 'sidebar-tree', label: t('Sidebar tree') },
             ]}
           />
         </SRow>
-        <PeerMessageLimitRow />
-      </SAdvanced>
-    </SCard>
+        <SRow
+          id="show-completed-subtasks"
+          title={t('Show completed sub-agents')}
+          hint={t(
+            'Keep completed sub-agents visible in the conversation bar and sidebar tree. Turn off to auto-hide them once finished',
+          )}
+          reset={
+            s.showCompletedSubtasks !== defaultSettings.showCompletedSubtasks ? (
+              <SResetButton
+                label={t('Reset to default')}
+                onClick={() => updateSettings({ showCompletedSubtasks: defaultSettings.showCompletedSubtasks })}
+              />
+            ) : null
+          }
+        >
+          <Switch
+            checked={s.showCompletedSubtasks}
+            onCheckedChange={(showCompletedSubtasks) => updateSettings({ showCompletedSubtasks })}
+            aria-label={t('Show completed sub-agents')}
+          />
+        </SRow>
+        <SidebarTreeMaxVisibleRow />
+        <SRow
+          id="subtask-sort-order"
+          title={t('Sub-agent order')}
+          hint={t('Order sub-agents from newest to oldest or oldest to newest')}
+          reset={
+            s.subtaskSortOrder !== defaultSettings.subtaskSortOrder ? (
+              <SResetButton
+                label={t('Reset to default')}
+                onClick={() => updateSettings({ subtaskSortOrder: defaultSettings.subtaskSortOrder })}
+              />
+            ) : null
+          }
+        >
+          <Seg<SubtaskSortOrder>
+            label={t('Sub-agent order')}
+            value={s.subtaskSortOrder}
+            onChange={(subtaskSortOrder) => updateSettings({ subtaskSortOrder })}
+            options={[
+              { id: 'asc', label: t('Ascending') },
+              { id: 'desc', label: t('Descending') },
+            ]}
+          />
+        </SRow>
+        <SubtaskNameFormatRow />
+        <SAdvanced
+          label={t('Advanced')}
+          targetIds={[
+            'worker-timeout',
+            'peer-message-limit',
+            'max-depth',
+            'max-workers-per-group',
+            'max-consecutive-failures',
+          ]}
+        >
+          <SRow
+            id="worker-timeout"
+            title={t('Worker timeout')}
+            hint={t('Stop stalled delegated workers after this long so the main thread never hangs')}
+            reset={
+              timeoutChoice !== '1800' ? (
+                <SResetButton
+                  label={t('Reset to default')}
+                  onClick={() => void setConfig('/orchestration/workerTimeoutSecs', 1800)}
+                />
+              ) : null
+            }
+          >
+            <Seg<'900' | '1800' | '3600' | '0'>
+              label={t('Worker timeout')}
+              value={timeoutChoice}
+              onChange={(v) => void setConfig('/orchestration/workerTimeoutSecs', Number(v))}
+              options={[
+                { id: '900', label: t('15 min') },
+                { id: '1800', label: t('30 min') },
+                { id: '3600', label: t('60 min') },
+                { id: '0', label: t('Off') },
+              ]}
+            />
+          </SRow>
+          <PeerMessageLimitRow />
+          <OrchestrationLimitRow
+            id="max-depth"
+            limitKey="maxDepth"
+            title={t('Max delegation depth')}
+            hint={t(
+              'Maximum nested depth for automatic agent delegation (1–255). Applies only to automatic delegation.',
+            )}
+          />
+          <OrchestrationLimitRow
+            id="max-workers-per-group"
+            limitKey="maxWorkersPerGroup"
+            title={t('Max workers per group')}
+            hint={t('Maximum parallel workers an agent can spawn in one group. Applies only to automatic delegation.')}
+          />
+          <OrchestrationLimitRow
+            id="max-consecutive-failures"
+            limitKey="maxConsecutiveFailures"
+            title={t('Consecutive failure limit')}
+            hint={t(
+              'Pause automatic delegation after this many consecutive worker failures. Applies only to automatic delegation.',
+            )}
+          />
+        </SAdvanced>
+      </SCard>
+      <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
+        <span>{t('Default roles for Review changes and /btw live in Roles.')}</span>
+        <button
+          type="button"
+          onClick={onOpenRoles}
+          className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+        >
+          {t('Open Roles')}
+          <ArrowRight className="size-(--icon-sm)" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function OrchestrationLimitRow({
+  id,
+  limitKey,
+  title,
+  hint,
+}: {
+  id: string
+  limitKey: OrchestrationLimitKey
+  title: string
+  hint: string
+}) {
+  const config = usePages((s) => s.config)
+  const { path, defaultValue, min, max } = ORCHESTRATION_LIMITS[limitKey]
+  const limit = resolveOrchestrationLimit(configAt(config, path), limitKey)
+  const hintId = `${id}-hint`
+  return (
+    <SRow
+      id={id}
+      title={title}
+      hint={<span id={hintId}>{hint}</span>}
+      reset={
+        limit !== defaultValue && (
+          <SResetButton label={t('Reset to default')} onClick={() => void setConfig(path, defaultValue)} />
+        )
+      }
+    >
+      <Input
+        key={limit}
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        disabled={!config}
+        defaultValue={limit}
+        aria-label={title}
+        aria-describedby={hintId}
+        onBlur={({ currentTarget: input }) => {
+          const next = parseOrchestrationLimitInput(input.value, limitKey)
+          if (next === null) {
+            input.value = String(limit)
+            return
+          }
+          input.value = String(next)
+          if (next !== limit) void setConfig(path, next)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            e.currentTarget.value = String(limit)
+            e.currentTarget.blur()
+          }
+        }}
+        className="h-8 w-24 text-center font-mono text-sm tabular-nums"
+      />
+    </SRow>
   )
 }
 

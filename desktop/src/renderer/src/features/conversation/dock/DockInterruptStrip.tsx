@@ -3,8 +3,7 @@ import { useEffect, useState } from 'react'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { t, tf } from '@/i18n'
-import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import type { Agent } from '@aries/core/model'
+import { type Agent, isWorkerFailureBreakerTripped } from '@aries/core/model'
 import { dismissProblem, resumeCollaboration } from '../../orchestration'
 import { Spark } from '../../shell/StatusMark'
 import type { CommandDockModel } from './useCommandDockModel'
@@ -24,7 +23,7 @@ export function DockInterruptStrip({ agent, model }: { agent: Agent; model: Comm
       >
         <AlertTriangle className="size-(--icon-sm) shrink-0 text-(--warn)" />
         <span className="min-w-0 flex-1 truncate text-foreground">
-          {(agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+          {isWorkerFailureBreakerTripped(agent)
             ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
             : t('Worker collaboration paused after stop')}
         </span>

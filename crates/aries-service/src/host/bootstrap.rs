@@ -18,10 +18,12 @@ use tokio::sync::broadcast;
 impl Host {
     pub fn new(home: PathBuf, mut state: State) -> io::Result<Self> {
         state.reconcile();
-        let config = crate::config::read(&home)?;
+        let config = crate::roles::initialize(&home)?;
+        let limits = crate::orchestration::Limits::from_config(&config);
         let mut interrupted_deliveries: Vec<(String, Value)> = Vec::new();
         let mut legacy_peer_deliveries: Vec<(String, Value)> = Vec::new();
         for (agent_id, agent) in state.agents.iter_mut() {
+            limits.sync_failure_limit(agent);
             let legacy_inbox = agent
                 .as_object_mut()
                 .and_then(|record| record.remove("peerInbox"));

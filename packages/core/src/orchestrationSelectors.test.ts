@@ -307,6 +307,29 @@ describe('summarizeSquadFromWorkers', () => {
     expect(solo.breakerTripped).toBe(false)
     expect(solo.paused).toBe(false)
   })
+
+  it('respects custom workerFailureLimit when reporting breakerTripped and paused', () => {
+    const underLimit = summarizeSquadFromWorkers(
+      makeAgent({ id: 'p-high', provider: 'claude', consecutiveWorkerFailures: 3, workerFailureLimit: 5 }),
+      [],
+    )
+    expect(underLimit.breakerTripped).toBe(false)
+    expect(underLimit.paused).toBe(false)
+
+    const atHigherLimit = summarizeSquadFromWorkers(
+      makeAgent({ id: 'p-high-hit', provider: 'claude', consecutiveWorkerFailures: 5, workerFailureLimit: 5 }),
+      [],
+    )
+    expect(atHigherLimit.breakerTripped).toBe(true)
+    expect(atHigherLimit.paused).toBe(true)
+
+    const atLowerLimit = summarizeSquadFromWorkers(
+      makeAgent({ id: 'p-low-hit', provider: 'claude', consecutiveWorkerFailures: 1, workerFailureLimit: 1 }),
+      [],
+    )
+    expect(atLowerLimit.breakerTripped).toBe(true)
+    expect(atLowerLimit.paused).toBe(true)
+  })
 })
 
 describe('resolveWorkerPrimaryAction', () => {

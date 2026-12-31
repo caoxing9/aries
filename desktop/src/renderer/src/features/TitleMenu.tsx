@@ -240,7 +240,7 @@ export function TitleMenu({ title, workspace, agent }: { title: string; workspac
               <Lettered icon={<Pencil />} label={t('Rename')} letter="R" onSelect={() => (renameNext.current = true)} />
               <Lettered
                 icon={<MessageSquareDashed />}
-                label={t('Side chat (/btw)')}
+                label={t('Side chat · /btw')}
                 letter="S"
                 onSelect={() => openSideChatDialog(agent)}
               />

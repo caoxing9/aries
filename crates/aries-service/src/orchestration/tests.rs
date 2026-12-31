@@ -52,42 +52,25 @@ fn mcp_tool_schema_stays_well_under_1kb_antigravity_limit() {
 }
 
 #[test]
-fn isolation_defaults_protect_readonly_reviews_and_isolate_writes() {
+fn isolation_depends_on_workspace_and_git_availability() {
     assert_eq!(
-        normalize_isolation(None, "reviewer", true),
+        normalize_isolation(Some("shared-readonly"), true),
         "shared-readonly"
     );
+    assert_eq!(normalize_isolation(None, true), "worktree");
+    assert_eq!(normalize_isolation(None, false), "isolated-dir");
+    assert_eq!(normalize_isolation(Some("isolated"), true), "worktree");
+    assert_eq!(normalize_isolation(Some("isolated"), false), "isolated-dir");
     assert_eq!(
-        normalize_isolation(Some("worktree"), "reviewer", true),
-        "shared-readonly"
-    );
-    assert_eq!(normalize_isolation(None, "side", true), "shared-readonly");
-    assert_eq!(normalize_isolation(None, "worker", true), "worktree");
-    assert_eq!(normalize_isolation(None, "worker", false), "isolated-dir");
-    assert_eq!(
-        normalize_isolation(Some("isolated"), "worker", true),
-        "worktree"
-    );
-    assert_eq!(
-        normalize_isolation(Some("isolated"), "worker", false),
+        normalize_isolation(Some("isolated-dir"), true),
         "isolated-dir"
     );
     assert_eq!(
-        normalize_isolation(Some("isolated-dir"), "worker", true),
-        "isolated-dir"
-    );
-    assert_eq!(
-        normalize_isolation(Some("readonly"), "worker", true),
+        normalize_isolation(Some("readonly"), true),
         "shared-readonly"
     );
-    assert_eq!(
-        normalize_isolation(Some("shared"), "worker", true),
-        "shared-rw"
-    );
-    assert_eq!(
-        normalize_isolation(Some("shared"), "worker", false),
-        "shared-rw"
-    );
+    assert_eq!(normalize_isolation(Some("shared"), true), "shared-rw");
+    assert_eq!(normalize_isolation(Some("shared"), false), "shared-rw");
 }
 
 #[test]
@@ -225,7 +208,7 @@ fn orchestration_skill_discovery_guards_readonly_and_generates_claude_plugin() {
     );
     state.agents.insert(
         "deep".into(),
-        json!({"id":"deep","lineage":{"role":"worker","isolation":"worktree","depth":MAX_DEPTH}}),
+        json!({"id":"deep","lineage":{"role":"worker","isolation":"worktree","depth":DEFAULT_MAX_DEPTH}}),
     );
     assert!(can_orchestrate(&state, "root"));
     assert!(!can_orchestrate(&state, "side"));

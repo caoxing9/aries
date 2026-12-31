@@ -8,13 +8,28 @@ This document defines the unified cross-layer contract for Aries multi-agent orc
 
 ## Saved agent roles
 
-In the desktop app, open **Settings → Roles → Add role**. Choose a provider account, a model, a thinking level if supported, and the provider’s permission mode. Give the role a name such as `reviewer` and optionally add an icon, a description and instructions. Type `@reviewer` followed by a task in a new conversation or an existing chat, or select the role in `/delegate`. Names are case-insensitive and cannot overlap a provider ID or label.
+In **Settings → Roles**, choose an existing provider account, model, thinking level and permission mode. Add a name and optional icon, description and instructions. Type `@reviewer` followed by a task in a new or existing conversation, choose a role in `/delegate`, or run `aries delegate --to @reviewer "Check the migration"`. Names are case-insensitive and cannot overlap a provider ID or label.
 
-A role in `orchestration.roles` stores an `id`, a unique mention `name`, a `provider` account ID and optional `model`, `modeId`, `thinkingOptionId`, `icon`, `description` and `instructions`. The list starts empty. Accounts keep their own credentials and MCP settings.
+On first use the service seeds `orchestration.roles` with four editable presets. An existing list, including `[]`, is authoritative. Removing the last role leaves direct provider and model selection available. **Restore default roles** adds missing presets without replacing existing IDs, names or shortcut bindings. It skips names already used by accounts.
 
-Clients use `agentRoleId` in the new conversation's agent config or in `agent.worker.mention.request` and `agent.worker.spawn.request`. The CLI and MCP accept the name as a target, for example `aries delegate --to @reviewer "Check the migration"`. Provider snapshots and target listings omit the instructions. The service resolves the role on creation, pins the account and copies the instructions into the session. Editing or deleting a role only affects future selections. The service checks that the account is enabled and its CLI is available before creating a worktree. If the account is unavailable, the request fails without switching accounts.
+| Preset | Workspace | Context | Delivery to parent | Shortcut |
+| --- | --- | --- | --- | --- |
+| worker | Isolated | Conversation brief | On | |
+| reviewer | Shared | Git diff | Off | /review |
+| side | Shared | Fork or summary | Off | /btw |
+| compare | Shared | Conversation brief | On | |
 
-The selected provider handles approvals as in a regular conversation. Working in a worktree does not grant additional permissions. Agent-initiated requests respect the parent permission ceiling and account routing policy. A direct mention from a conversation in plan or read-only mode uses the target provider’s read-only mode. Explicit read-only reviews and side chats keep their existing restrictions.
+The last three presets start with the chosen provider’s read-only mode. Rename any preset or change its permissions independently. A shortcut belongs to at most one role. Assigning it to a different role transfers the binding. Removing its role leaves the shortcut unassigned until the user chooses another one. Review and side chat preferences from older settings supply the initial accounts and models when available.
+
+Each role has an `id`, a unique mention `name` and a `provider` account ID. The optional provider settings are `model`, `modeId` and `thinkingOptionId`. Accounts retain their own credentials and MCP settings. The optional `workspace`, `context` and `notifyParent` guide delegated tasks. Unset options follow the calling operation. Context can be `clean`, `brief`, `diff` or `fork`. A fork uses a parent session in the same account and directory when possible. Other providers or directories receive a summary. Directly attached files and messages stay attached. Starting a root conversation uses the role’s account, model, mode, thinking and instructions.
+
+Clients pass `agentRoleId` on creation or delegation and `roleShortcut` when invoking a bound action. The service verifies the account and binding before checkout. It copies the role’s instructions into the new session, so changing or deleting a role affects future selections. Provider snapshots and target listings omit instructions. The service refuses unavailable accounts without substitution.
+
+`aries delegate --to @reviewer "Check the migration"` and MCP `to: "@reviewer"` select the complete saved role. The older CLI `--role NAME` and MCP `role` options select execution defaults for an independently chosen target. They do not transfer a different account’s model, thinking level or instructions. Use explicit isolation for an ad hoc read-only request. The Review changes button always follows its assigned role. A provider’s native `/review` command takes precedence in the composer.
+
+Providers handle native approvals. A worktree grants no extra authority. An explicit read-only request stays read-only. Automatic delegation respects the parent permission ceiling and manual-only accounts. A direct mention from a planning or read-only conversation uses the target provider’s read-only mode. The stored lineage origin describes the UI action. Permissions come from the selected mode and isolation.
+
+**Settings → Multi-agent** controls automatic delegation. The global `orchestration.maxDepth` defaults to 4, `maxWorkersPerGroup` to 4 and `maxConsecutiveFailures` to 3. Depth accepts 1–255. The other two limits accept positive integers through 2,147,483,647. Automation-specific restrictions can lower the effective limits. Peer delivery has its own `peerMessageLimit`.
 
 ## 0. Execution Contract
 

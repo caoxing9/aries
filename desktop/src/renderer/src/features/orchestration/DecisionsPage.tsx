@@ -17,8 +17,14 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { t, tf, useZh } from '@/i18n'
 import { registerCommands, registerPage } from '@/lib/registry'
-import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import { isSupervisedWorker, isWorkerActionableForApply, workerExecutionReason, workerOutcome } from '@aries/core/model'
+import { isCollaborationPaused } from '@aries/core/attention'
+import {
+  isSupervisedWorker,
+  isWorkerActionableForApply,
+  isWorkerFailureBreakerTripped,
+  workerExecutionReason,
+  workerOutcome,
+} from '@aries/core/model'
 import { conversationTitle } from '@aries/core/sidebar'
 import { goBack, openAgent, showPage, useApp } from '@/store/app'
 import { PermissionCard } from '../agent/PermissionCard'
@@ -169,7 +175,7 @@ function DecisionsPage() {
               </div>
               {problems.map((a) => {
                 const paused = isCollaborationPaused(a)
-                const breakerTripped = (a.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+                const breakerTripped = isWorkerFailureBreakerTripped(a)
                 const interrupted = !paused && workerOutcome(a) === 'interrupted'
                 const rawParent = isSupervisedWorker(a) && a.parentId ? agents[a.parentId] : undefined
                 const parent = rawParent && !rawParent.archived ? rawParent : undefined

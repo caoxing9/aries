@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   agentOf,
+  agentRolesOf,
   autoResolveSecondsLeft,
   boardOf,
   bubbledPendingOf,
@@ -8,6 +9,7 @@ import {
   isSupervisedWorker,
   isWaitingOnWorkers,
   isWorkerActionableForApply,
+  isWorkerFailureBreakerTripped,
   permissionOf,
   type Provider,
   providerAliasBadge,
@@ -17,6 +19,7 @@ import {
   providerTrailOf,
   supervisedWorkersOf,
   workerExecutionReason,
+  workerFailureLimitOf,
   workerOutcome,
 } from './model'
 
@@ -644,5 +647,183 @@ describe('autoResolveSecondsLeft', () => {
   })
   it('does not count down a question that waits', () => {
     expect(autoResolveSecondsLeft({ ...asked, autoResolveAt: undefined }, 119_000)).toBeUndefined()
+  })
+})
+
+describe('agentRolesOf', () => {
+  it('parses workspace, context, notifyParent, and shortcut while keeping unset fields absent', () => {
+    const parsed = agentRolesOf([
+      {
+        id: 'r-review',
+        name: 'reviewer',
+        provider: 'codex',
+        icon: '🔍',
+        description: 'Review code',
+        instructions: 'Check regressions',
+        model: 'gpt-5.4',
+        modeId: 'read-only',
+        thinkingOptionId: 'xhigh',
+        workspace: 'shared',
+        context: 'diff',
+        notifyParent: true,
+        shortcut: 'review',
+      },
+      {
+        id: 'r-btw',
+        name: 'side',
+        provider: 'claude',
+        workspace: 'isolated',
+        context: 'fork',
+        notifyParent: false,
+        shortcut: 'btw',
+      },
+      {
+        id: 'r-legacy',
+        name: 'helper',
+        provider: 'codex',
+        icon: '',
+        description: '',
+        model: '',
+      },
+    ])
+
+    expect(parsed).toEqual([
+      {
+        id: 'r-review',
+        name: 'reviewer',
+        provider: 'codex',
+        icon: '🔍',
+        description: 'Review code',
+        instructions: 'Check regressions',
+        model: 'gpt-5.4',
+        modeId: 'read-only',
+        thinkingOptionId: 'xhigh',
+        workspace: 'shared',
+        context: 'diff',
+        notifyParent: true,
+        shortcut: 'review',
+      },
+      {
+        id: 'r-btw',
+        name: 'side',
+        provider: 'claude',
+        workspace: 'isolated',
+        context: 'fork',
+        notifyParent: false,
+        shortcut: 'btw',
+      },
+      {
+        id: 'r-legacy',
+        name: 'helper',
+        provider: 'codex',
+      },
+    ])
+    expect('workspace' in parsed[2]).toBe(false)
+    expect('context' in parsed[2]).toBe(false)
+    expect('notifyParent' in parsed[2]).toBe(false)
+    expect('shortcut' in parsed[2]).toBe(false)
+    expect('model' in parsed[2]).toBe(false)
+  })
+
+  it('drops invalid entries and ignores unknown optional field values', () => {
+    expect(agentRolesOf(null)).toEqual([])
+    expect(agentRolesOf('invalid')).toEqual([])
+
+    const parsed = agentRolesOf([
+      { id: '', name: 'empty', provider: 'codex' },
+      { id: 'r1', name: 'clean-role', provider: 'codex', context: 'clean', workspace: 'shared' },
+      { id: 'r2', name: 'brief-role', provider: 'codex', context: 'brief' },
+      {
+        id: 'r3',
+        name: 'invalid-fields',
+        provider: 'claude',
+        workspace: 'worktree',
+        context: 'summary',
+        notifyParent: 'true',
+        shortcut: 'plan',
+      },
+    ])
+
+    expect(parsed).toEqual([
+      { id: 'r1', name: 'clean-role', provider: 'codex', context: 'clean', workspace: 'shared' },
+      { id: 'r2', name: 'brief-role', provider: 'codex', context: 'brief' },
+      { id: 'r3', name: 'invalid-fields', provider: 'claude' },
+    ])
+    expect('workspace' in parsed[2]).toBe(false)
+    expect('context' in parsed[2]).toBe(false)
+    expect('notifyParent' in parsed[2]).toBe(false)
+    expect('shortcut' in parsed[2]).toBe(false)
+  })
+
+  it('propagates extended role fields through providerOf', () => {
+    const provider = providerOf({
+      provider: 'codex',
+      status: 'ready',
+      roles: [
+        {
+          id: 'r1',
+          name: 'reviewer',
+          provider: 'codex',
+          workspace: 'shared',
+          context: 'diff',
+          notifyParent: true,
+          shortcut: 'review',
+        },
+      ],
+    })
+    expect(provider?.roles).toEqual([
+      {
+        id: 'r1',
+        name: 'reviewer',
+        provider: 'codex',
+        workspace: 'shared',
+        context: 'diff',
+        notifyParent: true,
+        shortcut: 'review',
+      },
+    ])
+  })
+})
+
+describe('workerFailureLimit and isWorkerFailureBreakerTripped', () => {
+  it('parses valid positive integer workerFailureLimit and ignores unset or invalid values', () => {
+    const custom = agentOf({
+      id: 'p-custom',
+      provider: 'codex',
+      cwd: '/w',
+      consecutiveWorkerFailures: 3,
+      workerFailureLimit: 5,
+    })!
+    expect(custom.workerFailureLimit).toBe(5)
+    expect(workerFailureLimitOf(custom)).toBe(5)
+    expect(isWorkerFailureBreakerTripped(custom)).toBe(false)
+    expect(isWorkerFailureBreakerTripped({ ...custom, consecutiveWorkerFailures: 5 })).toBe(true)
+
+    const legacy = agentOf({
+      id: 'p-legacy',
+      provider: 'codex',
+      cwd: '/w',
+      consecutiveWorkerFailures: 3,
+    })!
+    expect('workerFailureLimit' in legacy).toBe(false)
+    expect(workerFailureLimitOf(legacy)).toBe(3)
+    expect(isWorkerFailureBreakerTripped(legacy)).toBe(true)
+    expect(isWorkerFailureBreakerTripped({ ...legacy, consecutiveWorkerFailures: 2 })).toBe(false)
+
+    for (const bad of [0, -2, 2.5, '5', null]) {
+      const parsed = agentOf({
+        id: 'p-bad',
+        provider: 'codex',
+        cwd: '/w',
+        workerFailureLimit: bad,
+      })!
+      expect('workerFailureLimit' in parsed).toBe(false)
+      expect(workerFailureLimitOf(parsed)).toBe(3)
+      expect(isWorkerFailureBreakerTripped(parsed)).toBe(false)
+    }
+
+    expect(isWorkerFailureBreakerTripped({ consecutiveWorkerFailures: 0, workerFailureLimit: 0 })).toBe(false)
+    expect(isWorkerFailureBreakerTripped({ consecutiveWorkerFailures: 1, workerFailureLimit: 1 })).toBe(true)
+    expect(isWorkerFailureBreakerTripped({ consecutiveWorkerFailures: 0, workerFailureLimit: 1 })).toBe(false)
   })
 })

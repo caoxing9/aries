@@ -1,14 +1,21 @@
 import {
   type AgentRole,
+  type AgentRoleContext,
+  type AgentRoleShortcut,
+  type AgentRoleWorkspace,
   type Model,
   type Opt,
   type Provider,
   providerAvailable,
   providerDefaultModel,
+  providerFamily,
 } from '@aries/core/model'
+import { modeRank } from '@aries/core/orchestration'
 import { choiceFor, defaultThinking, forbiddenModel, thinkingOptions } from '../composer/controls'
 
 type Json = Record<string, unknown>
+
+export type RoleNotifyDraft = '' | 'true' | 'false'
 
 export interface RoleDraft {
   name: string
@@ -19,6 +26,10 @@ export interface RoleDraft {
   thinkingOptionId: string
   description: string
   instructions: string
+  workspace: '' | AgentRoleWorkspace
+  context: '' | AgentRoleContext
+  notifyParent: RoleNotifyDraft
+  shortcut: '' | AgentRoleShortcut
 }
 
 export interface RoleSummary {
@@ -26,12 +37,21 @@ export interface RoleSummary {
   providerLabel: string
   providerReady: boolean
   modelLabel: string
+  modelTitle?: string
+  modelExplicit: boolean
   modelUnknown: boolean
   thinkingLabel?: string
+  thinkingTitle?: string
   thinkingExplicit: boolean
   modeLabel?: string
+  modeTitle?: string
   modeIdEffective?: string
   modeExplicit: boolean
+  workspaceLabel?: string
+  contextLabel?: string
+  notifyParentLabel?: string
+  shortcutLabel?: string
+  behaviorTags: string[]
 }
 
 export const ROLE_NAME_RE = /^[\p{L}\p{N}_-]+$/u
@@ -115,6 +135,10 @@ export function draftForNewRole(providers: readonly Provider[]): RoleDraft {
     ...defaultsFromProvider(first),
     description: '',
     instructions: '',
+    workspace: '',
+    context: '',
+    notifyParent: '',
+    shortcut: '',
   }
 }
 
@@ -128,6 +152,10 @@ export function draftForExistingRole(role: AgentRole): RoleDraft {
     thinkingOptionId: role.thinkingOptionId ?? '',
     description: role.description ?? '',
     instructions: role.instructions ?? '',
+    workspace: role.workspace ?? '',
+    context: role.context ?? '',
+    notifyParent: role.notifyParent === undefined ? '' : role.notifyParent ? 'true' : 'false',
+    shortcut: role.shortcut ?? '',
   }
 }
 
@@ -136,11 +164,43 @@ export function switchRoleProvider(
   nextProviderId: string,
   providers: readonly Provider[],
 ): RoleDraft {
+  const prev = providers.find((p) => p.id === draft.provider)
   const next = providers.find((p) => p.id === nextProviderId)
   if (!next) {
     return { ...draft, provider: nextProviderId, model: '', modeId: '', thinkingOptionId: '' }
   }
-  return { ...draft, ...defaultsFromProvider(next) }
+  const defaults = defaultsFromProvider(next)
+  const prevModels = selectableModelsForRole(prev)
+  const nextModels = selectableModelsForRole(next)
+  const model = !nextModels.length
+    ? ''
+    : !draft.model && prevModels.length > 0
+      ? ''
+      : draft.model && nextModels.some((m) => m.id === draft.model)
+        ? draft.model
+        : defaults.model
+
+  const prevModes = prev?.modes ?? []
+  const nextModes = next.modes
+  const modeId = !nextModes.length
+    ? ''
+    : !draft.modeId && prevModes.length > 0
+      ? ''
+      : draft.modeId && nextModes.some((m) => m.id === draft.modeId)
+        ? draft.modeId
+        : defaults.modeId
+
+  const prevLevels = roleThinkingOptions(prev, draft.model)
+  const nextLevels = roleThinkingOptions(next, model)
+  const thinkingOptionId = !nextLevels.length
+    ? ''
+    : !draft.thinkingOptionId && prevLevels.length > 0
+      ? ''
+      : draft.thinkingOptionId && nextLevels.some((o) => o.id === draft.thinkingOptionId)
+        ? draft.thinkingOptionId
+        : (defaultRoleThinking(next, model) ?? nextLevels[0]?.id ?? '')
+
+  return { ...draft, provider: next.id, model, modeId, thinkingOptionId }
 }
 
 export function switchRoleModel(draft: RoleDraft, nextModelId: string, provider: Provider | undefined): RoleDraft {
@@ -200,6 +260,14 @@ export function roleNameProblem(rawName: string, taken: ReadonlySet<string>): st
   return null
 }
 
+export function roleWithShortcut(
+  roles: readonly AgentRole[],
+  shortcut: AgentRoleShortcut,
+  excludeRoleId?: string,
+): AgentRole | undefined {
+  return roles.find((r) => r.shortcut === shortcut && r.id !== excludeRoleId)
+}
+
 export function roleFromDraft(draft: RoleDraft, existingId?: string): AgentRole {
   const role: AgentRole = {
     id: existingId ?? crypto.randomUUID(),
@@ -218,7 +286,106 @@ export function roleFromDraft(draft: RoleDraft, existingId?: string): AgentRole 
   if (modeId) role.modeId = modeId
   const thinkingOptionId = draft.thinkingOptionId.trim()
   if (thinkingOptionId) role.thinkingOptionId = thinkingOptionId
+  if (draft.workspace) role.workspace = draft.workspace
+  if (draft.context) role.context = draft.context
+  if (draft.notifyParent === 'true') role.notifyParent = true
+  else if (draft.notifyParent === 'false') role.notifyParent = false
+  if (draft.shortcut) role.shortcut = draft.shortcut
   return role
+}
+
+export function upsertRole(roles: readonly AgentRole[], saved: AgentRole): AgentRole[] {
+  const exists = roles.some((r) => r.id === saved.id)
+  const cleared = saved.shortcut
+    ? roles.map((r) => {
+        if (r.id === saved.id || r.shortcut !== saved.shortcut) return r
+        const { shortcut: _removed, ...rest } = r
+        return rest
+      })
+    : [...roles]
+  return exists ? cleared.map((r) => (r.id === saved.id ? saved : r)) : [...cleared, saved]
+}
+
+export function removeRole(roles: readonly AgentRole[], roleId: string): AgentRole[] {
+  return roles.filter((r) => r.id !== roleId)
+}
+
+export function isRoleReadOnlyMode(provider: Provider | undefined, modeId: string | undefined): boolean {
+  if (!provider || !modeId) return false
+  if (provider.capabilities?.readOnlyMode && modeId === provider.capabilities.readOnlyMode) return true
+  return modeRank(providerFamily(provider.id, [provider]), modeId, provider) === 0
+}
+
+export function roleModeHint({
+  modeError,
+  providerIsAvailable,
+  modesSupported,
+  effectiveMode,
+  provider,
+  workspace,
+}: {
+  modeError: string | null
+  providerIsAvailable: boolean
+  modesSupported: boolean
+  effectiveMode: Opt | undefined
+  provider: Provider | undefined
+  workspace: '' | AgentRoleWorkspace
+}): string | undefined {
+  if (modeError) return modeError
+  if (!providerIsAvailable) return undefined
+  if (!modesSupported) return 'This provider does not support configurable safety levels.'
+  if (workspace === 'shared' && isRoleReadOnlyMode(provider, effectiveMode?.id)) {
+    return 'Read-only in the shared directory. Cannot edit files.'
+  }
+  return effectiveMode?.description || undefined
+}
+
+export function roleWorkspaceLabel(workspace: AgentRoleWorkspace | undefined): string | undefined {
+  if (workspace === 'shared') return 'Shared directory'
+  if (workspace === 'isolated') return 'Isolated workspace'
+  return undefined
+}
+
+export function roleWorkspaceHint(workspace: '' | AgentRoleWorkspace): string | undefined {
+  if (workspace === 'shared') return 'Uses the current conversation directory.'
+  if (workspace === 'isolated') return 'Runs in a separate copy without touching the current directory.'
+  return undefined
+}
+
+export function roleContextLabel(context: AgentRoleContext | undefined): string | undefined {
+  if (context === 'clean') return 'No context'
+  if (context === 'brief') return 'Conversation brief'
+  if (context === 'diff') return 'Current Git diff'
+  if (context === 'fork') return 'Inherit session'
+  return undefined
+}
+
+export function roleContextHint(context: '' | AgentRoleContext): string | undefined {
+  if (context === 'clean') return 'Starts fresh without parent conversation history.'
+  if (context === 'brief') return 'Passes a concise summary of the parent conversation.'
+  if (context === 'diff') return 'Includes the current Git diff and changed files.'
+  if (context === 'fork') return 'Continues the current chat, or falls back to a brief.'
+  return undefined
+}
+
+export function roleNotifyParentLabel(notifyParent: boolean | undefined): string | undefined {
+  if (notifyParent === true) return 'Auto-notify parent'
+  if (notifyParent === false) return 'Don’t notify'
+  return undefined
+}
+
+export function roleNotifyParentHint(notifyParent: RoleNotifyDraft): string | undefined {
+  if (notifyParent === 'true') return 'Automatically sends results back to the parent conversation.'
+  if (notifyParent === 'false') return 'Finishes quietly without waking the parent conversation.'
+  return undefined
+}
+
+export function roleShortcutHint(shortcut: '' | AgentRoleShortcut): string | undefined {
+  if (shortcut === 'review') {
+    return 'Used by Review changes. Typing /review prefers the provider’s native command.'
+  }
+  if (shortcut === 'btw') return 'Used when you run /btw.'
+  return undefined
 }
 
 export function roleSummaryParts(
@@ -232,15 +399,16 @@ export function roleSummaryParts(
   const providerReady = !!provider && providerAvailable(provider)
   const defModel = providerDefaultModel(provider)
   const matchedModel = role.model ? provider?.models.find((m) => m.id === role.model) : undefined
+  const modelExplicit = !!role.model
   const modelUnknown = !!role.model && !!provider && !matchedModel
   const modelLabel = role.model
     ? (matchedModel?.label ?? role.model)
-    : defModel
-      ? format('Default ({})', defModel.label)
-      : translate('Provider default')
+    : (defModel?.label ?? translate('Provider default'))
+  const modelTitle = !role.model && defModel ? format('Default ({})', defModel.label) : undefined
 
   const thinkingOpts = roleThinkingOptions(provider, role.model ?? '')
   let thinkingLabel: string | undefined
+  let thinkingTitle: string | undefined
   let thinkingExplicit = false
   if (role.thinkingOptionId) {
     const matched = thinkingOpts.find((o) => o.id === role.thinkingOptionId)
@@ -249,10 +417,14 @@ export function roleSummaryParts(
   } else if (thinkingOpts.length > 0) {
     const defId = defaultRoleThinking(provider, role.model ?? '')
     const defOpt = thinkingOpts.find((o) => o.id === defId)
-    if (defOpt) thinkingLabel = format('Default ({})', translate(defOpt.label))
+    if (defOpt) {
+      thinkingLabel = translate(defOpt.label)
+      thinkingTitle = format('Default ({})', thinkingLabel)
+    }
   }
 
   let modeLabel: string | undefined
+  let modeTitle: string | undefined
   let modeExplicit = false
   const defModeId = defaultRoleMode(provider)
   if (role.modeId) {
@@ -261,19 +433,40 @@ export function roleSummaryParts(
     modeExplicit = true
   } else if (defModeId) {
     const defOpt = provider?.modes.find((m) => m.id === defModeId)
-    if (defOpt) modeLabel = format('Default ({})', translate(defOpt.label))
+    if (defOpt) {
+      modeLabel = translate(defOpt.label)
+      modeTitle = format('Default ({})', modeLabel)
+    }
   }
+
+  const workspaceKey = roleWorkspaceLabel(role.workspace)
+  const workspaceLabel = workspaceKey ? translate(workspaceKey) : undefined
+  const contextKey = roleContextLabel(role.context)
+  const contextLabel = contextKey ? translate(contextKey) : undefined
+  const notifyKey = roleNotifyParentLabel(role.notifyParent)
+  const notifyParentLabel = notifyKey ? translate(notifyKey) : undefined
+  const shortcutLabel = role.shortcut ? `/${role.shortcut}` : undefined
+  const behaviorTags = [workspaceLabel, contextLabel, notifyParentLabel].filter((v): v is string => !!v)
 
   return {
     provider,
     providerLabel,
     providerReady,
     modelLabel,
+    modelTitle,
+    modelExplicit,
     modelUnknown,
     thinkingLabel,
+    thinkingTitle,
     thinkingExplicit,
     modeLabel,
+    modeTitle,
     modeIdEffective: role.modeId ?? defModeId,
     modeExplicit,
+    workspaceLabel,
+    contextLabel,
+    notifyParentLabel,
+    shortcutLabel,
+    behaviorTags,
   }
 }

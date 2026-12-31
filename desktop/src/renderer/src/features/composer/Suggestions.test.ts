@@ -1,6 +1,8 @@
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
 import type { SlashCommand } from '@aries/core/conversation'
+import type { Provider } from '@aries/core/model'
+import type { ConfiguredAgentRole } from '@aries/core/orchestration'
 import { clearAttachments, putAttachments } from '../conversation/store'
 import { clearKept, keptCount } from './attach'
 import { chipField } from './doc'
@@ -69,6 +71,66 @@ describe('slashRows', () => {
     expect(slashRows(commands, '', 'claude', true).map((row) => row.label)).toEqual(['/btw', '/compact', '/review'])
     expect(slashRows(commands, 'del', 'codex', true)).toEqual([])
     expect(slashRows(commands, 'review', 'codex', true).map((row) => row.label)).toEqual(['/review'])
+  })
+
+  it('adds Aries /review only when the provider lacks native /review and shows bound role permissions', () => {
+    const writableBtw: ConfiguredAgentRole = {
+      id: 'r-btw',
+      name: 'fixer',
+      provider: 'claude',
+      shortcut: 'btw',
+      modeId: 'auto',
+    }
+    const reviewRole: ConfiguredAgentRole = {
+      id: 'r-rev',
+      name: 'auditor',
+      provider: 'codex',
+      shortcut: 'review',
+      modeId: 'read-only',
+    }
+    const providers: Provider[] = [
+      {
+        id: 'claude',
+        family: 'claude',
+        label: 'Claude',
+        status: 'ready',
+        enabled: true,
+        models: [],
+        modes: [{ id: 'auto', label: 'Auto', description: '' }],
+        defaultMode: 'auto',
+        roles: [writableBtw],
+      },
+      {
+        id: 'codex',
+        family: 'codex',
+        label: 'Codex',
+        status: 'ready',
+        enabled: true,
+        models: [],
+        modes: [{ id: 'read-only', label: 'Read-only', description: '' }],
+        defaultMode: 'read-only',
+        roles: [reviewRole],
+      },
+    ]
+
+    const agyRows = slashRows([command('compact')], '', 'antigravity', true, providers)
+    expect(agyRows.map((row) => row.label)).toEqual(['/btw', '/review', '/compact'])
+    expect(agyRows[0].detail).toContain('@fixer · Claude · Auto')
+    expect(agyRows[0].detail).not.toContain('Read-only')
+    expect(agyRows[1].detail).toContain('@auditor · Codex · Read-only')
+
+    const agyNativeReview = slashRows([command('compact'), command('review')], '', 'antigravity', true, providers)
+    expect(agyNativeReview.map((row) => row.label)).toEqual(['/btw', '/compact', '/review'])
+    expect(agyNativeReview[2].section).toBe('Commands')
+
+    expect(slashRows([command('compact')], '', 'claude', true, providers).map((row) => row.label)).toEqual([
+      '/btw',
+      '/compact',
+    ])
+    expect(slashRows([command('compact')], '', 'codex', true, providers).map((row) => row.label)).toEqual([
+      '/btw',
+      '/compact',
+    ])
   })
 
   it('guards role and slash insertions by trigger kind and scrolls the caret into view', () => {

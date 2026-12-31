@@ -52,7 +52,7 @@ const WROTE: usize = 4000;
 pub(crate) const DEFAULT_AUTOMATION_MAX_DEPTH: u8 = 2;
 /// Bounded default total non-archived supervised workers per automation run.
 pub(crate) const DEFAULT_AUTOMATION_MAX_WORKERS: usize =
-    crate::orchestration::MAX_WORKERS_PER_GROUP;
+    crate::orchestration::DEFAULT_MAX_WORKERS_PER_GROUP;
 /// Default per-worker timeout cap for automation-started workers (matches `WORK` = 10 min).
 pub(crate) const DEFAULT_AUTOMATION_WORKER_TIMEOUT_SECS: u64 = WORK.as_secs();
 
@@ -102,10 +102,10 @@ pub(crate) fn validate_orchestration_policy(val: &Value) -> Result<Value, String
         let d = v
             .as_u64()
             .ok_or("Invalid orchestration.maxDepth: expected non-negative integer")?;
-        if d > u64::from(crate::orchestration::MAX_DEPTH) {
+        if d > u64::from(u8::MAX) {
             return Err(format!(
                 "Invalid orchestration.maxDepth: cannot exceed {}",
-                crate::orchestration::MAX_DEPTH
+                u8::MAX
             ));
         }
         out.insert("maxDepth".into(), json!(d));
@@ -143,7 +143,7 @@ fn parse_orchestration_policy(val: Option<&Value>) -> AutomationOrchPolicy {
         policy.allow_orchestration = allow;
     }
     if let Some(d) = obj.get("maxDepth").and_then(Value::as_u64) {
-        policy.max_depth = d.min(crate::orchestration::MAX_DEPTH as u64) as u8;
+        policy.max_depth = d.min(u8::MAX as u64) as u8;
     }
     if let Some(n) = obj.get("maxWorkers").and_then(Value::as_u64) {
         policy.max_workers = n.min(64) as usize;

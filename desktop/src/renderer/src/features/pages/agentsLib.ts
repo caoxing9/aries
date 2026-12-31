@@ -97,34 +97,6 @@ export const orchestrationNotePatch = (id: string, note: string): Json => ({
   providers: { [id]: { orchestrationNote: note.trim() || null } },
 })
 
-export interface OrchestrationTarget {
-  provider: string
-  model?: string
-}
-
-export function orchestrationTargetOf(
-  config: Json | null,
-  key: 'reviewDefault' | 'sideChatDefault',
-): OrchestrationTarget | null {
-  const raw = o(o(config).orchestration)[key]
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const provider = s((raw as Json).provider)?.trim()
-  if (!provider) return null
-  const model = s((raw as Json).model)?.trim() || undefined
-  return model ? { provider, model } : { provider }
-}
-
-export function orchestrationTargetPatch(
-  key: 'reviewDefault' | 'sideChatDefault',
-  choice: OrchestrationTarget | null,
-): Json {
-  return {
-    orchestration: {
-      [key]: choice ? { provider: choice.provider, model: choice.model ?? null } : null,
-    },
-  }
-}
-
 export type Base = 'claude' | 'codex' | 'antigravity' | 'grok' | 'gemini'
 
 export const BASE_LABEL: Record<Base, string> = {

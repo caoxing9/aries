@@ -7,6 +7,8 @@ mod delivery_finish;
 pub(crate) mod execution;
 mod followup;
 mod inbox;
+mod limits;
+pub(crate) use limits::{Limits, paused_after_failures};
 mod mcp;
 mod operation;
 mod reconcile;
@@ -32,9 +34,9 @@ use crate::{
 use serde_json::{Value, json};
 use std::{cmp::Reverse, fs, path::Path};
 
-pub const MAX_DEPTH: u8 = 4;
-pub const MAX_WORKERS_PER_GROUP: usize = 4;
-pub const MAX_CONSECUTIVE_FAILURES: u64 = 3;
+pub const DEFAULT_MAX_DEPTH: u8 = 4;
+pub const DEFAULT_MAX_WORKERS_PER_GROUP: usize = 4;
+pub const DEFAULT_MAX_CONSECUTIVE_FAILURES: u64 = 3;
 pub const MAX_INBOX_PER_PARENT: usize = 64;
 pub const HANDOFF_BUDGET_CHARS: usize = 12_000;
 pub const DEFAULT_WORKER_TIMEOUT_SECS: u64 = 1_800;

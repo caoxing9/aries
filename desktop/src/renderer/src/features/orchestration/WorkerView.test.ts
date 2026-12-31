@@ -169,4 +169,64 @@ describe('WorkerView hook ordering regression', () => {
     expect(failed.html).toContain('worker-retry-btn')
     expect(failed.html).not.toContain('Retry with another model')
   })
+
+  it('allows send-back for compare and non-handoff workers, excludes handoff, and shows fork/brief context tooltips regardless of role', () => {
+    const parent = makeAgent({ id: 'p1', provider: 'claude', title: 'Main conversation' })
+    const base = makeAgent({
+      id: 'w1',
+      parentId: 'p1',
+      provider: 'codex',
+      title: 'Child run',
+    })
+    useApp.setState({
+      providers: [makeProvider('claude', 'Claude'), makeProvider('codex', 'Codex')],
+      timelines: {
+        w1: {
+          items: [{ kind: 'assistant', text: 'Summary output.' }],
+          hasOlder: false,
+          loading: false,
+          loadingOlder: false,
+        },
+      },
+    })
+
+    useApp.setState({
+      agents: {
+        p1: parent,
+        w1: {
+          ...base,
+          lineage: { parentAgentId: 'p1', role: 'compare', visibility: 'supervised', contextMode: 'brief' },
+        },
+      },
+    })
+    const compare = renderWorkerHooks({ workerId: 'w1', parentId: 'p1', embedded: false })
+    expect(compare.html).toContain('Quote to main')
+    expect(compare.html).toContain('Carries parent conversation context summary')
+
+    useApp.setState({
+      agents: {
+        p1: parent,
+        w1: {
+          ...base,
+          lineage: { parentAgentId: 'p1', role: 'reviewer', visibility: 'supervised', contextMode: 'fork' },
+        },
+      },
+    })
+    const reviewer = renderWorkerHooks({ workerId: 'w1', parentId: 'p1', embedded: false })
+    expect(reviewer.html).toContain('Send to fix')
+    expect(reviewer.html).toContain('Forked from parent conversation')
+
+    useApp.setState({
+      agents: {
+        p1: parent,
+        w1: {
+          ...base,
+          lineage: { parentAgentId: 'p1', role: 'handoff', visibility: 'supervised' },
+        },
+      },
+    })
+    const handoff = renderWorkerHooks({ workerId: 'w1', parentId: 'p1', embedded: false })
+    expect(handoff.html).not.toContain('Quote to main')
+    expect(handoff.html).not.toContain('Send to fix')
+  })
 })

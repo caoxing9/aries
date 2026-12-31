@@ -15,7 +15,7 @@ pub(crate) fn mcp_tool_schema() -> Value {
                 "effort": {},
                 "workerId": {"type": "string"},
                 "workerIds": {},
-                "role": {"type": "string", "enum": ["worker", "reviewer"]},
+                "role": {"type": "string"},
                 "isolation": {"type": "string", "enum": ["readonly", "isolated", "worktree", "shared"]},
                 "context": {"type": "string"},
                 "notifyParent": {"type": "boolean"},

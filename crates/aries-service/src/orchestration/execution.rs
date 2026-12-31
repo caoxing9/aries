@@ -472,8 +472,7 @@ pub(crate) fn worker_projection_with_index(
         && parent.is_none_or(|parent| {
             parent["archivedAt"].is_string()
                 || lineage["notifyParent"] != true
-                || parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0)
-                    >= super::MAX_CONSECUTIVE_FAILURES
+                || super::paused_after_failures(parent)
                 || (!matches!(parent["status"].as_str(), Some("running" | "initializing"))
                     && !parent["continueAt"].is_string()
                     && parent["execution"]["phase"].as_str() != Some("waiting")
@@ -509,8 +508,7 @@ pub(crate) fn user_mention_escalated_with_index(
         && parent.is_none_or(|parent| {
             parent["archivedAt"].is_string()
                 || lineage["notifyParent"] != true
-                || parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0)
-                    >= super::MAX_CONSECUTIVE_FAILURES
+                || super::paused_after_failures(parent)
                 || (!matches!(parent["status"].as_str(), Some("running" | "initializing"))
                     && !parent["continueAt"].is_string()
                     && parent["execution"]["phase"].as_str() != Some("waiting")

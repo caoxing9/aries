@@ -344,7 +344,11 @@ fn plugin_manifest_preserves_and_validates_orchestration_policy() {
     put(
         "bad-plug",
         &format!("automations/broken/{}", crate::plugin::AUTOMATION),
-        r#"{"prompt":"Broken.","orchestration":{"maxDepth":99}}"#,
+        r#"{"prompt":"Broken.","orchestration":{"maxDepth":256}}"#,
+    );
+    assert_eq!(
+        super::validate_orchestration_policy(&json!({"maxDepth": 8})).unwrap(),
+        json!({"maxDepth":8})
     );
     let bad = crate::plugin::find(home.path(), "bad-plug").expect("bad plugin entry");
     assert!(

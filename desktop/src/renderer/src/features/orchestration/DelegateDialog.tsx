@@ -32,10 +32,12 @@ import { useSettings } from '@/store/settings'
 import { refreshGit, useReview } from '../review/store'
 import {
   closeDelegateDialog,
+  type ConfiguredAgentRole,
   type ContextMode,
   type DelegateDialogState,
   defaultOtherProvider,
   previewRoute,
+  resolveDelegateRoleState,
   type RoutePreview,
   spawnDelegatedWorkers,
   useOrchestration,
@@ -103,9 +105,10 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     }
     return init
   })
-  const roles = useMemo(() => ordered.flatMap((p) => p.roles ?? []), [ordered])
+  const roles = useMemo(() => ordered.flatMap((p) => (p.roles ?? []) as ConfiguredAgentRole[]), [ordered])
   const [roleId, setRoleId] = useState('')
   const activeRole = roles.find((role) => role.id === roleId)
+  const activeRoleProvider = activeRole ? ordered.find((p) => p.id === activeRole.provider) : undefined
   const roleSummary = activeRole ? roleSummaryParts(activeRole, ordered, t, tf) : null
 
   const attachments = state.attachments ?? []
@@ -149,7 +152,18 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
       })
   }, [autoRoute, preferQuota, routeStrategy, state.agent])
 
-  const effectiveContextMode: ContextMode = contextMode === 'diff' && !hasGitChanges ? 'clean' : contextMode
+  const roleState = resolveDelegateRoleState({
+    role: activeRole,
+    provider: activeRoleProvider,
+    userIsolation: isolation,
+    userContextMode: contextMode,
+    userNotifyParent: notifyParent,
+    hasGitChanges,
+  })
+  const effectiveContextMode = roleState.contextMode
+  const effectiveIsolation = roleState.isolation
+  const effectiveNotifyParent = roleState.notifyParent
+  const includeAttachments = attachments.length > 0 && (effectiveContextMode === 'attach' || contextMode === 'attach')
 
   const toggleProvider = (id: string) => {
     setRoleId('')
@@ -181,14 +195,14 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     setSubmitting(true)
     const context = {
       mode: effectiveContextMode,
-      ...(effectiveContextMode === 'attach' && attachments.length > 0 ? { attachments } : {}),
-      ...(effectiveContextMode === 'diff' ? { includeDiff: true } : {}),
+      ...(includeAttachments ? { attachments } : {}),
+      ...(effectiveContextMode === 'diff' && !activeRole?.context ? { includeDiff: true } : {}),
     }
     const created = await spawnDelegatedWorkers(state.agent, {
       prompt: q,
       label: label.trim() || (activeRole ? activeRole.name + ' · ' + q.slice(0, 42) : undefined),
-      isolation,
-      notifyParent,
+      isolation: effectiveIsolation,
+      notifyParent: effectiveNotifyParent,
       context,
       ...(autoRoute
         ? { route: { strategy: routeStrategy, preferQuota } }
@@ -197,6 +211,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
               provider: pid,
               model: modelsByProvider[pid],
               agentRoleId: activeRole?.id,
+              role: activeRole,
               modeId: activeRole
                 ? undefined
                 : pid === state.agent.provider
@@ -227,11 +242,20 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
     { id: 'clean', label: t('Clean') },
     { id: 'brief', label: t('Brief') },
     ...(hasAttachments ? [{ id: 'attach' as const, label: t('Attached') }] : []),
-    ...(hasGitChanges ? [{ id: 'diff' as const, label: t('Changes diff') }] : []),
+    ...(hasGitChanges || effectiveContextMode === 'diff' ? [{ id: 'diff' as const, label: t('Changes diff') }] : []),
+    ...(effectiveContextMode === 'fork' ? [{ id: 'fork' as const, label: t('Fork') }] : []),
   ]
 
+  const roleModeText = roleState.rolePerm ? t(roleState.rolePerm.modeLabel) : ''
+  const roleSharedWritable = activeRole?.workspace === 'shared' && !roleState.roleForcesReadonly
   const isolationSummary =
-    isolation === 'readonly' ? t('Read-only') : isGit ? t('Isolated worktree') : t('Isolated folder')
+    roleState.workspaceKind === 'readonly'
+      ? t('Read-only')
+      : roleState.workspaceKind === 'shared-writable'
+        ? tf('Shared workspace ({})', roleModeText)
+        : isGit
+          ? t('Isolated worktree')
+          : t('Isolated folder')
   const contextSummary =
     effectiveContextMode === 'attach'
       ? t('Attached')
@@ -239,8 +263,10 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
         ? t('Brief')
         : effectiveContextMode === 'diff'
           ? t('Changes diff')
-          : t('Clean')
-  const deliverySummary = notifyParent ? t('Return result to main') : t('Pause for my review')
+          : effectiveContextMode === 'fork'
+            ? t('Fork')
+            : t('Clean')
+  const deliverySummary = effectiveNotifyParent ? t('Return result to main') : t('Pause for my review')
   const optionsSummary = `${isolationSummary} · ${contextSummary} · ${deliverySummary}`
 
   return (
@@ -338,7 +364,43 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                           {t('Mode')}: {roleSummary.modeLabel}
                         </span>
                       )}
+                      {activeRole.workspace && (
+                        <span
+                          className={cn(
+                            'rounded-md border border-border/60 bg-background/85 px-2 py-0.5',
+                            roleState.workspaceKind === 'shared-writable' ? 'text-warning' : 'text-foreground/90',
+                          )}
+                        >
+                          {t('Workspace')}:{' '}
+                          {activeRole.workspace === 'shared'
+                            ? roleState.roleForcesReadonly
+                              ? t('Shared (read-only)')
+                              : t('Shared workspace')
+                            : t('Isolated')}
+                        </span>
+                      )}
+                      {activeRole.context && (
+                        <span className="rounded-md border border-border/60 bg-background/85 px-2 py-0.5 text-foreground/90">
+                          {t('Context')}: {contextSummary}
+                        </span>
+                      )}
+                      {activeRole.notifyParent !== undefined && (
+                        <span className="rounded-md border border-border/60 bg-background/85 px-2 py-0.5 text-foreground/90">
+                          {t('Delivery')}: {deliverySummary}
+                        </span>
+                      )}
                     </div>
+                    {roleState.workspaceKind === 'shared-writable' && (
+                      <p className="flex items-center gap-1 text-xs text-warning">
+                        <AlertTriangle className="size-(--icon-xs) shrink-0" />
+                        <span>
+                          {tf(
+                            'This role runs directly in your workspace with {} permissions. Choose Read-only in Adjust to restrict this run.',
+                            roleModeText,
+                          )}
+                        </span>
+                      </p>
+                    )}
                     {activeRole.description && (
                       <p className="line-clamp-2 text-xs text-muted-foreground">{activeRole.description}</p>
                     )}
@@ -427,7 +489,7 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
             )}
           </div>
 
-          {effectiveContextMode === 'attach' && attachments.length > 0 && (
+          {includeAttachments && (
             <div
               className="flex items-start gap-2.5 rounded-xl border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"
               data-testid="delegate-attached-preview"
@@ -497,25 +559,40 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
+                    disabled={roleState.roleForcesReadonly}
                     onClick={() => setIsolation('isolated')}
                     data-testid="delegate-isolation-isolated"
                     className={cn(
-                      'flex flex-col gap-1 rounded-xl border px-3 py-2 text-left transition-colors',
-                      isolation === 'isolated' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
+                      'flex flex-col gap-1 rounded-xl border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                      roleState.workspaceKind !== 'readonly'
+                        ? roleSharedWritable
+                          ? 'border-warning/60 bg-warning/8'
+                          : 'border-primary/60 bg-primary/8'
+                        : 'border-border hover:bg-(--hl)',
                     )}
                   >
                     <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-                      {isGit ? (
+                      {roleSharedWritable ? (
+                        <AlertTriangle className="size-(--icon-sm) text-warning" />
+                      ) : isGit ? (
                         <GitBranch className="size-(--icon-sm) text-primary" />
                       ) : (
                         <FolderOutput className="size-(--icon-sm) text-primary" />
                       )}
-                      {isGit ? t('Isolated worktree') : t('Isolated folder')}
+                      {roleSharedWritable
+                        ? t('Shared workspace')
+                        : isGit
+                          ? t('Isolated worktree')
+                          : t('Isolated folder')}
                     </span>
                     <span className="text-2xs text-muted-foreground">
-                      {isGit
-                        ? t('Edits on a separate branch; apply back when ready')
-                        : t('Writes to a separate output folder; copy files back when ready')}
+                      {roleSharedWritable && activeRole
+                        ? tf('Runs directly in this workspace with @{} ({})', activeRole.name, roleModeText)
+                        : roleState.roleForcesReadonly && activeRole
+                          ? tf('Configured as shared read-only by @{}', activeRole.name)
+                          : isGit
+                            ? t('Edits on a separate branch; apply back when ready')
+                            : t('Writes to a separate output folder; copy files back when ready')}
                     </span>
                   </button>
                   <button
@@ -524,7 +601,9 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                     data-testid="delegate-isolation-readonly"
                     className={cn(
                       'flex flex-col gap-1 rounded-xl border px-3 py-2 text-left transition-colors',
-                      isolation === 'readonly' ? 'border-primary/60 bg-primary/8' : 'border-border hover:bg-(--hl)',
+                      roleState.workspaceKind === 'readonly'
+                        ? 'border-primary/60 bg-primary/8'
+                        : 'border-border hover:bg-(--hl)',
                     )}
                   >
                     <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
@@ -544,10 +623,11 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                       <button
                         key={opt.id}
                         type="button"
+                        disabled={roleState.contextLockedByRole}
                         onClick={() => setContextMode(opt.id)}
                         data-testid={`delegate-context-${opt.id}`}
                         className={cn(
-                          'h-7 rounded-md border px-2.5 text-xs transition-colors',
+                          'h-7 rounded-md border px-2.5 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-65',
                           effectiveContextMode === opt.id
                             ? 'border-primary/60 bg-primary/10 font-medium text-foreground'
                             : 'border-border text-muted-foreground hover:bg-(--hl) hover:text-foreground',
@@ -556,31 +636,45 @@ function DelegateDialogBody({ state }: { state: DelegateDialogState }) {
                         {opt.label}
                       </button>
                     ))}
+                    {roleState.contextLockedByRole && activeRole && (
+                      <span className="text-2xs text-muted-foreground">{tf('From @{}', activeRole.name)}</span>
+                    )}
                   </div>
 
-                  <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setNotifyParent(true)}
-                      data-testid="delegate-notify-true"
-                      className={cn(
-                        'rounded-md px-2.5 py-1 transition-colors',
-                        notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
-                      )}
-                    >
-                      {t('Return result to main')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setNotifyParent(false)}
-                      data-testid="delegate-notify-false"
-                      className={cn(
-                        'rounded-md px-2.5 py-1 transition-colors',
-                        !notifyParent ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground',
-                      )}
-                    >
-                      {t('Pause for my review')}
-                    </button>
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs">
+                      <button
+                        type="button"
+                        disabled={roleState.notifyLockedByRole}
+                        onClick={() => setNotifyParent(true)}
+                        data-testid="delegate-notify-true"
+                        className={cn(
+                          'rounded-md px-2.5 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-65',
+                          effectiveNotifyParent
+                            ? 'bg-background font-medium text-foreground shadow-xs'
+                            : 'text-muted-foreground',
+                        )}
+                      >
+                        {t('Return result to main')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={roleState.notifyLockedByRole}
+                        onClick={() => setNotifyParent(false)}
+                        data-testid="delegate-notify-false"
+                        className={cn(
+                          'rounded-md px-2.5 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-65',
+                          !effectiveNotifyParent
+                            ? 'bg-background font-medium text-foreground shadow-xs'
+                            : 'text-muted-foreground',
+                        )}
+                      >
+                        {t('Pause for my review')}
+                      </button>
+                    </div>
+                    {roleState.notifyLockedByRole && activeRole && (
+                      <span className="text-2xs text-muted-foreground">{tf('From @{}', activeRole.name)}</span>
+                    )}
                   </div>
                 </div>
 

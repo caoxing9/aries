@@ -42,6 +42,7 @@ import {
   isRunning,
   isWorkerActionableForApply,
   providerTrailOf,
+  isWorkerFailureBreakerTripped,
   supervisedWorkersOf,
   workerOutcome,
   workerUrgencyRank,
@@ -56,7 +57,7 @@ import {
   workerAsChild,
 } from '@aries/core/subagents'
 import { ChildDisplayTitle, ChildOriginBadge, ChildOriginMark } from './ChildOrigin'
-import { isCollaborationPaused, MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
+import { isCollaborationPaused } from '@aries/core/attention'
 import { conversationTitle } from '@aries/core/sidebar'
 import { openFolderLabel } from '@/lib/reveal'
 import { cn } from '@/lib/utils'
@@ -72,6 +73,7 @@ import { checkTone, prIsOpen, prTone, scriptsOf } from '../review/git'
 import { openDialog, refreshGit, runGit, useReview } from '../review/store'
 import { Spark } from '../shell/StatusMark'
 import { openInBrowser } from '../timeline/store'
+import { usePages } from '../pages/store'
 import { formatElapsed, useElapsed, workerActivitySummary } from './activity'
 import { ProviderStack } from './ProviderStack'
 import { ReviewChangesButton } from './ReviewWithMenu'
@@ -80,6 +82,7 @@ import {
   cleanupSettledWorkers,
   clearBoard,
   deleteBoardItem,
+  describeRolePermissions,
   dismissProblem,
   openBoardItemPreview,
   openSideChatDialog,
@@ -88,6 +91,7 @@ import {
   openWorkersCompare,
   openWorkerView,
   reconcileWorkers,
+  resolveShortcutRole,
   resumeCollaboration,
 } from './store'
 import { type SummaryDisplayMode } from './summaryLayout'
@@ -610,6 +614,14 @@ function SessionInspectorBody({
     onOverlayNavigate?.()
   }
 
+  const diagnostics = usePages((s) => s.diagnostics)
+  const btwBinding = resolveShortcutRole(providers, 'btw', diagnostics)
+  const btwPerm = btwBinding.status === 'ready' ? describeRolePermissions(btwBinding.role, btwBinding.provider) : null
+  const btwWritable = !!btwPerm && !btwPerm.isReadOnly
+  const btwTitle =
+    btwBinding.status === 'ready' && btwPerm
+      ? tf('Side chat · @{} ({})', btwBinding.role.name, t(btwPerm.modeLabel))
+      : t('Side chat · /btw')
   const providerLabel = (id: string) => providers.find((p) => p.id === id)?.label ?? id
   const showGitSection = !!cwd && status?.isGit !== false
   const showRelationships =
@@ -834,13 +846,16 @@ function SessionInspectorBody({
               )}
               <button
                 type="button"
-                title={t('Side chat (/btw)')}
-                aria-label={t('Side chat (/btw)')}
+                title={btwTitle}
+                aria-label={btwTitle}
                 onClick={() => {
                   openSideChatDialog(agent)
                   onOverlayNavigate?.()
                 }}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                className={cn(
+                  'flex size-7 items-center justify-center rounded-md hover:bg-accent',
+                  btwWritable ? 'text-warning hover:text-warning' : 'text-muted-foreground hover:text-foreground',
+                )}
               >
                 <MessageSquareDashed className="size-(--icon-md)" />
               </button>
@@ -883,7 +898,7 @@ function SessionInspectorBody({
               <span className="min-w-0 flex-1 truncate text-foreground">
                 {pendingInbox > 0
                   ? tf(pendingInbox === 1 ? '{} result queued' : '{} results queued', pendingInbox)
-                  : (agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+                  : isWorkerFailureBreakerTripped(agent)
                     ? t('Worker circuit breaker paused automatic wakeups after repeated failures')
                     : t('Worker collaboration paused after stop')}
               </span>

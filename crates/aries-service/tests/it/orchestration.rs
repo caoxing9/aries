@@ -745,6 +745,116 @@ async fn saved_agent_roles_pin_the_account_and_reuse_its_mode_in_new_chats_and_w
 }
 
 #[tokio::test]
+async fn editable_presets_drive_shortcuts_permissions_context_and_delivery() {
+    let service = Service(tempfile::tempdir().unwrap());
+    let repo = tempfile::tempdir().unwrap();
+    init_git_repo(repo.path());
+    fs::write(repo.path().join("hello.txt"), "review-context-marker\n").unwrap();
+    let home = service.0.path();
+    install_mock_codex(home, &home.join("codex.log"));
+    install_mock_claude(home, &home.join("claude.log"));
+    fs::write(
+        home.join("config.json"),
+        json!({"providers":{"codex":{"command":[home.join("codex")]}}}).to_string(),
+    )
+    .unwrap();
+    service.start();
+    let mut sock = service.connect().await;
+    let config = ask(&mut sock, json!({"type":"get_daemon_config_request"})).await;
+    let initial = config["payload"]["config"]["orchestration"]["roles"]
+        .as_array()
+        .unwrap();
+    assert_eq!(initial.len(), 4);
+    let mut review = initial
+        .iter()
+        .find(|r| r["shortcut"] == "review")
+        .unwrap()
+        .clone();
+    assert_eq!(review["provider"], "codex");
+    let created = ask(
+        &mut sock,
+        json!({
+            "type":"workspace.create.request", "source":{"kind":"directory","path":repo.path()},
+            "agent":{"config":{"provider":"claude","modeId":"plan"},"initialPrompt":"Start"}
+        }),
+    )
+    .await;
+    let parent = created["payload"]["agent"]["id"].as_str().unwrap();
+    wait_turn_done(&mut sock, parent).await;
+    let shortcut = json!({"type":"agent.worker.spawn.request","parentAgentId":parent,
+        "to":"codex","agentRoleId":review["id"],"roleShortcut":"review","prompt":"Check the changes"});
+    let first = ask(&mut sock, shortcut.clone()).await;
+    let reader = &first["payload"]["agent"];
+    assert_eq!(reader["lineage"]["isolation"], "shared-readonly", "{first}");
+    assert_eq!(reader["currentModeId"], "read-only");
+    assert_eq!(reader["lineage"]["notifyParent"], false);
+    wait_turn_done(&mut sock, reader["id"].as_str().unwrap()).await;
+    let log = home.join("codex.log.rpc");
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("review-context-marker")
+    );
+    let replace = |roles: Value| json!({"type":"set_daemon_config_request","config":{"orchestration":{"roles":roles}}});
+    review["modeId"] = json!("full-access");
+    review["context"] = json!("clean");
+    review["instructions"] = json!("use-custom-checklist");
+    let saved = ask(&mut sock, replace(json!([review]))).await;
+    assert_ne!(saved["type"], "rpc_error", "{saved}");
+    let changed = ask(&mut sock, shortcut.clone()).await;
+    let editor = &changed["payload"]["agent"];
+    assert_eq!(editor["lineage"]["isolation"], "shared-rw", "{changed}");
+    assert_eq!(editor["currentModeId"], "full-access");
+    wait_turn_done(&mut sock, editor["id"].as_str().unwrap()).await;
+    let messages = fs::read_to_string(&log).unwrap();
+    let last = messages
+        .lines()
+        .rfind(|line| line.contains("use-custom-checklist"))
+        .unwrap();
+    assert!(!last.contains("review-context-marker"));
+    assert!(!last.contains("READ-ONLY workspace"));
+    let mut readonly = shortcut.clone();
+    readonly["isolation"] = json!("shared-readonly");
+    let guarded = ask(&mut sock, readonly).await;
+    let child = &guarded["payload"]["agent"];
+    assert_eq!(child["currentModeId"], "read-only", "{guarded}");
+    wait_turn_done(&mut sock, child["id"].as_str().unwrap()).await;
+    review["name"] = json!("checker");
+    review["shortcut"] = json!("btw");
+    let result = ask(&mut sock, replace(json!([review]))).await;
+    assert_ne!(result["type"], "rpc_error");
+    assert_eq!(ask(&mut sock, shortcut.clone()).await["type"], "rpc_error");
+    let mention = ask(&mut sock,json!({"type":"agent.worker.mention.request","parentAgentId":parent,"agentRoleId":review["id"],
+        "to":"codex","isolation":"isolated","task":"check","prompt":"Check the new role","notifyParent":true})).await;
+    let child = &mention["payload"]["agent"];
+    assert_eq!(child["agentRoleName"], "checker", "{mention}");
+    assert_eq!(child["currentModeId"], "read-only");
+    assert_eq!(child["lineage"]["notifyParent"], false);
+    wait_turn_done(&mut sock, child["id"].as_str().unwrap()).await;
+    let cleared = ask(&mut sock, replace(json!([]))).await;
+    assert_eq!(
+        cleared["payload"]["config"]["orchestration"]["roles"],
+        json!([])
+    );
+    assert_eq!(ask(&mut sock, shortcut).await["type"], "rpc_error");
+    let missing = ask(
+        &mut sock,
+        json!({"type":"agent.worker.spawn.request","parentAgentId":parent,
+        "to":"codex","role":"reviewer","prompt":"must not return"}),
+    )
+    .await;
+    assert_eq!(missing["type"], "rpc_error");
+    let direct = ask(
+        &mut sock,
+        json!({"type":"agent.worker.spawn.request","parentAgentId":parent,
+        "to":"codex","isolation":"readonly","notifyParent":false,"prompt":"direct account"}),
+    )
+    .await;
+    assert_eq!(direct["type"], "agent.worker.spawn.response", "{direct}");
+    wait_turn_done(&mut sock, direct["payload"]["workerId"].as_str().unwrap()).await;
+}
+
+#[tokio::test]
 async fn worker_thinking_follows_the_selected_model_and_respects_explicit_effort() {
     let service = Service(tempfile::tempdir().unwrap());
     let repo = tempfile::tempdir().unwrap();

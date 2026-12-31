@@ -1,9 +1,12 @@
+mod presets;
+pub(crate) use presets::{initialize, restore};
+
 use crate::provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct AgentRole {
     pub id: String,
@@ -11,6 +14,14 @@ pub(crate) struct AgentRole {
     pub provider: String,
     pub model: Option<String>,
     pub mode_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notify_parent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
     pub thinking_option_id: Option<String>,
     #[serde(default)]
     icon: String,
@@ -21,6 +32,11 @@ pub(crate) struct AgentRole {
 }
 
 impl AgentRole {
+    pub fn prompt(&self, task: &str) -> String {
+        provider::join_instructions(Some(&self.instructions), Some(task))
+            .unwrap_or_else(|| task.to_owned())
+    }
+
     pub fn attach(&self, agent: &mut Value) {
         agent["agentRoleId"] = json!(self.id);
         agent["agentRoleName"] = json!(self.name);
@@ -30,6 +46,17 @@ impl AgentRole {
         ) {
             agent["workerInstructions"] = json!(prompt);
         }
+    }
+
+    pub fn mode_for(&self, config: &Value, family: &str) -> Result<Option<String>, String> {
+        let source = self.check_provider(config)?;
+        Ok(self.mode_id.as_ref().map(|mode| {
+            if family == source {
+                mode.clone()
+            } else {
+                provider::mode_for_rank(family, provider::mode_rank(source, mode))
+            }
+        }))
     }
 
     fn check_provider(&self, config: &Value) -> Result<&'static str, String> {
@@ -45,20 +72,26 @@ impl AgentRole {
     }
 }
 
-pub(crate) fn validate(config: &Value, previous: &Value) -> Result<(), String> {
-    let roles: Vec<AgentRole> = serde_json::from_value(config["orchestration"]["roles"].clone())
-        .map_err(|_| "Invalid agent role settings")?;
+fn reserved_names(config: &Value) -> HashSet<String> {
     let mut names: HashSet<_> = provider::ProviderFamily::ALL
         .into_iter()
         .map(|family| family.as_str().to_owned())
         .collect();
-    let mut ids = HashSet::new();
     for provider in provider::names(config) {
         names.insert(provider.to_lowercase());
         if let Some(label) = provider::snapshot_label(provider, &config["providers"][provider]) {
             names.insert(label.trim().to_lowercase());
         }
     }
+    names
+}
+
+pub(crate) fn validate(config: &Value, previous: &Value) -> Result<(), String> {
+    let roles: Vec<AgentRole> = serde_json::from_value(config["orchestration"]["roles"].clone())
+        .map_err(|_| "Invalid agent role settings")?;
+    let mut names = reserved_names(config);
+    let mut ids = HashSet::new();
+    let mut shortcuts = HashSet::new();
     for role in roles {
         if role.id.trim().is_empty() || role.id.trim() != role.id || !ids.insert(role.id.clone()) {
             return Err("Invalid agent role ID".into());
@@ -80,6 +113,20 @@ pub(crate) fn validate(config: &Value, previous: &Value) -> Result<(), String> {
             .any(|id| id.is_empty() || id != id.trim())
         {
             return Err("Invalid agent role settings".into());
+        }
+        if let Some(action) = role.shortcut.as_deref()
+            && (!matches!(action, "review" | "btw") || !shortcuts.insert(action.to_owned()))
+        {
+            return Err("Each shortcut can be assigned to only one role".into());
+        }
+        if !matches!(
+            role.workspace.as_deref(),
+            None | Some("shared" | "isolated")
+        ) || !matches!(
+            role.context.as_deref(),
+            None | Some("clean" | "brief" | "diff" | "fork")
+        ) {
+            return Err("Invalid role workspace or context".into());
         }
         let retained = previous.as_array().into_iter().flatten().any(|prior| {
             prior["id"] == role.id
@@ -179,6 +226,20 @@ mod tests {
             duplicate[field] = json!(value);
             let config = json!({"orchestration":{"roles":[role(),duplicate]}});
             assert!(validate(&config, &Value::Null).is_err());
+        }
+    }
+
+    #[test]
+    fn read_only_modes_translate_to_the_selected_provider() {
+        let mut profile = role();
+        profile["modeId"] = json!("read-only");
+        let role: AgentRole = serde_json::from_value(profile).unwrap();
+        for family in provider::ProviderFamily::ALL {
+            let family = family.as_str();
+            assert_eq!(
+                role.mode_for(&json!({}), family).unwrap().unwrap(),
+                provider::read_only_mode(family)
+            );
         }
     }
 

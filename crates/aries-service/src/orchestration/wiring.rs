@@ -1,4 +1,4 @@
-use super::{MAX_DEPTH, mcp::MESSAGES_ONLY, tree::depth_of, truncate_chars};
+use super::{Limits, mcp::MESSAGES_ONLY, tree::depth_of, truncate_chars};
 use crate::{
     host::Host,
     provider,
@@ -23,11 +23,8 @@ When to delegate:
 
 How to delegate well:
 - The service already owns provider and model discovery. Never write Python, shell, or config-parsing code to discover them. Call `aries_orch` with `action: "targets"` when you need the current list, or omit `to` on `action: "delegate"` and let the service choose a ready provider from another family.
-- Write a self-contained prompt and share no more than the task needs. What a worker is given besides your prompt:
-  - `worker` with no `context`: nothing.
-  - `reviewer` with no `context`: also your current uncommitted diff. Right for reviewing your code changes; for a read-only independent opinion or consultation, pass `context: "clean"` so your changes are not shared.
-  - `context`: `clean` (prompt only), `brief` (summary of this conversation), `diff` (current changes), `attach` (with `path`). The worker can still read the workspace it runs in.
-- Respect intent: review or read-only requests use `role: "reviewer"` (read-only); writers default to an isolated worktree. Never widen permissions beyond what the user allowed.
+- Write a self-contained prompt. Use `targets` to see saved @roles, then pass the exact `@name` as `to`. Roles choose their account, model, permissions, workspace, context and result delivery. Roles can be edited, renamed or deleted. Never infer permissions from a name.
+- For a read-only request use `isolation: "readonly"`. To include uncommitted changes add `context: "diff"`. For an independent opinion choose a provider directly with `context: "clean"`. Other choices include `brief` (parent summary), `fork` (continue a conversation or use its summary), and `attach` (with `path`). Never widen permissions beyond what the user allowed.
 - Accounts marked `allowAutoRoute: false` in `targets` are reserved for the user: you cannot pick them (by id, label, `provider:model`, model name, or fallback). If the user asks for one, do not hand the task to another provider or account instead; tell them to start their message with `@<account>` to address it directly.
 - You own the outcome: check worker results, summarize them, and close worktree deliverables cleanly.
   - For agent-managed workers with unapplied worktree or isolated-dir changes: inspect via `diff`/`artifacts`/`read` and call `apply` before telling the user changes are done.
@@ -39,9 +36,9 @@ How to delegate well:
 - Targets: `{"action": "targets"}` — providers, models (`efforts`), capabilities, quota, `allowAutoRoute`, and user-configured roles. Pass `@roleName` as `to` to use a saved role.
   CLI: `aries delegate --list [--json]`
 - Preview a target without starting anything: `{"action": "route", "to": "...", "route": {...}}` (same fields as delegate; same answer delegate would get).
-- Delegate (async): `{"action": "delegate", "to": "<@roleName|provider|provider:model|route:different_family+prefer_quota>", "route": {"strategy": "any|different_provider|different_family", "preferQuota": true, "requireCapabilities": [], "excludeProviders": [], "fallback": []}, "prompt": "...", "role": "worker|reviewer", "isolation": "readonly|isolated|worktree|shared", "context": "clean|brief|diff|attach", "path": "<file or board:itemId to attach>", "notifyParent": true, "group": "<id>", "label": "<name>", "effort": "<level>"}`
-  `notifyParent` defaults to `true` (results come back to you automatically after your turn ends). With `false` nothing is delivered back: use it only for work whose result you will not report, and don't promise the user its result. Fallbacks are opt-in and never reach manual-only accounts.
-  CLI: `aries delegate [--to <target> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--role worker|reviewer] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff] [--attach FILE|board:ID]... [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] <<'EOF'`
+- Delegate (async): `{"action": "delegate", "to": "<@roleName|provider|provider:model|route:different_family+prefer_quota>", "route": {"strategy": "any|different_provider|different_family", "preferQuota": true, "requireCapabilities": [], "excludeProviders": [], "fallback": []}, "prompt": "...", "isolation": "readonly|isolated|worktree|shared", "context": "clean|brief|diff|fork|attach", "path": "<file or board:itemId to attach>", "notifyParent": true, "group": "<id>", "label": "<name>", "effort": "<level>"}`
+  A saved role can set `notifyParent`. For direct delegation it defaults to `true` (results come back to you automatically after your turn ends). With `false` nothing is delivered back: use it only for work whose result you will not report, and don't promise the user its result. Fallbacks are opt-in and never reach manual-only accounts.
+  CLI: `aries delegate [--to <target> | --route different_provider|different_family|any] [--prefer-quota] [--require CAP] [--fallback SPEC1,SPEC2] [--isolation readonly|isolated|worktree|shared] [--context clean|brief|diff|fork] [--attach FILE|board:ID]... [--notify|--no-notify] [--group <id>] [--label <name>] [--effort <level>] <<'EOF'`
   `<focused instructions>`
   `EOF`
   `effort` / `--effort` sets the worker's reasoning strength: one of the ids the target model's `efforts` lists in `targets`, passed as listed; left out, the worker runs at the model's default. Each id is its own level, lowest to highest typically `low`, `medium`, `high`, `xhigh` (extra high), `max`, `ultra`: never swap one for another (`high` is not `xhigh`, `xhigh` is not `max`), and when the user names a level ("high", "高"), pass that one.
@@ -55,7 +52,7 @@ How to delegate well:
 - Shared Notes board: `{"action": "board", "op": "list|read|publish|update|delete", "itemId": "...", "title": "...", "kind": "note|file|diff|verdict", "prompt": "<content>", "path": "<sourcePath>"}`
   CLI: `aries board list|read <itemId>|publish --title "<t>" [--kind K] [--summary S] [--file P] [content...]|update <itemId> [...]|delete <itemId>|--all`
 
-Defaults: `reviewer` runs `shared-readonly`; `worker` runs in an isolated git `worktree` (from a dirty-tree snapshot when needed), or an isolated output dir (`isolated-dir`) outside git.
+Direct delegation defaults to an isolated Git worktree or an isolated output directory outside Git. Check saved role settings before choosing a role.
 "#;
 
 const CLAUDE_PLUGIN_MANIFEST: &str = r#"{
@@ -144,24 +141,26 @@ pub(crate) fn orchestration_enabled(config: &Value) -> bool {
 }
 
 pub(crate) fn can_orchestrate_in(home: Option<&Path>, state: &State, agent_id: &str) -> bool {
-    if let Some(home) = home
-        && let Ok(cfg) = crate::config::read(home)
-        && !orchestration_enabled(&cfg)
-    {
-        return false;
-    }
-    can_message_in(home, state, agent_id)
+    let config = home
+        .and_then(|path| crate::config::read(path).ok())
+        .unwrap_or_default();
+    orchestration_enabled(&config)
+        && can_message_with(home, state, agent_id, Limits::from_config(&config).depth)
 }
 
 pub(crate) fn can_message_in(home: Option<&Path>, state: &State, agent_id: &str) -> bool {
+    can_message_with(home, state, agent_id, Limits::at(home).depth)
+}
+
+fn can_message_with(home: Option<&Path>, state: &State, agent_id: &str, depth: u8) -> bool {
     let max_depth = match crate::schedule::orchestration_policy_in(home, state, agent_id) {
         Some(policy) => {
             if !policy.allow_orchestration || policy.max_workers == 0 {
                 return false;
             }
-            policy.max_depth.min(MAX_DEPTH)
+            policy.max_depth.min(depth)
         }
-        None => MAX_DEPTH,
+        None => depth,
     };
     if depth_of(state, agent_id) >= max_depth {
         return false;
@@ -169,9 +168,8 @@ pub(crate) fn can_message_in(home: Option<&Path>, state: &State, agent_id: &str)
     let Some(agent) = state.agents.get(agent_id) else {
         return false;
     };
-    let role = agent.pointer("/lineage/role").and_then(Value::as_str);
     let isolation = agent.pointer("/lineage/isolation").and_then(Value::as_str);
-    !matches!(role, Some("side" | "reviewer")) && isolation != Some("shared-readonly")
+    isolation != Some("shared-readonly")
 }
 
 #[cfg(test)]

@@ -14,7 +14,8 @@ import {
   orderedModelsOf,
   parseModelMentionPath,
 } from '@aries/core/mentions'
-import { type Model, providerFamily } from '@aries/core/model'
+import { type Model, type Provider, providerFamily } from '@aries/core/model'
+import { describeRolePermissions, findShortcutRole } from '@aries/core/orchestration'
 import { commandsKey, loadCommands, suggestFiles, useConversation } from '../conversation/store'
 import {
   beforeCaret,
@@ -29,7 +30,13 @@ import {
 import { onComposerSelectionChange, triggerKeyOf } from './editor'
 import { Mark } from './marks'
 import { recalling } from './recall'
-import { hidden, hint, ORCHESTRATION_SLASH_COMMANDS } from '@aries/core/slash'
+import {
+  hidden,
+  hint,
+  ORCHESTRATION_SLASH_COMMANDS,
+  REVIEW_SLASH_COMMAND,
+  supportsAriesReview,
+} from '@aries/core/slash'
 
 export interface SuggestContext {
   key: string
@@ -73,9 +80,30 @@ export function slashRows(
   query: string,
   provider?: string,
   includeOrchestration = false,
+  providers?: readonly Provider[],
 ): Row[] {
+  const shortcutDetail = (shortcut: 'btw' | 'review', fallback: string): string => {
+    if (!providers) return t(fallback)
+    const found = findShortcutRole(providers, shortcut)
+    if (found.status !== 'ready') return t(fallback)
+    const perm = describeRolePermissions(found.role, found.provider)
+    return `@${found.role.name} · ${found.provider.label} · ${t(perm.modeLabel)}`
+  }
   const builtin: SlashCommand[] = includeOrchestration
-    ? ORCHESTRATION_SLASH_COMMANDS.map((c) => ({ ...c, description: t(c.description) }))
+    ? [
+        ...ORCHESTRATION_SLASH_COMMANDS.map((c) => ({
+          ...c,
+          description: c.name === 'btw' ? shortcutDetail('btw', c.description) : t(c.description),
+        })),
+        ...(supportsAriesReview(provider, commands)
+          ? [
+              {
+                ...REVIEW_SLASH_COMMAND,
+                description: shortcutDetail('review', REVIEW_SLASH_COMMAND.description),
+              },
+            ]
+          : []),
+      ]
     : []
   const seen = new Set<string>()
   const all = [...builtin, ...commands].filter((c) => !hidden(c.name) && !seen.has(c.name) && !!seen.add(c.name))
@@ -90,7 +118,7 @@ export function slashRows(
   }
   const row = (c: SlashCommand, section: string): Row => {
     const ns = space(c)
-    const h = hint(c.name, provider)
+    const h = hint(c.name, provider, commands)
     const about = ns ? c.description.replace(/^\([^)]+\)\s*/, '') : c.description
     const detail = h ? (about ? `${about} · ${t(h)}` : t(h)) : about
     return {
@@ -317,6 +345,7 @@ function ActiveSuggestions({
         triggerQuery,
         ctx.provider ? providerFamily(ctx.provider, providers) : undefined,
         live && triggerStart,
+        providers,
       )
     }
     const roles = mentionableRoles(providers, triggerQuery).map(({ role, provider }): Row => ({

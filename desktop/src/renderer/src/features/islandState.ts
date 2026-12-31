@@ -1,5 +1,12 @@
-import { MAX_CONSECUTIVE_WORKER_FAILURES } from '@aries/core/attention'
-import { type Agent, isMuted, isRunning, isSupervisedWorker, type Provider, providerFamily } from '@aries/core/model'
+import {
+  type Agent,
+  isMuted,
+  isRunning,
+  isSupervisedWorker,
+  isWorkerFailureBreakerTripped,
+  type Provider,
+  providerFamily,
+} from '@aries/core/model'
 import { isZh, t, tf } from '@/i18n'
 import { chatTime } from '@aries/core/text'
 import { isLentAsk } from '@/lib/appClient'
@@ -93,7 +100,7 @@ export function islandRowOf(
     const detail = tf('Continues by itself at {}', chatTime(agent.continueAt, undefined, isZh()))
     return { ...base, stage: 'limited', detail, at: time(agent.continueAt) }
   }
-  const breakerTripped = (agent.consecutiveWorkerFailures ?? 0) >= MAX_CONSECUTIVE_WORKER_FAILURES
+  const breakerTripped = isWorkerFailureBreakerTripped(agent)
   if ((agent.status === 'error' || breakerTripped) && agent.requiresAttention) {
     const detail = breakerTripped
       ? t('Worker circuit breaker paused automatic wakeups after repeated failures')

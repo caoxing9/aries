@@ -351,9 +351,9 @@ export function WorkerView({
   const modelTooltip = [
     modelDisplay,
     lineage?.routeReason,
-    lineage?.role === 'side' && lineage.contextMode === 'fork'
+    lineage?.contextMode === 'fork'
       ? t('Forked from parent conversation')
-      : lineage?.role === 'side' && lineage.contextMode === 'brief'
+      : lineage?.contextMode === 'brief'
         ? t('Carries parent conversation context summary')
         : undefined,
   ]
@@ -361,6 +361,7 @@ export function WorkerView({
     .join(' · ')
   const workerModes = worker.modes.length ? worker.modes : (providerObj?.modes ?? [])
   const isReadOnly = lineage?.isolation === 'shared-readonly'
+  const isSharedWritable = lineage?.isolation === 'shared-rw'
   const isWorktree = lineage?.isolation === 'worktree'
   const isIsolatedDir = lineage?.isolation === 'isolated-dir'
   const diff = lineage?.diffStat
@@ -376,12 +377,9 @@ export function WorkerView({
       (outcome === 'interrupted' && worker.workerState?.capabilities?.canRetrySamePolicy === true))
   const executionReason = workerExecutionReason(worker)
   const showFollowUpComposer = composerOpen || lineage?.role === 'side' || replyText.length > 0
-  const canSendBack =
-    !running &&
-    outcome !== 'interrupted' &&
-    outcome !== 'failed' &&
-    (lineage?.role === 'reviewer' || lineage?.role === 'side' || lineage?.role === 'worker')
-  const showActionBar = canApply || canPreviewDiff || canRetry || (!canApply && canSendBack) || !!lineage?.appliedAt
+  const canSendBack = !running && outcome !== 'interrupted' && outcome !== 'failed' && lineage?.role !== 'handoff'
+  const showActionBar =
+    canApply || canPreviewDiff || canRetry || (!canApply && canSendBack) || !!lineage?.appliedAt || isSharedWritable
   const hasMoreMenuItems = (canSendBack && canApply) || (canChangeModeLive && workerModes.length > 0) || !running
   const pickMode = (id: string) => {
     const existing = useApp.getState().agents[worker.id]
@@ -545,6 +543,8 @@ export function WorkerView({
               </span>
             ) : isReadOnly ? (
               <span className="text-xs text-(--fg-faint)">{t('Read-only')}</span>
+            ) : isSharedWritable ? (
+              <span className="text-xs text-warning">{t('Shared workspace')}</span>
             ) : null}
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">

@@ -1,5 +1,5 @@
 use super::{
-    MAX_CONSECUTIVE_FAILURES, MAX_INBOX_PER_PARENT, execution, inbox, now, operation,
+    Limits, MAX_INBOX_PER_PARENT, execution, inbox, now, operation,
     settlement::{on_finished, refresh_unapplied_direct_workers},
     teardown::{promote_subtree_ownership, teardown_automation_children},
     tree::{
@@ -95,16 +95,18 @@ pub(super) fn finish_worker_delivery(
                 let queue = host.state.inbox.entry(parent_id.clone()).or_default();
                 let _ = inbox::enqueue_delivery(queue, delivery, MAX_INBOX_PER_PARENT);
             }
+            let failure_limit = Limits::at(Some(&host.home)).failures;
             let mut breaker_active = false;
             let mut just_tripped = false;
             if let Some(parent) = host.state.agents.get_mut(&parent_id) {
                 if failed {
                     let prev = parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0);
-                    let count = prev + 1;
+                    let count = prev.saturating_add(1);
+                    parent["workerFailureLimit"] = json!(failure_limit);
                     parent["consecutiveWorkerFailures"] = json!(count);
-                    if count >= MAX_CONSECUTIVE_FAILURES {
+                    if count >= failure_limit {
                         breaker_active = true;
-                        just_tripped = prev < MAX_CONSECUTIVE_FAILURES;
+                        just_tripped = prev < failure_limit;
                         parent["requiresAttention"] = json!(true);
                         parent["attentionReason"] = json!("error");
                     }
@@ -117,7 +119,7 @@ pub(super) fn finish_worker_delivery(
             if just_tripped {
                 promote_subtree_ownership(&mut host, &parent_id, "circuit_breaker");
                 let msg = format!(
-                    "Worker circuit breaker paused automatic wakeups after {MAX_CONSECUTIVE_FAILURES} consecutive failures. Review worker logs or resume collaboration."
+                    "Worker circuit breaker paused automatic wakeups after {failure_limit} consecutive failures. Review worker logs or resume collaboration."
                 );
                 let _ = host.append(
                     &parent_id,

@@ -1,5 +1,4 @@
 use super::{
-    MAX_CONSECUTIVE_FAILURES,
     board::{board_dir, board_shared_dir},
     delivery_finish::maybe_release_deferred_parent_notification,
     execution, followup, inbox, operation,
@@ -63,7 +62,7 @@ pub(crate) fn maybe_flush_inbox(shared: &Shared, parent_id: &str) {
         if is_collaboration_stopped(&host.state, parent_id) {
             return;
         }
-        if parent["consecutiveWorkerFailures"].as_u64().unwrap_or(0) >= MAX_CONSECUTIVE_FAILURES {
+        if super::paused_after_failures(parent) {
             return;
         }
         let Some(queued) = host.state.inbox.get(parent_id) else {

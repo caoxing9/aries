@@ -5,13 +5,14 @@ import { useLayout } from '@/store/layout'
 import { useNotice } from '@/store/notice'
 import { defaultSettings, updateSettings, useSettings } from '@/store/settings'
 import { useConversation } from '../conversation/store'
+import { usePages } from '../pages/store'
 import {
   applyWorkerChanges,
   cleanupWorker,
   clearBoard,
   closeWorkerView,
+  type ConfiguredAgentRole,
   type ContextAttachment,
-  configuredOrchestrationTarget,
   currentReviewAgent,
   currentReviewProvider,
   defaultHandoffMode,
@@ -30,9 +31,12 @@ import {
   parseRoutePreview,
   pickDefaultCompareWorkers,
   planDelegateSpawns,
+  resolveShortcutRole,
   resumeCollaboration,
   setTreeExpanded,
   spawnReviewWorker,
+  spawnShortcutReview,
+  spawnSideChat,
   submitHandoff,
   toggleCompareWorker,
   updateBoardItem,
@@ -211,10 +215,8 @@ describe('Review changes', () => {
     expect(currentReviewProvider(agent, [signedOut], {})).toBe(signedOut)
   })
 
-  it('keeps the manual reviewer preference out of one-click reviews, without automatic delivery', async () => {
-    const config = { orchestration: { reviewDefault: { provider: other.id } } }
+  it('sends one-off direct-account reviews with origin and read-only diff context instead of legacy role string', async () => {
     const providers = [other, current]
-    expect(configuredOrchestrationTarget('reviewDefault', config, providers)?.provider).toBe(other.id)
     expect(currentReviewProvider(agent, providers, {})).toBe(current)
     const request = vi.spyOn(client, 'request').mockResolvedValue({})
     try {
@@ -224,15 +226,130 @@ describe('Review changes', () => {
         expect.objectContaining({
           parentAgentId: agent.id,
           to: 'work:sonnet',
-          role: 'reviewer',
+          origin: 'review',
           isolation: 'shared-readonly',
+          context: { mode: 'diff' },
           notifyParent: false,
           prompt: expect.stringContaining('app.ts'),
         }),
         60_000,
       )
+      expect(request.mock.calls[0]?.[1]).not.toHaveProperty('role')
     } finally {
       request.mockRestore()
+    }
+  })
+
+  it('routes shortcut review and /btw through bound roles, ignores legacy sideChatDefault, and guides to Settings → Roles when missing', async () => {
+    const prevProviders = useApp.getState().providers
+    const prevView = useApp.getState().view
+    const prevConfig = usePages.getState().config
+    const prevDiagnostics = usePages.getState().diagnostics
+    const reviewRole: ConfiguredAgentRole = {
+      id: 'role-rev',
+      name: 'my-review',
+      provider: other.id,
+      shortcut: 'review',
+      workspace: 'shared',
+      context: 'diff',
+      notifyParent: false,
+      modeId: 'plan',
+    }
+    const btwRole: ConfiguredAgentRole = {
+      id: 'role-btw',
+      name: 'my-btw',
+      provider: other.id,
+      shortcut: 'btw',
+      workspace: 'shared',
+      context: 'fork',
+      notifyParent: false,
+      modeId: 'plan',
+    }
+    const boundProvider: Provider = { ...other, roles: [reviewRole, btwRole] }
+    const request = vi.spyOn(client, 'request').mockResolvedValue({
+      agent: {
+        id: 'w-shortcut',
+        workspaceId: 'w1',
+        title: 'Worker',
+        provider: other.id,
+        cwd: '/repo',
+        status: 'idle',
+        requiresAttention: false,
+        pendingPermissions: [],
+        createdAt: '2026-12-03T00:00:00Z',
+        updatedAt: '2026-12-03T00:00:00Z',
+      },
+    })
+
+    const spawnCalls = () => request.mock.calls.filter(([type]) => type === 'agent.worker.spawn.request')
+
+    try {
+      usePages.setState({ config: { orchestration: { sideChatDefault: { provider: current.id } } }, diagnostics: {} })
+      useApp.setState({ providers: [current, boundProvider] })
+
+      await spawnShortcutReview(agent, 'Check error paths', ['src/a.ts'])
+      expect(spawnCalls().at(-1)).toEqual([
+        'agent.worker.spawn.request',
+        {
+          parentAgentId: agent.id,
+          to: other.id,
+          agentRoleId: 'role-rev',
+          roleShortcut: 'review',
+          label: 'Review · Check error paths',
+          prompt: 'Review the current changes.\n\nFocus files:\n- src/a.ts\n\nExtra focus: Check error paths',
+        },
+        60_000,
+      ])
+
+      await spawnSideChat(agent, 'Why is this locked?')
+      expect(spawnCalls().at(-1)).toEqual([
+        'agent.worker.spawn.request',
+        {
+          parentAgentId: agent.id,
+          to: other.id,
+          agentRoleId: 'role-btw',
+          roleShortcut: 'btw',
+          label: 'Why is this locked?',
+          prompt: 'Why is this locked?',
+        },
+        60_000,
+      ])
+
+      await spawnSideChat(agent, 'Direct account question', current.id, 'sonnet')
+      expect(spawnCalls().at(-1)).toEqual([
+        'agent.worker.spawn.request',
+        {
+          parentAgentId: agent.id,
+          to: 'work:sonnet',
+          origin: 'side',
+          isolation: 'shared-readonly',
+          context: { mode: 'fork' },
+          notifyParent: false,
+          label: 'Direct account question',
+          prompt: 'Direct account question',
+        },
+        60_000,
+      ])
+
+      expect(
+        resolveShortcutRole([current, boundProvider], 'review', {
+          [other.id]: { text: '', login: { signedIn: false } },
+        }).status,
+      ).toBe('unavailable')
+
+      request.mockClear()
+      useApp.setState({ providers: [current] })
+      expect(await spawnSideChat(agent, 'No role bound')).toBeNull()
+      expect(spawnCalls()).toEqual([])
+      expect(useNotice.getState().notice?.tone).toBe('error')
+      useNotice.getState().notice?.action?.run()
+      expect(useApp.getState().view).toEqual({ kind: 'page', page: 'settings', params: { tab: 'roles' } })
+    } finally {
+      closeWorkerView()
+      request.mockRestore()
+      useApp.setState({ providers: prevProviders, view: prevView })
+      usePages.setState({ config: prevConfig, diagnostics: prevDiagnostics })
+      useNotice.setState({ notice: null })
     }
   })
 })
@@ -343,6 +460,7 @@ describe('M3 Meta-Router, multi-target fan-out & compare helpers', () => {
     })
     expect(single[0].wakeGroupId).toBeUndefined()
     expect(single[0].modeId).toBeUndefined()
+    expect(single[0]).not.toHaveProperty('role')
 
     const fanout = planDelegateSpawns({
       parent,
@@ -365,6 +483,8 @@ describe('M3 Meta-Router, multi-target fan-out & compare helpers', () => {
     expect(fanout[1].label).toBe('Proposal · work-grok')
     expect(fanout[0].isolation).toBe('isolated')
     expect(fanout[1].modeId).toBe('acceptEdits')
+    expect(fanout[0]).not.toHaveProperty('role')
+    expect(fanout[1]).not.toHaveProperty('role')
 
     const autoRouted = planDelegateSpawns({
       parent,
@@ -379,6 +499,7 @@ describe('M3 Meta-Router, multi-target fan-out & compare helpers', () => {
     expect(autoRouted[0].to).toBeUndefined()
     expect(autoRouted[0].route).toEqual({ strategy: 'different_family', preferQuota: true })
     expect(autoRouted[0].context).toEqual({ mode: 'brief' })
+    expect(autoRouted[0]).not.toHaveProperty('role')
   })
 
   it('preserves explicitly selected messages, files and notes for manual delegation', () => {
