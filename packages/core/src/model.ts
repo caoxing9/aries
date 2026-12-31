@@ -185,7 +185,6 @@ export interface AgentRole {
   thinkingOptionId?: string
   workspace?: AgentRoleWorkspace
   context?: AgentRoleContext
-  notifyParent?: boolean
   shortcut?: AgentRoleShortcut
 }
 
@@ -219,7 +218,6 @@ export function agentRolesOf(value: unknown): AgentRole[] {
     const thinkingOptionId = str(entry, 'thinkingOptionId')
     const workspace = roleWorkspaceOf(entry)
     const context = roleContextOf(entry)
-    const notifyParent = bool(entry, 'notifyParent')
     const shortcut = roleShortcutOf(entry)
     return [
       {
@@ -234,7 +232,6 @@ export function agentRolesOf(value: unknown): AgentRole[] {
         ...(thinkingOptionId ? { thinkingOptionId } : {}),
         ...(workspace ? { workspace } : {}),
         ...(context ? { context } : {}),
-        ...(notifyParent !== undefined ? { notifyParent } : {}),
         ...(shortcut ? { shortcut } : {}),
       },
     ]

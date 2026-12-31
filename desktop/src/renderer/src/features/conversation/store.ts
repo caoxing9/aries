@@ -349,6 +349,7 @@ export const {
   uploading,
   payloadOf,
   deliver,
+  deliverQueued,
   setSendNextAs,
   removeFromQueue,
   holdQueue,

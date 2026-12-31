@@ -4,7 +4,8 @@ vi.mock('@/lib/i18n', () => ({ t: (s: string) => s, tf: (s: string) => s }))
 vi.mock('@/lib/notice', () => ({ notify: () => {} }))
 vi.mock('@/lib/pictures', () => ({ keepPictures: () => {} }))
 
-import type { Agent } from '@aries/core/model'
+import { conversationMentions, roleMentionsOf } from '@aries/core/mentions'
+import type { Agent, Provider } from '@aries/core/model'
 import type { Session } from '@aries/core/session'
 
 const store = await import('./store')
@@ -32,6 +33,7 @@ const {
   attachmentsOf,
   mentionPath,
   sendFromComposer,
+  steerNow,
   bindSession,
   pruneAgentChatState,
   cleanupSettledSubagents,
@@ -413,9 +415,10 @@ describe('another conversation mentioned', () => {
   const agent = (id: string, title: string, status = 'idle') =>
     ({ id, title, status, provider: 'claude', cwd: '/w', pending: [], updatedAt: '1' }) as unknown as Agent
 
-  function bind(status = 'idle') {
+  function bind(status = 'idle', providers: Provider[] = []) {
     const state = {
       agents: { [K]: agent(K, 'Here', status), other: agent('other', 'Fix login') } as Record<string, Agent>,
+      providers,
       timelines: {} as Record<string, unknown>,
     }
     let arrive = () => {}
@@ -428,7 +431,7 @@ describe('another conversation mentioned', () => {
           }
         }),
     )
-    const sendMessage = vi.fn(async (_id: string, _text: string) => true)
+    const sendMessage = vi.fn(async (_id: string, _text: string, _extra?: Record<string, unknown>) => true)
     bindSession({
       client: { request: vi.fn(async () => ({})) },
       onServiceEvent: () => () => {},
@@ -513,5 +516,75 @@ describe('another conversation mentioned', () => {
     expect(messageOf(K)).toBe('see ')
     expect(conversationsComing(K)).toBeNull()
     bindSession(null)
+  })
+
+  it('keeps attached-conversation mentions out of roleMentions and preserves queued snapshots on steerNow', () => {
+    const provider = (roles: NonNullable<Provider['roles']>): Provider[] => [
+      { id: 'codex', label: 'Codex', status: 'ready', enabled: true, signedIn: true, models: [], modes: [], roles },
+    ]
+    const initial = provider([
+      { id: 'r-rev', name: 'reviewer', provider: 'codex' },
+      { id: 'r-fe', name: '前端开发', provider: 'codex' },
+    ])
+    const s = bind('idle', initial)
+    s.state.timelines.other = { items: [{ kind: 'user', text: '@reviewer old turn' }] }
+    try {
+      addImage(K, image('ui.png'))
+      insertText(K, ' @codex @前端开发 看下截图 ')
+      const end = (useChat.getState().drafts[K] ?? '').length
+      pickConversation(K, end, end, 'other')
+      const draftNoObj = (useChat.getState().drafts[K] ?? '').replaceAll(OBJECT, '')
+      expect(conversationMentions(messageOf(K), draftNoObj, initial, attachmentsOf(K), true)).toEqual({
+        direct: null,
+        issue: undefined,
+      })
+
+      expect(sendFromComposer(s.state.agents[K])).toBe(true)
+      const [sentAgentId, sentText, sentExtra] = s.sendMessage.mock.calls[0]
+      expect(sentAgentId).toBe(K)
+      expect(sentText).toContain('[ui.png] @codex @前端开发 看下截图')
+      expect(sentExtra?.images).toEqual([{ name: 'ui.png', mimeType: 'image/png', data: 'AAAA' }])
+      expect(roleMentionsOf(sentText, initial)).toEqual([{ id: 'r-fe', name: '前端开发' }])
+
+      s.sendMessage.mockClear()
+      const running = agent(K, 'Here', 'running')
+      s.state.agents[K] = running
+      useChat.setState({ queues: {} })
+
+      useChat.setState({ sendNextAs: 'queue' })
+      setDraft(K, '请让 @reviewer 看下')
+      expect(sendFromComposer(running)).toBe(true)
+
+      useChat.setState({ sendNextAs: 'queue' })
+      setDraft(K, '普通词 @lateRole 别触发')
+      expect(sendFromComposer(running)).toBe(true)
+
+      const [firstQueued, secondQueued] = useChat.getState().queues[K]
+      s.state.providers = provider([
+        { id: 'r-rev-v2', name: 'reviewer', provider: 'codex' },
+        { id: 'r-late', name: 'lateRole', provider: 'codex' },
+      ])
+
+      steerNow(running, firstQueued.id)
+      steerNow(running, secondQueued.id)
+      expect(s.sendMessage).toHaveBeenNthCalledWith(
+        1,
+        K,
+        '请让 @reviewer 看下',
+        expect.objectContaining({
+          activeTurnBehavior: 'steer',
+          roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
+        }),
+      )
+      expect(s.sendMessage).toHaveBeenNthCalledWith(
+        2,
+        K,
+        '普通词 @lateRole 别触发',
+        expect.objectContaining({ activeTurnBehavior: 'steer', roleMentions: [] }),
+      )
+    } finally {
+      useChat.setState({ queues: {}, sendNextAs: null })
+      bindSession(null)
+    }
   })
 })

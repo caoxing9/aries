@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { type Agent, type Model, type Provider, providerDefaultModel } from './model'
+import { conversationContext, withNotes, withQuotes } from './text'
 import {
   conversationMentions,
   filterMentionableProviders,
@@ -18,6 +19,7 @@ import {
   parseLeadingModelMentions,
   parseModelMentionPath,
   plainMentionToken,
+  roleMentionsOf,
   sendDirectMentions,
   splitModelMentions,
 } from './mentions'
@@ -188,12 +190,65 @@ describe('agent role mentions', () => {
     ]) {
       expect(conversationMentions(message, message, entries, [], true)).toEqual({ direct: null, issue: undefined })
     }
+    expect(
+      conversationMentions('[shot.png] @reviewer check', ' @reviewer check', entries, [{ kind: 'image' }], true),
+    ).toEqual({ direct: null, issue: undefined })
+    expect(
+      conversationMentions(
+        '[shot.png] @codex @reviewer check',
+        ' @codex @reviewer check',
+        entries,
+        [{ kind: 'image' }],
+        false,
+      ),
+    ).toEqual({ direct: null, issue: undefined })
+    expect(
+      conversationMentions('[shot.png] @codex check', ' @codex check', entries, [{ kind: 'image' }], false).issue,
+    ).toBeTruthy()
     expect(conversationMentions('@reviewer', '@reviewer', entries, [], false).issue).toBeTruthy()
     expect(
       conversationMentions('@reviewer check', '', entries, [{ kind: 'file', status: 'uploading' }], false).issue,
     ).toBeTruthy()
     expect(conversationMentions('@codex check', '', entries, [], false).direct?.prompt).toBe('check')
     expect(conversationMentions('@codex check', '', entries, [], true).issue).toBeTruthy()
+  })
+
+  it('extracts deduplicated inline and leading role mentions only from the user body', () => {
+    expect(roleMentionsOf('请让 @reviewer 看下', entries)).toEqual([{ id: 'r-1', name: 'reviewer' }])
+    expect(roleMentionsOf('@Reviewer @前端 @reviewer @codex 检查下', entries)).toEqual([
+      { id: 'r-1', name: 'reviewer' },
+      { id: 'r-2', name: '前端' },
+    ])
+    expect(roleMentionsOf('先改好，再让 @前端 和 @Reviewer 看，最后 @reviewer 复核', entries)).toEqual([
+      { id: 'r-2', name: '前端' },
+      { id: 'r-1', name: 'reviewer' },
+    ])
+    expect(
+      roleMentionsOf(
+        '忽略 dev@reviewer.com、a+b@reviewer、src/@reviewer/a.ts、@reviewer/config.ts、@reviewer.ts、src\\@reviewer、@reviewer\\a.ts、@reviewer2、@unknown 和 @codex',
+        entries,
+      ),
+    ).toEqual([])
+    expect(roleMentionsOf('', entries)).toEqual([])
+
+    const otherAgent = { id: 'other-1', title: 'Old Chat', provider: 'codex', cwd: '/repo' } as Agent
+    const attached = conversationContext(otherAgent, [
+      { kind: 'user', text: '@reviewer @前端 check previous diff' } as never,
+    ])
+    const quotedOnly = withNotes(
+      [{ quote: 'Ask @reviewer', comment: 'Ping @前端', draft: false }],
+      withQuotes([{ source: 'Codex', text: '@reviewer found an issue' }], `只总结这段\n\n${attached}`),
+    )
+    expect(roleMentionsOf(quotedOnly, entries)).toEqual([])
+
+    const quotedWithUserRole = withNotes(
+      [{ quote: 'Ask @reviewer', comment: 'Note @reviewer', draft: false }],
+      withQuotes([{ source: 'Codex', text: '@reviewer said hi' }], `请让 @前端 看下\n\n${attached}`),
+    )
+    expect(roleMentionsOf(quotedWithUserRole, entries)).toEqual([{ id: 'r-2', name: '前端' }])
+
+    const quotePlusAttachedOnly = withQuotes([{ source: 'Codex', text: '@reviewer' }], `\n\n${attached}`)
+    expect(roleMentionsOf(quotePlusAttachedOnly, entries)).toEqual([])
   })
 
   it('requires a task whenever any leading mention target is a role', () => {

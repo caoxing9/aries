@@ -442,6 +442,7 @@ export function splitConversationMentions(
 
 export function messageWords(text: string): string {
   const body = bodyOf(text)
+  if (body.startsWith(CONTEXT_MARK.trimStart())) return ''
   const at = body.indexOf(CONTEXT_MARK)
   return at >= 0 ? body.slice(0, at).trimEnd() : body
 }

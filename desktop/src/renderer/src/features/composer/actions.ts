@@ -7,7 +7,7 @@ import { client, draftAgent, notify, setDraft, showPage, stopAgent, useApp } fro
 import { type SendBehavior, useSettings } from '@/store/settings'
 import { openFile } from '../terminal/files'
 import { createTerminal, sendInput, useTerminals } from '../terminal/terminals'
-import { attachmentsOf, deliver, holdQueue, putAttachments, rewind, useConversation } from '../conversation/store'
+import { attachmentsOf, deliverQueued, holdQueue, putAttachments, rewind, useConversation } from '../conversation/store'
 import type { Queued } from '@aries/core/conversation'
 import { onThisMac, useComposerUi } from './attach'
 import { isImageName, type Part, prependPartsSpec, segments } from './doc'
@@ -313,7 +313,7 @@ export function steerQueued(agentId: string, id: string): void {
     queues: { ...s.queues, [agentId]: (s.queues[agentId] ?? []).filter((q) => q.id !== id) },
   }))
   const agent = useApp.getState().agents[agentId]
-  void deliver(agentId, m.text, m.images, m.attachments, agent && isRunning(agent) ? 'steer' : undefined)
+  void deliverQueued(agentId, m, agent && isRunning(agent) ? 'steer' : undefined)
 }
 
 export function steerFirstQueued(agentId: string): boolean {

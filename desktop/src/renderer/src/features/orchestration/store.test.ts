@@ -252,7 +252,6 @@ describe('Review changes', () => {
       shortcut: 'review',
       workspace: 'shared',
       context: 'diff',
-      notifyParent: false,
       modeId: 'plan',
     }
     const btwRole: ConfiguredAgentRole = {
@@ -262,7 +261,6 @@ describe('Review changes', () => {
       shortcut: 'btw',
       workspace: 'shared',
       context: 'fork',
-      notifyParent: false,
       modeId: 'plan',
     }
     const boundProvider: Provider = { ...other, roles: [reviewRole, btwRole] }
@@ -295,6 +293,7 @@ describe('Review changes', () => {
           to: other.id,
           agentRoleId: 'role-rev',
           roleShortcut: 'review',
+          notifyParent: false,
           label: 'Review · Check error paths',
           prompt: 'Review the current changes.\n\nFocus files:\n- src/a.ts\n\nExtra focus: Check error paths',
         },
@@ -309,8 +308,24 @@ describe('Review changes', () => {
           to: other.id,
           agentRoleId: 'role-btw',
           roleShortcut: 'btw',
+          notifyParent: false,
           label: 'Why is this locked?',
           prompt: 'Why is this locked?',
+        },
+        60_000,
+      ])
+
+      await spawnSideChat(agent, 'Report back from btw', undefined, undefined, true)
+      expect(spawnCalls().at(-1)).toEqual([
+        'agent.worker.spawn.request',
+        {
+          parentAgentId: agent.id,
+          to: other.id,
+          agentRoleId: 'role-btw',
+          roleShortcut: 'btw',
+          notifyParent: true,
+          label: 'Report back from btw',
+          prompt: 'Report back from btw',
         },
         60_000,
       ])

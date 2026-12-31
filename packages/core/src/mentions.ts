@@ -1,6 +1,7 @@
 import type { ServiceClient } from './client'
 import type { NewAgentChoice } from './session'
 import { t } from './i18n'
+import { messageWords } from './text'
 import {
   type Agent,
   type AgentRole,
@@ -39,6 +40,11 @@ export interface ModelDisplayParts {
 }
 
 export type MentionTextPart = { text: string } | { mention: DirectModelTarget; raw: string }
+
+export interface RoleMentionRef {
+  id: string
+  name: string
+}
 
 export function cleanModelId(modelId: string): string {
   const trimmed = modelId.trim()
@@ -196,7 +202,7 @@ export function mentionableConversations(
 }
 
 function isBoundary(ch: string | undefined): boolean {
-  return ch === undefined || !/[A-Za-z0-9._/-]/.test(ch)
+  return ch === undefined || !/[A-Za-z0-9._/\\-]/.test(ch)
 }
 
 interface AliasEntry {
@@ -335,7 +341,7 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
     const at = text.indexOf('@', pos)
     if (at < 0 || at + 1 >= text.length) break
     const prev = at > 0 ? text[at - 1] : undefined
-    if (prev !== undefined && /[A-Za-z0-9._%+\-/]/.test(prev)) {
+    if (prev !== undefined && /[A-Za-z0-9._%+\-/\\]/.test(prev)) {
       pos = at + 1
       continue
     }
@@ -382,6 +388,21 @@ export function splitModelMentions(text: string, providers: readonly Provider[])
 
   if (plainStart < text.length) out.push({ text: text.slice(plainStart) })
   return out
+}
+
+export function roleMentionsOf(text: string, providers: readonly Provider[]): RoleMentionRef[] {
+  const words = messageWords(text)
+  if (!words || !providers.length || !words.includes('@')) return []
+  const seen = new Set<string>()
+  const roles: RoleMentionRef[] = []
+  for (const part of splitModelMentions(words, providers)) {
+    if (!('mention' in part) || !part.mention.role) continue
+    const { id, name } = part.mention.role
+    if (seen.has(id)) continue
+    seen.add(id)
+    roles.push({ id, name })
+  }
+  return roles
 }
 
 export function parseLeadingModelMentions(raw: string, providers: readonly Provider[]): DirectModelDispatch | null {
@@ -493,10 +514,13 @@ export function conversationMentions(
   queued: boolean,
 ) {
   const mentions = parseLeadingModelMentions(message, providers)
-  const viaParent = mentions?.targets.some((target) => target.role)
+  const draftMentions = !mentions && attachments.length ? parseLeadingModelMentions(draft, providers) : null
+  const roleAfterAttachment = Boolean(draftMentions?.targets.some((target) => target.role))
+  const effective = roleAfterAttachment ? draftMentions : mentions
+  const viaParent = Boolean(effective?.targets.some((target) => target.role))
   return {
     direct: viaParent ? null : mentions,
-    issue: mentionIssue(mentions, draft, providers, attachments, { queued: queued && !viaParent }),
+    issue: mentionIssue(effective, draft, providers, attachments, { queued: queued && !viaParent }),
   }
 }
 

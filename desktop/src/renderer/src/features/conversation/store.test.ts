@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Agent } from '@aries/core/model'
+import type { Agent, Provider } from '@aries/core/model'
+import { conversationContext } from '@aries/core/text'
 import { client, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
-import { findPictures, picturesKey, startFollowing, stopFollowing, useTimelineUi } from '../timeline/store'
+import { steerQueued } from '../composer/actions'
+import { addQuote, findPictures, picturesKey, startFollowing, stopFollowing, useTimelineUi } from '../timeline/store'
 import { scrollFindRangeIntoView } from './Find'
 import { selectedTextIn, subscribeSelectionChange } from './MessageActions'
 import {
@@ -1022,6 +1024,66 @@ describe('waiting on workers queueing', () => {
       clearAttachments('up-key')
       useApp.setState({ view: prevView, drafting: prevDrafting, agents: {} })
       useConversation.setState({ sent: {}, sentByText: {}, subTimelines: {} })
+    }
+  })
+
+  it('excludes attached context from desktop sendFromComposer roleMentions and preserves queued snapshots on steerQueued', async () => {
+    const request = vi.spyOn(client, 'request').mockResolvedValue({})
+    const prevProviders = useApp.getState().providers
+    const prevBehavior = useSettings.getState().sendBehavior
+    const provider = (roles: NonNullable<Provider['roles']>): Provider[] => [
+      { id: 'codex', label: 'Codex', status: 'ready', enabled: true, signedIn: true, models: [], modes: [], roles },
+    ]
+    const parent = makeAgent()
+    useApp.setState({
+      providers: provider([
+        { id: 'r-rev', name: 'reviewer', provider: 'codex' },
+        { id: 'r-fe', name: '前端开发', provider: 'codex' },
+      ]),
+      agents: { [parent.id]: parent },
+    })
+    try {
+      addQuote(parent.id, { source: 'Review', text: '@reviewer found a bug' })
+      useTimelineUi.setState((s) => ({
+        notes: {
+          ...s.notes,
+          [parent.id]: [{ id: 'n1', quote: 'Ask @reviewer', comment: 'Ping @reviewer', draft: false }],
+        },
+      }))
+      const attached = conversationContext(makeAgent({ id: 'other', title: 'Other' }), [
+        { kind: 'user', text: '@reviewer old turn' } as never,
+      ])
+      expect(sendFromComposer(parent, `请让 @前端开发 看下\n\n${attached}`)).toBe(true)
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
+      expect(request.mock.calls[0]?.[1]).toMatchObject({ roleMentions: [{ id: 'r-fe', name: '前端开发' }] })
+
+      request.mockClear()
+      useSettings.setState({ sendBehavior: 'queue' })
+      const running = makeAgent({ status: 'running' })
+      useApp.setState({ agents: { [parent.id]: running } })
+      expect(sendFromComposer(running, '请让 @reviewer 看下')).toBe(true)
+      expect(sendFromComposer(running, '普通词 @lateRole 别触发')).toBe(true)
+      const [firstQueued, secondQueued] = useConversation.getState().queues[parent.id]
+
+      useApp.setState({
+        providers: provider([
+          { id: 'r-rev-v2', name: 'reviewer', provider: 'codex' },
+          { id: 'r-late', name: 'lateRole', provider: 'codex' },
+        ]),
+      })
+      steerQueued(parent.id, firstQueued.id)
+      steerQueued(parent.id, secondQueued.id)
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+      expect(request.mock.calls[0]?.[1]).toMatchObject({
+        activeTurnBehavior: 'steer',
+        roleMentions: [{ id: 'r-rev', name: 'reviewer' }],
+      })
+      expect(request.mock.calls[1]?.[1]).toMatchObject({ activeTurnBehavior: 'steer' })
+      expect(request.mock.calls[1]?.[1]).not.toHaveProperty('roleMentions')
+    } finally {
+      useSettings.setState({ sendBehavior: prevBehavior })
+      useApp.setState({ providers: prevProviders, agents: {} })
+      useTimelineUi.setState({ notes: {}, quotes: {} })
     }
   })
 })

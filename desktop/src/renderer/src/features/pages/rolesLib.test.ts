@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentRole, Provider } from '@aries/core/model'
+import { type AgentRole, agentRolesOf, type Provider } from '@aries/core/model'
 import {
   draftForExistingRole,
   draftForNewRole,
@@ -9,7 +9,6 @@ import {
   roleFromDraft,
   roleModeHint,
   roleNameProblem,
-  roleNotifyParentHint,
   roleShortcutHint,
   roleSummaryParts,
   roleWithShortcut,
@@ -140,7 +139,6 @@ describe('rolesLib', () => {
       instructions: ' Check edge cases ',
       workspace: '',
       context: '',
-      notifyParent: '',
       shortcut: '',
     })
     expect(created.id).toBeTruthy()
@@ -156,35 +154,37 @@ describe('rolesLib', () => {
     expect('shortcut' in created).toBe(false)
   })
 
-  it('round-trips workspace, context, tri-state notifyParent, and shortcut accurately', () => {
-    const role: AgentRole = {
-      id: 'r-btw',
-      name: 'sidekick',
-      provider: 'claude',
-      workspace: 'shared',
-      context: 'fork',
-      notifyParent: false,
-      shortcut: 'btw',
-    }
-    const draft = draftForExistingRole(role)
+  it('round-trips workspace, context, and shortcut while stripping legacy notifyParent from parsed configs', () => {
+    const [legacy] = agentRolesOf([
+      {
+        id: 'r-btw',
+        name: 'sidekick',
+        provider: 'claude',
+        workspace: 'shared',
+        context: 'fork',
+        notifyParent: false,
+        shortcut: 'btw',
+      },
+    ])
+    expect('notifyParent' in legacy).toBe(false)
+    const draft = draftForExistingRole(legacy)
     expect(draft.workspace).toBe('shared')
     expect(draft.context).toBe('fork')
-    expect(draft.notifyParent).toBe('false')
     expect(draft.shortcut).toBe('btw')
-    expect(roleFromDraft(draft, role.id)).toEqual(role)
+    expect(roleFromDraft(draft, legacy.id)).toEqual(legacy)
 
-    const turnedOn = roleFromDraft({ ...draft, workspace: 'isolated', context: 'diff', notifyParent: 'true' }, role.id)
-    expect(turnedOn).toEqual({
+    const updated = roleFromDraft({ ...draft, workspace: 'isolated', context: 'diff' }, legacy.id)
+    expect(updated).toEqual({
       id: 'r-btw',
       name: 'sidekick',
       provider: 'claude',
       workspace: 'isolated',
       context: 'diff',
-      notifyParent: true,
       shortcut: 'btw',
     })
+    expect('notifyParent' in updated).toBe(false)
 
-    const inherited = roleFromDraft({ ...draft, workspace: '', context: '', notifyParent: '', shortcut: '' }, role.id)
+    const inherited = roleFromDraft({ ...draft, workspace: '', context: '', shortcut: '' }, legacy.id)
     expect(inherited).toEqual({ id: 'r-btw', name: 'sidekick', provider: 'claude' })
     expect('workspace' in inherited).toBe(false)
     expect('context' in inherited).toBe(false)
@@ -201,7 +201,6 @@ describe('rolesLib', () => {
       instructions: 'Be strict',
       workspace: 'shared' as const,
       context: 'diff' as const,
-      notifyParent: 'true' as const,
       shortcut: 'review' as const,
     }
     expect(initial.provider).toBe('claude')
@@ -220,7 +219,6 @@ describe('rolesLib', () => {
     expect(onCodex.instructions).toBe('Be strict')
     expect(onCodex.workspace).toBe('shared')
     expect(onCodex.context).toBe('diff')
-    expect(onCodex.notifyParent).toBe('true')
     expect(onCodex.shortcut).toBe('review')
 
     const onBare = switchRoleProvider(onCodex, 'bare', [claude, codex, bare])
@@ -230,7 +228,6 @@ describe('rolesLib', () => {
     expect(onBare.modeId).toBe('')
     expect(onBare.workspace).toBe('shared')
     expect(onBare.context).toBe('diff')
-    expect(onBare.notifyParent).toBe('true')
     expect(onBare.shortcut).toBe('review')
 
     const backOnClaude = switchRoleProvider(onBare, 'claude', [claude, codex, bare])
@@ -245,7 +242,6 @@ describe('rolesLib', () => {
       modeId: 'read-only',
       workspace: 'shared',
       context: 'diff',
-      notifyParent: true,
       shortcut: 'review',
     }
     const draft = draftForExistingRole(existing)
@@ -256,7 +252,6 @@ describe('rolesLib', () => {
     expect(onSibling.modeId).toBe('read-only')
     expect(onSibling.workspace).toBe('shared')
     expect(onSibling.context).toBe('diff')
-    expect(onSibling.notifyParent).toBe('true')
     expect(onSibling.shortcut).toBe('review')
 
     const onClaude = switchRoleProvider(onSibling, 'claude', [codex, codexWork, claude])
@@ -266,7 +261,6 @@ describe('rolesLib', () => {
     expect(onClaude.modeId).toBe('plan')
     expect(onClaude.workspace).toBe('shared')
     expect(onClaude.context).toBe('diff')
-    expect(onClaude.notifyParent).toBe('true')
     expect(onClaude.shortcut).toBe('review')
 
     const followDefault = draftForExistingRole({ id: 'r-def', name: 'worker', provider: 'codex' })
@@ -341,7 +335,6 @@ describe('rolesLib', () => {
       modeId: 'plan',
       workspace: 'isolated' as const,
       context: 'brief' as const,
-      notifyParent: 'false' as const,
       shortcut: 'btw' as const,
     }
     const noThink = switchRoleModel(base, 'claude-haiku-4-5', claude)
@@ -350,7 +343,6 @@ describe('rolesLib', () => {
     expect(noThink.modeId).toBe('plan')
     expect(noThink.workspace).toBe('isolated')
     expect(noThink.context).toBe('brief')
-    expect(noThink.notifyParent).toBe('false')
     expect(noThink.shortcut).toBe('btw')
 
     const restored = switchRoleModel(noThink, 'claude-sonnet-4-6', claude)
@@ -371,7 +363,6 @@ describe('rolesLib', () => {
       modeId: 'read-only',
       workspace: 'shared',
       context: 'diff',
-      notifyParent: true,
       shortcut: 'review',
     }
     const sidekick: AgentRole = {
@@ -380,7 +371,6 @@ describe('rolesLib', () => {
       provider: 'claude',
       workspace: 'shared',
       context: 'fork',
-      notifyParent: false,
       shortcut: 'btw',
     }
     const worker: AgentRole = {
@@ -389,7 +379,6 @@ describe('rolesLib', () => {
       provider: 'codex',
       workspace: 'isolated',
       context: 'clean',
-      notifyParent: true,
     }
     const roles = [reviewer, sidekick, worker]
 
@@ -407,7 +396,6 @@ describe('rolesLib', () => {
         modeId: 'read-only',
         workspace: 'shared',
         context: 'diff',
-        notifyParent: true,
       },
       sidekick,
       { ...worker, shortcut: 'review' },
@@ -424,7 +412,6 @@ describe('rolesLib', () => {
     expect(addedWithBtw).toHaveLength(4)
     expect('shortcut' in addedWithBtw[1]).toBe(false)
     expect(addedWithBtw[1].context).toBe('fork')
-    expect(addedWithBtw[1].notifyParent).toBe(false)
     expect(addedWithBtw[3].shortcut).toBe('btw')
 
     const unbound = upsertRole(addedWithBtw, {
@@ -444,7 +431,6 @@ describe('rolesLib', () => {
       provider: 'codex',
       workspace: 'shared',
       context: 'diff',
-      notifyParent: true,
       shortcut: 'review',
     }
     const b: AgentRole = {
@@ -453,7 +439,6 @@ describe('rolesLib', () => {
       provider: 'claude',
       workspace: 'isolated',
       context: 'brief',
-      notifyParent: false,
       shortcut: 'btw',
     }
 
@@ -492,7 +477,6 @@ describe('rolesLib', () => {
         modeId: 'read-only',
         workspace: 'shared',
         context: 'diff',
-        notifyParent: false,
         shortcut: 'review',
       },
       [codex],
@@ -513,8 +497,7 @@ describe('rolesLib', () => {
     expect(summary.shortcutLabel).toBe('/review')
     expect(summary.workspaceLabel).toBe('Shared directory')
     expect(summary.contextLabel).toBe('Current Git diff')
-    expect(summary.notifyParentLabel).toBe('Don’t notify')
-    expect(summary.behaviorTags).toEqual(['Shared directory', 'Current Git diff', 'Don’t notify'])
+    expect(summary.behaviorTags).toEqual(['Shared directory', 'Current Git diff'])
 
     const bareSummary = roleSummaryParts({ id: 'r2', name: 'plain', provider: 'codex' }, [codex], idTranslate, idFormat)
     expect(bareSummary.modelLabel).toBe('GPT-5.4')
@@ -540,10 +523,6 @@ describe('rolesLib', () => {
     expect(roleContextHint('brief')).toBeTruthy()
     expect(roleContextHint('diff')).toBeTruthy()
     expect(roleContextHint('fork')).toContain('brief')
-
-    expect(roleNotifyParentHint('')).toBeUndefined()
-    expect(roleNotifyParentHint('true')).toBeTruthy()
-    expect(roleNotifyParentHint('false')).toBeTruthy()
 
     expect(roleShortcutHint('')).toBeUndefined()
     expect(roleShortcutHint('review')).toBe(

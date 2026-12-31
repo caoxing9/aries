@@ -29,8 +29,7 @@ import {
   withOlder,
 } from './timeline'
 import { messagePictures, wholeTool } from './conversation'
-import { parseLeadingModelMentions } from './mentions'
-import { bodyOf } from './text'
+import { type RoleMentionRef, roleMentionsOf } from './mentions'
 import { type UserGroup, userGroupsOf } from './sidebar'
 import { mergeTurnSubagentsSnapshot, type TurnSubagentsSnapshot, turnSubagentsSnapshotOf } from './turnSubagents'
 
@@ -137,6 +136,7 @@ export interface SendExtra {
   attachments?: Json[]
   activeTurnBehavior?: string
   messageId?: string
+  roleMentions?: RoleMentionRef[]
 }
 
 type EventHandler = (payload: Json, type: string) => void
@@ -1136,9 +1136,8 @@ export function createSession(
     }))
     try {
       const body: Json = { agentId, text, messageId }
-      const mentions = parseLeadingModelMentions(bodyOf(text), get().providers)
-      const roles = mentions?.targets.flatMap(({ role }) => (role ? [{ id: role.id, name: role.name }] : []))
-      if (roles?.length) body.roleMentions = roles
+      const roles = extra.roleMentions !== undefined ? extra.roleMentions : roleMentionsOf(text, get().providers)
+      if (roles.length) body.roleMentions = roles
       if (extra.activeTurnBehavior) body.activeTurnBehavior = extra.activeTurnBehavior
       if (extra.images?.length) body.images = extra.images
       if (extra.attachments?.length) body.attachments = extra.attachments

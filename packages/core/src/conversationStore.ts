@@ -30,6 +30,7 @@ import {
   upsertSubagent,
 } from './conversation'
 import { t, tf } from './i18n'
+import { type RoleMentionRef, roleMentionsOf } from './mentions'
 import { type Agent, isBusyOrWaiting, isRunning } from './model'
 import type { Session } from './session'
 import { type Item, itemOf, settled } from './timeline'
@@ -377,6 +378,7 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     images: ImageInput[],
     attachments: Json[],
     behavior?: 'steer' | 'interrupt',
+    roleMentions?: RoleMentionRef[],
   ): Promise<boolean> {
     const messageId = uuid()
     const said = textToSend(text, images)
@@ -388,10 +390,15 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
           images: imagesJson(images),
           attachments,
           activeTurnBehavior: behavior,
+          ...(roleMentions !== undefined ? { roleMentions } : {}),
         })
       : false
     options.onDelivered?.({ agentId, messageId, text: said, ok })
     return ok
+  }
+
+  function deliverQueued(agentId: string, item: Queued, behavior?: 'steer' | 'interrupt'): Promise<boolean> {
+    return deliver(agentId, item.text, item.images, item.attachments, behavior, item.roleMentions)
   }
 
   function sendOrQueue(agent: Agent, opts: SendOrQueueOptions): 'queued' | 'delivered' {
@@ -401,12 +408,15 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     const running = isRunning(agent)
     const busy = isBusyOrWaiting(agent)
     if (busy && behavior === 'queue' && agent.pending.length === 0) {
+      const text = opts.text.trim()
+      const providers = session?.store?.getState?.()?.providers ?? []
       const item: Queued = {
         id: uuid(),
-        text: opts.text.trim(),
+        text,
         images: opts.images,
         attachments: opts.attachments,
         ...(opts.conversations !== undefined ? { conversations: opts.conversations } : {}),
+        roleMentions: roleMentionsOf(text, providers),
       }
       set((s) => ({ queues: { ...s.queues, [key]: enqueue(s.queues[key], item) } }))
       return 'queued'
@@ -439,7 +449,7 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
       const gen = sessionGen
       flushing.add(agentId)
       set((s) => ({ queues: { ...s.queues, [agentId]: rest } }))
-      void deliver(agentId, next.text, next.images, next.attachments).finally(() => {
+      void deliverQueued(agentId, next).finally(() => {
         if (sessionGen === gen) flushing.delete(agentId)
       })
     }
@@ -955,6 +965,7 @@ export function createConversationStore<ImgExtra extends object = Record<never, 
     isUploadInFlight,
     markOrphanedUploadsFailed,
     deliver,
+    deliverQueued,
     sendOrQueue,
     setSendNextAs,
     removeFromQueue,

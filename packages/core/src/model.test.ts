@@ -651,7 +651,7 @@ describe('autoResolveSecondsLeft', () => {
 })
 
 describe('agentRolesOf', () => {
-  it('parses workspace, context, notifyParent, and shortcut while keeping unset fields absent', () => {
+  it('parses workspace, context, and shortcut while ignoring legacy notifyParent and keeping unset fields absent', () => {
     const parsed = agentRolesOf([
       {
         id: 'r-review',
@@ -700,7 +700,6 @@ describe('agentRolesOf', () => {
         thinkingOptionId: 'xhigh',
         workspace: 'shared',
         context: 'diff',
-        notifyParent: true,
         shortcut: 'review',
       },
       {
@@ -709,7 +708,6 @@ describe('agentRolesOf', () => {
         provider: 'claude',
         workspace: 'isolated',
         context: 'fork',
-        notifyParent: false,
         shortcut: 'btw',
       },
       {
@@ -718,6 +716,8 @@ describe('agentRolesOf', () => {
         provider: 'codex',
       },
     ])
+    expect('notifyParent' in parsed[0]).toBe(false)
+    expect('notifyParent' in parsed[1]).toBe(false)
     expect('workspace' in parsed[2]).toBe(false)
     expect('context' in parsed[2]).toBe(false)
     expect('notifyParent' in parsed[2]).toBe(false)
@@ -755,7 +755,7 @@ describe('agentRolesOf', () => {
     expect('shortcut' in parsed[2]).toBe(false)
   })
 
-  it('propagates extended role fields through providerOf', () => {
+  it('propagates extended role fields through providerOf without legacy notifyParent', () => {
     const provider = providerOf({
       provider: 'codex',
       status: 'ready',
@@ -778,7 +778,6 @@ describe('agentRolesOf', () => {
         provider: 'codex',
         workspace: 'shared',
         context: 'diff',
-        notifyParent: true,
         shortcut: 'review',
       },
     ])

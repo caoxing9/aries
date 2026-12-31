@@ -118,6 +118,7 @@ export const {
   uploading,
   payloadOf,
   deliver,
+  deliverQueued,
   setSendNextAs,
   removeFromQueue,
   suggestFiles,
@@ -467,7 +468,7 @@ export function steerNow(agent: Agent, id: string): void {
   const item = get().queues[agent.id]?.find((q) => q.id === id)
   if (!item) return
   removeFromQueue(agent.id, id)
-  void deliver(agent.id, item.text, item.images, item.attachments, isRunning(agent) ? 'steer' : undefined)
+  void deliverQueued(agent.id, item, isRunning(agent) ? 'steer' : undefined)
 }
 
 export function pruneAgentChatState(agentId: string): void {

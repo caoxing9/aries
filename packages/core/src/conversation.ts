@@ -1,5 +1,6 @@
 import type { ServiceClient } from './client'
 import { plural, t, tf } from './i18n'
+import type { RoleMentionRef } from './mentions'
 import { type Provider, providerFamily, str } from './model'
 import { type Item, itemOf } from './timeline'
 
@@ -127,6 +128,7 @@ export interface Queued {
   images: ImageInput[]
   attachments: Json[]
   conversations?: { id: string; name: string }[]
+  roleMentions?: RoleMentionRef[]
 }
 
 export function uniqueBy<T>(list: T[], key: (item: T) => string): T[] {

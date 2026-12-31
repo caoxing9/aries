@@ -560,6 +560,39 @@ describe('sendOrQueue, deliver, and queue flushing', () => {
     ctrl.removeFromQueue('a1', qId)
     expect(ctrl.store.getState().queues.a1).toEqual([])
   })
+
+  it('forwards queued roleMentions snapshots including empty arrays through deliverQueued', async () => {
+    const mock = createMockSession({ agents: { a1: mkAgent('a1', { status: 'running' }) } })
+    const ctrl = createConversationStore({ notify: () => {}, defaultBehavior: () => 'queue' })
+    ctrl.bindSession(mock.session)
+
+    await ctrl.deliverQueued(
+      'a1',
+      {
+        id: 'q1',
+        text: '@reviewer check',
+        images: [],
+        attachments: [],
+        roleMentions: [{ id: 'r1', name: 'reviewer' }],
+      },
+      'steer',
+    )
+    expect(mock.sendMessage).toHaveBeenLastCalledWith(
+      'a1',
+      '@reviewer check',
+      expect.objectContaining({ activeTurnBehavior: 'steer', roleMentions: [{ id: 'r1', name: 'reviewer' }] }),
+    )
+
+    await ctrl.deliverQueued('a1', { id: 'q2', text: '@later plain', images: [], attachments: [], roleMentions: [] })
+    expect(mock.sendMessage).toHaveBeenLastCalledWith(
+      'a1',
+      '@later plain',
+      expect.objectContaining({ activeTurnBehavior: undefined, roleMentions: [] }),
+    )
+
+    await ctrl.deliver('a1', 'direct', [], [])
+    expect(mock.sendMessage.mock.calls.at(-1)?.[2]).not.toHaveProperty('roleMentions')
+  })
 })
 
 describe('loadCommands and suggestFiles', () => {
