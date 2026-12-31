@@ -1,7 +1,7 @@
 import { editCountsOf } from './diff'
 import { t, tf } from './i18n'
 import { tookLabel } from './text'
-import { type Item, stableItemId, visibleInlineTodos } from './timeline'
+import { type Earlier, type Item, stableItemId, visibleInlineTodos } from './timeline'
 import {
   isCompletedOrchSettleTool,
   isDockedSubagentToolItem,
@@ -126,6 +126,7 @@ export interface FoldOptions {
   liveSubagents?: boolean
   turnSubagents?: TurnSubagentsSnapshot
   leadingTurnKey?: string
+  earlier?: Earlier
   turnDuration?: TurnDurationPlacement
   settling?: boolean
 }
@@ -189,8 +190,14 @@ function cloneRow(r: Row): Row {
   return { ...r }
 }
 
-function collapsedTurn(items: Item[], rows: Row[], meta: TurnMeta): CachedTurn['collapsed'] {
-  if (meta.start === meta.body || meta.reply === undefined) return
+function collapsedTurn(items: Item[], turn: CachedTurn, meta: TurnMeta): CachedTurn['collapsed'] {
+  const { rows, turnKey } = turn
+  if (meta.reply === undefined) return
+  const partial = meta.start === meta.body
+  if (partial) {
+    if (!turnKey || turnKey === 'head') return
+    if (!turn.isLast && items.some((item) => isHumanTurnStart(item) && stableItemId(item) === turnKey)) return
+  }
   const reply = items[meta.reply]
   if (reply.kind !== 'assistant' || !reply.text.trim()) return
   for (let i = meta.end - 1; i >= meta.body; i--) {
@@ -213,10 +220,11 @@ function collapsedTurn(items: Item[], rows: Row[], meta: TurnMeta): CachedTurn['
     const kind = items[row.index].kind
     return kind !== 'assistant' && kind !== 'tool' && kind !== 'reasoning' && kind !== 'todo'
   })
-  if (shown.length < rows.length) return { meta, rows: shown }
+  if (shown.length === rows.length) return
+  return { meta: partial ? { ...meta, id: `tm:${turnKey}` } : meta, rows: shown }
 }
 
-function appendTurn(rows: Row[], turn: CachedTurn, folds?: TurnFolds): void {
+function appendTurn(rows: Row[], turn: CachedTurn, folds?: TurnFolds, earlier?: Earlier): void {
   if (!folds || !turn.collapsed) {
     for (const row of turn.rows) rows.push(cloneRow(row))
     return
@@ -225,14 +233,24 @@ function appendTurn(rows: Row[], turn: CachedTurn, folds?: TurnFolds): void {
   const open = folds.overrides[meta.id] ?? folds.defaultOpen
   const turnMeta = { ...meta, fold: { open } }
   const shown = open ? turn.rows : turn.collapsed.rows
-  for (const source of shown) {
+  const hasPrompt = meta.start < meta.body
+  if (hasPrompt) {
+    rows.push(cloneRow(shown[0]))
+  } else if (
+    turn.isLast &&
+    isHumanTurnStart(earlier?.user) &&
+    earlier.user.messageId &&
+    turn.turnKey === `u:${earlier.user.messageId}`
+  ) {
+    turnMeta.took = elapsedSeconds(msOf(earlier.user.at), turn.maxMs)
+  }
+  rows.push({ kind: 'turn-meta', position: 'top', meta: turnMeta })
+  for (let i = hasPrompt ? 1 : 0; i < shown.length; i++) {
+    const source = shown[i]
     if (source.kind === 'turn-meta') continue
     const row = cloneRow(source)
     if (row.kind === 'item' && row.index === meta.reply) row.turnMeta = turnMeta
     rows.push(row)
-    if (row.kind === 'item' && row.index === meta.start) {
-      rows.push({ kind: 'turn-meta', position: 'top', meta: turnMeta })
-    }
   }
 }
 
@@ -295,8 +313,8 @@ export function foldAs(
     const turnSettling = isLast && settling
     const turnLiveSubagents = isLast && liveSubagents
     const leadItem = items[start]
-    const turnKey = dockedSubagents ? resolveTurnKey(items, start, leadingTurnKey) : undefined
-    const subagentsGroup = turnKey ? turnSubagents?.turns[turnKey] : undefined
+    const turnKey = resolveTurnKey(items, start, leadingTurnKey)
+    const subagentsGroup = dockedSubagents && turnKey ? turnSubagents?.turns[turnKey] : undefined
     let todoSig = ''
     if (inlineTodos) {
       for (let i = start; i < end; i++) {
@@ -328,7 +346,7 @@ export function foldAs(
           rows.push({ kind: 'time', at: cached.leadAt, id: timeRowId(leadItem, start, cached.leadAt) })
         }
       }
-      appendTurn(rows, cached, turnFolds)
+      appendTurn(rows, cached, turnFolds, options?.earlier)
       if (cached.maxMs !== undefined && (prevActivityMs === undefined || cached.maxMs > prevActivityMs)) {
         prevActivityMs = cached.maxMs
       }
@@ -417,10 +435,10 @@ export function foldAs(
         !subagentsGroup?.hasRunningTool &&
         !subagentsGroup?.entries.some((entry) => entry.status !== 'completed')
       ) {
-        entry.collapsed = collapsedTurn(items, turnRows, meta)
+        entry.collapsed = collapsedTurn(items, entry, meta)
       }
       modeMap.set(modeKey, entry)
-      appendTurn(rows, entry, turnFolds)
+      appendTurn(rows, entry, turnFolds, options?.earlier)
     } else {
       const readChoice = (id: string): boolean | undefined => choice[id]
       turn(
@@ -1493,6 +1511,10 @@ const atOf = (item: Item | undefined): string | undefined =>
     ? item.at
     : undefined
 
+function elapsedSeconds(from: number | undefined, to: number | undefined): number | undefined {
+  return from !== undefined && to !== undefined && to >= from ? Math.floor((to - from) / 1000) : undefined
+}
+
 export function turnDuration(items: Item[], start: number, end: number): number | undefined {
   if (items[start]?.kind !== 'user') return undefined
   const from = msOf(items[start].at)
@@ -1502,7 +1524,7 @@ export function turnDuration(items: Item[], start: number, end: number): number 
     const ms = msOf(atOf(items[i]))
     if (ms !== undefined && (to === undefined || ms > to)) to = ms
   }
-  return to !== undefined && to >= from ? Math.floor((to - from) / 1000) : undefined
+  return elapsedSeconds(from, to)
 }
 
 export function workTally(
@@ -1518,7 +1540,7 @@ export function workTally(
     const ms = msOf(atOf(items[i]))
     if (ms !== undefined && (to === undefined || ms > to)) to = ms
   }
-  return [tl, from !== undefined && to !== undefined && to >= from ? Math.floor((to - from) / 1000) : undefined]
+  return [tl, elapsedSeconds(from, to)]
 }
 
 export function workSummary(

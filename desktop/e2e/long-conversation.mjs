@@ -31,7 +31,8 @@ for (let turn = 0; turn < 60; turn++) {
     at,
   })
   if (turn === 59) push({ type: 'todo', tasks: true, items: [{ text: 'Still to do', completed: false }] })
-  for (let step = 0; step < (turn === 59 ? 120 : 2); step++)
+  for (let step = 0; step < (turn === 59 ? 120 : 2); step++) {
+    if (step === 116) push({ type: 'assistant_message', text: 'Finishing the checks.', at })
     push({
       type: 'tool_call',
       callId: `c${turn}-${step}`,
@@ -44,6 +45,7 @@ for (let turn = 0; turn < 60; turn++) {
         output: `${'x'.repeat(8000)}MIDDLE${'y'.repeat(8000)}`,
       },
     })
+  }
   push({ type: 'assistant_message', text: `Answer ${turn}`, at: new Date(start + 37_000).toISOString() })
 }
 
@@ -78,11 +80,38 @@ try {
   await open('The other one')
   await quiet()
   asks.length = bytes = 0
+  const opening = await page.evaluateHandle(() => {
+    const states = []
+    const observer = new MutationObserver(() => {
+      const el = document.querySelector('[data-testid="timeline"]')
+      if (!el?.textContent.includes('Answer 59')) return
+      const toggle = el.querySelector('[data-turn-toggle="tm:u:m59"]')
+      states.push({
+        hasPrompt: el.textContent.includes('Question 59'),
+        expanded: toggle?.getAttribute('aria-expanded'),
+        label: toggle?.textContent,
+        progress: el.textContent.includes('Finishing the checks.'),
+      })
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => {
+      observer.disconnect()
+      return states
+    }
+  })
   await open('The long one')
   await timeline.getByText('Answer 59').waitFor()
   await quiet()
   console.log('opened with', asks.map((a) => `${a.direction} ${a.limit}`).join(', '), `· ${bytes} bytes`)
   assert.deepEqual([asks[0].direction, asks[0].limit], ['tail', 10])
+  const states = await opening.evaluate((finish) => finish())
+  assert.equal(states[0]?.hasPrompt, false)
+  assert.equal(states.at(-1)?.hasPrompt, true)
+  for (const state of states) {
+    assert.equal(state.expanded, 'false')
+    assert.equal(state.label, 'Worked for 37s')
+    assert.equal(state.progress, false)
+  }
   const fits = await timeline.evaluate((el) => el.scrollHeight > el.clientHeight)
   assert.ok(fits, 'there is something to scroll')
   assert.ok(asks.length < 9, `${asks.length} asks`)

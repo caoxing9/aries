@@ -166,6 +166,82 @@ describe('fold', () => {
     }
   })
 
+  it('folds a paginated reply before the prompt arrives and preserves a manual toggle across pages', () => {
+    const prompt = { type: 'user_message', text: 'go', messageId: 'one', at: '2026-12-01T10:00:00Z' }
+    const tail = pageOf({
+      epoch: 'ep',
+      hasOlder: true,
+      leadingTurnKey: 'u:one',
+      earlier: { user: prompt },
+      entries: [
+        { seq: 3, item: { type: 'assistant_message', text: 'Checking' } },
+        { seq: 4, item: { type: 'assistant_message', text: 'Done', at: '2026-12-01T10:00:37Z' } },
+      ],
+    })
+    const full = withOlder(tail, tail, {
+      epoch: 'ep',
+      entries: [
+        { seq: 1, item: prompt },
+        { seq: 2, item: { type: 'assistant_message', text: 'Looking' } },
+      ],
+    })!
+    for (const display of ['quiet', 'stream'] as const) {
+      const turnFolds = { defaultOpen: false, overrides: {} }
+      const opened = { defaultOpen: false, overrides: { 'tm:u:one': true } }
+      for (const page of [tail, full]) {
+        const options = { leadingTurnKey: page.leadingTurnKey, earlier: tail.earlier, turnFolds }
+        const rows = foldAs(page.items, false, {}, display, options)
+        expect(rows.slice(-2).map(rowKey)).toEqual(['top:tm:u:one', 's:ep:4'])
+        expect(rows.at(-2)).toMatchObject({ meta: { took: 37, fold: { open: false } } })
+        expect(rows.map(rowKey)).not.toContain('s:ep:3')
+        const visible = foldAs(page.items, false, {}, display, { ...options, turnFolds: opened })
+        expect(visible.filter((row) => row.kind === 'turn-meta')).toHaveLength(1)
+        expect(visible.map(rowKey)).toContain('s:ep:3')
+      }
+      const unrelated = { user: { ...tail.earlier!.user!, messageId: 'other' } }
+      const stale = foldAs(tail.items, false, {}, display, {
+        turnFolds,
+        leadingTurnKey: tail.leadingTurnKey,
+        earlier: unrelated,
+      })
+      expect(stale.at(-2)).toMatchObject({ kind: 'turn-meta' })
+      expect(stale.at(-2)).not.toHaveProperty('meta.took', 37)
+    }
+  })
+
+  it('requires a known human turn for folding a partial page and respects live and failed work', () => {
+    const items = [said('Checking'), said('Done')]
+    const turnFolds = { defaultOpen: false, overrides: {} }
+    const options = { leadingTurnKey: 's:ep:1', turnFolds }
+    expect(foldAs(items, false, {}, 'quiet', options).map(rowKey)).toEqual(['top:tm:s:ep:1', '1'])
+    for (const leadingTurnKey of ['head', undefined]) {
+      expect(foldAs(items, false, {}, 'quiet', { leadingTurnKey, turnFolds }).map(rowKey)).toEqual(['0', '1'])
+    }
+    for (const flags of [{ settling: true }, { liveSubagents: true }, { keepLastTurnOpen: true }]) {
+      expect(foldAs(items, false, {}, 'quiet', { ...options, ...flags }).map(rowKey)).toEqual(['0', '1'])
+    }
+    expect(foldAs(items, true, {}, 'quiet', options).map(rowKey)).toEqual(['0', '1'])
+    const failed = [tool('a', 'read', 'failed', 'file'), ...items]
+    expect(foldAs(failed, false, {}, 'quiet', options)).toEqual(foldAs(failed, false, {}, 'quiet'))
+  })
+
+  it('does not reuse a later prompt’s fold override for an older page with the same message id', () => {
+    const page = pageOf({
+      epoch: 'ep',
+      leadingTurnKey: 'u:repeat',
+      entries: [
+        { seq: 2, item: { type: 'assistant_message', text: 'First progress' } },
+        { seq: 3, item: { type: 'assistant_message', text: 'First reply' } },
+        { seq: 4, item: { type: 'user_message', text: 'Again', messageId: 'repeat' } },
+        { seq: 5, item: { type: 'assistant_message', text: 'Second progress' } },
+        { seq: 6, item: { type: 'assistant_message', text: 'Second reply' } },
+      ],
+    })
+    const turnFolds = { defaultOpen: true, overrides: { 'tm:u:repeat': false } }
+    const rows = foldAs(page.items, false, {}, 'quiet', { leadingTurnKey: page.leadingTurnKey, turnFolds })
+    expect(rows.map(rowKey)).toEqual(['s:ep:2', 's:ep:3', 'u:repeat', 'top:tm:u:repeat', 's:ep:6'])
+  })
+
   it('leaves active, incomplete, broken and single-reply turns alone', () => {
     const turnFolds = { defaultOpen: false, overrides: {} }
     const items = [asked('go'), said('Looking'), said('Done')]
