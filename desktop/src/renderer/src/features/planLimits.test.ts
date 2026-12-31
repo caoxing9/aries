@@ -69,7 +69,7 @@ describe('planLimits', () => {
   })
 
   it('drops an answer that arrives after switching computers, and keeps the last reading on a failure', async () => {
-    let reply = (_: unknown) => {}
+    let reply: (answered: unknown) => void = () => {}
     request.mockReturnValueOnce(new Promise((resolve) => (reply = resolve)))
     const late = readPlanLimits()
     current = 'other'
