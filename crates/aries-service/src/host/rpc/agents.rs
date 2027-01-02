@@ -105,6 +105,14 @@ fn mutate_agent(
             {
                 return Err("Read-only workers cannot change permission mode".into());
             }
+            if let Some(peer) = crate::peers::of(agent)
+                && !crate::peers::is_trusted(&peer.id)
+                && crate::provider::mode_rank(crate::peers::FAMILY, mode) > 3
+            {
+                return Err(
+                    "Bypass mode requires trusting this computer in Settings → Connections".into(),
+                );
+            }
             if !agent["availableModes"]
                 .as_array()
                 .is_some_and(|modes| modes.iter().any(|known| known["id"] == mode))

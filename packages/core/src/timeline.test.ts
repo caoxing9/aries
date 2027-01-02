@@ -111,6 +111,29 @@ describe('itemOf', () => {
       summary: '## Goal\nShip it',
       at: '2026-12-03T00:00:00Z',
     })
+    expect(
+      itemOf({
+        type: 'handoff',
+        fromProvider: 'claude',
+        fromModel: 'claude-opus-4-6',
+        fromAgentHost: { id: 'host_mini', name: 'Mini 01' },
+        toProvider: 'codex',
+        toModel: 'gpt-5.4',
+        toAgentHost: { id: 'host_studio', name: 'studio' },
+        summary: '## Goal\nShip it',
+        at: '2026-12-03T00:00:00Z',
+      }),
+    ).toEqual({
+      kind: 'handoff',
+      fromProvider: 'claude',
+      fromModel: 'claude-opus-4-6',
+      fromAgentHost: 'Mini 01',
+      toProvider: 'codex',
+      toModel: 'gpt-5.4',
+      toAgentHost: 'studio',
+      summary: '## Goal\nShip it',
+      at: '2026-12-03T00:00:00Z',
+    })
     expect(itemOf({ type: 'user_message', text: 'Worker result', source: 'orchestration' })).toMatchObject({
       kind: 'user',
       text: 'Worker result',

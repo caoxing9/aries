@@ -508,5 +508,9 @@
   "Uses @{} ({}) in an isolated copy without touching this workspace.": "将使用 @{}（{}）在独立副本中运行，不影响当前目录。",
   "Uses @{} ({}) in an isolated workspace — this role can edit files.": "将使用 @{}（{}）在独立工作区运行 — 此角色可以修改文件。",
   "The role changed. Select the role again": "角色配置已更改，请重新选择角色",
-  "Delegation settings changed. Please retry": "委派设置已更改，请重试"
+  "Delegation settings changed. Please retry": "委派设置已更改，请重试",
+  "“{}” has no Claude Code available to use": "“{}”上没有可用的 Claude Code",
+  "This computer is not fully trusted: Bypass is disabled and commands ask before leaving this folder.": "这台电脑未设为完全信任：已禁用“跳过确认”，命令离开当前文件夹前会先询问你。",
+  "Switch which computer runs this conversation": "切换运行当前对话的电脑",
+  "Stop the agent first to switch computer": "请先停止智能体再切换电脑"
 }

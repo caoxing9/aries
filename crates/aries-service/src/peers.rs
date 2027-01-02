@@ -7,7 +7,7 @@ mod sweep;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use desk::{Connection, handle};
+pub(crate) use desk::{Connection, handle, is_trusted};
 pub(crate) use probe::{Reached, listed, reach};
 pub(crate) use run::{Start, start};
 pub(crate) use sweep::{orphaned, sweep};

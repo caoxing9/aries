@@ -204,13 +204,13 @@ impl Drop for Desktop {
     }
 }
 
-async fn desktop(here: &Machine, there: &Machine, url: String) -> Desktop {
+async fn desktop(here: &Machine, there: &Machine, url: String, trusted: bool) -> Desktop {
     let mut desk = here.connect(None, false).await;
     let mut owner = there.connect(Some("laptop"), true).await;
     let served = ask(
         &mut desk,
         json!({"type":"peers/serve","places":[],"computers":[
-            {"id":PEER,"name":"Mini 01","trusted":true},
+            {"id":PEER,"name":"Mini 01","trusted":trusted},
             {"id":"host_off","name":"Asleep","trusted":true},
         ]}),
     )
@@ -305,9 +305,13 @@ struct World {
 
 impl World {
     async fn new() -> Self {
+        Self::with_trust(true).await
+    }
+
+    async fn with_trust(trusted: bool) -> Self {
         let (here, there) = (Machine::start(), Machine::start());
         let bridge = bridge(&there).await;
-        let desktop = desktop(&here, &there, bridge.url.clone()).await;
+        let desktop = desktop(&here, &there, bridge.url.clone(), trusted).await;
         let project = here.home().join("web");
         fs::create_dir(&project).unwrap();
         let project = project.canonicalize().unwrap();
@@ -886,4 +890,285 @@ async fn a_worker_whose_worktree_is_gone_goes_on_in_a_new_one_told_once_what_was
     let told = there.lines().last().unwrap();
     assert_eq!(told.matches("## Recent Context").count(), 1, "{told}");
     assert!(!told.contains("aries worker read"), "{told}");
+}
+
+#[tokio::test]
+async fn a_main_conversation_hands_off_in_place_to_a_paired_computer_and_back_to_this_computer() {
+    let mut world = World::new().await;
+    let id = world.parent.clone();
+
+    // Complete one local turn, then put the local main conversation into bypassPermissions.
+    ask(
+        &mut world.own,
+        json!({"type":"send_agent_message_request","agentId":id,"text":"Local turn one"}),
+    )
+    .await;
+    until("local turn done", async || {
+        let a = world.agent(&id).await;
+        (a["status"] == "idle" && world.here.prompts().contains("Local turn one")).then_some(())
+    })
+    .await;
+    let mode_set = ask(
+        &mut world.own,
+        json!({"type":"set_agent_mode_request","agentId":id,"modeId":"bypassPermissions"}),
+    )
+    .await;
+    assert_ne!(mode_set["type"], "rpc_error", "{mode_set}");
+
+    // 1. Manually hand off in-place from This computer -> Mini 01.
+    let to_remote = ask(
+        &mut world.own,
+        json!({
+            "type": "agent.handoff.request",
+            "agentId": id,
+            "agentHost": PEER,
+            "provider": "claude",
+            "model": "claude-there-1",
+            "mode": "in_place",
+            "brief": "## Goal\nContinue on Mini",
+            "initialPrompt": "Continue there"
+        }),
+    )
+    .await;
+    assert_eq!(to_remote["type"], "agent.handoff.response", "{to_remote}");
+    let remote_agent = &to_remote["payload"]["agent"];
+    assert_eq!(remote_agent["id"], id);
+    assert_eq!(remote_agent["agentHost"]["id"], PEER);
+    assert_eq!(remote_agent["agentHost"]["name"], "Mini 01");
+    assert_eq!(remote_agent["agentHost"]["readOnly"], false);
+    assert_eq!(remote_agent["model"], "claude-there-1");
+    assert_eq!(remote_agent["currentModeId"], "bypassPermissions");
+
+    until("remote turn answered", async || {
+        let a = world.agent(&id).await;
+        (a["status"] == "idle" && world.said(&id).await.contains("Done there.")).then_some(())
+    })
+    .await;
+
+    let opened = world.desktop.calls("open");
+    assert_eq!(opened.len(), 1, "{opened:?}");
+    assert_eq!(opened[0]["readOnly"], false);
+
+    // Remote prompt must carry the handoff brief once without duplicating `history()`.
+    let there_prompts = world.there.prompts();
+    assert!(
+        there_prompts.contains("[In-place handoff from claude")
+            && there_prompts.contains("Continue on Mini")
+            && there_prompts.contains("Continue there"),
+        "{there_prompts}"
+    );
+    assert!(
+        !there_prompts.contains("## Recent Context"),
+        "handoff brief should not be duplicated by peers::history: {there_prompts}"
+    );
+
+    let handoffs_after_remote = world.items(&id, "handoff").await;
+    assert_eq!(handoffs_after_remote.len(), 1);
+    assert_eq!(handoffs_after_remote[0]["toAgentHost"]["name"], "Mini 01");
+
+    // Re-apply bypassPermissions on the trusted remote conversation before switching back,
+    // since the mock Claude init event emits `permissionMode: "default"`.
+    let remote_mode_set = ask(
+        &mut world.own,
+        json!({"type":"set_agent_mode_request","agentId":id,"modeId":"bypassPermissions"}),
+    )
+    .await;
+    assert_ne!(remote_mode_set["type"], "rpc_error", "{remote_mode_set}");
+
+    // 2. Manually hand off in-place BACK from Mini 01 -> This computer.
+    let back_local = ask(
+        &mut world.own,
+        json!({
+            "type": "agent.handoff.request",
+            "agentId": id,
+            "provider": "claude",
+            "mode": "in_place",
+            "brief": "## Goal\nBack local",
+            "initialPrompt": "Finish locally"
+        }),
+    )
+    .await;
+    assert_eq!(back_local["type"], "agent.handoff.response", "{back_local}");
+    let local_agent = &back_local["payload"]["agent"];
+    assert_eq!(local_agent["id"], id);
+    assert!(
+        local_agent["agentHost"].is_null(),
+        "agentHost must be removed when handed back to this computer: {local_agent}"
+    );
+    assert_eq!(local_agent["currentModeId"], "bypassPermissions");
+
+    until("local turn after switch-back done", async || {
+        let a = world.agent(&id).await;
+        (a["status"] == "idle" && world.here.prompts().contains("Finish locally")).then_some(())
+    })
+    .await;
+    let here_prompts = world.here.prompts();
+    assert!(
+        here_prompts.contains("[In-place handoff from claude on Mini 01")
+            && here_prompts.contains("Back local")
+            && here_prompts.contains("Finish locally"),
+        "{here_prompts}"
+    );
+
+    // Sweeper must close the old lent folder and archive the remote workspace on Mini 01.
+    until("old remote place closed", async || {
+        (!world.desktop.calls("close").is_empty()).then_some(())
+    })
+    .await;
+    until("remote workspace archived", async || {
+        world.lent().await.is_empty().then_some(())
+    })
+    .await;
+
+    let handoffs_after_back = world.items(&id, "handoff").await;
+    assert_eq!(handoffs_after_back.len(), 2);
+    assert_eq!(handoffs_after_back[1]["fromAgentHost"]["name"], "Mini 01");
+    assert!(handoffs_after_back[1]["toAgentHost"].is_null());
+}
+
+#[tokio::test]
+async fn manual_handoff_to_a_paired_computer_fails_closed_and_rejects_agent_tokens() {
+    let mut world = World::new().await;
+    let id = world.parent.clone();
+
+    // Agent-initiated handoff (passing `token`) is strictly refused.
+    let by_agent = ask(
+        &mut world.own,
+        json!({
+            "type": "agent.handoff.request",
+            "token": "some-agent-token",
+            "agentId": id,
+            "agentHost": PEER,
+            "provider": "claude",
+            "mode": "in_place",
+            "brief": "Attempted auto switch"
+        }),
+    )
+    .await;
+    assert_eq!(by_agent["type"], "rpc_error", "{by_agent}");
+    assert!(
+        by_agent["payload"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("manually"),
+        "{by_agent}"
+    );
+
+    // Offline peer fails closed and does not modify the local conversation.
+    let offline = ask(
+        &mut world.own,
+        json!({
+            "type": "agent.handoff.request",
+            "agentId": id,
+            "agentHost": "host_off",
+            "provider": "claude",
+            "mode": "in_place",
+            "brief": "Try offline"
+        }),
+    )
+    .await;
+    assert_eq!(offline["type"], "rpc_error", "{offline}");
+
+    // Unknown peer fails closed.
+    let unknown = ask(
+        &mut world.own,
+        json!({
+            "type": "agent.handoff.request",
+            "agentId": id,
+            "agentHost": "no-such-computer",
+            "provider": "claude",
+            "mode": "in_place",
+            "brief": "Try unknown"
+        }),
+    )
+    .await;
+    assert_eq!(unknown["type"], "rpc_error", "{unknown}");
+
+    // Missing model on an online peer fails closed.
+    let bad_model = ask(
+        &mut world.own,
+        json!({
+            "type": "agent.handoff.request",
+            "agentId": id,
+            "agentHost": PEER,
+            "provider": "claude",
+            "model": "claude-does-not-exist",
+            "mode": "in_place",
+            "brief": "Try missing model"
+        }),
+    )
+    .await;
+    assert_eq!(bad_model["type"], "rpc_error", "{bad_model}");
+
+    // Conversation stayed untouched locally after all refusals.
+    let intact = world.agent(&id).await;
+    assert!(intact["agentHost"].is_null(), "{intact}");
+    assert!(world.items(&id, "handoff").await.is_empty());
+
+    // `new_conversation` handoff to an online peer succeeds and creates a promoted remote conversation.
+    let fresh = ask(
+        &mut world.own,
+        json!({
+            "type": "agent.handoff.request",
+            "agentId": id,
+            "agentHost": PEER,
+            "provider": "claude",
+            "model": "claude-there-1",
+            "mode": "new_conversation",
+            "brief": "## Goal\nFresh on Mini",
+            "initialPrompt": "Start fresh"
+        }),
+    )
+    .await;
+    assert_eq!(fresh["type"], "agent.handoff.response", "{fresh}");
+    let new_id = fresh["payload"]["agent"]["id"].as_str().unwrap().to_owned();
+    assert_ne!(new_id, id);
+    assert_eq!(fresh["payload"]["agent"]["agentHost"]["id"], PEER);
+    assert_eq!(fresh["payload"]["agent"]["agentHost"]["readOnly"], false);
+    until("fresh remote conversation answered", async || {
+        let a = world.agent(&new_id).await;
+        (a["status"] == "idle" && world.said(&new_id).await.contains("Done there.")).then_some(())
+    })
+    .await;
+    assert!(world.agent(&id).await["agentHost"].is_null());
+}
+
+#[tokio::test]
+async fn untrusted_paired_computer_caps_handoff_mode_below_bypass() {
+    let mut world = World::with_trust(false).await;
+    let id = world.parent.clone();
+
+    let mode_set = ask(
+        &mut world.own,
+        json!({"type":"set_agent_mode_request","agentId":id,"modeId":"bypassPermissions"}),
+    )
+    .await;
+    assert_ne!(mode_set["type"], "rpc_error", "{mode_set}");
+
+    // Even requesting bypassPermissions on an untrusted peer caps at rank 3 (`auto`).
+    let handed = ask(
+        &mut world.own,
+        json!({
+            "type": "agent.handoff.request",
+            "agentId": id,
+            "agentHost": PEER,
+            "provider": "claude",
+            "model": "claude-there-1",
+            "modeId": "bypassPermissions",
+            "mode": "in_place",
+            "brief": "## Goal\nUntrusted check"
+        }),
+    )
+    .await;
+    assert_eq!(handed["type"], "agent.handoff.response", "{handed}");
+    assert_eq!(handed["payload"]["agent"]["currentModeId"], "auto");
+
+    // Raising mode to bypassPermissions later on an untrusted peer is also refused.
+    let raise_bypass = ask(
+        &mut world.own,
+        json!({"type":"set_agent_mode_request","agentId":id,"modeId":"bypassPermissions"}),
+    )
+    .await;
+    assert_eq!(raise_bypass["type"], "rpc_error", "{raise_bypass}");
+    assert_eq!(world.agent(&id).await["currentModeId"], "auto");
 }

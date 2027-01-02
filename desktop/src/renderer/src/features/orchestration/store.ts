@@ -23,6 +23,8 @@ import { useSettings } from '@/store/settings'
 import { resolveDefaultMode } from '../composer/controls'
 import { viewOf } from '../composer/editor'
 import { closeSubagent, openSubagent, useConversation } from '../conversation/store'
+import { remoteProvidersOf } from '../hosts/borrow'
+import { useHosts } from '../hosts/store'
 import { usePages } from '../pages/store'
 import { reloadChanges } from '../review/store'
 import { addQuote } from '../timeline/store'
@@ -79,6 +81,7 @@ export const canDockWorkerRight = (): boolean => typeof window !== 'undefined' &
 
 export interface HandoffDraft {
   agent: Agent
+  agentHost: string | null
   provider: string
   model?: string
   thinkingId?: string
@@ -302,20 +305,52 @@ export function openHandoffDialog(
   targetModel?: string,
   mode: HandoffMode = 'in_place',
   prefillBrief?: string,
+  targetHost?: string | null,
 ): void {
-  const providers = useApp.getState().providers
-  const fallback = defaultOtherProvider(agent.provider, providers)
-  const provider = targetProvider || fallback?.provider || agent.provider
-  const providerObj = providers.find((p) => p.id === provider)
-  const model =
-    targetModel ?? providerObj?.models.find((m) => m.isDefault)?.id ?? providerObj?.models[0]?.id ?? fallback?.model
-  const thinkingId = providerObj?.models.find((m) => m.id === model)?.defaultThinking
-  const modeId = defaultHandoffMode(agent, providerObj, mode, providers)
+  const localProviders = useApp.getState().providers
+  const agentHost = targetHost ?? null
+  let provider: string
+  let model: string | undefined
+  let thinkingId: string | undefined
+  let modeId: string | undefined
+
+  if (agentHost) {
+    const remoteProviders = remoteProvidersOf(agentHost)
+    const trusted = useHosts.getState().state?.lenders.find((h) => h.id === agentHost)?.trusted === true
+    const providerObj =
+      (targetProvider ? remoteProviders.find((p) => p.id === targetProvider) : undefined) ?? remoteProviders[0]
+    provider = providerObj?.id ?? targetProvider ?? 'claude'
+    const def = providerObj?.models.find((m) => m.isDefault) ?? providerObj?.models[0]
+    model = targetModel ?? def?.id
+    const modelObj = providerObj?.models.find((m) => m.id === model)
+    thinkingId =
+      providerObj?.defaultThinking && model === providerObj.defaultModel
+        ? providerObj.defaultThinking
+        : modelObj?.defaultThinking
+    modeId = defaultHandoffMode(agent, providerObj, mode, [...localProviders, ...remoteProviders], trusted ? 4 : 3)
+  } else {
+    const sameLocal =
+      agent.agentHostId && !targetProvider
+        ? localProviders.find((p) => p.id === agent.provider && providerAvailable(p))
+        : undefined
+    const fallback = defaultOtherProvider(agent.provider, localProviders)
+    provider = targetProvider || sameLocal?.id || fallback?.provider || agent.provider
+    const providerObj = localProviders.find((p) => p.id === provider)
+    model =
+      targetModel ?? providerObj?.models.find((m) => m.isDefault)?.id ?? providerObj?.models[0]?.id ?? fallback?.model
+    const modelObj = providerObj?.models.find((m) => m.id === model)
+    thinkingId =
+      providerObj?.defaultThinking && model === providerObj.defaultModel
+        ? providerObj.defaultThinking
+        : modelObj?.defaultThinking
+    modeId = defaultHandoffMode(agent, providerObj, mode, localProviders)
+  }
 
   const hasPrefill = !!prefillBrief?.trim()
   set({
     handoff: {
       agent,
+      agentHost,
       provider,
       model,
       thinkingId,
@@ -360,9 +395,14 @@ export async function submitHandoff(): Promise<boolean> {
   if (!h || h.submitting || h.loading) return false
   patchHandoff({ submitting: true, error: undefined })
   try {
+    const agentHostName = h.agentHost
+      ? useHosts.getState().state?.lenders.find((x) => x.id === h.agentHost)?.name
+      : undefined
     const updated = await actions.executeHandoff({
       agentId: h.agent.id,
       provider: h.provider,
+      agentHost: h.agentHost,
+      agentHostName,
       model: h.model,
       thinkingOptionId: h.thinkingId,
       modeId: h.modeId,

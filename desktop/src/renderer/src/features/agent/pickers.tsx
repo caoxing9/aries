@@ -1,23 +1,56 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { type Agent, type Provider, providerAvailable } from '@aries/core/model'
+import { modeRank } from '@aries/core/orchestration'
 import { type NewAgentChoice, useApp } from '@/store/app'
 import { useSettings } from '@/store/settings'
 import { choiceFor, draftTarget, liveTarget, resolveDefaultMode, useDraftFeatureList } from '../composer/controls'
 import { offeredModels } from '../pages/agentsLib'
 import { AccessMode, ModelPicker } from '../composer/ModelPicker'
 import { continueIn } from '../composer/handoff'
-import { useProviders } from '../composer/providers'
+import { ProvidersOf, useProviders } from '../composer/providers'
+import { useRemoteHostState } from '../hosts/borrow'
+import { followComputers } from '../hosts/store'
 
 export { choiceFor }
 
 export function AgentPickers({ agent }: { agent: Agent }) {
-  const provider = useApp((s) => s.providers.find((p) => p.id === agent.provider))
-  const target = useMemo(() => liveTarget(agent, provider, (p, m) => continueIn(agent, p, m)), [agent, provider])
+  const localProviders = useProviders()
+  const remote = useRemoteHostState(agent.agentHostId ?? null)
+  useEffect(() => {
+    if (agent.agentHostId) followComputers()
+  }, [agent.agentHostId])
+  const remoteProvider = useMemo(() => {
+    if (!agent.agentHostId) return undefined
+    const want = agent.agentHostProvider ?? agent.provider
+    return remote.providers.find((p) => p.id === want) ?? remote.providers[0]
+  }, [agent.agentHostId, agent.agentHostProvider, agent.provider, remote.providers])
+  const mergedProviders = useMemo(() => {
+    if (!agent.agentHostId || !remoteProvider) return null
+    const mapped: Provider = { ...remoteProvider, id: agent.provider }
+    const has = localProviders.some((p) => p.id === agent.provider)
+    return has ? localProviders.map((p) => (p.id === agent.provider ? mapped : p)) : [mapped, ...localProviders]
+  }, [agent.agentHostId, agent.provider, remoteProvider, localProviders])
+  const localProvider = useApp((s) => s.providers.find((p) => p.id === agent.provider))
+  const provider = useMemo(() => {
+    const base = remoteProvider ? { ...remoteProvider, id: agent.provider } : localProvider
+    if (!base || !agent.agentHostId || remote.trusted) return base
+    const fam = base.family ?? base.id
+    return { ...base, modes: base.modes.filter((m) => modeRank(fam, m.id, base) <= 3) }
+  }, [remoteProvider, agent.provider, agent.agentHostId, localProvider, remote.trusted])
+  const displayAgent = useMemo(() => {
+    if (!agent.agentHostId || remote.trusted) return agent
+    const fam = provider?.family ?? agent.provider
+    return { ...agent, modes: agent.modes.filter((m) => modeRank(fam, m.id, provider) <= 3) }
+  }, [agent, provider, remote.trusted])
+  const target = useMemo(
+    () => liveTarget(displayAgent, provider, (p, m) => continueIn(agent, p, m)),
+    [displayAgent, agent, provider],
+  )
   return (
-    <>
+    <ProvidersOf value={mergedProviders}>
       <ModelPicker target={target} />
       <AccessMode target={target} />
-    </>
+    </ProvidersOf>
   )
 }
 

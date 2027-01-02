@@ -705,7 +705,10 @@ function CompactionRow({ item }: { item: Compaction }) {
 function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
   const [open, setOpen] = useState(false)
   const providers = useApp((s) => s.providers)
-  const labelOf = (provider: string, model?: string) => formatModelDisplay(provider, model, providers)
+  const labelOf = (provider: string, model?: string, host?: string) => {
+    const base = formatModelDisplay(provider, model, providers)
+    return host ? `${base} · ${host}` : base
+  }
   return (
     <div className="my-2 flex flex-col items-center gap-1.5 select-none" data-testid="handoff-divider">
       <div className="flex w-full items-center gap-2">
@@ -719,11 +722,11 @@ function HandoffRow({ item }: { item: Extract<Item, { kind: 'handoff' }> }) {
           )}
         >
           {item.fromProvider && <Mark provider={item.fromProvider} size={16} />}
-          <span className="max-w-44 truncate">{labelOf(item.fromProvider, item.fromModel)}</span>
+          <span className="max-w-52 truncate">{labelOf(item.fromProvider, item.fromModel, item.fromAgentHost)}</span>
           <ArrowRight className="size-(--icon-xs) shrink-0 text-primary" />
           <Mark provider={item.toProvider} size={16} />
-          <span className="max-w-44 truncate font-medium text-foreground">
-            {labelOf(item.toProvider, item.toModel)}
+          <span className="max-w-52 truncate font-medium text-foreground">
+            {labelOf(item.toProvider, item.toModel, item.toAgentHost)}
           </span>
           {item.summary && (
             <ChevronDown className={cn('size-(--icon-xs) shrink-0 transition-transform', open && 'rotate-180')} />

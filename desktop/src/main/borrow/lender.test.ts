@@ -145,40 +145,54 @@ it.skipIf(process.platform === 'win32')('runs a command as the user only for a c
   expect((await go({ outside: true })).error).toBe('Stopped')
 })
 
-it.skipIf(process.platform === 'win32')('keeps the agent of a delegated task to the folder', async () => {
-  let answer: 'no' | 'once' = 'no'
-  const ask = vi.fn<LenderOptions['ask']>(async () => answer)
-  const own = lender(ask)
-  trusted = true
-  const web = join(base, 'web')
-  const to = { id: 'w1', home: '/home/.aries', readOnly: false }
-  expect(await own.openFor('mini', web, to)).toEqual({ place: ID, cwd: '/there' })
-  expect(await own.openFor('mini', web, to, ID)).toEqual({ place: ID, cwd: '/there' })
-  expect(own.list()).toHaveLength(1)
-  expect(opened).toBe(1)
-  forgotten = true
-  await own.openFor('mini', web, to, ID)
-  expect(opened).toBe(2)
-  expect(own.list()).toHaveLength(1)
-  expect(own.list()[0].worker).toBe('w1')
-  expect(own.workersIn('/home/.aries')).toEqual([{ id: ID, worker: 'w1' }])
-  expect(own.workersIn('/other')).toEqual([])
+it.skipIf(process.platform === 'win32')(
+  'lets a delegated worker run freely only when trusted, writable, and unasked',
+  async () => {
+    let answer: 'no' | 'once' = 'no'
+    const ask = vi.fn<LenderOptions['ask']>(async () => answer)
+    const own = lender(ask)
+    trusted = true
+    const web = join(base, 'web')
+    const to = { id: 'w1', home: '/home/.aries', readOnly: false }
+    expect(await own.openFor('mini', web, to)).toEqual({ place: ID, cwd: '/there' })
+    expect(await own.openFor('mini', web, to, ID)).toEqual({ place: ID, cwd: '/there' })
+    expect(own.list()).toHaveLength(1)
+    expect(opened).toBe(1)
+    forgotten = true
+    await own.openFor('mini', web, to, ID)
+    expect(opened).toBe(2)
+    expect(own.list()).toHaveLength(1)
+    expect(own.list()[0].worker).toBe('w1')
+    expect(own.workersIn('/home/.aries')).toEqual([{ id: ID, worker: 'w1' }])
+    expect(own.workersIn('/other')).toEqual([])
 
-  own.setUnasked(ID, 'a1', true)
-  writeFileSync(join(base, 'beside.txt'), 'out of the folder\n')
-  const go = (more: Json) => call('a1', 'folder_run', { command: 'cat ../beside.txt', ...more })
-  expect(String((await go({})).text)).not.toContain('out of the folder')
-  expect(ask).not.toHaveBeenCalled()
-  expect(String((await go({ outside: true })).error)).toContain('did not allow')
-  answer = 'once'
-  expect(String((await go({ outside: true })).text)).toContain('out of the folder')
-  expect(ask).toHaveBeenCalledTimes(2)
-})
+    writeFileSync(join(base, 'beside.txt'), 'out of the folder\n')
+    const go = (more: Json) => call('a1', 'folder_run', { command: 'cat ../beside.txt', ...more })
+
+    expect(String((await go({})).text)).not.toContain('out of the folder')
+    expect(ask).not.toHaveBeenCalled()
+    expect(String((await go({ outside: true })).error)).toContain('did not allow')
+    answer = 'once'
+    expect(String((await go({ outside: true })).text)).toContain('out of the folder')
+    expect(ask).toHaveBeenCalledTimes(2)
+
+    own.setUnasked(ID, 'a1', true)
+    expect(String((await go({})).text)).toContain('out of the folder')
+    expect(String((await go({ outside: true })).text)).toContain('out of the folder')
+    expect(ask).toHaveBeenCalledTimes(2)
+
+    trusted = false
+    expect(String((await go({ outside: true })).error)).toContain('trusts fully')
+    expect(String((await go({})).text)).not.toContain('out of the folder')
+    expect(ask).toHaveBeenCalledTimes(2)
+  },
+)
 
 it.skipIf(process.platform === 'win32')('changes nothing in a folder lent only to read', async () => {
   const ask = vi.fn<LenderOptions['ask']>(async () => 'once')
   const own = lender(ask)
   trusted = true
+  writeFileSync(join(base, 'beside.txt'), 'out of the folder\n')
   await own.openFor('mini', join(base, 'web'), { id: 'w1', home: '/home/.aries', readOnly: true })
   own.setUnasked(ID, 'a1', true)
   const refused = async (tool: string, args: Json) =>
@@ -186,7 +200,8 @@ it.skipIf(process.platform === 'win32')('changes nothing in a folder lent only t
   await refused('folder_write', { path: 'a.txt', content: 'a' })
   await refused('folder_edit', { path: '.env', old: '1', new: '2' })
   await refused('folder_run', { command: 'touch a.txt', outside: true })
-  await call('a1', 'folder_run', { command: 'touch a.txt; echo x > .env' })
+  const out = await call('a1', 'folder_run', { command: 'touch a.txt; echo x > .env; cat ../beside.txt' })
+  expect(String(out.text)).not.toContain('out of the folder')
   expect(existsSync(join(base, 'web', 'a.txt'))).toBe(false)
   expect(readFileSync(join(base, 'web', '.env'), 'utf8')).toBe('KEY=1')
   expect(ask).not.toHaveBeenCalled()

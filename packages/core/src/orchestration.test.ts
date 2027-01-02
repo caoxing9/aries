@@ -258,6 +258,10 @@ describe('orchestration pure helpers', () => {
       capabilities: { readOnlyMode: 'inspect-only' },
     })
     expect(defaultHandoffMode(claudePlan, roCapable, 'in_place', [...providers, roCapable])).toBe('inspect-only')
+
+    const claudeBypass = makeAgent({ provider: 'claude', modeId: 'bypassPermissions' })
+    expect(defaultHandoffMode(claudeBypass, providers[0], 'in_place', providers, 4)).toBe('bypassPermissions')
+    expect(defaultHandoffMode(claudeBypass, providers[0], 'in_place', providers, 3)).toBe('auto')
   })
 
   it('parses Meta-Router route previews and rejects payloads without a provider', () => {
@@ -1284,6 +1288,25 @@ describe('createOrchestrationActions', () => {
     })
     expect(fresh?.id).toBe('p2')
     expect(h.notices.at(-1)).toEqual({ message: 'Started clean conversation in Grok', tone: undefined })
+
+    const remoteInPlace = await h.actions.executeHandoff({
+      agentId: 'p1',
+      provider: 'claude',
+      model: 'claude-default',
+      agentHost: 'host_mini',
+      agentHostName: 'Mini 01',
+      mode: 'in_place',
+      brief: 'Summary',
+    })
+    expect(remoteInPlace?.id).toBe('p1')
+    expect(h.request.mock.calls.at(-1)?.[1]).toMatchObject({
+      agentId: 'p1',
+      provider: 'claude',
+      model: 'claude-default',
+      agentHost: 'host_mini',
+      mode: 'in_place',
+    })
+    expect(h.notices.at(-1)).toEqual({ message: 'Handed off to Claude · Mini 01', tone: undefined })
 
     await expect(
       h.actions.executeHandoff({

@@ -107,6 +107,12 @@ pub(super) fn known() -> Vec<Peer> {
     })
 }
 
+pub(crate) fn is_trusted(peer_id: &str) -> bool {
+    known()
+        .into_iter()
+        .any(|peer| peer.id == peer_id && peer.trusted)
+}
+
 pub(super) fn find(spec: &str) -> Result<Peer, String> {
     if !is_open() {
         return Err(format!("Cannot use '{spec}'. {NOT_OPEN}"));
@@ -203,7 +209,10 @@ fn left_over(shared: &Shared, places: &Value) -> Vec<Value> {
 }
 
 pub(super) fn is_left_by(worker: &Value, place: &Value) -> bool {
-    !worker["archivedAt"].is_null() && worker["agentHost"]["place"] != *place
+    if !worker["archivedAt"].is_null() {
+        return worker["agentHost"]["place"] != *place;
+    }
+    worker["agentHost"].is_null()
 }
 
 pub(crate) async fn handle(

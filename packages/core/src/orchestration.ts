@@ -221,6 +221,8 @@ export interface ReconcileWorkersOptions {
 export interface ExecuteHandoffOptions {
   agentId: string
   provider: string
+  agentHost?: string | null
+  agentHostName?: string
   model?: string
   thinkingOptionId?: string
   modeId?: string
@@ -307,18 +309,23 @@ export function defaultHandoffMode(
   target: Provider | undefined,
   handoffMode: HandoffMode,
   providers: readonly Provider[],
+  maxRank = 4,
 ): string | undefined {
   if (!target?.modes.length) return undefined
   const sourceFam = providerFamily(source.provider, providers)
   const sourceProvider = providers.find((p) => p.id === source.provider)
-  const sourceRank = modeRank(sourceFam, source.modeId, sourceProvider)
+  const sourceRank = Math.min(modeRank(sourceFam, source.modeId, sourceProvider), maxRank)
   if (sourceRank >= 2) return modeForRank(target, sourceRank)
   if (sourceRank === 0 && handoffMode === 'in_place') {
     const ro = target.capabilities?.readOnlyMode
     if (ro && target.modes.some((m) => m.id === ro)) return ro
     return modeForRank(target, 0)
   }
-  return target.defaultMode ?? target.modes[0]?.id
+  const fallback = target.defaultMode ?? target.modes[0]?.id
+  if (maxRank < 4 && fallback && modeRank(providerFamily(target.id, [target]), fallback, target) > maxRank) {
+    return modeForRank(target, maxRank)
+  }
+  return fallback
 }
 
 export function parseRoutePreview(payload: Record<string, unknown>): RoutePreview | null {
@@ -1197,6 +1204,7 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
       {
         agentId: input.agentId,
         provider: input.provider,
+        ...(input.agentHost ? { agentHost: input.agentHost } : {}),
         ...(input.model ? { model: input.model } : {}),
         ...(input.thinkingOptionId ? { thinkingOptionId: input.thinkingOptionId } : {}),
         ...(input.modeId ? { modeId: input.modeId } : {}),
@@ -1208,7 +1216,8 @@ export function createOrchestrationActions(deps: OrchestrationDeps) {
     )
     const updated = agentOf(payload.agent)
     if (updated) s.upsertAgent(updated)
-    const pLabel = providerLabel(s.store.getState().providers, input.provider)
+    const baseLabel = providerLabel(s.store.getState().providers, input.provider)
+    const pLabel = input.agentHostName ? `${baseLabel} · ${input.agentHostName}` : baseLabel
     if (input.mode === 'new_conversation' && updated) {
       deps.notify(tf('Started clean conversation in {}', pLabel))
     } else if (updated) {

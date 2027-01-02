@@ -487,16 +487,20 @@ impl Worker {
         for row in rows {
             self.missed(row, seen.seq);
         }
-        if self.cursor.as_ref().is_some_and(|cursor| cursor.seq == 0) {
-            let past = history(&self.shared, &self.want.worker);
-            if let Some(prompt) = self.prompts.front_mut().filter(|prompt| !prompt.introduced) {
-                prompt.introduced = true;
-                prompt.text = [self.intro.as_deref(), past.as_deref(), Some(&prompt.text)]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-            }
+        if self.cursor.as_ref().is_some_and(|cursor| cursor.seq == 0)
+            && let Some(prompt) = self.prompts.front_mut().filter(|prompt| !prompt.introduced)
+        {
+            prompt.introduced = true;
+            let has_handoff = prompt.text.starts_with("[In-place handoff from ")
+                || prompt.text.starts_with("[Handoff context from ");
+            let past = (!has_handoff)
+                .then(|| history(&self.shared, &self.want.worker))
+                .flatten();
+            prompt.text = [self.intro.as_deref(), past.as_deref(), Some(&prompt.text)]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("\n\n");
         }
         self.note(&agent);
         self.sync_asks(&agent);

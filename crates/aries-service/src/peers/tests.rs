@@ -141,6 +141,8 @@ fn a_turn_cut_short_there_did_not_complete() {
 fn a_folder_just_lent_anew_to_a_worker_at_work_is_not_taken_back() {
     let worker = json!({"archivedAt":null,"agentHost":{"place":"p0"}});
     assert!(!desk::is_left_by(&worker, &json!("p1")));
+    let back_local = json!({"archivedAt":null});
+    assert!(desk::is_left_by(&back_local, &json!("p0")));
     let mut over = worker;
     over["archivedAt"] = json!("2026-01-01T00:00:00Z");
     assert!(desk::is_left_by(&over, &json!("p1")));

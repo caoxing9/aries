@@ -66,6 +66,7 @@ import { BackgroundWorkLine, ElsewhereBar, JumpToEnd } from '../conversation/Tra
 import {
   closeWorkerView,
   dispatchMentionedModels,
+  openHandoffDialog,
   useOrchestration,
   WORKERS_PANEL_ID,
   WorkerView,
@@ -81,7 +82,7 @@ import { Timeline } from '../timeline/Timeline'
 import { Composer, ComposerHint } from './Composer'
 import { HabitSuggestionsBar } from './HabitSuggestionsBar'
 import { PermissionCard } from './PermissionCard'
-import { AgentOfLabel, useAgentsHost } from '../hosts/borrow'
+import { AgentHostChip, useAgentsHost } from '../hosts/borrow'
 import { useProviders } from '../composer/providers'
 import { AgentPickers, DraftPickers, initialChoice } from './pickers'
 import { AdditionalDirsChip, WhereChip } from './WhereChip'
@@ -369,13 +370,18 @@ export function AgentView({ agent }: { agent: Agent }) {
           left={
             <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
               <WhereChip workspaceId={agent.workspaceId} cwd={cwd} />
-              <AgentOfLabel agentId={agent.id} />
-              <AdditionalDirsChip
-                provider={agent.provider}
-                cwd={cwd}
-                dirs={agent.additionalDirectories ?? []}
-                onChange={(dirs) => setAgentAdditionalDirectories(agent.id, dirs)}
+              <AgentHostChip
+                agent={agent}
+                onSwitch={(hostId) => openHandoffDialog(agent, undefined, undefined, 'in_place', undefined, hostId)}
               />
+              {!agent.agentHostId && (
+                <AdditionalDirsChip
+                  provider={agent.provider}
+                  cwd={cwd}
+                  dirs={agent.additionalDirectories ?? []}
+                  onChange={(dirs) => setAgentAdditionalDirectories(agent.id, dirs)}
+                />
+              )}
             </div>
           }
           controls={

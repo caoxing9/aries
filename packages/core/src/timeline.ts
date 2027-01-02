@@ -144,8 +144,10 @@ export type Item =
       kind: 'handoff'
       fromProvider: string
       fromModel?: string
+      fromAgentHost?: string
       toProvider: string
       toModel?: string
+      toAgentHost?: string
       summary?: string
       at?: string
     }
@@ -344,12 +346,16 @@ export function itemOf(v: unknown): Item | null {
     case 'handoff': {
       const toProvider = str(v, 'toProvider') ?? ''
       if (!toProvider) return null
+      const fromAgentHost = str((v as Json).fromAgentHost, 'name')
+      const toAgentHost = str((v as Json).toAgentHost, 'name')
       return stampItem({
         kind: 'handoff',
         fromProvider: str(v, 'fromProvider') ?? '',
         fromModel: str(v, 'fromModel'),
+        ...(fromAgentHost ? { fromAgentHost } : {}),
         toProvider,
         toModel: str(v, 'toModel'),
+        ...(toAgentHost ? { toAgentHost } : {}),
         summary: str(v, 'summary'),
         at: str(v, 'at'),
       })

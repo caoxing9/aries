@@ -14,7 +14,7 @@ import {
 import { t, tf } from '@/i18n'
 import { askWarning, type GuestLink } from '@/lib/appClient'
 import { client, failed, type NewAgent, notify, openMade, useApp } from '@/store/app'
-import type { Project, Provider } from '@aries/core/model'
+import { type Agent, isRunning, type Project, type Provider, providerAvailable } from '@aries/core/model'
 import { agentInput, emptySession, type Session } from '@aries/core/session'
 import { type BorrowAnswer, type BorrowAsk, type LentFolder, visible } from '../../../../shared/borrow'
 import type { HostView } from '../../../../shared/hosts'
@@ -80,16 +80,54 @@ export function startBorrowClient(): void {
   void refresh()
 }
 
+export const isRemoteEligibleProvider = (p: Provider): boolean =>
+  providerAvailable(p) && (p.family ?? p.id) === 'claude'
+
+export function remoteProvidersOf(host: string): Provider[] {
+  const session = useOthers.getState().sessions[computerKey(host)]
+  const raw = session?.store.getState().providers ?? []
+  const usable = raw.filter(isRemoteEligibleProvider)
+  const trusted = useHosts.getState().state?.lenders.find((h) => h.id === host)?.trusted === true
+  return trusted ? trustedAgents(usable) : usable
+}
+
 export function useAgentsHost(id: string | undefined): HostView | null {
-  const host = useBorrow((s) => (id ? s.on[id] : undefined))
+  const guestHost = useBorrow((s) => (id ? s.on[id] : undefined))
+  const hostedId = useApp((s) => (id ? s.agents[id]?.agentHostId : undefined))
+  const host = guestHost ?? hostedId
   return useHosts((s) => (host && s.state?.lenders.find((h) => h.id === host)) || null)
+}
+
+export function useRemoteHostState(host: string | null): {
+  connected: boolean
+  connecting: boolean
+  trusted: boolean
+  providers: Provider[]
+} {
+  const session = useOthers((s) => (host ? s.sessions[computerKey(host)] : undefined))
+  const conn = useStore((session?.store ?? nothing) as Session['store'], (s) => s.conn)
+  const raw = useStore((session?.store ?? nothing) as Session['store'], (s) => s.providers)
+  const trusted = useTrusted(host)
+  const providers = useMemo(() => {
+    if (!host) return []
+    const usable = raw.filter(isRemoteEligibleProvider)
+    return trusted ? trustedAgents(usable) : usable
+  }, [host, trusted, raw])
+  return {
+    connected: !!host && conn.status === 'open',
+    connecting: !!host && (!session || (conn.status === 'connecting' && !conn.error && conn.attempt === 0)),
+    trusted,
+    providers,
+  }
 }
 
 export function AgentOfLabel({ agentId }: { agentId: string }) {
   const host = useAgentsHost(agentId)
+  const fallbackName = useApp((s) => s.agents[agentId]?.agentOf)
   const session = useOthers((s) => (host ? s.sessions[computerKey(host.id)] : undefined))
   const there = useStore((session?.store ?? nothing) as Session['store'], (s) => s.conn.status === 'open')
-  if (!host) return null
+  const name = host?.name ?? fallbackName
+  if (!name) return null
   return (
     <span
       data-testid="agent-of"
@@ -97,9 +135,72 @@ export function AgentOfLabel({ agentId }: { agentId: string }) {
       className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-full px-2 text-sm text-foreground/85"
     >
       <Bot className="size-(--icon-sm) shrink-0 text-muted-foreground" />
-      <span className="truncate">{tf('Agent of {}', host.name)}</span>
-      {!there && <span className="shrink-0 text-xs text-muted-foreground">{t('Offline')}</span>}
+      <span className="truncate">{tf('Agent of {}', name)}</span>
+      {(!host || !there) && <span className="shrink-0 text-xs text-muted-foreground">{t('Offline')}</span>}
     </span>
+  )
+}
+
+export function AgentHostChip({ agent, onSwitch }: { agent: Agent; onSwitch: (hostId: string | null) => void }) {
+  const isGuest = useBorrow((s) => !!s.on[agent.id])
+  const lenders = useLenders()
+  const currentHostId = agent.agentHostId ?? null
+  const session = useOthers((s) => (currentHostId ? s.sessions[computerKey(currentHostId)] : undefined))
+  const connected = useStore((session?.store ?? nothing) as Session['store'], (s) => s.conn.status === 'open')
+  useEffect(() => {
+    if (!isGuest && currentHostId) followComputers()
+  }, [isGuest, currentHostId])
+
+  if (isGuest) return <AgentOfLabel agentId={agent.id} />
+  if (!agent.workspaceId || (!lenders.length && !currentHostId)) return null
+
+  const chosen = lenders.find((h) => h.id === currentHostId)
+  const currentName = chosen?.name ?? agent.agentOf
+  const busy = isRunning(agent)
+
+  return (
+    <DropdownMenu onOpenChange={(open) => open && followComputers()}>
+      <DropdownMenuTrigger asChild disabled={busy}>
+        <button
+          type="button"
+          disabled={busy}
+          aria-label={t('Whose agent')}
+          data-testid="agent-host-switch"
+          title={
+            busy
+              ? t('Stop the agent first to switch computer')
+              : currentName
+                ? t('It runs on that computer, with its sign-in, and works on this folder here')
+                : t('Switch which computer runs this conversation')
+          }
+          className="flex h-7 min-w-0 shrink items-center gap-1.5 rounded-full px-2 text-sm text-foreground/85 transition-colors hover:bg-(--hl) disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Bot className="size-(--icon-sm) shrink-0 text-muted-foreground" />
+          <span className="truncate">{currentName ? tf('Agent of {}', currentName) : t('Own agent')}</span>
+          {currentHostId && (!chosen || !connected) && (
+            <span className="shrink-0 text-xs text-muted-foreground">{t('Offline')}</span>
+          )}
+          <ChevronDown className="size-(--icon-xs) shrink-0 text-muted-foreground/70" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" side="top" className="max-w-[320px] min-w-[260px]">
+        <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">{t('Whose agent')}</DropdownMenuLabel>
+        {[{ id: null as string | null, name: t('This computer') }, ...lenders].map((h) => (
+          <DropdownMenuItem
+            key={h.id ?? 'mac'}
+            onSelect={() => {
+              if (h.id !== currentHostId) onSwitch(h.id)
+            }}
+          >
+            <span className="flex-1 truncate">{h.name}</span>
+            {h.id === currentHostId && <Check className="size-(--icon-md)" />}
+          </DropdownMenuItem>
+        ))}
+        <p className="px-2.5 pt-1 pb-1.5 text-xs text-muted-foreground">
+          {t("Another computer's agent sends what it reads there")}
+        </p>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

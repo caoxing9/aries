@@ -768,9 +768,25 @@ describe('dismissProblem & dismissAllProblems', () => {
     await Promise.resolve()
     expect(useOrchestration.getState().handoff?.loading).toBe(false)
     expect(useOrchestration.getState().handoff?.brief).toBe('Prepared summary')
+    expect(useOrchestration.getState().handoff?.agentHost).toBeNull()
     expect(await submitHandoff()).toBe(true)
     expect(useOrchestration.getState().handoff).toBeNull()
     expect(useApp.getState().view).toEqual({ kind: 'workspace', workspaceId: 'w1', agentId: 'a-new' })
+
+    openHandoffDialog(parent, 'claude', 'claude-opus-5-6', 'in_place', '## Goal\nMove to mini', 'host_mini')
+    expect(useOrchestration.getState().handoff?.agentHost).toBe('host_mini')
+    expect(await submitHandoff()).toBe(true)
+    expect(req).toHaveBeenCalledWith(
+      'agent.handoff.request',
+      expect.objectContaining({
+        agentId: parent.id,
+        provider: 'claude',
+        agentHost: 'host_mini',
+        model: 'claude-opus-5-6',
+        mode: 'in_place',
+      }),
+      60_000,
+    )
     expect(await applyWorkerChanges(worker, { removeWorktree: true, paths: ['src/b.ts'] })).toEqual({ ok: true })
     expect(req).toHaveBeenCalledWith(
       'agent.worker.apply.request',

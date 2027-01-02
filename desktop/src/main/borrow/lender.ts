@@ -217,8 +217,8 @@ export class Lender {
       folder: lent.folder,
       conversation: (str(call.title) ?? '').slice(0, 120),
     }
-    const unasked = lent.unasked.includes(asked.agentId)
     const readOnly = lent.worker?.readOnly === true
+    const unasked = !readOnly && lent.unasked.includes(asked.agentId)
     switch (call.tool) {
       case 'folder_list':
         return folder.list(args)
@@ -257,7 +257,7 @@ export class Lender {
         const trusted = this.options.trusted(host)
         if (args.outside === true && readOnly) throw new Refused(READ_ONLY)
         if (args.outside === true && !trusted) throw new Refused(NOT_TRUSTED)
-        const kept = !unasked || !!lent.worker
+        const kept = !unasked
         if (trusted && (!kept || args.outside === true)) {
           if (kept) {
             const all = { network: true, secrets: true, signIn: false, outside: true }

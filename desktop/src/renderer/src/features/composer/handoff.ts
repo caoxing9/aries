@@ -4,5 +4,5 @@ import { forbiddenModel } from './controls'
 
 export function continueIn(agent: Agent, provider: string, model: string): void {
   if (!agent.workspaceId || forbiddenModel(model, '')) return
-  openHandoffDialog(agent, provider, model || undefined, 'in_place')
+  openHandoffDialog(agent, provider, model || undefined, 'in_place', undefined, null)
 }

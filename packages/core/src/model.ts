@@ -788,6 +788,8 @@ export interface Agent {
   title: string
   provider: string
   agentOf?: string
+  agentHostId?: string
+  agentHostProvider?: string
   cwd: string
   model?: string
   modeId?: string
@@ -1040,6 +1042,10 @@ export function agentOf(v: unknown): Agent | null {
   const title = str(v, 'title')
   const extraDirs = arr(v, 'additionalDirectories').filter((d): d is string => typeof d === 'string' && !!d.trim())
   const agentRoleName = str(v, 'agentRoleName')?.trim()
+  const agentHost = obj(v, 'agentHost')
+  const agentHostName = str(agentHost, 'name')
+  const agentHostId = str(agentHost, 'id')
+  const agentHostProvider = str(agentHost, 'provider')
   const lineage = lineageOf(v)
   const segments = segmentsOf(v)
   const collaborationStopped = bool(v, 'collaborationStopped')
@@ -1074,7 +1080,9 @@ export function agentOf(v: unknown): Agent | null {
     contextMax: num(usage, 'contextWindowMaxTokens'),
     costUsd: num(usage, 'totalCostUsd'),
     status: str(v, 'status') ?? 'idle',
-    ...(str(obj(v, 'agentHost'), 'name') ? { agentOf: str(obj(v, 'agentHost'), 'name') } : {}),
+    ...(agentHostName ? { agentOf: agentHostName } : {}),
+    ...(agentHostId ? { agentHostId } : {}),
+    ...(agentHostProvider ? { agentHostProvider } : {}),
     requiresAttention: bool(v, 'requiresAttention') ?? false,
     attentionReason: str(v, 'attentionReason'),
     ...(str(v, 'lastError') ? { lastError: str(v, 'lastError') } : {}),
